@@ -1,5 +1,5 @@
 enable_language(OBJCXX)
-set(CMAKE_OBJCXX_STANDARD 20)
+set_target_properties(cinesyncObjects PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia MultimediaWidgets)
 find_package(OpenSSL 3 REQUIRED)
 find_package(PkgConfig REQUIRED)

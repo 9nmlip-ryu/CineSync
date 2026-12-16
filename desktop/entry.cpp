@@ -50,6 +50,9 @@ int main(int argc,char **argv) {
     QApplication app(argc,argv);
     extern void setupDialogs(QApplication &);
     setupDialogs(app);
+#ifdef Q_OS_MACOS
+    if(app.arguments().contains("--smoke-media")){extern int macChecks();return macChecks();}
+#endif
 #ifdef CINESYNC_BETA
     app.setProperty("betaBuild",true);
 #else

@@ -1,5 +1,6 @@
 #include "../desktop.h"
 #include <QThread>
+#include <optional>
 #include <QApplication>
 #include <QAudioOutput>
 #include <QBoxLayout>
@@ -101,12 +102,12 @@ LaunchResult launchAndVerify(const QString &,const QVariantMap &record,PotTarget
         return current->id;
     },3000);
     for(int i=0;id&&i<150;i++){
-        int ready=onUi<int>([id]{
+        auto ready=onUi<std::optional<int>>([id]()->std::optional<int>{
             if(!current||current->id!=id||current->player.error()!=QMediaPlayer::NoError)return -1;
             return current->player.duration()>0?1:0;
         });
         if(ready==1)return {"已打开 · "+QFileInfo(path).fileName(),id};
-        if(ready<0||QCoreApplication::closingDown())break;
+        if(!ready||*ready<0||QCoreApplication::closingDown())break;
         QThread::msleep(40);
     }
     return {"无法读取此影片，请检查文件格式"};

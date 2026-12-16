@@ -126,7 +126,7 @@ QNetworkReply *Desktop::fetch(const QUrl &url,int limit,std::function<void(QByte
     if(url.host()=="images.metahub.space")
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
-    request.setRawHeader("User-Agent","CineSync/3.0 (Windows; personal media library)");
+    request.setRawHeader("User-Agent","CineSync/1.0 (desktop media library)");
     if(url.host()=="api.themoviedb.org")request.setRawHeader("Authorization","Bearer "+apiToken.toUtf8());
     if(!payload.isEmpty())request.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
     auto reply=payload.isEmpty()?network.get(request):network.post(request,payload);reply->setReadBufferSize(256*1024);

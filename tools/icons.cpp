@@ -13,12 +13,13 @@ static bool save(const QString &file, const QByteArray &bytes) {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
-    if (argc != 2) return 1;
+    if (argc != 2 && argc != 3) return 1;
     QDir root(app.arguments().at(1));
     QImageReader svg(root.filePath("assets/CineSync.svg"));
     svg.setScaledSize({1024, 1024});
     const auto mark = svg.read();
     if (mark.isNull()) return 2;
+    if (argc == 3) return mark.save(app.arguments().at(2), "PNG") ? 0 : 3;
 
     constexpr quint16 sizes[] = {16, 20, 24, 32, 40, 48, 64, 96, 128, 256};
     const quint16 count = std::size(sizes);

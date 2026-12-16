@@ -21,12 +21,13 @@ echo '1641712c9ae31f3b364e8b2f2e0ec3ce24330e76055c151f695941b0ea5d3987  rnnoise.
 tar xf rnnoise.tgz
 cp rnnoise-0.1.1/COPYING "$res/Licenses/RNNoise.txt"
 clang -dynamiclib -O2 -DRNNOISE_BUILD -Irnnoise-0.1.1/include -Irnnoise-0.1.1/src rnnoise-0.1.1/src/*.c -o "$lib/librnnoise.dylib"
+./CineSyncIcons "$root" "$PWD/mark.png"
 for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$root/extension/icon128.png" --out "CineSync.iconset/icon${size}x${size}.png" >/dev/null
-  sips -z "$((size*2))" "$((size*2))" "$root/extension/icon128.png" --out "CineSync.iconset/icon${size}x${size}@2x.png" >/dev/null
+  sips -z "$size" "$size" "$PWD/mark.png" --out "CineSync.iconset/icon${size}x${size}.png" >/dev/null
+  sips -z "$((size*2))" "$((size*2))" "$PWD/mark.png" --out "CineSync.iconset/icon${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns CineSync.iconset -o "$res/CineSync.icns"
-"$qt/bin/macdeployqt" "$app" -qmldir="$root/desktop" -executable="$mac/worker/CineSyncTransfer" -no-codesign -verbose=1
+"$qt/bin/macdeployqt" "$app" -qmldir="$root/desktop" -executable="$mac/worker/CineSyncTransfer" -verbose=1
 python3 "$root/tools/mac-libs.py" "$app"
 codesign --force --deep --sign - "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
@@ -43,4 +44,5 @@ codesign --verify --deep --strict "$mount/CineSync.app"
 export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
 "$mount/CineSync.app/Contents/MacOS/CineSync" --smoke
 "$mount/CineSync.app/Contents/MacOS/CineSync" --smoke-bt
+"$mount/CineSync.app/Contents/MacOS/CineSync" --smoke-media
 shasum -a 256 "$disk"

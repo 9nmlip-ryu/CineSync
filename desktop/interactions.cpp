@@ -120,7 +120,7 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
             servers->addItem(builtin);servers->addItems(prefs.value("sync/trust").toStringList());
             servers->setCurrentText(prefs.value("sync/default",builtin).toString());
             auto pass=new QLineEdit;pass->setEchoMode(QLineEdit::Password);pass->setPlaceholderText("可留空，使用已保存的建房码");
-            auto save=new QCheckBox("用 Windows 当前用户加密保存建房码");
+            auto save=new QCheckBox("用当前系统账户加密保存建房码");
             l.addRow("服务器",servers);l.addRow("建房码",pass);l.addRow(save);buttons(d,l);
             if(!d.exec())return false;
             server=Room::origin(servers->currentText());code=pass->text().trimmed();

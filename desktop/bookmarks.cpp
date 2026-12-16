@@ -97,7 +97,7 @@ QJsonObject Desktop::bookmark(QJsonObject request){
     QJsonObject item{{"title",title},{"url",url},{"category",category},{"key",key},
                      {"episode",request["episode"].toString().simplified().left(40)},{"played",QDateTime::currentSecsSinceEpoch()}};
     auto encoded=vault(QJsonDocument(item).toJson(QJsonDocument::Compact));
-    if(encoded.isEmpty())return {{"error","Windows 用户加密失败"}};
+    if(encoded.isEmpty())return {{"error","当前账户加密失败"}};
     prefs.setValue("webItems/"+QString::number(id),encoded);
     if(!links.contains(id))prefs.setValue("nextLink",id-1);
     prefs.sync();
