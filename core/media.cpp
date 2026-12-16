@@ -18,7 +18,11 @@ int rank(uint32_t bits) noexcept {
               + ((bits & sameDuration) ? 10 : 0);
 }
 }
-extern "C" __declspec(dllexport) int cs_match(const uint32_t* evidence, int count, int* scores) noexcept {
+extern "C"
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+int cs_match(const uint32_t* evidence, int count, int* scores) noexcept {
     int best = -1, maxScore = 0;
     for (int i=0; i<count; ++i) {
         const int s = scores[i] = rank(evidence[i]);

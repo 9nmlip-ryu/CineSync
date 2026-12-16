@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QFileInfo>
 #include <QMediaPlayer>
+#include <QMediaMetaData>
 #include <QPointer>
 #include <QPushButton>
 #include <QSemaphore>

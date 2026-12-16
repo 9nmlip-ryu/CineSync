@@ -3,6 +3,7 @@
 #include <QPermission>
 #endif
 #include "voice.h"
+#include <QSysInfo>
 #include <QCryptographicHash>
 #include <QTextDocumentFragment>
 #include <QtEndian>

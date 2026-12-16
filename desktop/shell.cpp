@@ -37,6 +37,7 @@ void updates(Desktop*,QSettings&,bool);
 #include <windows.h>
 #include <mmsystem.h>
 #else
+#include <QPointer>
 #include <QShortcut>
 #include <QAudioSink>
 #include <QAudioFormat>

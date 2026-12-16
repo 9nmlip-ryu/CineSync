@@ -95,7 +95,7 @@ static json fileList(const lt::torrent_info &ti) {
         if (path.has_root_path() || name.find(':')!=std::string::npos ||
             (layout.file_flags(i)&lt::file_storage::flag_symlink))
             throw std::runtime_error("不允许链接或绝对路径");
-        for (auto &part:path) {
+        for (const auto &part:path) {
             auto s=part.wstring();
             std::transform(s.begin(),s.end(),s.begin(),[](auto ch){return std::towlower(ch);});
             if (s.empty() || s==L".." || s==L"." || s.starts_with(L".cinesync-") || s.ends_with(L".") || s.ends_with(L" "))
