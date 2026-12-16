@@ -1,4 +1,4 @@
-importScripts('video-id.js','server.js');
+importScripts('video-id.js','server.js','local-update.js');
 let joiningNow=false;
 const ports=new Map(), requests=new Map();
 let mode=null,bound=null,desktop=null,ds={},active=null,ws=null,room=null,me=null,lastError='',rtt=0,delta=0;
@@ -304,6 +304,13 @@ const init=(async()=>{
   if(old.cloud&&bound===old.cloud.tab){mode='cloud';active=old.cloud;connectCloud();}
   else {if(bound!=null)mode='desktop';connectDesktop();}
 })();
+// This is only a local version check. No website or WebSocket peer can
+// supply a path, script, download URL or reload command.
+const checkLocalUpdate = localUpdateChecker(() =>
+  joiningNow || !!active || mode==='cloud' || bound!=null || !!ds.connected || requests.size>0);
+init.then(checkLocalUpdate);
+chrome.runtime.onStartup.addListener(()=>init.then(checkLocalUpdate));
+setInterval(()=>init.then(checkLocalUpdate),30000);
 chrome.runtime.onConnect.addListener(p=>{
   if(p.name!=='cinesync'||!p.sender?.tab)return;
   const tab=p.sender.tab.id,key=tab+':'+(p.sender.frameId||0);

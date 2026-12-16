@@ -24,7 +24,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.1.3";
+constexpr auto version="1.0.0";
 constexpr auto feed="https://github.com/9nmlip-ryu/CineSync/releases/latest/download/";
 constexpr auto bridge="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/";
 constexpr qint64 maxBytes=400ll*1024*1024;
@@ -219,7 +219,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
     QString channel=prefs.value("updates/channel",desk->betaBuild()?"beta":"stable").toString()=="beta"?"beta":"stable";
     if(!automatic){
         QDialog d;d.setWindowTitle("关于与更新");d.setMinimumWidth(460);QFormLayout l(&d);
-        l.addRow(new QLabel(QString("CineSync  %1   ·   %2   ·   Qt %3").arg(version,desk->betaBuild()?"测试版":"个人完整版",qVersion())));
+        l.addRow(new QLabel(QString("CineSync  %1   ·   %2   ·   Qt %3").arg(version,desk->betaBuild()?"测试版":"正式版",qVersion())));
         auto folder=new QPushButton("打开当前版本目录");
         QObject::connect(folder,&QPushButton::clicked,&d,[]{
             QDesktopServices::openUrl(QUrl::fromLocalFile(packageRoot(QCoreApplication::applicationDirPath())));

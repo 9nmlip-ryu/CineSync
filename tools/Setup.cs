@@ -8,14 +8,14 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Windows.Forms;
 
-[assembly:AssemblyTitle("CineSync v1.1.3")]
-[assembly:AssemblyVersion("1.1.3.0")]
+[assembly:AssemblyTitle("CineSync v1.0.0")]
+[assembly:AssemblyVersion("1.0.0.0")]
 internal sealed class Setup : Form {
     readonly TextBox folder = new TextBox();
     readonly CheckBox shortcut = new CheckBox();
     readonly Button install = new Button();
     readonly Label note = new Label();
-    const string Product = "CineSync v1.1.3";
+    const string Product = "CineSync v1.0.0";
     Setup() {
         Text = Product + "  ·  安装";
         Font = new Font("Microsoft YaHei UI", 10);
@@ -25,14 +25,14 @@ internal sealed class Setup : Form {
         ClientSize = new Size(556, 267);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Controls.Add(new Label {Text = Product, Font = new Font(Font.FontFamily, 19, FontStyle.Bold), Left = 24, Top = 18, AutoSize = true});
-        Controls.Add(new Label {Text = "Windows 64 位个人完整版    /    选择安装目录", Left = 26, Top = 68, AutoSize = true});
+        Controls.Add(new Label {Text = "Windows 64 位正式版    /    选择安装目录", Left = 26, Top = 68, AutoSize = true});
         folder.SetBounds(28, 98, 408, 30);
-        folder.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "CineSync-v1.1.3");
+        folder.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "CineSync-v1.0.0");
         Controls.Add(folder);
         var browse = new Button {Left = 446, Top = 95, Width = 80, Height = 32, Text = "浏览…"};
         browse.Click += delegate {
-            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 CineSync-v1.1.3 子目录"}) {
-                if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = Path.Combine(dlg.SelectedPath, "CineSync-v1.1.3");
+            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 CineSync-v1.0.0 子目录"}) {
+                if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = Path.Combine(dlg.SelectedPath, "CineSync-v1.0.0");
             }
         };
         Controls.Add(browse);
@@ -85,7 +85,7 @@ internal sealed class Setup : Form {
                 throw new IOException("安装包校验失败，请重新下载。");
             stream.Position = 0;
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
-                string prefix = "CineSync-v1.1.3/";
+                string prefix = "CineSync-v1.0.0/";
                 Directory.CreateDirectory(temp);
                 try {
                     foreach (var entry in zip.Entries) {

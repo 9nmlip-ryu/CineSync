@@ -45,6 +45,7 @@ class Desktop final : public QObject {
     Q_PROPERTY(QVariantMap artwork READ artwork NOTIFY artChanged)
     Q_PROPERTY(QVariantList searchSites READ searchSites NOTIFY searchSitesChanged)
     Q_PROPERTY(bool betaBuild READ betaBuild CONSTANT)
+    Q_PROPERTY(QString extensionStatus READ extensionStatus NOTIFY extensionChanged)
 public:
     Desktop(const QString &directory, const QString &worker);
     ~Desktop() override;
@@ -57,6 +58,10 @@ public:
     QString filter() const { return category; }
     bool enabled() const { return installed("download"); }
     bool betaBuild() const;
+    QString extensionStatus() const {return browserStatus;}
+    QString extensionPath() const;
+    Q_INVOKABLE bool syncExtension(bool manual=false);
+    Q_INVOKABLE void openExtension();
     QVariantList searchSites()const;
     Q_INVOKABLE void editSearchSites();
     QVariantList modules() const;
@@ -104,6 +109,7 @@ public:
     Q_INVOKABLE void saveName(const QString &name) {prefs.setValue("nickname",name.trimmed().left(20));emit updated();}
     Q_INVOKABLE bool autoMatch() const {return prefs.value("autoMatch",false).toBool();}
 signals:
+    void extensionChanged();
     void themeChanged();
     void playbackChanged();
     void toast(QString text,bool joined);
@@ -189,6 +195,7 @@ private:
     QStringList active;
     void prepareModules();
     const QString home, helper;
+    QString browserStatus;
     mutable QSettings prefs;
     QString note, category="全部影片", query, taskQuery;
     QVariantList library,visible;

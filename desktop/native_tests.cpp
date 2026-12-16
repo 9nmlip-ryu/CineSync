@@ -258,6 +258,20 @@ int main(int argc,char **argv){
             ENSURE(QTest::qWaitFor([&]{return done;},30000));ENSURE(count>0);return 0;
         }
         ENSURE(d.modules().size()==7);
+        const auto extension=d.extensionPath();
+        ENSURE(extension.startsWith(dir)&&d.syncExtension());
+        const auto script=extension+"/local-update.js";
+        QFile delivered(script);ENSURE(delivered.open(QFile::ReadOnly));
+        const auto original=delivered.readAll();delivered.close();ENSURE(!original.isEmpty());
+        d.preference("extensionAuto",false);
+        ENSURE(QFile::remove(script)&&!d.syncExtension()&&!QFileInfo::exists(script));
+        ENSURE(d.syncExtension(true)&&delivered.open(QFile::ReadOnly)&&delivered.readAll()==original);
+        delivered.close();d.preference("extensionAuto",true);
+        QFile mf(extension+"/manifest.json");
+        ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(R"({"version":"99.0.0"})")>0);
+        mf.close();ENSURE(d.syncExtension()&&d.extensionStatus().contains("99.0.0"));
+        ENSURE(QFile::remove(mf.fileName())&&d.syncExtension()&&mf.open(QFile::ReadOnly));
+        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="2.8.0");mf.close();
         ENSURE(d.themeColors()["base"]=="#5aa7ff");
         ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));
         ENSURE(d.setThemeColor("#12AB67",true)&&d.themeColors()["base"]=="#12ab67");

@@ -72,7 +72,9 @@ MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机>
 
 将生成的四个组件包（正式应用、测试应用、共用运行库和旧版升级兼容入口）、两个渠道的 JSON 清单和两份签名作为同一正式 Release 的独立附件上传。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录，不会切换正在使用的版本。
 
-v1.1 不支持 GitHub 下载重定向。单独的 `updates` 分支为完整 v1.1 提供一次性升级清单、签名和小型应用组件包。v1.1.1 会自动改用正式 Release，不需要继续向这个分支写入新版本。
+## 浏览器扩展测试
+
+修改扩展后请递增 `extension/manifest.json` 中的版本号。执行 `node tests/extension-update.mjs` 检查版本比较和重载时机。使用 `node tests/extension-browser.mjs "浏览器可执行文件路径"` 在独立临时配置中验证实际重载。请使用支持从命令行加载本地扩展的 Chromium 浏览器。
 
 ## 组成与第三方组件
 

@@ -431,7 +431,21 @@ Window {
                 SoundFlag {visible:prefs.shell.hasVoice;label:"语音掉线自动重连";key:"reconnect";fallback:true}
             }
             Group {
-                visible:prefs.page===8&&prefs.shell.hasSync;title:"同步服务器与浏览器扩展"
+                visible:prefs.page===8&&(prefs.shell.hasSync||prefs.shell.hasLibrary);title:"浏览器扩展"
+                Flag {label:"随客户端自动更新";key:"extensionAuto";fallback:true}
+                Txt {Layout.fillWidth:true;color:Theme.accent;text:desk.extensionStatus;wrapMode:Text.Wrap}
+                Txt {
+                    Layout.fillWidth:true;font.pixelSize:13;color:Theme.dim;wrapMode:Text.Wrap
+                    text:(webPlayer.extensionVersion?"已连接扩展 "+webPlayer.extensionVersion+"。":"")+
+                         "首次安装或从旧版迁移，请在 Chrome / Edge 扩展管理页启用开发者模式，加载下方固定目录。已打开的视频页可能需要刷新。"
+                }
+                RowLayout {
+                    Btn {text:"打开固定目录";kind:"outline";onClicked:desk.openExtension()}
+                    Btn {text:"检查与修复";kind:"normal";onClicked:{desk.syncExtension(true);prefs.say(desk.extensionStatus)}}
+                }
+            }
+            Group {
+                visible:prefs.page===8&&prefs.shell.hasSync;title:"同步服务器与网页播放"
                 Flag {label:"允许扩展直接创建和加入房间";key:"webBridge"}
                 Link {label:"网页播放器";caption:webPlayer.enabled?"解除绑定":"绑定网页";onRun:webPlayer.enable(!webPlayer.enabled)}
                 Combo {id:servers;Layout.fillWidth:true;model:{let rev=prefs.serial;return desk.syncServers()}
@@ -453,7 +467,7 @@ Window {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.1.3  ·  "+(desk.betaBuild?"测试版":"个人完整版")
+                visible:prefs.page===10;title:"CineSync v1.0.0  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:"检查更新";onRun:prefs.action("update")}
                 Link {label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
             }

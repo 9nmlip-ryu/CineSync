@@ -33,6 +33,7 @@ Desktop::Desktop(const QString &base,const QString &worker):
     Q_UNUSED(animationType);
     QDir().mkpath(home+"/tasks");
     prepareModules();
+    syncExtension();
     readBookmarks();
     room.discoverPlayers=qApp->platformName()=="windows"&&prefs.value("sync/discover",true).toBool();
     room.configureAudio(prefs.value("sync/loopback").toBool(),prefs.value("sync/autoFile",true).toBool());
@@ -294,6 +295,10 @@ void Desktop::search(const QString &words,bool download) {
     else { query=words; render(); }
 }
 void Desktop::preference(const QString &key,bool value) {
+    if(key=="extensionAuto"){
+        prefs.setValue(key,value);
+        syncExtension();
+    }
     if (QStringList{"grid","light","downloads","autoMatch","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
