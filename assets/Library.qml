@@ -67,7 +67,7 @@ Rectangle {
     function activate(w) {home=false;choose(w.id);if(w.web)play()}
     function play() {if(file) action(file.position?"resume":"play",file.ident)}
     component Label: Text {
-        color:page.ink;font.family:"Microsoft YaHei UI";font.pixelSize:13
+        color:page.ink;font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI";font.pixelSize:13
         textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
     }
     component Hit:MouseArea {anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor}

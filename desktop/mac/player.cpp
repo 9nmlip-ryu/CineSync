@@ -3,6 +3,8 @@
 #include <optional>
 #include <QApplication>
 #include <QAudioOutput>
+#include <QAudioDevice>
+#include <QDeadlineTimer>
 #include <QBoxLayout>
 #include <QComboBox>
 #include <QFileInfo>
@@ -53,7 +55,8 @@ public:
         volume->setFixedWidth(96);volume->setRange(0,100);volume->setValue(70);
         row->addWidget(toggle);row->addWidget(time,1);row->addWidget(subtitles);
         row->addWidget(volume);row->addWidget(full);
-        player.setAudioOutput(&audio);player.setVideoOutput(video);audio.setVolume(.7f);
+        if(!audio.device().isNull())player.setAudioOutput(&audio);
+        player.setVideoOutput(video);audio.setVolume(.7f);
         auto play=[this]{if(player.isPlaying())player.pause();else player.play();};
         connect(toggle,&QPushButton::clicked,this,play);
         connect(new QShortcut(Qt::Key_Space,this),&QShortcut::activated,this,play);
@@ -101,16 +104,21 @@ LaunchResult launchAndVerify(const QString &,const QVariantMap &record,PotTarget
         current->show();current->raise();current->player.play();
         return current->id;
     },3000);
-    for(int i=0;id&&i<150;i++){
-        auto ready=onUi<std::optional<int>>([id]()->std::optional<int>{
-            if(!current||current->id!=id||current->player.error()!=QMediaPlayer::NoError)return -1;
-            return current->player.duration()>0?1:0;
-        });
-        if(ready==1)return {"已打开 · "+QFileInfo(path).fileName(),id};
-        if(!ready||*ready<0||QCoreApplication::closingDown())break;
+    if(!id)return {"播放器初始化超时"};
+    QDeadlineTimer deadline(8000);
+    while(!deadline.hasExpired()&&!QCoreApplication::closingDown()){
+        auto ready=onUi<std::optional<LaunchResult>>([id]()->std::optional<LaunchResult>{
+            if(!current||current->id!=id)return LaunchResult{"播放器已关闭或切换片源"};
+            const auto &player=current->player;
+            if(player.error()!=QMediaPlayer::NoError)
+                return LaunchResult{"无法打开影片 · "+player.errorString()};
+            if(player.duration()<=0)return std::nullopt;
+            return LaunchResult{"已打开 · "+QFileInfo(current->path).fileName(),id};
+        },1500);
+        if(ready)return *ready;
         QThread::msleep(40);
     }
-    return {"无法读取此影片，请检查文件格式"};
+    return {"读取媒体时长超时，请重新打开文件"};
 }
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation){
     return onUi<Transport>([=]()->Transport{

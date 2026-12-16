@@ -24,7 +24,7 @@ Rectangle {
     color: day ? "#dfe3e9" : "#101216"
     component Txt: Text {
         color: page.ink
-        font.family: "Microsoft YaHei UI"
+        font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI"
         font.pixelSize: 14
         textFormat: Text.PlainText
         elide: Text.ElideRight
@@ -101,7 +101,7 @@ Rectangle {
                     anchors.rightMargin: 12
                     clip: true
                     verticalAlignment: TextInput.AlignVCenter
-                    font.family: "Microsoft YaHei UI"
+                    font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI"
                     font.pixelSize: 13
                     color: page.ink
                     selectionColor: B.Theme.deep

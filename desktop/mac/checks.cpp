@@ -3,7 +3,8 @@
 #include <QWidget>
 #include <QFile>
 #include <QTemporaryDir>
-#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QTimer>
 #include <QtConcurrentRun>
 
 namespace {
@@ -20,13 +21,14 @@ bool writeFixture(QString path){
     return f.write(QByteArray(bytes,0))==bytes;
 }
 LaunchResult openFixture(const QString &file){
-    auto job=QtConcurrent::run(launchAndVerify,QString{},QVariantMap{{"path",file}},PotTarget{});
-    QElapsedTimer t;t.start();
-    while(!job.isFinished()&&t.elapsed()<12000){
-        qApp->processEvents(QEventLoop::AllEvents,30);QThread::msleep(5);
-    }
-    if(!job.isFinished())return {};
-    return job.result();
+    QEventLoop loop;
+    QFutureWatcher<LaunchResult> watcher;
+    QObject::connect(&watcher,&QFutureWatcher<LaunchResult>::finished,&loop,&QEventLoop::quit);
+    QTimer::singleShot(15000,&loop,&QEventLoop::quit);
+    watcher.setFuture(QtConcurrent::run(launchAndVerify,QString{},QVariantMap{{"path",file}},PotTarget{}));
+    loop.exec();
+    if(!watcher.isFinished())return {"播放器线程超时"};
+    return watcher.result();
 }
 }
 int macChecks(){
