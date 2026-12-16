@@ -34,5 +34,6 @@ fetch https://codeload.github.com/arvidn/libtorrent/tar.gz/refs/tags/v2.1.3 lt.t
 fetch https://codeload.github.com/arvidn/try_signal/tar.gz/105cce59972f925a33aa6b1c3109e4cd3caf583d try.tgz 6f111b0d77429a8051be4faed06cf23fb03cf6ee233967c84fdd9d8d3b42ba8e
 tar xf lt.tgz
 tar xf try.tgz -C libtorrent-2.1.3/deps/try_signal --strip-components=1
-build libtorrent-2.1.3 -DBoost_INCLUDE_DIR="$prefix/include" -DBoost_NO_BOOST_CMAKE=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DCMAKE_POLICY_DEFAULT_CMP0167=OLD
+# The desktop worker accepts BitTorrent/magnets, not browser WebRTC peers.
+build libtorrent-2.1.3 -Dwebtorrent=OFF -DBoost_INCLUDE_DIR="$prefix/include" -DBoost_NO_BOOST_CMAKE=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DCMAKE_POLICY_DEFAULT_CMP0167=OLD
 touch "$prefix/.built"
