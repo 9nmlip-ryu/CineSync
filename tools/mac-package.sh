@@ -28,6 +28,14 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns CineSync.iconset -o "$res/CineSync.icns"
 "$qt/bin/macdeployqt" "$app" -qmldir="$root/desktop" -executable="$mac/worker/CineSyncTransfer" -verbose=1
+# macdeployqt collects the full SQL driver set. The library uses SQLite only.
+mkdir -p unused-sql
+for driver in "$app"/Contents/PlugIns/sqldrivers/*.dylib; do
+  if [[ -f "$driver" && "${driver##*/}" != libqsqlite.dylib ]]; then
+    mv "$driver" unused-sql/
+  fi
+done
+test -f "$app/Contents/PlugIns/sqldrivers/libqsqlite.dylib"
 python3 "$root/tools/mac-libs.py" "$app"
 codesign --force --deep --sign - "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
