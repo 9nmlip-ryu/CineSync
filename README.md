@@ -2,15 +2,19 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-**v1.0.0** · [Windows x64 安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-win64.zip) · [发行页和校验文件](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.0.0) · [使用说明](desktop/README.md) · [构建指南](BUILD.md)
+**v1.0.0** · [Windows x64 安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-win64.zip) · [发行页和校验文件](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.0.0) · [Windows 使用说明](desktop/README.md) · [构建指南](BUILD.md)
+
+**macOS 15+** · [Apple 芯片版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-arm64.dmg) · [Intel 版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-x86_64.dmg) · [安装与平台差异](desktop/mac/README.md)
+
+Mac 版使用临时签名，尚未通过 Apple 公证。下载后核对校验值，将应用拖入「应用程序」。
 
 ![同步观影房间、座位与播放控制](docs/room.png)
 
 ## 第一次一起看
 
-1. 在 Windows 10 或 11 上安装 CineSync，或完整解压便携包并打开 `CineSync.exe`。Windows 包暂未签署 Authenticode，可用发行页的 SHA-256 清单核对文件。首次启动为精简侧栏，点顶部布局按钮展开。
+1. 安装对应系统的客户端。Windows 10 或 11 用户也可以完整解压便携包后打开 `CineSync.exe`。Windows 包暂未签署 Authenticode，请用发行页的 SHA-256 清单核对文件。首次启动为精简侧栏，点顶部布局按钮展开。
 2. 打开「同步观影」创建房间，私下发送邀请。可信局域网或 Tailscale 可以直连，也可以使用网页房间服务。已在同一 Mumble 频道的朋友可选「Mumble 频道」创建或加入，支持仅连接同步。
-3. 各自用 PotPlayer 打开本地文件，或绑定浏览器视频。同步播放、暂停和跳转。片头长度不同可以做音频对齐或手动微调。房间不会把本地视频传给其他人。
+3. 各自选择本地文件，或绑定浏览器视频。Windows 通过 PotPlayer 播放，Mac 使用内置播放器。同步播放、暂停和跳转。片头长度不同可以做音频对齐或手动微调。房间不会把本地视频传给其他人。
 4. 想一起聊天时连接 Mumble，首次连接请核对服务器证书指纹。可按键说话、单独调整成员音量，或在影厅里选座，开启空间音效。
 
 ## 影视库
@@ -29,7 +33,7 @@
 
 ## 设置和数据
 
-按 `Ctrl+,` 打开设置。主题默认使用蓝色，也可以自定义。语音、同步、影视库和下载等模块可分别管理。系统自检可帮助定位连接和组件问题。
+点击齿轮图标打开设置。主题默认使用蓝色，也可以自定义。语音、同步、影视库和下载等模块可分别管理。系统自检可帮助定位连接和组件问题。
 
 设置、观看进度和媒体索引保存在本机。语音不录音。系统声音回环默认关闭，开启后可能处理其他应用的播放声音。缺少海报时默认按片名向在线服务检索，可在「功能模块 → 海报设置」关闭。搜索和下载会访问对应第三方服务。邀请链接含入房密钥，请勿公开。
 

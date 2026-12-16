@@ -1,4 +1,30 @@
-# Windows x64 构建指南
+# 桌面端构建指南
+
+Windows 与 macOS 共享界面、媒体匹配、房间同步协议和语音处理代码。Windows 首发源码保留在 `v1.0.0` 标签，Mac 版后续加入同一发行页，构建时请使用该发行页列出的 Mac 源码提交。
+
+## macOS 15 及以上版本
+
+在相应架构的 Mac 上准备 Xcode 命令行工具、Homebrew、CMake、Ninja、pkg-config、Python 3 与 OpenSSL 3。Apple 芯片使用 Homebrew 的下载依赖；Intel 机器上 `mac-intel.sh` 将经 SHA-256 核验的依赖编译到当前用户目录。自动构建配置见 [macOS 工作流](.github/workflows/mac.yml)。
+
+```bash
+export MACOSX_DEPLOYMENT_TARGET=15.0
+bash tools/mac-deps.sh
+if [[ $(uname -m) == x86_64 ]]; then
+  GITHUB_ENV=/dev/null bash tools/mac-intel.sh
+  export CMAKE_PREFIX_PATH="$HOME/cine-intel"
+  export PKG_CONFIG_PATH="$HOME/cine-intel/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig"
+fi
+cmake -S desktop -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/macos" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+cmake --build build --parallel 3
+cp "$HOME/cine-tools/ffmpeg" build/
+ctest --test-dir build --output-on-failure
+bash tools/mac-package.sh
+```
+
+请使用干净的构建目录。依赖脚本在项目目录准备 Python 虚拟环境，安装 Qt 6.8.3 到 `~/Qt`，并在 `~/cine-tools` 中使用仓库内的源码编译精简音频工具。打包脚本部署 Qt 和动态库，用临时签名生成 DMG，挂载并从映像运行界面、离线下载、媒体播放及语音编解码测试。DMG 未做 Apple 公证。
+
+## Windows x64
 
 在 Windows 10/11 x64 上使用 PowerShell 7、支持 pip 的 Python 3 和系统 tar。源码旁边的 Dev 目录用于 SDK、工具链和构建缓存，dist 目录用于发行包。请选择空的工作父目录。生成安装器还需 .NET Framework 4.x 的 64 位 C# 编译器。Python 只用于准备构建工具。
 
