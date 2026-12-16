@@ -1,0 +1,47 @@
+name: macOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, port/macos]
+    paths: ['desktop/**', 'assets/**', 'extension/**', 'native/**', 'transfer/**', 'core/**', 'tools/mac*', '.github/workflows/mac.yml']
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 38
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: deps
+        with:
+          path: |
+            ~/Qt/6.8.3
+            ~/cine-tools/ffmpeg
+          key: cine-qt683-ff814-${{ runner.arch }}-${{ hashFiles('tools/mac-deps.sh', 'native/FFmpeg-8.1.4-source.zip') }}
+      - name: Prepare Qt and audio tools
+        run: bash tools/mac-deps.sh
+      - uses: actions/cache/save@v4
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/Qt/6.8.3
+            ~/cine-tools/ffmpeg
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Validate dependencies
+        run: |
+          pkg-config --modversion libtorrent-rasterbar
+          "$HOME/Qt/6.8.3/macos/bin/qmake" -query QT_VERSION
+          "$HOME/cine-tools/ffmpeg" -version
