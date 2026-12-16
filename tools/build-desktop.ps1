@@ -41,7 +41,9 @@ if ($Deploy) {
     Copy-Item -LiteralPath "$sdk\plugins\sqldrivers\qsqlite.dll" -Destination "$target\sqldrivers"
     Copy-Item -LiteralPath "$sdk\plugins\platforms\qoffscreen.dll" -Destination "$target\platforms"
     New-Item -ItemType Directory -Force -Path "$target\tls" | Out-Null
-    Copy-Item -LiteralPath "$sdk\plugins\tls\qschannelbackend.dll" -Destination "$target\tls"
+    Copy-Item -LiteralPath "$build\tls\qopensslbackend.dll" -Destination "$target\tls"
+    Copy-Item -LiteralPath "$build\libssl-3-x64.dll","$build\libcrypto-3-x64.dll" -Destination $target
+    Copy-Item -LiteralPath "$root\Dev\qt-openssl\ucrt64\share\licenses\openssl\LICENSE" -Destination "$target\LICENSE-Qt-OpenSSL.txt"
     Copy-Item -LiteralPath "$sdk\Tools\mingw1310_64\licenses" -Destination "$target\mingw-licenses" -Recurse
     Copy-Item -LiteralPath "$source\assets\KEMAR.txt","$source\LGPL-3.txt","$source\GPL-3.txt","$source\desktop\README.md","$source\desktop\BETA26-AUDIT.md" -Destination $target
     Copy-Item -LiteralPath "$source\native\ffmpeg.exe","$source\native\LICENSE-FFmpeg.txt","$source\native\FFmpeg-BUILD.txt" -Destination $target

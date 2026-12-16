@@ -1,6 +1,8 @@
 const tls=require('node:tls'),fs=require('node:fs'),cp=require('node:child_process');
 const data=JSON.parse(fs.readFileSync(0,'utf8').trim());
+let rejectedIdentity;
 const peer=tls.createServer({
+ requestCert:true,rejectUnauthorized:false, // Local fixture uses its own disposable client certificate.
  cert:'-----BEGIN CERTIFICATE-----\n'+data.cert+'\n-----END CERTIFICATE-----',
  key:'-----BEGIN PRIVATE KEY-----\n'+data.key+'\n-----END PRIVATE KEY-----'
 },s=>{
@@ -13,7 +15,10 @@ const peer=tls.createServer({
      if(buf.length<6+n)return;
      const kind=buf.readUInt16BE(0),b=buf.subarray(6,6+n);buf=buf.subarray(6+n);
      if(kind===2){
+        if(!s.getPeerCertificate()?.raw){s.destroy();continue;}
         if(b.includes(Buffer.from("incorrect"))){send(4,[8,4]);continue;}
+        if(b.includes(Buffer.from("bad-user"))){rejectedIdentity=s.getPeerCertificate().fingerprint256;send(4,[8,3]);continue;}
+        if(!rejectedIdentity||rejectedIdentity===s.getPeerCertificate().fingerprint256){send(4,[8,3]);continue;}
         send(7,[8,0,26,4,82,111,111,116]);send(7,[8,3,26,3,78,101,119]);
         send(9,[8,1,26,3,79,110,101,40,0]);
         send(9,[8,2,26,3,84,119,111,40,0]);send(5,[8,1]);

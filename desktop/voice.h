@@ -93,6 +93,7 @@ public:
     Q_INVOKABLE QVariantMap offer(QString invite) const;
     void speakerReference(QByteArray pcm);
     Q_INVOKABLE void retryPassword(QString password);
+    Q_INVOKABLE void recoverIdentity();
     Q_INVOKABLE void retryNow();
     Q_INVOKABLE QVariantMap jointPreference()const{return config.value("joint").toMap();}
     Q_INVOKABLE void clearJoint(){config.remove("joint");}
@@ -145,7 +146,8 @@ private:
     int target=-1,peerId=-1,imageBytes=131072,messageBytes=5000,failures=0;
     quint64 generation=0;
     bool guard=false,restoreMic=false,html=false,fromRetry=false;
-    bool passwordNeeded=false;
+    bool passwordNeeded=false,identityRejected=false;
+    void changeIdentity(QString id,QString user,bool rollback);
     QVariantMap joint;
     QString targetName,endpoint;
     QByteArray protectedPass;

@@ -32,7 +32,13 @@ def get(pair):
             time.sleep(2)
 with ThreadPoolExecutor(6) as pool:
     jobs=[pool.submit(get,entry) for entry in packages.values()]
-    for job in jobs:
+    for key,job in zip(packages,jobs):
         archive=job.result()
         print('Verified',archive.name,flush=True)
+        if key=='qt-openssl':
+            out=dev/key
+            out.mkdir(exist_ok=True)
+            subprocess.run(['tar','-xf',str(archive),'-C',str(out),'ucrt64/bin/libcrypto-3-x64.dll',
+                            'ucrt64/bin/libssl-3-x64.dll','ucrt64/share/licenses/openssl/LICENSE'],check=True)
+            continue
         subprocess.run(['tar','-xkf',str(archive),'-C',str(dev),'ucrt64'],check=True)

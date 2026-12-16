@@ -6,6 +6,7 @@
 #include <QSaveFile>
 #include <QDir>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSslKey>
@@ -109,11 +110,80 @@ int Voice::importProfiles(const QJsonArray &profiles,const QString &folder,bool 
     config.sync();emit profilesChanged();emit changed();
     return config.status()==QSettings::NoError?added:-1;
 }
+void Voice::recoverIdentity(){
+    if(identityRejected&&passwordNeeded&&!endpoint.isEmpty())changeIdentity(endpoint,nick,false);
+}
+
+void Voice::changeIdentity(QString id,QString user,bool rollback){
+    auto fail=[&](QString message){QMessageBox::information(nullptr,"语音身份",message);};
+    if(socket||online()||retry.isActive())return fail("请先断开语音连接。");
+    const auto stamp=generation;
+    const auto key="identity/"+id,backup="identityBackup/"+id;
+    const auto original=config.value(key).toByteArray();
+    const auto previous=config.value(backup).toByteArray();
+    const auto trusted=config.value("pin/"+id).toString();
+    QByteArray replacement;
+    if(rollback)replacement=previous;
+    else{
+        const auto root=qEnvironmentVariable("APPDATA");
+        if(root.isEmpty())return fail("未找到此 Windows 账户的旧版配置。");
+        QDir folder(root+"/CineSync 3");
+        QFile source(folder.filePath("config.json"));
+        if(QFileInfo(source).isSymLink()||!source.open(QIODevice::ReadOnly)||source.size()>8*1024*1024)
+            return fail("未找到可读取的旧版配置。也可以从旧版导出 .p12，在服务器设置中导入身份。");
+        const auto servers=QJsonDocument::fromJson(source.readAll()).object()["servers"].toArray();
+        QString alias;
+        for(const auto &row:servers){
+            auto p=row.toObject();
+            if(p["nick"].toString().trimmed()!=user||profileKey(p["host"].toString().trimmed(),p["port"].toInt(64738))!=id)continue;
+            if(!alias.isEmpty())return fail("旧版有多个同名入口。请从需要的入口导出 .p12 后手动导入。");
+            const auto pin=trusted.toLower().remove(':');
+            if(pin.size()!=64||pin!=p["pin"].toString().toLower().remove(':'))
+                return fail("旧版与当前服务器的信任记录不一致。请先核对服务器指纹。");
+            alias=p["id"].toString();
+            if(alias.isEmpty()||alias.size()>256)return fail("旧版身份标识无效。");
+        }
+        if(alias.isEmpty())return fail("没有找到服务器、端口和昵称均匹配的 Beta 2.6 入口。");
+        auto hash=QCryptographicHash::hash(alias.toUtf8(),QCryptographicHash::Sha256).toHex().left(24);
+        QFile f(folder.filePath("identity-"+QString::fromLatin1(hash)+".bin"));
+        if(QFileInfo(f).isSymLink()||!f.open(QIODevice::ReadOnly)||f.size()>1024*1024)
+            return fail("无法读取旧版身份文件。请从旧版导出 .p12 后手动导入。");
+        replacement=f.readAll();
+    }
+    Identity next,current;
+    if(replacement.isEmpty()||!next.unpack(vault(replacement,true)))
+        return fail("无法验证此 Windows 账户的加密身份，未作更改。");
+    if(original==replacement||(current.unpack(vault(original,true))&&X509_cmp(current.cert,next.cert)==0))
+        return fail("正在使用这份证书。请核对注册昵称、用户密码或联系服务器管理员。");
+    if(!previous.isEmpty()&&previous!=replacement&&!rollback)
+        return fail("已有另一份待恢复的身份，请先导出需要保留的身份，再手动导入。");
+    QMessageBox confirm(QMessageBox::Question,"切换语音身份",{},QMessageBox::Yes|QMessageBox::No);
+    confirm.setTextFormat(Qt::PlainText);confirm.setDefaultButton(QMessageBox::No);
+    confirm.setText(QString("为 %1 %2？\n切换会影响该服务器的所有昵称。当前身份将保留在本机，可在“身份与证书”中切回。服务器信任记录保持不变。")
+                    .arg(user,rollback?"切回上一次的身份":"恢复 Beta 2.6 身份"));
+    if(confirm.exec()!=QMessageBox::Yes)return;
+    if(stamp!=generation||socket||retry.isActive()||config.value(key).toByteArray()!=original||
+       config.value(backup).toByteArray()!=previous||config.value("pin/"+id).toString()!=trusted)
+        return fail("连接或身份已变化，请重新操作。");
+    if(!original.isEmpty())config.setValue(backup,original);
+    config.setValue(key,replacement);config.sync();
+    if(config.status()!=QSettings::NoError){
+        if(original.isEmpty())config.remove(key);else config.setValue(key,original);
+        if(previous.isEmpty())config.remove(backup);else config.setValue(backup,previous);
+        return fail("保存失败，已取消身份切换。");
+    }
+    notice="身份已切换。请重新连接，使用证书时用户密码可留空。";
+    emit changed();
+}
 void Voice::manageIdentity(QString id,QString op){
     if(id.isEmpty())return;
     bool ok=true;
-    if(op.isEmpty())op=QInputDialog::getItem(nullptr,"管理身份","选择操作",{"导出带密码的身份备份","导入身份备份","重新核对服务器指纹"},0,false,&ok);
+    QStringList actions{"导出带密码的身份备份","导入身份备份","恢复 Beta 2.6 身份","重新核对服务器指纹"};
+    if(config.contains("identityBackup/"+id))actions<<"切回上一次的身份";
+    if(op.isEmpty())op=QInputDialog::getItem(nullptr,"管理身份","选择操作",actions,0,false,&ok);
     if(!ok)return;
+    if(op.startsWith("恢复")||op.startsWith("切回"))
+        return changeIdentity(id,config.value("profiles/"+id+"/name").toString(),op.startsWith("切回"));
     if(op.startsWith("重")){
         if(QMessageBox::question(nullptr,"重置信任","清除本机对此入口的信任？下次连接必须重新核对指纹。",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes)config.remove("pin/"+id);
         return;

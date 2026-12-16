@@ -43,6 +43,8 @@ int main(int argc,char **argv) {
     extern int duckWorker();
     if(argc==2&&QByteArray(argv[1])=="--duck-worker")return duckWorker();
     QApplication app(argc,argv);
+    // Load the same client-certificate provider in development and deployed builds.
+    QSslSocket::setActiveBackend("openssl");
     DialogLabels labels;app.installTranslator(&labels);
     const int result=runClient(app);
     const auto verified=app.property("stagedUpgrade").toString();

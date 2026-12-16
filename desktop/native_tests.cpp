@@ -8,6 +8,8 @@
 #include <QLabel>
 #include <QSlider>
 #include <QApplication>
+#include <QMessageBox>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QPushButton>
 #include <QLineEdit>
@@ -32,6 +34,9 @@ static bool write(const QString &s,const QByteArray &data){
 }
 int main(int argc,char **argv){
     QApplication app(argc,argv);
+#ifdef Q_OS_WIN
+    ENSURE(QSslSocket::activeBackend()=="openssl"&&QSslSocket::supportsSsl());
+#endif
     if(app.arguments().contains("--probe-child")){
         if(qEnvironmentVariableIsSet("CINESYNC_TEST_REJECT"))return 12;
         upgrade::acknowledge(10);QTimer::singleShot(200,&app,&QCoreApplication::quit);return app.exec();
@@ -128,7 +133,44 @@ int main(int argc,char **argv){
         ENSURE(QTest::qWaitFor([&]{return !probe.info()["pending"].toString().isEmpty();},8000));
         probe.trust(probe.info()["pending"].toString());
         ENSURE(QTest::qWaitFor([&]{return probe.info()["passwordNeeded"].toBool();},4000));
-        ENSURE(!probe.info()["busy"].toBool());
+        ENSURE(!probe.info()["busy"].toBool()&&!probe.info()["identityRejected"].toBool());
+        probe.retryPassword("bad-user");
+        ENSURE(QTest::qWaitFor([&]{return probe.info()["identityRejected"].toBool();},4000));
+        ENSURE(probe.info()["passwordNeeded"].toBool()&&probe.info()["notice"].toString().contains("证书"));
+        // Reproduce a registered nickname after a fresh v1 identity was created.
+        const int testPort=app.arguments().last().toInt();
+        Voice prior(dir+"/prior.ini",true);
+        prior.enter("127.0.0.1",testPort,"Native",{});
+        prior.leave();
+        QSettings first(dir+"/prior.ini",QSettings::IniFormat),current(dir+"/test.ini",QSettings::IniFormat);
+        auto sha=[](QByteArray data){return QString::fromLatin1(QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex());};
+        const auto endpoint=sha("127.0.0.1:"+QByteArray::number(testPort));
+        const auto key="identity/"+endpoint;
+        const auto original=current.value(key).toByteArray(),legacy=first.value(key).toByteArray();
+        const auto pin=current.value("pin/"+endpoint).toString();
+        ENSURE(!pin.isEmpty()&&!original.isEmpty()&&!legacy.isEmpty()&&original!=legacy);
+        auto root=dir+"/CineSync 3";
+        ENSURE(QDir().mkpath(root));
+        ENSURE(write(root+"/identity-"+sha("migration").left(24)+".bin",legacy));
+        QJsonObject record{{"id","migration"},{"host","127.0.0.1"},{"port",testPort},{"nick","Native"},{"pin",QString(pin).remove(':').toLower()}};
+        ENSURE(write(root+"/config.json",QJsonDocument(QJsonObject{{"servers",QJsonArray{record}}}).toJson()));
+        auto environment=qgetenv("APPDATA");
+        qputenv("APPDATA",QDir::toNativeSeparators(dir).toLocal8Bit());
+        auto respond=[&](QMessageBox::StandardButton choice){
+            QTimer::singleShot(75,&app,[choice]{
+                if(auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){
+                    if(auto b=box->button(choice))b->click();else box->reject();
+                }
+            });
+            probe.recoverIdentity();
+            current.sync();
+        };
+        respond(QMessageBox::No);
+        ENSURE(current.value(key).toByteArray()==original&&!current.contains("identityBackup/"+endpoint));
+        respond(QMessageBox::Yes);
+        qputenv("APPDATA",environment);
+        ENSURE(current.value(key).toByteArray()==legacy&&current.value("identityBackup/"+endpoint).toByteArray()==original);
+        ENSURE(current.value("pin/"+endpoint)==pin);
         probe.retryPassword("test");
         ENSURE(QTest::qWaitFor([&]{return probe.online();},5000));
         ENSURE(!probe.info()["mic"].toBool());

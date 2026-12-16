@@ -125,7 +125,7 @@ QVariantMap Voice::info()const{
     const auto title=config.value("profiles/"+endpoint+"/title").toString();
     return {{"unread",badge},{"channelBadge",unread.value(-1)},{"html",html},{"trial",bool(trial)},
             {"tcpOnly",!settings.value("udp",true).toBool()||config.value("profiles/"+endpoint+"/tcp").toBool()},
-            {"online",online()},{"demo",previewing},{"title",title.isEmpty()?host:title},{"all",all},{"passwordNeeded",passwordNeeded},{"retrying",retry.isActive()},{"busy",bool(socket)||retry.isActive()},{"host",host},{"port",port},{"nick",nick},
+            {"online",online()},{"demo",previewing},{"title",title.isEmpty()?host:title},{"all",all},{"passwordNeeded",passwordNeeded},{"identityRejected",identityRejected},{"retrying",retry.isActive()},{"busy",bool(socket)||retry.isActive()},{"host",host},{"port",port},{"nick",nick},
             {"guard",guard},{"udp",udp.active},{"rtt",udp.active?udp.udpPing:udp.tcpPing},
             {"gain",settings.value("gain",100)},{"volume",settings.value("volume",100)},{"peer",peerId},{"session",session},
             {"recipient",peerId<0?"频道 · "+channels.value(current()):"私信 · "+users.value(peerId).name},
@@ -159,6 +159,11 @@ void Voice::dial(QString server,int p,QString name,QString password){
     stop({});
     host=server.trimmed();port=p;nick=name.trimmed().left(64);
     if(host.isEmpty()||nick.isEmpty()||p<1||p>65535){stop("请填写地址、端口和昵称");return;}
+#ifdef Q_OS_WIN
+    if(QSslSocket::activeBackend()!="openssl"||!QSslSocket::supportsSsl()){
+        stop("缺少 OpenSSL 连接组件，请重新解压完整安装包");return;
+    }
+#endif
     if(!sound.codecReady()){stop("Opus 不可用，请检查语音模块");return;}
     expected=config.value("pin/"+QString::fromLatin1(QCryptographicHash::hash((host.toLower()+":"+QString::number(p)).toUtf8(),QCryptographicHash::Sha256).toHex())).toString();
     endpoint=profileKey(host,port);
@@ -201,7 +206,7 @@ void Voice::stop(const QString &s){
     if(attenuation.state()!=QProcess::NotRunning){attenuation.closeWriteChannel();attenuation.waitForFinished(1300);}
     if(trial)testInput(false);
     duckPreview.stop();duckUntil=0;unread.clear();samples.clear();sent=sentUdp=upLate=0;lastNetwork=-2000;
-    passwordNeeded=false;retry.stop();udp.reset();clock.stop();++ticket;++generation;
+    identityRejected=passwordNeeded=false;retry.stop();udp.reset();clock.stop();++ticket;++generation;
     level=0;emit meter();peerId=-1;guard=false;html=false;imageBytes=131072;messageBytes=5000;
     if(socket){auto old=socket.data();socket.clear();old->disconnect(this);old->abort();old->deleteLater();}
     if(audioThread.isRunning())QMetaObject::invokeMethod(&sound,&VoiceAudio::close,Qt::BlockingQueuedConnection);
@@ -370,8 +375,8 @@ void Voice::dispatch(int type,const QByteArray &data){
         case 4:
             protectedPass.clear();
             if(id==3||id==4){
-                stop(id==3?"用户密码错误，请重新输入":"服务器密码错误，请重新输入");
-                passwordNeeded=true;emit changed();
+                stop(id==3?"该昵称已注册，客户端证书或用户密码不匹配。请恢复原身份或输入用户密码。":"服务器密码错误，请重新输入");
+                identityRejected=id==3;passwordNeeded=true;emit changed();
             }else stop("服务器拒绝连接 · "+p.text(2).left(120));
             return;
         case 5:{

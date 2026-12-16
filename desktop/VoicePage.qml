@@ -48,8 +48,10 @@ Item {
                 B.Field {id:port;Layout.preferredWidth:90;text:String(page.stateInfo.port);placeholderText:"端口";validator:IntValidator{bottom:1;top:65535} enabled:!page.stateInfo.busy&&!page.stateInfo.passwordNeeded}
             }
             B.Field {id:nick;Layout.fillWidth:true;text:page.stateInfo.nick;placeholderText:"昵称";enabled:!page.stateInfo.busy&&!page.stateInfo.passwordNeeded}
-            B.Field {id:secret;Layout.fillWidth:true;echoMode:TextInput.Password;placeholderText:"服务器密码（可选，不保存）";enabled:!page.stateInfo.busy}
-            B.Btn {visible:!page.stateInfo.busy;text:page.stateInfo.passwordNeeded?"重新验证密码":"连接";kind:"primary";Layout.fillWidth:true
+            B.Field {id:secret;Layout.fillWidth:true;echoMode:TextInput.Password;placeholderText:page.stateInfo.identityRejected?"用户密码（使用证书时留空）":"服务器密码（可选，不保存）";enabled:!page.stateInfo.busy}
+            B.Btn {visible:page.stateInfo.identityRejected;objectName:"recoverVoiceIdentity";text:"恢复本机 Beta 2.6 身份…";kind:"outline";Layout.fillWidth:true
+                onClicked:{secret.clear();voice.recoverIdentity()}}
+            B.Btn {visible:!page.stateInfo.busy;text:page.stateInfo.identityRejected?"重新连接":page.stateInfo.passwordNeeded?"重新验证密码":"连接";kind:"primary";Layout.fillWidth:true
                 onClicked:{if(page.stateInfo.passwordNeeded)voice.retryPassword(secret.text);else voice.enter(address.text,Number(port.text),nick.text,secret.text);secret.clear()}}
             B.Txt {visible:!!page.stateInfo.pending;Layout.fillWidth:true;text:"服务器证书 SHA-256\n"+page.stateInfo.pending;wrapMode:Text.WrapAnywhere}
             B.Btn {visible:!!page.stateInfo.pending;text:"已核对指纹，信任并连接";kind:"primary";onClicked:voice.trust(page.stateInfo.pending)}
