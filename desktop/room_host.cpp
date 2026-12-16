@@ -35,7 +35,7 @@ RoomHost::RoomHost() {
     connect(&reap,&QTimer::timeout,this,[this]{
         for (auto s:peers.keys()) {
             auto v=peers.value(s);
-            if (clock.elapsed()-v.seen>(v.ready?16000:6000)) s->abort();
+            if (peers.contains(s) && clock.elapsed()-v.seen>(v.ready?16000:6000)) close(s,true);
         }
     });
 }
@@ -57,7 +57,8 @@ QString RoomHost::listen(const QHostAddress &address,quint16 port,const QString 
     return QString("cinesync://%1:%2%3#%4").arg(addr).arg(server.serverPort()).arg(via,key);
 }
 QString RoomHost::remoteAddress()const{
-    for(auto s:peers.keys())if(peers[s].ready&&peers[s].uid!=host)return s->peerAddress().toString();
+    if(virtualMode)return {};
+    for(auto s:peers.keys())if(peers[s].ready&&peers[s].uid!=host)return static_cast<QTcpSocket*>(s)->peerAddress().toString();
     return {};
 }
 void RoomHost::stop() {
@@ -65,25 +66,100 @@ void RoomHost::stop() {
     server.close();alternate.close();
     for (auto s:peers.keys()) {
         s->disconnect(this);
-        s->abort();
+        if(!virtualMode)static_cast<QTcpSocket*>(s)->abort();
         s->deleteLater();
     }
-    peers.clear();schedule={};holds={};calibration={};page={};calibrating=false;
+    peers.clear();endpoints.clear();schedule={};holds={};calibration={};page={};calibrating=false;
     media.clear();
     key.clear();
+    virtualMode=false;term=0;
 }
-void RoomHost::sendAll(const QJsonObject &o,QTcpSocket *except) {
-    for (auto s:peers.keys()) if (s!=except && peers.value(s).ready) sendPacket(s,o);
+void RoomHost::send(QObject *link,const QJsonObject &o) {
+    if(!virtualMode){sendPacket(static_cast<QTcpSocket*>(link),o);return;}
+    if(peers.contains(link))emit deliver({link->property("session").toInt()},o);
 }
-void RoomHost::publish() {
+void RoomHost::close(QObject *link,bool now) {
+    if(!virtualMode){
+        auto s=static_cast<QTcpSocket*>(link);
+        if(now)s->abort();else s->disconnectFromHost();
+        return;
+    }
+    QMetaObject::invokeMethod(this,[this,link=QPointer<QObject>(link)]{if(link&&peers.contains(link))drop(link);},Qt::QueuedConnection);
+}
+void RoomHost::sendAll(const QJsonObject &o,QObject *except) {
+    if(virtualMode){
+        QList<int> sessions;
+        for (auto s:peers.keys()) if (s!=except && peers.value(s).ready) sessions<<s->property("session").toInt();
+        if(!sessions.isEmpty())emit deliver(sessions,o);
+        return;
+    }
+    for (auto s:peers.keys()) if (s!=except && peers.value(s).ready) sendPacket(static_cast<QTcpSocket*>(s),o);
+}
+void RoomHost::announce(int extra) {
+    publish();
+    if(!virtualMode||extra<0)return;
+    for(auto &p:peers)if(p.ready&&p.uid==sessionId(extra))return;
+    publish(extra);
+}
+void RoomHost::publish(int only) {
     QJsonArray members;
     for (auto &p:peers) if (p.ready) members.append(p.profile);
-    sendAll({{"t","room"},{"host",host},{"leader",leader},{"control",mode},{"members",members},
+    QJsonObject room{{"t","room"},{"host",host},{"leader",leader},{"control",mode},{"members",members},
              {"schedule",schedule.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(schedule)},
-             {"calib",calibrating?QJsonValue(QJsonObject{{"ready",QJsonArray::fromStringList(calibration.keys())}}):QJsonValue(QJsonValue::Null)},{"hold",holds}});
+             {"calib",calibrating?QJsonValue(QJsonObject{{"ready",QJsonArray::fromStringList(calibration.keys())}}):QJsonValue(QJsonValue::Null)},{"hold",holds}};
+    if(virtualMode)room["term"]=term;
+    if(only>=0){emit deliver({only},room);return;}
+    sendAll(room);
 }
-void RoomHost::drop(QTcpSocket *s) {
+QString RoomHost::sessionId(int session){return "s"+QString::number(session);}
+void RoomHost::lead(const QString &uid,qint64 epoch) {
+    stop();
+    virtualMode=true;term=epoch;
+    host=leader=secret=uid;
+    mode="all";
+    seq=0;
+    reap.start(2000);
+}
+QObject *RoomHost::endpoint(int session) {
+    if(auto link=endpoints.value(session))return link;
+    auto link=new QObject(this);
+    link->setProperty("session",session);
+    endpoints[session]=link;
+    peers[link].seen=clock.elapsed();
+    return link;
+}
+void RoomHost::restore(const QJsonObject &room,const QSet<int> &present) {
+    if(!virtualMode)return;
+    mode=room["control"]=="leader"?"leader":"all";
+    schedule=room["schedule"].toObject();
+    for(auto value:room["members"].toArray()){
+        auto profile=value.toObject();
+        auto uid=profile["uid"].toString();
+        bool ok=false;int session=uid.mid(1).toInt(&ok);
+        if(!uid.startsWith('s')||!ok||!present.contains(session)||sessionId(session)!=uid)continue;
+        auto &p=peers[endpoint(session)];
+        profile["requesting"]=false;
+        p.uid=p.token=uid;p.profile=profile;p.ready=true;p.seen=clock.elapsed();
+        if(room["hold"].toObject().contains(uid))holds[uid]=room["hold"].toObject()[uid];
+    }
+}
+void RoomHost::receive(int session,QJsonObject o) {
+    if(!virtualMode||session<0)return;
+    auto link=endpoint(session);
+    if(o["t"]=="hello"&&peers[link].ready){
+        // A member that restarted its Room asks again: treat it as a fresh join.
+        if(!o["seat"].isString())o["seat"]=peers[link].profile["seat"];
+        peers[link].ready=false;
+    }
+    packet(link,o);
+}
+void RoomHost::forget(int session) {
+    if(auto link=endpoints.value(session);link&&peers.contains(link))drop(link);
+}
+void RoomHost::drop(QObject *s) {
+    if(!peers.contains(s))return;
     auto p=peers.take(s);
+    if(virtualMode)endpoints.remove(s->property("session").toInt());
     s->deleteLater();
     if (!p.ready) return;
     holds.remove(p.uid);calibration.remove(p.uid);
@@ -110,16 +186,16 @@ void RoomHost::accept(QTcpServer &listener) {
         });
     }
 }
-void RoomHost::packet(QTcpSocket *s,QJsonObject o) {
+void RoomHost::packet(QObject *s,QJsonObject o) {
     auto &p=peers[s];
     const QString t=o["t"].toString();
     const auto now=clock.elapsed();
     if (now-p.window>=1000) {p.window=now;p.count=0;}
-    if (++p.count>60) {s->abort();return;}
+    if (++p.count>60) {close(s,true);return;}
     p.seen=now;
-    auto reject=[s](const QString &msg){
-        sendPacket(s,{{"t","error"},{"text",msg}});
-        s->disconnectFromHost();
+    auto reject=[this,s](const QString &msg){
+        send(s,{{"t","error"},{"text",msg}});
+        close(s);
     };
     auto available=[&](const QString &seat){
         if (!validSeat(seat)) return false;
@@ -127,13 +203,17 @@ void RoomHost::packet(QTcpSocket *s,QJsonObject o) {
         return true;
     };
     if (!p.ready) {
-        if (t=="path" && ++p.probes<=3 && opaque(o["nonce"].toString())) {
-            sendPacket(s,{{"t","path"},{"mac",QString::fromLatin1(roomProof(key,o["nonce"].toString()))}});
+        if (!virtualMode && t=="path" && ++p.probes<=3 && opaque(o["nonce"].toString())) {
+            send(s,{{"t","path"},{"mac",QString::fromLatin1(roomProof(key,o["nonce"].toString()))}});
             return;
         }
         auto uid=o["uid"].toString(),token=o["token"].toString();
+        // Over Mumble a session we do not list (e.g. after a failover) is asked to say hello again.
+        if (virtualMode && t!="hello") {send(s,{{"t","rejoin"}});close(s);return;}
         if (t!="hello" || o["proto"]!=5) return reject("直连协议版本不兼容");
-        if (!opaque(uid) || !opaque(token) || key!=o["key"].toString() || (uid==host && token!=secret))
+        // Over Mumble the identity is the server-assigned session, not a claim in the packet.
+        if (virtualMode) uid=token=sessionId(s->property("session").toInt());
+        else if (!opaque(uid) || !opaque(token) || key!=o["key"].toString() || (uid==host && token!=secret))
             return reject("邀请无效，请重新复制链接");
         int count=0;
         for (auto old:peers.keys()) {
@@ -143,7 +223,7 @@ void RoomHost::packet(QTcpSocket *s,QJsonObject o) {
             if (token!=v.token) return reject("该身份已经在线");
             o["seat"]=v.profile["seat"];
             v.ready=false;
-            old->disconnectFromHost();
+            close(old);
         }
         if (count>=8) return reject("房间已满，最多 8 人");
         QString seat=o["seat"].toString();
@@ -154,17 +234,19 @@ void RoomHost::packet(QTcpSocket *s,QJsonObject o) {
         p.profile={{"uid",uid},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
                    {"tz",qBound(-720,o["tz"].toInt(),840)},{"src",o["src"].toString().left(20)},
                    {"offset",0},{"offset_on",false},{"requesting",false}};
-        sendPacket(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","3.0.0-beta.2.7"}});
+        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","3.0.0-beta.2.7"}});
         publish();
-        if(!page.isEmpty()&&uid!=leader)sendPacket(s,{{"t","page"},{"from",leader},{"page",page}});
-        if (!media.isEmpty() && uid!=leader) sendPacket(s,{{"t","media"},{"from",leader},{"data",media}});
+        if(!page.isEmpty()&&uid!=leader)send(s,{{"t","page"},{"from",leader},{"page",page}});
+        if (!media.isEmpty() && uid!=leader) send(s,{{"t","media"},{"from",leader},{"data",media}});
         return;
     }
     const bool lead=p.uid==leader;
     if (t=="ping") {
-        if (o["ts"].isDouble()) sendPacket(s,{{"t","pong"},{"ts",o["ts"]},{"utc",QDateTime::currentMSecsSinceEpoch()/1000.}});
+        if (o["ts"].isDouble()) send(s,{{"t","pong"},{"ts",o["ts"]},{"utc",QDateTime::currentMSecsSinceEpoch()/1000.}});
         return;
     }
+    // Over Mumble, playback frames, chat and large payloads travel peer to peer or not at all.
+    if (virtualMode && (t=="hb" || t=="state" || t=="chat" || t=="resource" || t.startsWith("align_"))) return;
     if (t=="hb" || t=="state") {
         if (!o["playing"].isBool() || !o["pos"].isDouble() || qAbs(o["pos"].toDouble())>1e7) return;
         if (t=="state" && mode=="leader" && !lead) return;
@@ -236,7 +318,7 @@ void RoomHost::packet(QTcpSocket *s,QJsonObject o) {
         if((lead&&t=="align_feat")||t=="align_report")sendAll(o,s);
         if((lead&&t=="align_result")||(!lead&&t=="align_back")){
             auto to=lead?o["to"].toString():leader;
-            for(auto peer:peers.keys())if(peers[peer].ready&&peers[peer].uid==to)sendPacket(peer,o);
+            for(auto peer:peers.keys())if(peers[peer].ready&&peers[peer].uid==to)send(peer,o);
         }
         return;
     }

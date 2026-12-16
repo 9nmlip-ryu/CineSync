@@ -20,7 +20,7 @@ Qt 和 UCRT64 归档按脚本内的 SHA-256 验证。使用已缓存的归档时
 ./tools/build-desktop.ps1 -Deploy
 ```
 
-脚本先构建并执行四项 CTest，随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
+脚本先构建并执行五项 CTest，随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
 
 ```powershell
 $deployment = Get-ChildItem ../dist -Directory -Filter 'CineSync-Native-*' |
@@ -45,7 +45,20 @@ node tests/native-cloud.mjs "$dev/desktop-v1/CineSyncRoomTests.exe"
 node tests/native-upgrade.mjs $deployment.FullName "$dev/desktop-v1/CineSyncDesktopTests.exe"
 ```
 
-本机语音测试生成临时证书并发送合成音频。签名升级测试使用一次性测试密钥。请勿将个人设置、证书私钥、发布私钥、房间邀请或下载记录加入仓库。
+本机语音测试生成临时证书并发送合成音频。
+
+### Mumble 插件数据同步（可在 macOS/Linux 上运行）
+
+`tests/mumble-sync` 是不含 PotPlayer 与 WASAPI 的可移植构建，使用模拟播放器。`CineSyncMumbleTests` 用进程内的模拟 murmur 测试编解码、限速、主控选举、新成员快照和主控掉线接管。`CineSyncMumbleProbe` 以多个独立 Mumble 会话连接真实服务器，端到端验证播放、暂停、跳转、快照、接管与移交。
+
+```sh
+cmake -S tests/mumble-sync -B build-mumble -G Ninja -DCMAKE_PREFIX_PATH=<Qt 6.8 前缀>
+cmake --build build-mumble && ctest --test-dir build-mumble --output-on-failure
+MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机> <端口> [频道名]
+MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机> <端口> --limits
+```
+
+`--limits` 故意超出服务器限制，用来确认 murmur 的 `pluginmessagelimit`/`pluginmessageburst` 与单条大小上限。请只对测试服务器使用。签名升级测试使用一次性测试密钥。请勿将个人设置、证书私钥、发布私钥、房间邀请或下载记录加入仓库。
 
 ## 组成与第三方组件
 

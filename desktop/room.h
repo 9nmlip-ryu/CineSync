@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <atomic>
 #include <memory>
+#include "mumble_sync.h"
 
 class Room;
 void feedAudio(Room* room,QByteArray pcm,double start);
@@ -38,20 +39,37 @@ public:
     QString listen(const QHostAddress &address,quint16 port,const QString &uid,const QString &token,const QHostAddress &backup={});
     QString remoteAddress()const;
     void stop();
+    // Mumble mode: the room authority runs inside the leader's client and its
+    // peers are Mumble sessions. Output goes through deliver() instead of TCP.
+    static QString sessionId(int session);
+    void lead(const QString &uid,qint64 term);
+    void restore(const QJsonObject &room,const QSet<int> &present);
+    void receive(int session,QJsonObject o);
+    void forget(int session);
+    void announce(int extra=-1);
+    bool authority() const {return virtualMode;}
+    QString leaderId() const {return leader;}
+    qint64 epoch() const {return term;}
+signals:
+    void deliver(QList<int> sessions,QJsonObject o);
 private:
     QTcpServer server,alternate;
-    QMap<QTcpSocket*,Peer> peers;
+    QMap<QObject*,Peer> peers;
+    QHash<int,QObject*> endpoints;
     QElapsedTimer clock;
     QTimer reap;
     QString key,host,secret,leader,mode,media;
     QJsonObject schedule,holds,calibration,page;
-    bool calibrating=false;
-    qint64 seq=0;
+    bool calibrating=false,virtualMode=false;
+    qint64 seq=0,term=0;
     void accept(QTcpServer &listener);
-    void packet(QTcpSocket *s,QJsonObject o);
-    void drop(QTcpSocket *s);
-    void publish();
-    void sendAll(const QJsonObject &o,QTcpSocket *except=nullptr);
+    void packet(QObject *s,QJsonObject o);
+    void drop(QObject *s);
+    void publish(int only=-1);
+    void send(QObject *link,const QJsonObject &o);
+    void close(QObject *link,bool now=false);
+    QObject *endpoint(int session);
+    void sendAll(const QJsonObject &o,QObject *except=nullptr);
 };
 
 struct Transport {
@@ -120,6 +138,11 @@ public:
     void useSimulator(const Transport &snapshot);
     static QString origin(const QString &link);
     void cloud(const QString &name,const QString &origin,const QString &invite={},const QString &code={});
+    // Third transport: room messages ride on Mumble PluginDataTransmission in the current channel.
+    void useMumble(MumbleBus *source);
+    Q_INVOKABLE void mumble(const QString &name);
+    bool overMumble() const {return viaMumble;}
+    int authoritySession() const {return authority;}
     void useWeb(bool on);
     void webPage(QString id,QString url);
     void webHold(QString why);
@@ -152,6 +175,7 @@ public:
         return !online()||simulated||!ready?QString():browser?page["url"].toString():target.path;
     }
     double activeOffset()const{return adjust;}
+    QString unsupportedOverMumble(const QJsonObject &o) const;
 signals:
     void closingMedia();
     void speakerFrame(QByteArray pcm);
@@ -193,6 +217,32 @@ private:
     void refreshRoute();
     void attachSocket(QTcpSocket *s,bool handshake=true);
     void attachCloud(QWebSocket *w);
+    QPointer<MumbleBus> bus;
+    bool viaMumble=false;
+    int authority=-1;
+    int joinedChannel=-1;
+    bool flushQueued=false;
+    qint64 term=0,localSeq=0,joinedAt=0,helloAt=0,heardAuthority=0,electedAt=-1;
+    QHash<int,qint64> knocking,nudged;
+    QJsonObject lastRoom;
+    PluginOutbox outbox;
+    PluginLimiter limiter{3,9};
+    void toMumble(QJsonObject o);
+    void fromMumble(int sender,const QByteArray &data);
+    void mumbleItem(int sender,QJsonObject o,bool local);
+    void authorityInput(int session,QJsonObject o);
+    void relayed(QList<int> sessions,QJsonObject o);
+    void leaveMumble();
+    void mumbleRoster();
+    void mumbleTick();
+    void flushMumble();
+    void queueMumble(const QList<int> &to,const QJsonObject &o);
+    void deliverLocal(const QJsonObject &o);
+    void becomeAuthority(const QJsonObject &snapshot,qint64 nextTerm,int departed=-1);
+    void elect(int departed);
+    void sayHello();
+    QList<int> roomSessions() const;
+    QSet<int> presentSessions() const;
     QPointer<QObject> racing;
     QPointer<QProcess> pathQuery;
     QString routeLabel,activeAddress;

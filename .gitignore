@@ -1,4 +1,5 @@
 /build/
+/build-mumble/
 /dist/
 /Dev/
 node_modules/

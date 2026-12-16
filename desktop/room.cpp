@@ -50,7 +50,7 @@ QVariantMap Room::info() const {
         {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
         {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},
         {"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
-        {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"waiting",waiting},{"calibrating",calibrating},
+        {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
         {"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
         {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()}};
@@ -216,6 +216,7 @@ void Room::lost() {
 }
 void Room::stop(const QString &why) {
     retry.stop();
+    leaveMumble();
     if(connected())emit event(why.isEmpty()?"已退出房间":"房间连接已结束");
     link.clear(); key.clear();
     disconnectClient();
@@ -227,12 +228,14 @@ void Room::stop(const QString &why) {
     locked=welcomed=calibrating=waiting=resume=simulated=false;
     scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
     rtt=jitter=deltaUtc=0;clockSynced=false;reconnects=0;peerState.clear();
+    viaMumble=false;authority=-1;term=0;joinedChannel=-1;knocking.clear();nudged.clear();lastRoom={};outbox.clear();
     notice=why;
     emit changed();
     emit chatChanged();
 }
 void Room::leave() {stop({});}
 void Room::copyInvite() {
+    if (online()&&viaMumble) {notice="Mumble 同步无需邀请：请成员进入同一语音频道后选择「Mumble 频道」";emit changed();return;}
     if (online()) { QGuiApplication::clipboard()->setText(link); notice="已复制观影邀请，请只发给受邀成员";emit changed(); }
 }
 void Room::sendChat(const QString &text) {
@@ -244,6 +247,7 @@ void Room::give(const QString &id) {if (leading()) write({{"t","leader_give"},{"
 void Room::requestLead(bool on) {if (online()&&!leading()) write({{"t","leader_request"},{"on",on}});}
 void Room::setLocked(bool on) {if (leading()) write({{"t","control"},{"mode",on?"leader":"all"}});}
 void Room::write(QJsonObject o) {
+    if(viaMumble){toMumble(o);return;}
     if(ws){toCloud(o);return;}
     if (socket && socket->state()==QAbstractSocket::ConnectedState && socket->bytesToWrite()<512000)
         socket->write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');
@@ -283,6 +287,8 @@ void Room::process(const QJsonObject &o) {
         roomFlags(o);
         locked=o["control"]=="leader";
         if (entering) { lastBeat=-1000;lastPing=-5000; }
+        // Over Mumble the leader answers a newcomer with an immediate state snapshot.
+        if (newPeer && leading() && viaMumble) lastBeat=-100000;
         if (newPeer && leading() && !ownId.isEmpty()) {
             auto data=QJsonDocument(QJsonObject{{"id",ownId},{"movie",movieHint(local)}}).toJson(QJsonDocument::Compact);
             write({{"t","media"},{"data",QString::fromUtf8(data)}});
@@ -299,7 +305,8 @@ void Room::process(const QJsonObject &o) {
     }
     if (type=="pong") {
         auto stamp=o["utc"].toDouble(o["at"].toDouble()/1000);
-        double sample=clock.elapsed()/1000.-o["ts"].toDouble(-100);
+        // "held" is the time the reply waited in the sender's rate-limited queue (Mumble mode).
+        double sample=clock.elapsed()/1000.-o["ts"].toDouble(-100)-qBound(0.,o["held"].toDouble(),15.);
         if(sample<0||sample>=15)return;
         if(stamp>0&&!clockSynced)emit event(QString("房间校时完成 · 往返 %1 ms").arg(qRound(sample*1000)));
         if((sample>.35&&rtt<=.35)||(sample<=.35&&rtt>.35))
@@ -348,7 +355,8 @@ void Room::process(const QJsonObject &o) {
         }
         if (sender==uid || sender.isEmpty() || (sender!=leader && (type=="hb"||locked))) return;
         if (o.contains("clip") && o["clip"].toString()!=(leading()?ownId:remoteId)) return;
-        if (type=="hb" && ((!correct&&state.valid&&state.playing==o["playing"].toBool())||clock.elapsed()-lastOwn<900)) return;
+        // lastOwn==0 means we never pushed; do not drop the first heartbeat of a fresh Room.
+        if (type=="hb" && ((!correct&&state.valid&&state.playing==o["playing"].toBool())||(lastOwn>0&&clock.elapsed()-lastOwn<900))) return;
         remoteTime=clock.elapsed();
         remote={true,o["playing"].toBool(),o["pos"].toDouble()};
         follow(type=="state");

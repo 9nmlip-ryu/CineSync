@@ -230,8 +230,9 @@ void Room::follow(bool exact) {
 void Room::pulse() {
     auto now=clock.elapsed();
     if ((ws||socket) && now-lastSeen>(online()?14500:5500)) {lost();return;}
+    if(viaMumble)mumbleTick();
     if (!online()) return;
-    if (now-lastPing>=2500) {
+    if (now-lastPing>=(viaMumble?5000:2500)) {
         write({{"t","ping"},{"ts",now/1000.},{"last",rtt}});
         lastPing=now;
     }
@@ -278,7 +279,8 @@ void Room::ingest(Transport st,bool applied) {
         else follow(true);
     }
     state=st;lastSample=now;
-    if (now-lastBeat>=850) {
+    // Mumble plugin data is limited to about 4 messages per second per user.
+    if (now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
         QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
         auto clip=leading()?ownId:remoteId;
         if (!clip.isEmpty()) frame["clip"]=clip;

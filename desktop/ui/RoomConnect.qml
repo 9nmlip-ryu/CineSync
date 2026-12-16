@@ -8,6 +8,7 @@ Sheet {
     property bool join:false
     property bool switching:false
     readonly property bool connected:state.online&&!switching
+    readonly property bool viaMumble:!join&&method.currentIndex===5
     property bool advanced:false
     property bool waiting:false
     property string notice:""
@@ -60,11 +61,12 @@ Sheet {
         if(!name){notice="请填写昵称";return}
         const invite=join?invitation.text.trim():""
         if(join&&!invite){notice="请粘贴邀请链接";return}
-        const addr=method.currentIndex===3?net.currentText:method.currentIndex===4?"网页房间":screening.hostingAddress(method.currentIndex)
+        const addr=method.currentIndex===3?net.currentText:method.currentIndex===4?"网页房间":viaMumble?"Mumble 频道":screening.hostingAddress(method.currentIndex)
+        if(viaMumble&&!voice.info.online){notice="请先连接 Mumble 语音并进入频道";return}
         if(!join&&!addr){notice="没有找到可用的网络接口，请选择其他连接方式";return}
-        if(!join&&method.currentIndex!==4&&!port.acceptableInput){notice="请输入有效端口";return}
-        if(together.checked&&!profile.address){notice="请选择语音服务器";return}
-        const plan=together.checked?{profile:profile,channel:channels[channel.currentIndex],nick:name,password:secret.text}:null
+        if(!join&&method.currentIndex<4&&!port.acceptableInput){notice="请输入有效端口";return}
+        if(together.checked&&!viaMumble&&!profile.address){notice="请选择语音服务器";return}
+        const plan=together.checked&&!viaMumble?{profile:profile,channel:channels[channel.currentIndex],nick:name,password:secret.text}:null
         if(!desk.switchRoom(name,invite,addr||"",Number(port.text),false)){
             if(!screening.info.online)notice=screening.info.status
             return
@@ -85,7 +87,7 @@ Sheet {
     onVisibleChanged:if(!visible)waitReset()
     Txt {text:"已加入";color:Theme.orange;visible:dialog.connected}
     Field {id:current;Layout.fillWidth:true;readOnly:true;visible:dialog.connected}
-    Btn {text:"复制邀请链接";visible:dialog.connected;kind:"outline";Layout.fillWidth:true;onClicked:desk.roomMenu("invite")}
+    Btn {text:"复制邀请链接";visible:dialog.connected&&!dialog.state.mumble;kind:"outline";Layout.fillWidth:true;onClicked:desk.roomMenu("invite")}
     Btn {
         objectName:"switchRoom";text:"切换房间";visible:dialog.connected;kind:"normal";Layout.fillWidth:true
         onClicked:{dialog.switching=true;dialog.join=true;invitation.forceActiveFocus()}
@@ -117,7 +119,7 @@ Sheet {
         RowLayout {
             Layout.fillWidth:true;visible:!dialog.join
             Txt {text:"连接方式";Layout.fillWidth:true}
-            Combo {id:method;model:["自动选择","Tailscale","局域网","指定网卡","网页房间"]}
+            Combo {id:method;model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]}
         }
         Combo {id:net;visible:!dialog.join&&method.currentIndex===3;model:dialog.addresses;Layout.fillWidth:true}
         Btn {visible:!dialog.join&&method.currentIndex<4;symbol:dialog.advanced?"down":"right";text:"高级设置";ink:Theme.dim;onClicked:dialog.advanced=!dialog.advanced}
@@ -127,7 +129,7 @@ Sheet {
             Field {id:port;text:"52520";validator:IntValidator{bottom:1;top:65535}}
         }
         Card {
-            Layout.fillWidth:true;visible:dialog.shell.hasVoice;implicitHeight:joint.implicitHeight+24
+            Layout.fillWidth:true;visible:dialog.shell.hasVoice&&!dialog.viaMumble;implicitHeight:joint.implicitHeight+24
             ColumnLayout {
                 id:joint;x:14;y:12;width:parent.width-28;spacing:9
                 RowLayout {
@@ -150,7 +152,7 @@ Sheet {
         }
         Txt {
             Layout.fillWidth:true;color:Theme.dim;font.pixelSize:13;wrapMode:Text.Wrap
-            text:dialog.join?"只加入你信任的房间，直连消息未经加密":(method.currentIndex===0&&dialog.addresses[0]==="127.0.0.1")?"当前仅可在本机直连":"邀请中包含房间密钥，请勿公开分享"
+            text:dialog.viaMumble?(voice.info.online?"经 Mumble 插件数据同步：同一语音频道里选择此方式的成员自动组成房间，不需要邀请或同步服务器":"请先连接 Mumble 语音并进入频道"):dialog.join?"只加入你信任的房间，直连消息未经加密":(method.currentIndex===0&&dialog.addresses[0]==="127.0.0.1")?"当前仅可在本机直连":"邀请中包含房间密钥，请勿公开分享"
         }
         Txt {visible:!dialog.join&&method.currentIndex<3&&screening.hostingAddress(method.currentIndex).includes(",");text:"直连  ·  双地址择优";color:Theme.dim}
         Txt {Layout.fillWidth:true;color:Theme.red;visible:!!text;text:dialog.notice;wrapMode:Text.Wrap}
