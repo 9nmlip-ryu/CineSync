@@ -88,7 +88,7 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
     }
     if(invite.isEmpty()&&address=="Mumble 频道"){
         // Sync over Mumble plugin data: members in the same voice channel form the room.
-        if(!voice.online()){QMessageBox::warning(nullptr,"Mumble 同步","请先连接 Mumble 语音并进入频道");return false;}
+        if(!voice.syncBus().online()){QMessageBox::warning(nullptr,"Mumble 同步","请先连接 Mumble 服务器并选择频道");return false;}
         if(!original.isEmpty()){
             if(!ready())return false;
             room.leave();
@@ -223,15 +223,16 @@ void Desktop::roomMenu(QString op){
     }
     if(op=="disconnect"){
         QMenu menu;
-        auto mic=menu.addAction("退出语音");mic->setVisible(voice.online());
+        auto mic=menu.addAction("退出语音");mic->setVisible(voice.online()&&!voice.syncOnly());
         auto film=menu.addAction("退出观影");film->setVisible(room.online());
-        auto both=menu.addAction("全部断开");both->setVisible(room.online()&&voice.online());
+        auto both=menu.addAction("全部断开");both->setVisible(room.online()&&voice.online()&&!voice.syncOnly());
         auto choice=menu.exec(QCursor::pos());if(!choice)return;
         if(choice==film||choice==both){
             if(room.info()["host"].toBool()&&room.info()["members"].toList().size()>1&&!confirm("结束房间","你是直连房主，退出会结束所有成员的同步。确认退出？"))return;
             room.leave();
         }
-        if(choice==mic||choice==both)voice.leave();
+        if(choice==mic&&room.overMumble())voice.setAudioEnabled(false);
+        else if(choice==mic||choice==both)voice.leave();
         return;
     }
     if(op=="solo"){extern void soloSchedule(Desktop &);soloSchedule(*this);return;}

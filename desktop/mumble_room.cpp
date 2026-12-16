@@ -14,6 +14,9 @@
 #include "room.h"
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QCryptographicHash>
+#include <cmath>
+#include <limits>
 #include <algorithm>
 
 namespace {
@@ -83,7 +86,6 @@ void Room::useMumble(MumbleBus *source){
 QString Room::unsupportedOverMumble(const QJsonObject &o)const{
     const auto t=o["t"].toString();
     if(t=="resource")return "Mumble 同步不支持发送资源，请改用直连或网页房间";
-    if(t.startsWith("align_"))return "Mumble 同步不支持自动音频对齐，请手动校准";
     if(t=="chat"&&!o["img"].toString().isEmpty())return "Mumble 同步不支持聊天图片，可用 Mumble 文字聊天发送";
     return {};
 }
@@ -138,8 +140,13 @@ void Room::queueMumble(const QList<int> &to,const QJsonObject &o){
         key+=":"+ids.join(',');
     }else if(t=="chat")key+="#"+QString::number(++localSeq);
     else if(t=="leader_deny")key+=":"+o["to"].toString();
+    else if(t.startsWith("align_"))key+=":"+QString::number(to.first())+":"+o["run"].toString();
     else if(t=="calib_start"||t=="calib_cancel")key="calib";
     if(!outbox.push(key,priorityOf(t),to,o,clock.elapsed())){
+        if(QJsonDocument(o).toJson(QJsonDocument::Compact).size()<=1000){
+            if(t!="hb"&&t!="ping"&&t!="pong")dialogMessage("同步队列已满，请稍后重试");
+            return;
+        }
         emit event("Mumble 同步消息超过 1000 字节，已丢弃");
         if(t=="chat")dialogMessage("消息过长，Mumble 同步单条上限约 1000 字节");
         else if(t=="media")dialogMessage("影片信息过长，无法经 Mumble 分享");
@@ -153,7 +160,8 @@ void Room::queueMumble(const QList<int> &to,const QJsonObject &o){
 void Room::flushMumble(){
     if(!viaMumble||!bus||!bus->online()||outbox.isEmpty())return;
     const auto now=clock.elapsed();
-    if(!limiter.ready(now))return;
+    // Keep one send available for an immediate goodbye even at sustained load.
+    if(!limiter.ready(now,1))return;
     auto batch=outbox.take(now,presentSessions(),[](QJsonObject &body,const PluginItem &item,qint64 at){
         if(body["t"]=="pong"){
             body["held"]=(at-item.queued)/1000.;
@@ -172,6 +180,15 @@ void Room::toMumble(QJsonObject o){
     const int me=bus->self();
     auto others=roomSessions();
     others.removeAll(me);
+    if(t=="align_feat"||t=="align_back"){
+        if((t=="align_feat")==leading())sendFeature(o,leading()?others:QList<int>{sessionOf(leader)});
+        return;
+    }
+    if(t=="align_result"||t=="align_report"){
+        const int target=t=="align_result"?sessionOf(o["to"].toString()):sessionOf(leader);
+        if(others.contains(target)&&(t=="align_result")==leading())queueMumble({target},o);
+        return;
+    }
     if(t=="hb"||t=="state"){queueMumble(others,o);return;}
     if(t=="chat"){
         QJsonObject line{{"t","chat"},{"text",o["text"].toString()}};
@@ -227,6 +244,7 @@ void Room::becomeAuthority(const QJsonObject &snapshot,qint64 nextTerm,int depar
         present<<me;present.remove(departed);
         relay->restore(snapshot,present);
         relay->announce();
+        if(browser&&!page.isEmpty())authorityInput(me,{{"t","page"},{"page",page}});
     }
     emit event(QString("本机成为 Mumble 同步房间的主控（第 %1 轮）").arg(nextTerm));
 }
@@ -287,6 +305,23 @@ void Room::mumbleItem(int sender,QJsonObject o,bool local){
     if(t=="room"){
         const qint64 next=o["term"].toInteger(0);
         if(!local){
+            // Don't accept a successor just because it belongs to the voice channel.
+            if(next<=0||next>=std::numeric_limits<qint64>::max()-1)return;
+            if(o["host"]!=RoomHost::sessionId(sender))return;
+            const auto roster=o["members"].toArray();
+            if(roster.isEmpty()||roster.size()>8)return;
+            QSet<QString> ids;
+            for(auto row:roster){
+                auto id=row.toObject()["uid"].toString();
+                if(sessionOf(id)<0||ids.contains(id))return;
+                ids.insert(id);
+            }
+            if(!ids.contains(o["host"].toString())||!ids.contains(o["leader"].toString()))return;
+            // Simultaneous first elections can still have asymmetric rosters when
+            // a hello was delayed. Only resolve that tie during initial discovery.
+            const bool initialTie=term==1&&next==1&&now-joinedAt<6000&&sender<authority&&
+                                  ids.contains(uid)&&o["leader"]==o["host"];
+            if(online()&&sender!=authority&&!roomSessions().contains(sender)&&!initialTie)return;
             if(sender!=authority&&!(authority<0||next>term||(next==term&&sender<authority))){
                 if(relay->authority())relay->announce();
                 return;
@@ -310,6 +345,10 @@ void Room::mumbleItem(int sender,QJsonObject o,bool local){
         return;
     }
     if(!welcomed)return;
+    if(t.startsWith("align_")&&!local){
+        if(online()&&roomSessions().contains(sender))featurePacket(sender,o);
+        return;
+    }
     if(t=="pong"||t=="media"||t=="page"){if(trusted)process(o);return;}
     if(t=="hb"||t=="state"||t=="chat"){
         const auto from=RoomHost::sessionId(sender);
@@ -338,6 +377,9 @@ void Room::mumbleRoster(){
     }
     const auto present=presentSessions();
     knocking.removeIf([&](auto it){return !present.contains(it.key());});
+    // Earlier joiners may have broadcast before newer members were visible.
+    // Rebuild the destination list before the first election.
+    if(!welcomed&&authority<0){sayHello();return;}
     if(relay->authority()){
         for(int s:roomSessions())if(s!=bus->self()&&!present.contains(s))relay->forget(s);
     }else if(authority>=0&&authority!=bus->self()&&!present.contains(authority))elect(authority);
@@ -365,6 +407,7 @@ void Room::mumbleTick(){
         }else if(now-heardAuthority>12000)elect(authority);
     }
     flushMumble();
+    if(online()&&welcomed)featureTick(now);
 }
 void Room::leaveMumble(){
     if(!viaMumble||!bus||!bus->online()||!welcomed)return;
@@ -377,4 +420,118 @@ void Room::leaveMumble(){
         auto batch=outbox.take(clock.elapsed(),presentSessions());
         if(!batch.to.isEmpty()&&limiter.take(clock.elapsed()))bus->transmit(batch.to,batch.data);
     }
+}
+
+// Feature data is already Base64. Split the string directly instead of encoding
+// audio again. A cumulative acknowledgement lets retries address only gaps.
+namespace {
+constexpr int featureChunk=740, maxFeatureChunks=9;
+QString featureDigest(const QString &run,double start,const QString &encoded){
+    const auto body=QJsonDocument(QJsonArray{run,start,encoded}).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(body,QCryptographicHash::Sha256).toHex());
+}
+}
+void Room::resetFeatures(){
+    featureTx={};featureRx.clear();featureSent.clear();featureAcks.clear();
+}
+void Room::sendFeature(const QJsonObject &o,const QList<int> &peers){
+    const auto encoded=o["d"].toString();
+    if(encoded.isEmpty()||encoded.size()>6200||peers.isEmpty()||runId.isEmpty())return;
+    featureTx={};featureSent.clear();featureAcks.clear();
+    featureTx.run=runId;featureTx.start=o["t0"].toDouble();
+    featureTx.hash=featureDigest(runId,featureTx.start,encoded);
+    featureTx.expires=clock.elapsed()+30000;
+    for(int k=0;k<encoded.size();k+=featureChunk){
+        featureTx.chunks<<encoded.mid(k,featureChunk);featureSent<<-1;
+    }
+    for(int peer:peers)featureAcks[peer]=0;
+}
+void Room::featureTick(qint64 now){
+    const auto roster=roomSessions();
+    for(auto it=featureRx.begin();it!=featureRx.end();){
+        if(!roster.contains(it.key())||now>=it->expires)it=featureRx.erase(it);
+        else ++it;
+    }
+    if(featureAcks.isEmpty())return;
+    auto &tx=featureTx;
+    if(tx.run!=runId||now>=tx.expires){
+        if(tx.run==runId)dialogMessage("部分成员未收到完整声音特征，请重试或手动校准");
+        featureAcks.clear();featureTx={};featureSent.clear();return;
+    }
+    for(auto it=featureAcks.begin();it!=featureAcks.end();){
+        if(!roster.contains(it.key()))it=featureAcks.erase(it);else ++it;
+    }
+    if(!limiter.ready(now,1)||!outbox.isEmpty())return;
+    // First pass in order, then the least recently sent unacknowledged chunk.
+    int index=-1;
+    QList<int> to;
+    for(int i=0;i<featureSent.size();++i){
+        const auto sent=featureSent[i];
+        if(sent>=0&&now-sent<2200)continue;
+        if(index>=0&&sent>=featureSent[index])continue;
+        QList<int> needs;
+        for(auto it=featureAcks.cbegin();it!=featureAcks.cend();++it)
+            if(!(it.value()&(1<<i))&&bus->peers().contains(it.key()))needs<<it.key();
+        if(!needs.isEmpty()){index=i;to=needs;}
+    }
+    if(index<0)return;
+    QJsonObject msg{{"t","align_part"},{"run",tx.run},{"h",tx.hash},{"t0",tx.start},
+                    {"i",index},{"n",int(tx.chunks.size())},{"d",tx.chunks[index]}};
+    const auto wire=QJsonDocument(msg).toJson(QJsonDocument::Compact);
+    if(wire.size()>1000||!limiter.take(now))return;
+    featureSent[index]=now;
+    bus->transmit(to,wire);
+}
+void Room::featurePacket(int sender,const QJsonObject &o){
+    const auto type=o["t"].toString(),run=o["run"].toString();
+    const auto from=RoomHost::sessionId(sender);
+    if(run.size()!=32||sender==bus->self())return;
+    const bool lead=leading();
+    if(type=="align_retry"){
+        if(featureAcks.contains(sender)&&run==featureTx.run&&o["h"]==featureTx.hash)
+            featureAcks[sender]=0;
+        return;
+    }
+    if(type=="align_ack"){
+        const int mask=o["mask"].toInt(-1);
+        if(!featureAcks.contains(sender)||run!=featureTx.run||o["h"]!=featureTx.hash||
+           mask<0||mask>featureTx.full())return;
+        featureAcks[sender]|=mask;
+        if(featureAcks[sender]==featureTx.full())featureAcks.remove(sender);
+        return;
+    }
+    if(!lead&&from!=leader)return;
+    if(lead&&run!=runId)return;
+    if(type=="align_result"||type=="align_report"){
+        if(run!=runId||(lead!=(type=="align_report"))||(!lead&&o["to"]!=uid))return;
+        auto msg=o;msg["from"]=from;autoSync(msg);return;
+    }
+    if(type!="align_part")return;
+    const auto hash=o["h"].toString(),part=o["d"].toString();
+    const int i=o["i"].toInt(-1),n=o["n"].toInt();
+    if(hash.size()!=64||!o["t0"].isDouble()||std::abs(o["t0"].toDouble())>1e7||
+       n<1||n>maxFeatureChunks||i<0||i>=n||part.isEmpty()||part.size()>featureChunk||
+       (i<n-1&&part.size()!=featureChunk))return;
+    auto &rx=featureRx[sender];
+    if(rx.run!=run){
+        rx={};rx.run=run;rx.start=o["t0"].toDouble();rx.hash=hash;
+        rx.chunks.resize(n);rx.expires=clock.elapsed()+35000;
+    }
+    if(rx.hash!=hash||rx.start!=o["t0"].toDouble()||rx.chunks.size()!=n)return;
+    const bool duplicate=rx.received&(1<<i);
+    if(!duplicate){rx.chunks[i]=part;rx.received|=1<<i;}
+    const bool complete=rx.received==rx.full();
+    QString encoded;
+    if(!duplicate&&complete){
+        encoded=rx.chunks.join(QString());
+        if(encoded.size()>6200||featureDigest(run,rx.start,encoded)!=hash){
+            rx.chunks.fill(QString());rx.received=0;
+            queueMumble({sender},{{"t","align_retry"},{"run",run},{"h",hash}});
+            return;
+        }
+    }
+    queueMumble({sender},{{"t","align_ack"},{"run",run},{"h",hash},{"mask",rx.received}});
+    if(duplicate||!complete)return;
+    autoSync({{"t",lead?"align_back":"align_feat"},{"run",run},{"from",from},
+              {"t0",rx.start},{"d",encoded}});
 }

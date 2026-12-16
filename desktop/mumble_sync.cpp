@@ -23,13 +23,13 @@ void MumbleBus::transmit(const QList<int> &to,const QByteArray &data){
     emit outgoing(targets,data);
 }
 
-bool PluginLimiter::ready(qint64 now)const{
+bool PluginLimiter::ready(qint64 now,int reserve)const{
     qint64 level=tokens;
     if(mark>=0){
         const qint64 drain=(now-mark)*rate/1000;
         level=qMax<qint64>(0,level-qMax<qint64>(0,drain));
     }
-    return !(level>capacity-1);
+    return level<capacity-reserve;
 }
 bool PluginLimiter::take(qint64 now){
     if(mark<0)mark=now;
@@ -56,24 +56,19 @@ bool PluginOutbox::contains(const QString &key)const{
 bool PluginOutbox::push(const QString &key,int priority,const QList<int> &to,const QJsonObject &body,qint64 now){
     QSet<int> targets(to.begin(),to.end());
     if(targets.isEmpty())return true;
+    // A single item uses the packet's receiver list and needs no JSON envelope.
+    if(compact(body).size()>mumble::pluginDataMax)return false;
     for(auto &item:items){
         if(item.key!=key)continue;
-        auto merged=item.to|targets;
-        auto probe=body;probe["@"]=sessions(merged);
-        if(compact(probe).size()+2>mumble::pluginDataMax)return false;
         // Newest body wins; reset the queue time so a replaced pong reports its own wait.
-        item.body=body;item.to=merged;item.priority=qMin(item.priority,priority);item.queued=now;
+        item.body=body;item.to=key=="room"?item.to|targets:targets;
+        item.priority=qMin(item.priority,priority);item.queued=now;
         return true;
     }
-    auto probe=body;probe["@"]=sessions(targets);
-    if(compact(probe).size()+2>mumble::pluginDataMax)return false;
+    // Reserve slots for room/control updates. Never evict a chat already echoed locally.
+    if(priority>=2&&items.size()>=maxItems-8)return false;
+    if(items.size()>=maxItems)return false;
     items.append({key,priority,targets,body,now,++counter});
-    while(items.size()>maxItems){
-        auto worst=std::max_element(items.begin(),items.end(),[](const PluginItem &a,const PluginItem &b){
-            return a.priority!=b.priority?a.priority<b.priority:a.order>b.order;
-        });
-        items.erase(worst);
-    }
     return true;
 }
 PluginOutbox::Batch PluginOutbox::take(qint64 now,const QSet<int> &present,const Finalize &finalize){
@@ -94,8 +89,10 @@ PluginOutbox::Batch PluginOutbox::take(qint64 now,const QSet<int> &present,const
         auto probe=body;probe["@"]=sessions(items[i].to);
         const int size=int(compact(probe).size())+1;
         if(budget+size>mumble::pluginDataMax){
-            if(chosen.isEmpty()){items.removeAt(i--);continue;}
-            continue;
+            if(!chosen.isEmpty())break;
+            // It fits on its own, even when the conservative batch estimate exceeds 1000.
+            if(compact(body).size()>mumble::pluginDataMax)return batch;
+            chosen<<i;bodies<<body;all=items[i].to;break;
         }
         budget+=size;chosen<<i;bodies<<body;all|=items[i].to;
     }

@@ -133,7 +133,7 @@ void Voice::volume(bool input,int percent){
 }
 void Voice::seats(QVariantList members,QString self){
     inRoom=!members.isEmpty();
-    if(!online()||previewing)return;
+    if(!online()||previewing||dataOnly)return;
     Seats angles;
     auto coords=[](QString seat){return QPointF(seat.mid(1).toDouble()*.55,-QString("ABCD").indexOf(seat.left(1)));};
     QPointF center;
@@ -226,7 +226,7 @@ void Voice::duck(){
     auto now=elapsed.elapsed();
     bool testing=now<duckUntil;
     if(!testing)duckUntil=0;
-    if((!testing&&(!online()||!settings.value("duck").toBool()))||previewing||simulated){
+    if(dataOnly||(!testing&&(!online()||!settings.value("duck").toBool()))||previewing||simulated){
         if(attenuation.state()!=QProcess::NotRunning)attenuation.closeWriteChannel();
         return;
     }
@@ -340,7 +340,7 @@ void Voice::options(QString op){
     for(auto it=settings.cbegin();it!=settings.cend();++it)config.setValue("audio/"+it.key(),it.value());
     if(deviceChange&&online())setMic(false);
     applyAudio();
-    if(deviceChange&&online()&&!previewing)QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);
+    if(deviceChange&&online()&&!previewing&&!dataOnly)QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);
     emit audioChanged();emit changed();
 }
 QVariantMap Voice::offer(QString invite) const{
@@ -388,7 +388,7 @@ QVariantList Voice::profiles(){
         auto address=config.value(k+"server").toString();
         auto title=config.value(k+"title").toString();
         if(!address.isEmpty())list<<QVariantMap{{"id",id},{"title",title.isEmpty()?address:title},
-            {"address",address},{"channels",config.value(k+"channels").toList()},{"port",config.value(k+"port",64738)}};
+            {"address",address},{"nick",config.value(k+"name").toString()},{"channels",config.value(k+"channels").toList()},{"port",config.value(k+"port",64738)}};
     }
     return list;
 }
@@ -404,7 +404,8 @@ void Voice::server(QString op,QString id){
         }
         auto h=config.value(k+"server").toString(),n=config.value(k+"name").toString();
         int p=config.value(k+"port",64738).toInt();
-        if(op=="join"&&!socket)enter(h,p,n,{});
+        if(op=="join"&&online()&&dataOnly&&h.compare(host,Qt::CaseInsensitive)==0&&p==port)setAudioEnabled(true);
+        else if(op=="join"&&!socket)enter(h,p,n,{});
         else connectionDialog(h,p,-1,n);
         return;
     }
@@ -430,7 +431,7 @@ void Voice::option(QString k,QVariant v){
     if(settings.value(k)==v)return;
     settings[k]=v;config.setValue("audio/"+k,v);
     if(device&&trial)testInput(false);
-    bool restart=device&&online()&&!previewing;
+    bool restart=device&&online()&&!previewing&&!dataOnly;
     if(restart)setMic(false);
     applyAudio();
     if(restart)QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);

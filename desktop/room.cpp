@@ -229,6 +229,7 @@ void Room::stop(const QString &why) {
     scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
     rtt=jitter=deltaUtc=0;clockSynced=false;reconnects=0;peerState.clear();
     viaMumble=false;authority=-1;term=0;joinedChannel=-1;knocking.clear();nudged.clear();lastRoom={};outbox.clear();
+    resetFeatures();
     notice=why;
     emit changed();
     emit chatChanged();
@@ -275,7 +276,12 @@ void Room::process(const QJsonObject &o) {
         if (!ids.contains(uid)||!ids.contains(o["leader"].toString())) return stop("房间主控无效");
         bool entering=!online(),newPeer=roster.size()>members.size();
         if (leader!=o["leader"].toString()) {
-            invalidate();
+            if(viaMumble&&!entering){
+                // Same film, new controller. Retain the player, tab and calibration.
+                outbox.dropPlayback();resetFeatures();
+                remote={};pending={};runId.clear();lastOwn=0;lastBeat=-100000;
+                ownId.clear();remoteId.clear();hint={};matches.clear();
+            }else invalidate();
             leader=o["leader"].toString();
             notice=leader==uid?"你是房间主控":"已加入观影房间";
         }

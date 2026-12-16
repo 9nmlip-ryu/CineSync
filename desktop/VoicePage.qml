@@ -31,15 +31,17 @@ Item {
                 B.Btn {visible:!page.stateInfo.online;text:"服务器";onClicked:voice.options("servers")}
                 B.Btn {visible:page.stateInfo.retrying;text:"立即重试";onClicked:voice.retryNow()}
                 B.Btn {visible:page.stateInfo.passwordNeeded;text:"取消重试";onClicked:{secret.clear();voice.leave()}}
-                B.Btn {visible:!page.stateInfo.online&&page.stateInfo.busy;text:"取消";onClicked:voice.leave()}
+                B.Btn {visible:!page.stateInfo.connected&&page.stateInfo.busy;text:"取消";onClicked:voice.leave()}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line}
             B.Txt {visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;color:B.Theme.dim;text:page.stateInfo.notice}
             B.Btn {visible:page.stateInfo.online&&page.stateInfo.guard;enabled:!page.stateInfo.blocked;kind:"outline";text:"确认当前频道并开麦";onClicked:voice.setMic(true)}
+        B.Btn {visible:page.stateInfo.connected&&page.stateInfo.syncOnly;kind:"primary";Layout.fillWidth:true
+            text:"在当前同步频道加入语音（默认闭麦）";onClicked:voice.setAudioEnabled(true)}
         ColumnLayout {
             Layout.alignment:Qt.AlignHCenter|Qt.AlignVCenter
             Layout.preferredWidth:460;Layout.maximumWidth:460;Layout.fillHeight:true;spacing:12
-            visible:!page.stateInfo.online
+            visible:!page.stateInfo.connected
             Item {Layout.fillHeight:true}
             B.Txt {text:"连接语音服务器";font.pixelSize:18;font.bold:true}
             RowLayout {

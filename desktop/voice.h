@@ -100,6 +100,9 @@ public:
     Q_INVOKABLE void clearJoint(){config.remove("joint");}
     Q_INVOKABLE void joinChoice(QVariantMap profile,QVariantMap channel,QString fallback,QString password);
     Q_INVOKABLE void enter(const QString &server,int port,const QString &name,const QString &password);
+    Q_INVOKABLE void enterSync(const QString &server,int port,const QString &name,const QString &password);
+    Q_INVOKABLE void setAudioEnabled(bool enabled);
+    bool syncOnly() const {return dataOnly;}
     Q_INVOKABLE void trust(const QString &fingerprint);
     Q_INVOKABLE void leave();
     Q_INVOKABLE void setMic(bool on);
@@ -139,6 +142,8 @@ private:
     QHash<int,qint64> activity;
     QSet<int> speaking;
     bool previewing=false;
+    bool dataOnly=false;
+    void startAudio();
     QPointer<QSslSocket> socket;
     QThread audioThread;
     VoiceAudio sound;

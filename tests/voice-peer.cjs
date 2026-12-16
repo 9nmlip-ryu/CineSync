@@ -24,6 +24,12 @@ const peer=tls.createServer({
         send(9,[8,2,26,3,84,119,111,40,0]);send(5,[8,1]);
      }
      if(kind===1&&b.length>7)send(1,[128,2,...b.subarray(1)]);
+     if(kind===26&&b.includes(Buffer.from("cinesync/1"))&&b.includes(Buffer.from("ping"))){
+       const pong=[26,4,...Buffer.from("pong"),34,10,...Buffer.from("cinesync/1")];
+       send(26,[8,3,...pong]); // Unknown session.
+       send(26,[8,2,...pong.slice(0,-1),50]); // Another plugin.
+       send(26,[8,2,...pong]);
+     }
      if(kind===11&&b[0]===16){
        send(11,[8,2,16,1,42,2,79,75]);setTimeout(()=>send(9,[8,1,40,3]),150);
      }else if(kind===11)send(11,[8,2,26,1,0,42,2,79,75]);

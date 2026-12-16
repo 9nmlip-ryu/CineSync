@@ -5,6 +5,7 @@
 #include "mumble_wire.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRandomGenerator>
@@ -28,10 +29,11 @@ static QVariantMap film(){
     return {{"title","春日"},{"ep","S01E01"},{"year","2026"},{"duration",600},{"bytes",520000},{"sample",QString(64,'a')},{"path","C:/a.mkv"}};
 }
 
-struct Hub {
+struct Hub : QObject {
     struct Client {std::unique_ptr<MumbleBus> bus;int channel=0;QString name;PluginLimiter bucket{4,15};};
     std::map<int,Client> clients;
     int next=1,dropped=0,oversize=0,forwarded=0,latency=20;
+    int skipPart=-1,skipped=0,parts=0;
     QElapsedTimer clock;
     Hub(){clock.start();}
     MumbleBus *join(const QString &name,int channel=0){
@@ -46,6 +48,11 @@ struct Hub {
         if(!clients.count(from))return;
         if(!clients[from].bucket.take(clock.elapsed())){++dropped;return;}
         if(data.size()>mumble::pluginDataMax){++oversize;return;}
+        const auto payload=QJsonDocument::fromJson(data).object();
+        if(payload["t"]=="align_part"){
+            ++parts;
+            if(payload["i"].toInt()==skipPart&&!skipped){++skipped;return;}
+        }
         // Round-trip through the real wire encoding, as murmur would see it.
         auto raw=mumble::pluginData(QList<quint32>(to.begin(),to.end()),MumbleBus::dataId(),data);
         mumble::PluginMessage parsed;
@@ -54,7 +61,7 @@ struct Hub {
             const int t=int(target);
             ++forwarded;
             auto relay=mumble::num(1,from)+mumble::bytes(3,parsed.data)+mumble::bytes(4,parsed.id);
-            QTimer::singleShot(latency,[this,t,from,relay]{
+            QTimer::singleShot(latency,this,[this,t,from,relay]{
                 if(!clients.count(t))return;
                 mumble::Packet p;
                 if(!p.parse(relay)||p.t.value(4)!=MumbleBus::dataId())return;
@@ -201,9 +208,9 @@ static int election(){
     bool seat=false;
     for(auto m:b.info()["members"].toList())if(m.toMap()["uid"]=="s3")seat=m.toMap()["seat"]=="D6";
     CHECK(seat);
-    b.useSimulator({true,false,200,600});c.useSimulator({true,false,10,600});
-    b.opened(b.beginOpen(),film(),1,false);c.opened(c.beginOpen(),film(),1,false);
-    CHECK(until([&]{return near(c,200);}));
+    CHECK(b.timeline()["ready"].toBool()&&c.timeline()["ready"].toBool());
+    if(b.timeline()["playing"].toBool())b.toggle();
+    CHECK(until([&]{return !c.timeline()["playing"].toBool();}));
     b.seek(321);
     CHECK(until([&]{return near(c,321);}));
 
@@ -212,10 +219,14 @@ static int election(){
     CHECK(until([&]{for(auto m:b.info()["members"].toList())if(m.toMap()["uid"]=="s3")return m.toMap()["requesting"].toBool();return false;}));
     b.give(c.myId());
     CHECK(until([&]{return c.leading()&&b.authoritySession()==3&&c.authoritySession()==3;},5000));
+    CHECK(b.timeline()["ready"].toBool()&&c.timeline()["ready"].toBool());
+    c.seek(123);
+    CHECK(until([&]{return near(b,123);}));
     b.chooseSeat("A1");
     CHECK(until([&]{for(auto m:c.info()["members"].toList())if(m.toMap()["uid"]=="s2")return m.toMap()["seat"]=="A1";return false;}));
 
     // A member leaving its room (Mumble still connected) says goodbye.
+    for(int i=0;i<12;++i){b.sendChat(QString(400,'x'));QCoreApplication::processEvents();}
     b.leave();
     CHECK(until([&]{return c.info()["members"].toList().size()==1;},3000));
     CHECK(c.info()["rtt"].toInt()>=0);
@@ -225,6 +236,61 @@ static int election(){
     return 0;
 }
 
+static int simultaneousEight(){
+    Hub hub;
+    std::vector<std::unique_ptr<Room>> peers;
+    for(int i=1;i<=8;++i){
+        const auto name=QString("Viewer %1").arg(i);
+        auto r=std::make_unique<Room>();
+        r->useMumble(hub.join(name));r->mumble(name);
+        peers.push_back(std::move(r));
+    }
+    CHECK(until([&]{
+        for(auto &r:peers)
+            if(!r->online()||r->authoritySession()!=1||r->info()["members"].toList().size()!=8)return false;
+        return true;
+    },6500));
+    for(auto &r:peers){
+        r->useSimulator({true,false,r->leading()?40.:0.,600});
+        r->opened(r->beginOpen(),film(),1,false);
+    }
+    auto allAt=[&](double seconds){for(auto &r:peers)if(!near(*r,seconds))return false;return true;};
+    CHECK(until([&]{return allAt(40);}));
+    for(int pos=50;pos<=120;++pos)peers.front()->seek(pos);
+    CHECK(until([&]{return allAt(120);}));
+    CHECK(hub.dropped==0&&hub.oversize==0);
+    std::cout<<"eight simultaneous joins and coalesced seeks OK\n";
+    return 0;
+}
+static int alignWithLoss(){
+    Hub hub;hub.skipPart=2;
+    auto *ba=hub.join("A"),*bb=hub.join("B");
+    Room a,b;
+    a.useMumble(ba);b.useMumble(bb);
+    a.mumble("A");b.mumble("B");
+    CHECK(until([&]{return a.leading()&&b.online();},5000));
+    QByteArray pcm;
+    quint32 x=90;
+    for(int i=0;i<8000*6;++i){
+        x=x*1664525+1013904223;
+        pcm.append(char(x>>16));pcm.append(char(x>>24));
+    }
+    for(auto *r:{&a,&b}){
+        r->useSimulator({true,false,40,600});
+        r->configureAudio(true,false);
+        r->opened(r->beginOpen(),film(),1,false);
+        r->setProperty("pcm",pcm);
+        r->setProperty("pcmStart",r==&a?34.:35.);
+    }
+    auto fresh=[&]{for(auto *r:{&a,&b})r->setProperty("pcmTime",QDateTime::currentMSecsSinceEpoch());};
+    QTimer refresh;QObject::connect(&refresh,&QTimer::timeout,fresh);refresh.start(500);
+    CHECK(until([&]{return near(a,40)&&near(b,40);}));
+    fresh();a.align();
+    CHECK(until([&]{return qAbs(b.info()["offset"].toDouble()-1.)<.03;},15000));
+    CHECK(hub.parts>=9&&hub.skipped==1&&hub.oversize==0&&hub.dropped==0);
+    std::cout<<"Mumble alignment after missing feature chunk: +1s OK\n";
+    return 0;
+}
 static int quiet(){
     // The authority goes silent without leaving the channel: followers time out and re-elect.
     Hub hub;
@@ -252,9 +318,19 @@ static int quiet(){
 
 int main(int argc,char **argv){
     QCoreApplication app(argc,argv);
+    if(app.arguments().contains("--alignment"))return alignWithLoss();
     CHECK(codec()==0);
+    for(int n=968;n<=978;++n){
+        PluginOutbox box;
+        QJsonObject msg{{"t","chat"},{"text",QString(n,'x')}};
+        CHECK(box.push("chat",2,{2},msg,0));
+        auto batch=box.take(0,{2});
+        CHECK(batch.data.size()<=1000&&PluginOutbox::decode(batch.data,2)==QList<QJsonObject>{msg});
+    }
     CHECK(limiter()==0);
     CHECK(election()==0);
+    CHECK(simultaneousEight()==0);
+    CHECK(alignWithLoss()==0);
     if(!app.arguments().contains("--fast"))CHECK(quiet()==0);
     std::cout<<"mumble sync tests OK\n";
     return 0;

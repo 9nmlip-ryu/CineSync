@@ -186,7 +186,28 @@ int main(int argc,char **argv){
         probe.privateChat(-1);ENSURE(!probe.submit("wrong channel"));
         probe.setMic(true);ENSURE(probe.info()["mic"].toBool()&&!probe.info()["guard"].toBool());
         probe.setDeaf(true);ENSURE(!probe.info()["mic"].toBool());
-        probe.leave();ENSURE(!probe.online());qInfo()<<"TLS voice + Opus OK";return 0;
+        probe.leave();ENSURE(!probe.online());
+        probe.option("startup",1);
+        probe.enterSync("127.0.0.1",testPort,"Native",{});
+        ENSURE(QTest::qWaitFor([&]{return probe.online()&&probe.syncBus().online();},4000));
+        auto session=probe.info()["session"];
+        QTest::qWait(350);
+        probe.setDeaf(false);probe.setMic(true);
+        ENSURE(probe.syncOnly()&&!probe.info()["mic"].toBool()&&probe.info()["deaf"].toBool());
+        ENSURE(!probe.submit("unavailable")&&!probe.info()["online"].toBool());
+        QSignalSpy delivered(&probe.syncBus(),&MumbleBus::received);
+        probe.syncBus().transmit({2},"ping");
+        ENSURE(delivered.wait(1500)&&delivered.size()==1&&delivered.first()[1].toByteArray()=="pong");
+        probe.setAudioEnabled(true);
+        ENSURE(probe.info()["online"].toBool()&&!probe.info()["mic"].toBool());
+        probe.setMic(true);probe.sendTestAudio();
+        ENSURE(QTest::qWaitFor([&]{return probe.decoded()>0;},2000));
+        probe.setAudioEnabled(false);
+        ENSURE(probe.online()&&probe.syncOnly()&&probe.info()["session"]==session&&!probe.info()["mic"].toBool());
+        probe.syncBus().transmit({2},"ping");
+        ENSURE(delivered.wait(1500)&&delivered.size()==2);
+        probe.leave();ENSURE(!probe.online()&&!probe.syncBus().online());
+        qInfo()<<"TLS voice + Opus + sync-only + plugin roundtrip OK";return 0;
     }
     {
         Desktop d(dir,"");
@@ -617,6 +638,18 @@ int main(int argc,char **argv){
     });
     desk.shellOptions("addServer");
     ENSURE(serverSaved&&!desk.voice.profiles().isEmpty()&&!desk.voice.info()["busy"].toBool());
+    QMetaObject::invokeMethod(win,"connection");QTest::qWait(100);
+    bool syncFields=false;
+    for(auto window:app.allWindows())if(window->objectName()=="connectionWindow"&&window->isVisible()){
+        auto previous=win;win=qobject_cast<QQuickWindow*>(window);
+        window->setProperty("join",false);
+        ENSURE(item("roomMethod"));
+        item("roomMethod")->setProperty("currentIndex",5);
+        QTest::qWait(100);
+        syncFields=item("syncHost")&&item("syncHost")->isVisible()&&!item("joinVoice")->isVisible();
+        win=previous;window->close();
+    }
+    ENSURE(syncFields&&!desk.voice.online()&&!desk.room.connected());
     ENSURE(warnings.isEmpty());
     qInfo()<<"Beta 2.6 desktop interaction checks passed";
     qInfo()<<"Personal native tests passed";return 0;

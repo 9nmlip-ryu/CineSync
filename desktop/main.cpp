@@ -38,6 +38,16 @@ Desktop::Desktop(const QString &base,const QString &worker):
     room.configureAudio(prefs.value("sync/loopback").toBool(),prefs.value("sync/autoFile",true).toBool());
     connect(&room,&Room::speakerFrame,&voice,&Voice::speakerReference);
     room.useMumble(&voice.syncBus());
+    connect(&room,&Room::changed,this,[this,wasMumble=false]()mutable{
+        const bool active=room.overMumble();
+        if(wasMumble&&!active&&voice.syncOnly()){
+            // A channel change can replace the old room during the same event.
+            QTimer::singleShot(0,this,[this]{
+                if(!room.overMumble()&&voice.syncOnly()&&voice.online())voice.leave();
+            });
+        }
+        wasMumble=active;
+    });
     connect(&room,&Room::closingMedia,this,[this]{rememberPlayback(true);});
     room.correct=prefs.value("sync/correct",true).toBool();
     room.bufferWait=prefs.value("sync/wait",true).toBool();

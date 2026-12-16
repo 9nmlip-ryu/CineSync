@@ -227,6 +227,23 @@ private:
     QJsonObject lastRoom;
     PluginOutbox outbox;
     PluginLimiter limiter{3,9};
+    // At most one short feature transfer per participant. Audio never enters this channel.
+    struct FeatureParts {
+        QString run,hash;
+        double start=0;
+        QStringList chunks;
+        int received=0;
+        qint64 expires=0;
+        int full() const {return (1<<chunks.size())-1;}
+    };
+    FeatureParts featureTx;
+    QMap<int,FeatureParts> featureRx;
+    QMap<int,int> featureAcks;
+    QList<qint64> featureSent;
+    void resetFeatures();
+    void sendFeature(const QJsonObject &o,const QList<int> &peers);
+    void featureTick(qint64 now);
+    void featurePacket(int sender,const QJsonObject &o);
     void toMumble(QJsonObject o);
     void fromMumble(int sender,const QByteArray &data);
     void mumbleItem(int sender,QJsonObject o,bool local);

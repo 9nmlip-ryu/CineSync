@@ -9,6 +9,13 @@ Sheet {
     property bool switching:false
     readonly property bool connected:state.online&&!switching
     readonly property bool viaMumble:!join&&method.currentIndex===5
+    property bool openedSync:false
+    function cancelSync(){
+        if(openedSync&&voice.info.syncOnly&&!screening.info.mumble)voice.leave()
+        openedSync=false
+        syncPassword.clear()
+    }
+    onViaMumbleChanged:if(!viaMumble&&openedSync)cancelSync()
     property bool advanced:false
     property bool waiting:false
     property string notice:""
@@ -37,7 +44,7 @@ Sheet {
         let plan=pendingVoice
         pendingVoice=null
         waitReset();close()
-        if(!plan&&desk.installed("voice"))voice.clearJoint()
+        if(!plan&&!state.mumble&&desk.installed("voice"))voice.clearJoint()
         if(plan&&desk.installed("voice"))voice.joinChoice(plan.profile,plan.channel,plan.nick,plan.password)
     }
     onProfileChanged:if(secret){secret.clear();channel.currentIndex=restoreChannel()}
@@ -47,6 +54,8 @@ Sheet {
         channel.currentIndex=restoreChannel()
         together.checked=desk.installed("voice")&&!voice.info.online&&!!saved.server&&profile.id===saved.server&&(saved.channel<0||channel.currentIndex>0)
         nickname.text=shell.nickname;addresses=screening.addresses
+        syncHost.text=voice.info.host;syncPort.text=String(voice.info.port)
+        syncNick.text=voice.info.nick||shell.nickname
         current.text=screening.inviteUrl()
         present()
         if(!state.online)nickname.forceActiveFocus()
@@ -57,12 +66,23 @@ Sheet {
         if(!screening.info.online)close()
     }
     function start(){
-        const name=nickname.text.trim()
+        notice=""
+        if(viaMumble&&!voice.info.connected){
+            if(voice.info.pending){voice.trust(voice.info.pending);return}
+            if(voice.info.busy)return
+            if(!syncNick.text.trim()||!syncHost.text.trim()||!syncPort.acceptableInput){
+                notice="请填写服务器地址、端口和昵称";return
+            }
+            openedSync=true
+            voice.enterSync(syncHost.text,Number(syncPort.text),syncNick.text,syncPassword.text)
+            syncPassword.clear()
+            return
+        }
+        const name=viaMumble?voice.info.nick:nickname.text.trim()
         if(!name){notice="请填写昵称";return}
         const invite=join?invitation.text.trim():""
         if(join&&!invite){notice="请粘贴邀请链接";return}
         const addr=method.currentIndex===3?net.currentText:method.currentIndex===4?"网页房间":viaMumble?"Mumble 频道":screening.hostingAddress(method.currentIndex)
-        if(viaMumble&&!voice.info.online){notice="请先连接 Mumble 语音并进入频道";return}
         if(!join&&!addr){notice="没有找到可用的网络接口，请选择其他连接方式";return}
         if(!join&&method.currentIndex<4&&!port.acceptableInput){notice="请输入有效端口";return}
         if(together.checked&&!viaMumble&&!profile.address){notice="请选择语音服务器";return}
@@ -72,7 +92,8 @@ Sheet {
             return
         }
         pendingVoice=plan;secret.clear()
-        shell.nickname=name;desk.saveName(name);waiting=true;switching=false
+        if(!viaMumble){shell.nickname=name;desk.saveName(name)}
+        waiting=true;switching=false
         if(screening.info.online){arrived();return}
         if(!screening.info.connecting&&!screening.info.online){notice=screening.info.status;waiting=false;pendingVoice=null}
     }
@@ -84,9 +105,13 @@ Sheet {
             else if(dialog.waiting&&!screening.info.connecting){dialog.notice=screening.info.status;dialog.waiting=false;dialog.pendingVoice=null}
         }
     }
-    onVisibleChanged:if(!visible)waitReset()
+    onVisibleChanged:if(!visible){waitReset();cancelSync()}
+    onHeightChanged:if(visible)y=Math.max(shell.screen.virtualY,Math.min(y,shell.screen.virtualY+shell.screen.height-height))
     Txt {text:"已加入";color:Theme.orange;visible:dialog.connected}
     Field {id:current;Layout.fillWidth:true;readOnly:true;visible:dialog.connected}
+    Btn {visible:dialog.connected&&dialog.state.mumble&&dialog.shell.hasVoice
+        Layout.fillWidth:true;kind:"outline";text:voice.info.syncOnly?"加入语音（默认闭麦）":"关闭语音，保留同步"
+        onClicked:voice.setAudioEnabled(voice.info.syncOnly)}
     Btn {text:"复制邀请链接";visible:dialog.connected&&!dialog.state.mumble;kind:"outline";Layout.fillWidth:true;onClicked:desk.roomMenu("invite")}
     Btn {
         objectName:"switchRoom";text:"切换房间";visible:dialog.connected;kind:"normal";Layout.fillWidth:true
@@ -112,14 +137,39 @@ Sheet {
             }
         }
         Btn {visible:dialog.switching;text:"返回当前房间";onClicked:{dialog.switching=false;dialog.waitReset()}}
-        Txt {text:"昵称";color:Theme.dim}
-        Field {id:nickname;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"}
+        Txt {visible:!dialog.viaMumble;text:"昵称";color:Theme.dim}
+        Field {id:nickname;visible:!dialog.viaMumble;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"}
         Field {id:invitation;objectName:"roomInvitation";Layout.fillWidth:true;visible:dialog.join;placeholderText:"粘贴完整的房间邀请链接"
             maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password;onAccepted:dialog.start()}
         RowLayout {
             Layout.fillWidth:true;visible:!dialog.join
             Txt {text:"连接方式";Layout.fillWidth:true}
-            Combo {id:method;model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]}
+            Combo {id:method;objectName:"roomMethod";model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]}
+        }
+        ColumnLayout {
+            visible:dialog.viaMumble&&!voice.info.connected;Layout.fillWidth:true;spacing:8
+            Combo {visible:voice.profiles.length>0;Layout.fillWidth:true;model:voice.profiles;textRole:"title"
+                currentIndex:voice.profiles.findIndex(p=>p.address===syncHost.text&&p.port===Number(syncPort.text))
+                onActivated:{let p=voice.profiles[currentIndex];syncHost.text=p.address;syncPort.text=String(p.port);syncNick.text=p.nick||shell.nickname;syncPassword.clear()}
+                enabled:!voice.info.busy}
+            RowLayout {
+                Layout.fillWidth:true;enabled:!voice.info.busy
+                Field {id:syncHost;objectName:"syncHost";Layout.fillWidth:true;placeholderText:"Mumble 服务器地址";maximumLength:253}
+                Field {id:syncPort;Layout.preferredWidth:86;validator:IntValidator{bottom:1;top:65535}}
+            }
+            Field {id:syncNick;Layout.fillWidth:true;enabled:!voice.info.busy;placeholderText:"Mumble 昵称";maximumLength:64}
+            Field {id:syncPassword;Layout.fillWidth:true;enabled:!voice.info.busy;echoMode:TextInput.Password;placeholderText:"密码（使用已注册证书时可留空）";onAccepted:dialog.start()}
+            Txt {visible:dialog.openedSync&&!!text;Layout.fillWidth:true;color:Theme.dim;wrapMode:Text.WrapAnywhere
+                text:voice.info.pending?"请向管理员核对服务器证书 SHA-256\n"+voice.info.pending:voice.info.notice}
+            Btn {visible:dialog.openedSync&&voice.info.identityRejected;text:"恢复本机 Beta 2.6 身份…";onClicked:voice.recoverIdentity()}
+        }
+        ColumnLayout {
+            visible:dialog.viaMumble&&voice.info.connected;Layout.fillWidth:true
+            Txt {text:voice.info.nick+"   ·   "+voice.info.host;Layout.fillWidth:true;elide:Text.ElideRight}
+            Combo {Layout.fillWidth:true;model:voice.info.channels;textRole:"name";valueRole:"id"
+                currentIndex:voice.info.channels.findIndex(c=>c.id===voice.info.channel)
+                onActivated:voice.changeChannel(currentValue)}
+            Btn {visible:dialog.openedSync;text:"更换服务器";onClicked:dialog.cancelSync()}
         }
         Combo {id:net;visible:!dialog.join&&method.currentIndex===3;model:dialog.addresses;Layout.fillWidth:true}
         Btn {visible:!dialog.join&&method.currentIndex<4;symbol:dialog.advanced?"down":"right";text:"高级设置";ink:Theme.dim;onClicked:dialog.advanced=!dialog.advanced}
@@ -152,11 +202,12 @@ Sheet {
         }
         Txt {
             Layout.fillWidth:true;color:Theme.dim;font.pixelSize:13;wrapMode:Text.Wrap
-            text:dialog.viaMumble?(voice.info.online?"经 Mumble 插件数据同步：同一语音频道里选择此方式的成员自动组成房间，不需要邀请或同步服务器":"请先连接 Mumble 语音并进入频道"):dialog.join?"只加入你信任的房间，直连消息未经加密":(method.currentIndex===0&&dialog.addresses[0]==="127.0.0.1")?"当前仅可在本机直连":"邀请中包含房间密钥，请勿公开分享"
+            text:dialog.viaMumble?(voice.info.online?"沿用当前语音连接。同频道选择同步的成员会自动组房。":"仅同步，不开麦、不收听语音。连接后选择频道，同频道的同步成员会自动组房。"):dialog.join?"只加入你信任的房间，直连消息未经加密":(method.currentIndex===0&&dialog.addresses[0]==="127.0.0.1")?"当前仅可在本机直连":"邀请中包含房间密钥，请勿公开分享"
         }
         Txt {visible:!dialog.join&&method.currentIndex<3&&screening.hostingAddress(method.currentIndex).includes(",");text:"直连  ·  双地址择优";color:Theme.dim}
         Txt {Layout.fillWidth:true;color:Theme.red;visible:!!text;text:dialog.notice;wrapMode:Text.Wrap}
-        Btn {text:(dialog.join?"加入房间":"创建房间")+(together.checked?(voice.info.online?"并切换语音":"并加入语音"):"")
+        Btn {text:dialog.viaMumble?(voice.info.connected?"在当前频道同步":voice.info.pending?"已核对指纹，信任并连接":voice.info.busy?"正在连接…":"仅连接同步"):(dialog.join?"加入房间":"创建房间")+(together.checked?(voice.info.online?"并切换语音":"并加入语音"):"")
+            enabled:!dialog.viaMumble||!voice.info.busy||voice.info.connected||!!voice.info.pending
             kind:"primary";Layout.fillWidth:true;onClicked:dialog.start()}
     }
     Btn {visible:dialog.state.connecting;text:"正在连接…  取消";Layout.fillWidth:true;kind:"normal";onClicked:screening.leave()}

@@ -20,6 +20,8 @@ Qt 和 UCRT64 归档按脚本内的 SHA-256 验证。使用已缓存的归档时
 ./tools/build-desktop.ps1 -Deploy
 ```
 
+Qt 6.8.3 的 TLS 插件使用 OpenSSL 3。升级旧构建环境时也要重新执行 `python ./tools/prepare-transfer.py --fetch`，安装到独立的 `Dev/qt-openssl`。请保留随包的 `tls/qopensslbackend.dll`、`libssl-3-x64.dll` 和 `libcrypto-3-x64.dll`。下载进程和身份文件处理仍使用 OpenSSL 4。
+
 脚本先构建并执行五项 CTest，随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
 
 ```powershell

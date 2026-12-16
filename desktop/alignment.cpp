@@ -222,8 +222,9 @@ void Room::setAlignmentSource(QString file,int track){
     dialogMessage(file=="loopback"?"已启用系统声音对齐，仅本片有效":"已切换音轨来源");
 }
 void Room::align(){
-    if(viaMumble)return dialogMessage(unsupportedOverMumble({{"t","align_feat"}}));
     if(!leading()||!ready||!state.valid)return dialogMessage("请由主控选片后发起");
+    if(viaMumble&&members.size()<2)return dialogMessage("请等待其他成员加入后再对齐");
+    if(viaMumble)resetFeatures();
     runId=roomId();
     autoSync({{"t","begin"},{"run",runId}});
 }
@@ -268,7 +269,7 @@ void Room::autoSync(const QJsonObject &o){
             if(r.isEmpty())return dialogMessage("音轨不可用或太短，请检查音轨选择");
             r["t"]=t=="begin"?"align_feat":"align_back";r["run"]=run;
             if(t=="begin")r["t0"]=r["t0"].toDouble()-adjust;
-            write(r);dialogMessage("已发送声音特征，等待匹配");return;
+            write(r);dialogMessage(viaMumble?"正在分段发送声音特征，等待匹配":"已发送声音特征，等待匹配");return;
         }
         double v=r["value"].toDouble(),confidence=r["conf"].toDouble();
         if(reverse){

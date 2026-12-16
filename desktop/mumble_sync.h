@@ -39,7 +39,7 @@ private:
 class PluginLimiter {
 public:
     PluginLimiter(int perSecond=4,int burst=15):rate(perSecond),capacity(burst){}
-    bool ready(qint64 now)const;
+    bool ready(qint64 now,int reserve=0)const;
     bool take(qint64 now);
     qint64 level()const{return tokens;}
     void reset(){tokens=0;mark=-1;}
@@ -69,6 +69,11 @@ public:
     int size()const{return int(items.size());}
     bool contains(const QString &key)const;
     void clear(){items.clear();}
+    void dropPlayback(){
+        items.removeIf([](const PluginItem &i){
+            return i.key=="hb"||i.key=="state"||i.key=="media"||i.key=="page"||i.key.startsWith("align_");
+        });
+    }
     static QList<QJsonObject> decode(const QByteArray &data,int self);
     static constexpr int maxItems=48;
 private:
