@@ -1,0 +1,357 @@
+#include "room.h"
+#include "routes.h"
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QNetworkInterface>
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QUrlQuery>
+#include <QtConcurrentRun>
+#include <QFileInfo>
+#include <cmath>
+
+QString checkedImage(QString);
+Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
+    clock.start();
+    retry.setSingleShot(true);
+    connect(&retry,&QTimer::timeout,this,&Room::dial);
+    connect(&tick,&QTimer::timeout,this,&Room::pulse);
+    connect(&poller,&QFutureWatcher<Transport>::finished,this,[this]{
+        if (pollTicket==epoch->load()) ingest(poller.result(),applying);
+        pollTicket=0;
+    });
+    tick.start(180);
+}
+Room::~Room() {
+    tick.stop();
+    stop({});
+    poller.waitForFinished();
+}
+QVariantMap Room::info() const {
+    QVariantList seats;
+    for (auto row:QString("ABCD")) for (int col=1;col<=6;++col) {
+        auto seat=QString(row)+QString::number(col);
+        QVariantMap who{{"uid",""},{"name",""},{"seat",seat},{"requesting",false}};
+        for (auto &m:members) if (m.toMap()["seat"]==seat) who=m.toMap();
+        seats.append(who);
+    }
+    auto roster=members;
+    for(auto &r:roster){
+        auto m=r.toMap();auto id=m["uid"].toString();
+        auto it=peerState.constFind(id);
+        if(id==uid){m["ready"]=ready&&state.valid;m["delay"]=qRound(1000*rtt);m["playing"]=state.playing;}
+        else if(it!=peerState.cend()&&clock.elapsed()-it->stamp<4500){
+            m["ready"]=true;m["delay"]=qRound(1000*it->lag);m["playing"]=it->playing;
+        }
+        r=m;
+    }
+    return {{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
+        {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
+        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},
+        {"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
+        {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"waiting",waiting},{"calibrating",calibrating},
+        {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
+        {"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
+        {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()}};
+}
+QVariantMap Room::timeline() const {
+    return {{"ready",ready&&state.valid},{"playing",state.playing},{"position",state.position},{"duration",state.duration}};
+}
+QString Room::interfaceAddress(bool tailscale)const{
+    return hostingAddress(tailscale?1:2).section(',',0,0);
+}
+QString Room::hostingAddress(int mode)const{
+    QStringList lan,tail;
+    for(const auto &address:addresses()){
+        QHostAddress ip(address);
+        if(ip.isLoopback())continue;
+        if(tailAddress(ip))tail<<address;else lan<<address;
+    }
+    if(mode==0&&lan.isEmpty()&&tail.isEmpty())return "127.0.0.1";
+    return (mode==1||(mode==0&&!tail.isEmpty())?tail:lan).mid(0,2).join(',');
+}
+bool Room::validBinding(QString address)const{
+    if(address.isEmpty())return false;
+    if(!address.contains(','))return addresses().contains(address);
+    return address==hostingAddress(1)||address==hostingAddress(2);
+}
+void Room::resync(bool publish){
+    if(!online()||!ready||!state.valid||calibrating)return;
+    if(publish||leading())push(state.position,state.playing,"seek");
+    else follow(true);
+}
+QStringList Room::addresses()const{
+    QStringList result;
+    static const QRegularExpression virtualNet("docker|vethernet|hyper-v|virtualbox|vmware|wsl",QRegularExpression::CaseInsensitiveOption);
+    for(const auto &net:QNetworkInterface::allInterfaces()){
+        if(!net.flags().testFlag(QNetworkInterface::IsUp)||virtualNet.match(net.humanReadableName()).hasMatch())continue;
+        for(const auto &e:net.addressEntries()){
+            auto ip=e.ip();
+            if(ip.isLoopback()||ip.isLinkLocal()||ip.isMulticast()||ip.isNull()||!ip.scopeId().isEmpty())continue;
+            if(tailAddress(ip)?net.humanReadableName().contains("tailscale",Qt::CaseInsensitive):ip.isPrivateUse())
+                result<<ip.toString();
+        }
+    }
+    result.removeDuplicates();
+    auto rank=[](const QString &s){QHostAddress ip(s);return (tailAddress(ip)?0:2)+(ip.protocol()==QAbstractSocket::IPv6Protocol);};
+    std::stable_sort(result.begin(),result.end(),[&](auto &a,auto &b){return rank(a)<rank(b);});
+    result<<"127.0.0.1";return result;
+}
+void Room::host(const QString &name,const QString &address,int requested) {
+    if (connected()) return;
+    if (name.simplified().isEmpty() || !validBinding(address) || requested<0 || requested>65535) {
+        notice="请填写昵称并选择本机的地址"; emit changed(); return;
+    }
+    QString invite=relay->listen(QHostAddress(address.section(',',0,0)),quint16(requested),uid,token,QHostAddress(address.section(',',1,1)));
+    if (invite.isEmpty()) { notice="无法监听该地址或端口，试试其他端口";emit changed();return; }
+    join(name,invite);
+}
+void Room::join(const QString &name,const QString &invite) {
+    if (connected()) return;
+    const auto url=QUrl::fromEncoded(invite.trimmed().toUtf8(),QUrl::StrictMode);
+    auto choices=invitationAddresses(url);
+    if(choices.isEmpty()||name.simplified().isEmpty()){
+        stop("请填写昵称和完整的 cinesync:// 直连邀请");return;
+    }
+    nickname=name.simplified().left(20);
+    link=invite.trimmed();
+    key=url.fragment();
+    routes=choices;route=0;
+    port=url.port(52520);
+    dial();
+}
+void Room::disconnectClient() {
+    if(racing){auto probe=racing.data();racing.clear();delete probe;}
+    if(pathQuery){auto job=pathQuery.data();pathQuery.clear();job->disconnect(this);job->kill();job->deleteLater();}
+    activeAddress.clear();routeLabel.clear();pathChecked=-8000;
+    if(creating){auto c=creating.data();creating.clear();c->disconnect(this);c->abort();c->deleteLater();}
+    if(ws){auto w=ws.data();ws.clear();w->disconnect(this);w->abort();w->deleteLater();}
+    if (!socket) return;
+    auto old=socket.data();
+    socket=nullptr;
+    old->disconnect(this);
+    old->abort();
+    old->deleteLater();
+}
+void Room::dial() {
+    if (link.isEmpty()) return;
+    disconnectClient();
+    retry.stop();
+    if(!originUrl.isEmpty()){connectCloud();return;}
+    welcomed=false;lastSeq=-1;
+    notice=routes.size()>1?"正在验证房间并比较两条线路…":"正在验证房间…";
+    racing=startRace(this,routes,port,key,[this](QTcpSocket *s,QString address,bool mismatch){
+        racing.clear();
+        if(!s){
+            if(mismatch)return stop("房间密钥不匹配，请重新获取邀请");
+            if(++attempts>=4)return stop("邀请中的地址均不可达，请确认房间或网络");
+            return lost();
+        }
+        emit event(routes.size()>1?"已通过双地址探测并选定线路":"直连验证通过");
+        attempts=0;activeAddress=address;
+        routeLabel=tailAddress(QHostAddress(address))?"Tailscale":"TCP 直连";
+        attachSocket(s);
+    });
+    emit changed();
+}
+bool Room::adopt(Room &c){
+    if(&c==this||!c.online()||(!c.socket&&!c.ws)||!c.companions.isEmpty())return false;
+    // Keep the old host and its guests alive until the new server accepts us.
+    if(c.socket&&c.socket->state()!=QTcpSocket::ConnectedState)return false;
+    if(c.ws&&c.ws->state()!=QAbstractSocket::ConnectedState)return false;
+    stop({});
+    relay.swap(c.relay);
+    uid=c.uid;token=c.token;nickname=c.nickname;link=c.link;key=c.key;leader=c.leader;
+    members=c.members;chat=c.chat;originUrl=c.originUrl;routes=c.routes;port=c.port;
+    welcomed=c.welcomed;lastSeq=c.lastSeq;locked=c.locked;notice=c.notice;
+    snapshot=c.snapshot;schedule=c.schedule;scheduled=c.scheduled;deltaUtc=c.deltaUtc;
+    page=c.page;remoteId=c.remoteId;hint=c.hint;remote=c.remote;
+    remoteTime=clock.elapsed()-(c.clock.elapsed()-c.remoteTime);
+    activeAddress=c.activeAddress;routeLabel=c.routeLabel;lastSeen=clock.elapsed();lastPing=-5000;
+    if(auto s=c.socket.data()){
+        c.socket.clear();s->disconnect(&c);s->setParent(this);attachSocket(s,false);
+    }else{
+        auto w=c.ws.data();c.ws.clear();w->disconnect(&c);w->setParent(this);ws=w;attachCloud(w);
+    }
+    c.link.clear();c.members.clear();c.tick.stop();
+    if(!hint.isEmpty())updateMatches(true);
+    emit changed();emit chatChanged();emit timeChanged();
+    return true;
+}
+void Room::attachSocket(QTcpSocket *s,bool handshake){
+    socket=s;lastSeen=clock.elapsed();s->setReadBufferSize(2400001);
+    connect(s,&QTcpSocket::readyRead,this,[this,s]{
+        while (socket==s && s->canReadLine()) {
+            auto data=s->readLine();
+            if (data.size()>(welcomed?2400000:4096)) return stop("收到超长房间消息");
+            auto doc=QJsonDocument::fromJson(data);
+            if (!doc.isObject()) return stop("对方的房间协议不兼容");
+            lastSeen=clock.elapsed();
+            process(doc.object());
+        }
+        if (socket==s && s->bytesAvailable()>2400000) stop("收到超长房间消息");
+    });
+    connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
+    connect(s,&QTcpSocket::disconnected,this,&Room::lost);
+    if(!handshake)return;
+    write({{"t","hello"},{"proto",5},{"version","3.0.0-beta.2.7"},{"uid",uid},{"token",token},
+                   {"key",key},{"name",nickname},{"src","PotPlayer"},{"tz",QDateTime::currentDateTime().offsetFromUtc()/60},
+                   {"caps",QJsonArray{"media","text"}}});
+    emit changed();
+}
+void Room::lost() {
+    emit event("房间连接中断");
+    ++reconnects;clockSynced=false;peerState.clear();
+    disconnectClient();
+    invalidate();
+    members.clear(); leader.clear();
+    if (link.isEmpty()) return;
+    if(!originUrl.isEmpty()){
+        if(++attempts>=4)return stop("无法连接网页房间，请检查同步服务器或使用直连");
+    }else route=(route+1)%routes.size();
+    notice="连接中断，正在重试…";
+    retry.start(route?250:3000);
+    emit changed();
+}
+void Room::stop(const QString &why) {
+    retry.stop();
+    if(connected())emit event(why.isEmpty()?"已退出房间":"房间连接已结束");
+    link.clear(); key.clear();
+    disconnectClient();
+    while(!companions.isEmpty()){auto bot=companions.takeLast();bot->leave();bot->deleteLater();}
+    relay->stop();
+    uid=roomId();token=roomId();
+    invalidate();
+    members.clear(); chat.clear(); leader.clear(); routes.clear();
+    locked=welcomed=calibrating=waiting=resume=simulated=false;
+    scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
+    rtt=jitter=deltaUtc=0;clockSynced=false;reconnects=0;peerState.clear();
+    notice=why;
+    emit changed();
+    emit chatChanged();
+}
+void Room::leave() {stop({});}
+void Room::copyInvite() {
+    if (online()) { QGuiApplication::clipboard()->setText(link); notice="已复制观影邀请，请只发给受邀成员";emit changed(); }
+}
+void Room::sendChat(const QString &text) {
+    if (online() && !text.trimmed().isEmpty()) write({{"t","chat"},{"text",text.trimmed().left(500)}});
+}
+void Room::chooseSeat(const QString &seat) {if (online()) write({{"t","seat"},{"seat",seat}});}
+void Room::deny(const QString &id){if(leading())write({{"t","leader_deny"},{"to",id}});}
+void Room::give(const QString &id) {if (leading()) write({{"t","leader_give"},{"to",id}});}
+void Room::requestLead(bool on) {if (online()&&!leading()) write({{"t","leader_request"},{"on",on}});}
+void Room::setLocked(bool on) {if (leading()) write({{"t","control"},{"mode",on?"leader":"all"}});}
+void Room::write(QJsonObject o) {
+    if(ws){toCloud(o);return;}
+    if (socket && socket->state()==QAbstractSocket::ConnectedState && socket->bytesToWrite()<512000)
+        socket->write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');
+}
+void Room::process(const QJsonObject &o) {
+    const QString type=o["t"].toString(),sender=o["from"].toString();
+    if (type=="error") return stop(o["text"].toString().left(140));
+    if (!welcomed) {
+        if (type=="welcome" && o["you"]==uid) {welcomed=true;return;}
+        return stop("房间验证异常");
+    }
+    if (type=="room") {
+        auto next=o["members"].toArray();
+        if (next.isEmpty() || next.size()>8) return stop("房间成员信息无效");
+        QSet<QString> ids;
+        QVariantList roster;
+        for (auto value:next) {
+            auto m=value.toObject();
+            auto id=m["uid"].toString();
+            if (id.isEmpty() || ids.contains(id)) return stop("成员身份无效");
+            ids.insert(id);
+            roster<<QVariantMap{{"uid",id},{"name",m["name"].toString().left(20)},{"seat",m["seat"].toString().left(2)},
+                                {"host",id==o["host"].toString()},{"requesting",m["requesting"].toBool()}};
+        }
+        if (!ids.contains(uid)||!ids.contains(o["leader"].toString())) return stop("房间主控无效");
+        bool entering=!online(),newPeer=roster.size()>members.size();
+        if (leader!=o["leader"].toString()) {
+            invalidate();
+            leader=o["leader"].toString();
+            notice=leader==uid?"你是房间主控":"已加入观影房间";
+        }
+        peerState.removeIf([&](const std::pair<const QString&,PeerState&> &p){
+            for(auto r:roster)if(r.toMap()["uid"].toString()==p.first)return false;
+            return true;
+        });
+        members=roster;
+        roomFlags(o);
+        locked=o["control"]=="leader";
+        if (entering) { lastBeat=-1000;lastPing=-5000; }
+        if (newPeer && leading() && !ownId.isEmpty()) {
+            auto data=QJsonDocument(QJsonObject{{"id",ownId},{"movie",movieHint(local)}}).toJson(QJsonDocument::Compact);
+            write({{"t","media"},{"data",QString::fromUtf8(data)}});
+        }
+        emit changed();
+        return;
+    }
+    if (!online()) return;
+    if (type.startsWith("align_")) {autoSync(o);return;}
+    if(type=="page"&&sender==leader&&!leading()){onPage(o["page"].toObject());return;}
+    if(type=="resource"&&sender!=uid&&o["data"].toString().size()<=1400000){
+        for(auto m:members)if(m.toMap()["uid"]==sender){emit resource(m.toMap()["name"].toString(),o["data"].toString());break;}
+        return;
+    }
+    if (type=="pong") {
+        auto stamp=o["utc"].toDouble(o["at"].toDouble()/1000);
+        double sample=clock.elapsed()/1000.-o["ts"].toDouble(-100);
+        if(sample<0||sample>=15)return;
+        if(stamp>0&&!clockSynced)emit event(QString("房间校时完成 · 往返 %1 ms").arg(qRound(sample*1000)));
+        if((sample>.35&&rtt<=.35)||(sample<=.35&&rtt>.35))
+            emit event(QString("房间往返延迟 %1 ms").arg(qRound(sample*1000)));
+        if(stamp>0)clockSynced=true;
+        if(stamp>0)deltaUtc=qBound(-300.,stamp-QDateTime::currentMSecsSinceEpoch()/1000.+sample*.5,300.);
+        if (sample>=0 && sample<15) {if(rtt)jitter=.75*jitter+.25*qAbs(sample-rtt);rtt=rtt?rtt*.7+sample*.3:sample;emit changed();}
+    } else if (type=="chat") {
+        auto text=o["text"].toString().left(500);
+        auto image=o["img"].toString();
+        if(!image.isEmpty())image=checkedImage(image);
+        if (!text.isEmpty()||!image.isEmpty()) {
+            chat.append(QVariantMap{{"stamp",QTime::currentTime().toString("HH:mm")},{"sender",sender},{"name",o["name"].toString().left(20)},{"text",text},{"image",image},{"mine",sender==uid}});
+            int total=0;
+            for(auto &v:chat)total+=v.toMap()["image"].toString().size();
+            while(chat.size()>150||total>18000000){total-=chat.first().toMap()["image"].toString().size();chat.removeFirst();}
+            emit chatChanged();
+        }
+    } else if (type=="media" && sender==leader && !leading()) {
+        auto raw=o["data"].toString();
+        if (raw.size()>2048) return;
+        const auto info=QJsonDocument::fromJson(raw.toUtf8()).object();
+        QString id=info["id"].toString();
+        static const QRegularExpression idPattern("^[a-f0-9]{32}$");
+        if (!idPattern.match(id).hasMatch() || id==remoteId) return;
+        if (!info["movie"].isNull() && !validMovie(info["movie"].toObject())) return;
+        invalidate();
+        remoteId=id;
+        hint=info["movie"].toObject();
+        if (hint.isEmpty()) notice="主控已取消分享";
+        else updateMatches(true);
+        emit changed();
+    } else if (type=="hb" || type=="state") {
+        if(calibrating||waiting)return;
+        if (!o["playing"].isBool() || !o["pos"].isDouble() || qAbs(o["pos"].toDouble())>1e7) return;
+        if (type=="state") {
+            auto seq=o["seq"].toInteger(-1);
+            if (seq<=lastSeq) return;
+            lastSeq=seq;
+        }
+        if(type=="hb"&&sender!=uid){
+            for(auto m:members)if(m.toMap()["uid"].toString()==sender){
+                peerState[sender]={clock.elapsed(),o["pos"].toDouble(),qBound(0.,o["rtt"].toDouble(),30.),o["playing"].toBool()};
+                break;
+            }
+        }
+        if (sender==uid || sender.isEmpty() || (sender!=leader && (type=="hb"||locked))) return;
+        if (o.contains("clip") && o["clip"].toString()!=(leading()?ownId:remoteId)) return;
+        if (type=="hb" && ((!correct&&state.valid&&state.playing==o["playing"].toBool())||clock.elapsed()-lastOwn<900)) return;
+        remoteTime=clock.elapsed();
+        remote={true,o["playing"].toBool(),o["pos"].toDouble()};
+        follow(type=="state");
+        emit receivedState();
+    }
+}

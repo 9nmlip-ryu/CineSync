@@ -1,0 +1,54 @@
+# Windows x64 构建指南
+
+在 Windows 10/11 x64 上使用 PowerShell 7、支持 pip 的 Python 3 和系统 tar。源码旁边的 Dev 目录用于 SDK、工具链和构建缓存，dist 目录用于发行包。请选择空的工作父目录。生成安装器还需 .NET Framework 4.x 的 64 位 C# 编译器。Python 只用于准备构建工具。
+
+## 还原构建环境
+
+```powershell
+git clone https://github.com/9nmlip-ryu/CineSync.git
+Set-Location CineSync
+python -m pip install --target ../Dev/toolchain cmake==4.5.1 ninja==1.13.2
+./tools/prepare-qt.ps1 -Fetch
+python ./tools/prepare-transfer.py --fetch
+```
+
+Qt 和 UCRT64 归档按脚本内的 SHA-256 验证。使用已缓存的归档时可以省去下载参数。已有完整 SDK 时跳过准备步骤。准备阶段需要能访问 Qt 和 MSYS2 的上游镜像。Qt 工具链版本为 Qt 6.8.3 与 MinGW 13.1。下载工作进程使用独立的 MSYS2 UCRT64 工具链。
+
+## 构建、测试和生成发行包
+
+```powershell
+./tools/build-desktop.ps1 -Deploy
+```
+
+脚本先构建并执行四项 CTest，随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
+
+```powershell
+$deployment = Get-ChildItem ../dist -Directory -Filter 'CineSync-Native-*' |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+./tools/build-package.ps1 -Deployment $deployment.FullName
+```
+
+打包脚本将生成安装程序、便携 ZIP 和校验清单，自动解压并逐个比较文件的哈希。生成前如有同名发行包请先另行保存。脚本会拒绝覆盖现有成品。
+
+## 可选的本机联调
+
+以下命令从仓库根目录执行，要求 Node.js 22 或更高版本。首次安装本机房间测试服务需要访问 npm。
+
+```powershell
+npm ci --prefix server --ignore-scripts
+$dev = (Resolve-Path ../Dev).Path
+$env:Path = "$dev/qt-sdk/Tools/mingw1310_64/bin;$dev/qt-sdk/bin;$env:Path"
+$env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QUICK_BACKEND = "software"
+./tools/test-voice.ps1 -TestExe "$dev/desktop-v1/CineSyncDesktopTests.exe"
+node tests/native-cloud.mjs "$dev/desktop-v1/CineSyncRoomTests.exe"
+node tests/native-upgrade.mjs $deployment.FullName "$dev/desktop-v1/CineSyncDesktopTests.exe"
+```
+
+本机语音测试生成临时证书并发送合成音频。签名升级测试使用一次性测试密钥。请勿将个人设置、证书私钥、发布私钥、房间邀请或下载记录加入仓库。
+
+## 组成与第三方组件
+
+- `desktop/` 包含 C++ 和 QML 客户端及测试。`core/` 包含片源匹配逻辑。`transfer/` 是独立下载进程。`server/` 是可选网页房间服务。`extension/` 是 Chromium 浏览器扩展。
+- `native/` 包含部署所需的 x64 运行组件、第三方许可与精简版 FFmpeg 8.1.4 的对应源码归档。FFmpeg 仅处理音频，见 [构建配置](native/FFmpeg-BUILD.txt)。Opus、RNNoise、LiveKit、Mumble 和 KEMAR 的说明分别随组件或资源提供。
+- 客户端动态链接 Qt。Qt、编译器运行库、OpenSSL、libtorrent、Boost 等组件各自适用其随附许可。请保留发行包中及源码树中的第三方声明。仓库公开并不改变各组件的原有授权。

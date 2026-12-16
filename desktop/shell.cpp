@@ -1,0 +1,334 @@
+#include "desktop.h"
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QFileDialog>
+#include <QFile>
+void updates(Desktop*,QSettings&,bool);
+#include <QApplication>
+#include <QClipboard>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QKeySequenceEdit>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QProgressBar>
+#include <QSystemTrayIcon>
+#include <QWindow>
+#include <QScreen>
+#include <QPointer>
+#include <QMenu>
+#include <QAbstractNativeEventFilter>
+#include <QDataStream>
+#include <QCoreApplication>
+#include <QLibrary>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <cmath>
+#include <windows.h>
+#include <mmsystem.h>
+
+namespace {
+void sound(int style,int volume,bool up,bool stereo=false){
+    if(!style||!volume)return;
+    static QByteArray wave;
+    PlaySoundW(nullptr,nullptr,0);wave.clear();
+    int samples=stereo?62000:12600,bytes=samples*4;
+    QDataStream out(&wave,QIODevice::WriteOnly);out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("RIFF",4);out<<quint32(bytes+36);out.writeRawData("WAVEfmt ",8);
+    out<<quint32(16)<<quint16(1)<<quint16(2)<<quint32(48000)<<quint32(192000)<<quint16(4)<<quint16(16);
+    out.writeRawData("data",4);out<<quint32(bytes);
+    for(int i=0;i<samples;++i){
+        bool second=i>=samples/2;
+        double t=(i%(samples/2))/48000.,f=(style==1?430:660)*(second==up?1.5:1.);
+        if(!stereo&&style==3)f=510+1200*t+(second==up?180:0);
+        double tone=std::sin(6.2831853*t*f);
+        if(!stereo&&style==2)tone=.8*tone+.2*std::sin(6.2831853*t*f*2.98);
+        auto x=qint16(110*volume*tone*std::min(t*150.,1.)*std::exp(-t*(stereo?5:33)));
+        out<<qint16(stereo&&second?0:x)<<qint16(stereo&&!second?0:x);
+    }
+    PlaySoundW(reinterpret_cast<const wchar_t*>(wave.constData()),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT);
+}
+class Keys final:public QObject,public QAbstractNativeEventFilter{
+public:
+    explicit Keys(Desktop &owner):QObject(&owner),desk(owner){qApp->installNativeEventFilter(this);}
+    ~Keys()override{qApp->removeNativeEventFilter(this);clear();}
+    void clear(){for(auto k:ids)UnregisterHotKey(nullptr,k);ids.clear();}
+    bool bind(int n,QKeySequence seq){
+        if(seq.isEmpty())return true;
+        auto c=seq[0];int key=c.key();auto mods=c.keyboardModifiers();
+        int flags=MOD_NOREPEAT|(mods&Qt::AltModifier?MOD_ALT:0)|(mods&Qt::ControlModifier?MOD_CONTROL:0)|
+                    (mods&Qt::ShiftModifier?MOD_SHIFT:0)|(mods&Qt::MetaModifier?MOD_WIN:0);
+        if(key>=Qt::Key_F1&&key<=Qt::Key_F24)key=VK_F1+key-Qt::Key_F1;
+        else if(flags==MOD_NOREPEAT)return false;
+        else if(key==Qt::Key_Up)key=VK_UP;
+        else if(key==Qt::Key_Down)key=VK_DOWN;
+        else if(key==Qt::Key_Left)key=VK_LEFT;
+        else if(key==Qt::Key_Right)key=VK_RIGHT;
+        else if((key<Qt::Key_0||key>Qt::Key_Z)&&key!=Qt::Key_Space)return false;
+        if(!RegisterHotKey(nullptr,200+n,flags,key))return false;
+        ids<<200+n;return true;
+    }
+    bool nativeEventFilter(const QByteArray &,void *raw,qintptr *)override{
+        auto m=static_cast<MSG*>(raw);if(m->message!=WM_HOTKEY||!ids.contains(m->wParam))return false;
+        auto &room=desk.room;auto &voice=desk.voice;
+        int code=int(m->wParam)-200;
+        if(code==0)room.toggle();
+        if(code==1||code==2)room.seek(room.timeline()["position"].toDouble()+(code==1?-10:10));
+        if(code==3)room.resync(false);
+        if(code==4)voice.setMic(!voice.info()["mic"].toBool());
+        if(code==5)voice.setDeaf(!voice.info()["deaf"].toBool());
+        return true;
+    }
+private:
+    Desktop &desk;QSet<int> ids;
+};
+const QStringList commands{"播放与暂停","快退十秒","快进十秒","重新同步","切换麦克风","切换耳机静音"};
+void accept(QDialog &box,QFormLayout &form){
+    auto b=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);form.addRow(b);
+    QObject::connect(b,&QDialogButtonBox::accepted,&box,&QDialog::accept);QObject::connect(b,&QDialogButtonBox::rejected,&box,&QDialog::reject);
+}
+}
+void Desktop::uiValue(const QString &key,int value){
+    if(key=="hall/shape"||key=="hall/style")prefs.setValue(key,qBound(0,value,3));
+    else if(key=="hall/radius"||key=="hall/glow"||key=="hall/curve")prefs.setValue(key,qBound(0,value,100));
+    else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
+    else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
+    else if(key=="notify/volume")prefs.setValue(key,qBound(0,value,100));
+    else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,2));
+    else return;
+    emit updated();
+}
+void Desktop::shell(QWindow *window){
+    qApp->setStyle("Fusion");
+    auto refresh=[this,current=-1]()mutable{
+        if(current==int(light()))return;
+        current=int(light());
+        QFile css(light()?":/ui/light.qss":":/ui/dark.qss");
+        if(css.open(QFile::ReadOnly))qApp->setStyleSheet(QString::fromUtf8(css.readAll()));
+    };
+    refresh();connect(this,&Desktop::updated,this,refresh);
+    QTimer::singleShot(4500,this,[this]{updates(this,prefs,true);});
+    primary=window;hotkeys=new Keys(*this);
+    if(qApp->platformName()=="windows"){
+        auto round=[](QWindow *w){
+            if(!w||!w->flags().testFlag(Qt::FramelessWindowHint))return;
+            using SetAttribute=HRESULT(WINAPI*)(HWND,DWORD,LPCVOID,DWORD);
+            static auto set=reinterpret_cast<SetAttribute>(QLibrary::resolve("dwmapi","DwmSetWindowAttribute"));
+            if(set){DWORD value=w->windowState()==Qt::WindowMaximized?1:2;
+                set(reinterpret_cast<HWND>(w->winId()),33,&value,sizeof(value));}
+        };
+        connect(qApp,&QGuiApplication::focusWindowChanged,this,round);
+        connect(window,&QWindow::windowStateChanged,this,[round,window]{round(window);});
+    }
+    if(qApp->platformName()!="offscreen"&&!qApp->arguments().contains("--demo")){
+        bool narrow=prefs.value("layout/view-00",1).toInt()==1;
+        int full=qBound(790,prefs.value("layout/full",1180).toInt(),8192);
+        int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
+        auto saved=prefs.value("layout/normal").toRect();
+        bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
+        if(expand)full=1180;
+        auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):window->screen();
+        if(!screen)screen=QGuiApplication::primaryScreen();
+        auto area=screen->availableGeometry();
+        window->setProperty("fullWidth",full);window->setProperty("sideWidth",side);
+        window->setProperty("compact",narrow);
+        QRect rect(QPoint{},QSize(qMin(area.width(),narrow?side:full),
+            qBound(520,saved.isValid()&&!expand?saved.height():810,qMax(520,area.height()))));
+        rect.moveCenter(area.center());
+        if(saved.isValid()){
+            int x=saved.left(),y=saved.top();
+            if(expand){
+                if(saved.width()==1080)x-=(rect.width()-saved.width())/2;
+                y-=(rect.height()-saved.height())/2;
+            }
+            int left=qBound(area.left(),x,qMax(area.left(),area.right()-rect.width()+1));
+            int top=qBound(area.top(),y,qMax(area.top(),area.bottom()-rect.height()+1));
+            rect.moveTopLeft(QPoint(left,top));
+        }
+        window->setGeometry(rect);
+        auto save=[this]{
+            if(!primary||primary->visibility()!=QWindow::Windowed||primary->height()<520)return;
+            bool compact=primary->property("compact").toBool();
+            prefs.setValue("layout/sizeV2",true);
+            prefs.setValue("layout/normal",primary->geometry());
+            prefs.setValue("layout/full",compact?primary->property("fullWidth").toInt():primary->width());
+            prefs.setValue("layout/side",compact?primary->width():primary->property("sideWidth").toInt());
+        };
+        auto debounce=new QTimer(this);debounce->setSingleShot(true);debounce->setInterval(260);
+        auto saveSoon=[debounce]{debounce->start();};
+        connect(window,&QWindow::xChanged,this,saveSoon);connect(window,&QWindow::yChanged,this,saveSoon);
+        connect(window,&QWindow::heightChanged,this,saveSoon);connect(window,&QWindow::widthChanged,this,saveSoon);
+        connect(debounce,&QTimer::timeout,this,save);
+        connect(qApp,&QCoreApplication::aboutToQuit,this,save);
+    }
+    applyKeys();
+    auto tray=new QSystemTrayIcon(QApplication::windowIcon(),this);tray->setToolTip("CineSync · 个人版");
+    auto menu=new QMenu;
+    connect(tray,&QObject::destroyed,menu,&QMenu::deleteLater);
+    auto show=[window]{window->showNormal();window->raise();window->requestActivate();};
+    menu->addAction("显示 CineSync",this,show);
+    menu->addAction("切换闭麦",this,[this]{voice.setMic(!voice.info()["mic"].toBool());});
+    menu->addAction("退出",this,[this]{
+        if((room.online()||voice.online())&&QMessageBox::question(nullptr,"退出","断开当前语音和观影连接并退出？")!=QMessageBox::Yes)return;
+        qApp->quit();
+    });
+    connect(tray,&QSystemTrayIcon::activated,this,[show](auto r){if(r==QSystemTrayIcon::Trigger||r==QSystemTrayIcon::DoubleClick)show();});
+    tray->setContextMenu(menu);
+    auto apply=[this,tray]{tray->setVisible(prefs.value("tray",false).toBool()&&QSystemTrayIcon::isSystemTrayAvailable());};
+    apply();connect(this,&Desktop::updated,tray,apply);
+    connect(&voice,&Voice::changed,this,[this]{alerts(true,voice.info());});
+    connect(&room,&Room::changed,this,[this]{alerts(false,room.info());});
+}
+void Desktop::alerts(bool isVoice,QVariantMap state){
+    auto &last=isVoice?lastVoice:lastRoom;
+    auto current=state["members"].toList();
+    auto channel=state["channel"].toInt();
+    if(!state["online"].toBool()||last.isEmpty()||(isVoice&&channel!=lastChannel)){
+        if(isVoice)lastChannel=channel;last=current;return;
+    }
+    if(current==last)return;
+    auto prior=last;last=current;
+    bool alerts=prefs.value(isVoice?"notify/voice":"notify/movie",true).toBool();
+    auto names=[isVoice](QVariantList rows){
+        QMap<QString,QString> out;
+        for(auto r:rows){auto m=r.toMap();out[m[isVoice?"id":"uid"].toString()]=m["name"].toString();}
+        return out;
+    };
+    auto a=names(prior),b=names(current);
+    for(bool joined:{true,false}){
+        auto &before=joined?a:b;auto &after=joined?b:a;
+        QStringList changes;
+        for(auto i=after.cbegin();i!=after.cend();++i)if(!before.contains(i.key()))changes<<i.value();
+        if(changes.isEmpty())continue;
+        if(!alerts||!prefs.value("notify/popup",true).toBool())
+            emit room.event(QString(isVoice?"语音频道":"观影房间")+(joined?"加入 ":"离开 ")+changes.join("、"));
+        if(!alerts)continue;
+        if(prefs.value("notify/popup",true).toBool())
+            emit memberAlert(joined,changes.first()+(changes.size()>1?QString(" 等 %1 人").arg(changes.size()):QString()),
+                             isVoice?"语音频道":"观影房间");
+        if(!voice.info()["deaf"].toBool())sound(prefs.value(joined?"notify/in":"notify/out").toInt(),prefs.value("notify/volume",30).toInt(),joined);
+    }
+}
+void Desktop::launchDemo(int guests){
+    if(!QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--demo",QString::number(qBound(1,guests,7))}))
+        emit toast("无法启动演示窗口",false);
+}
+void Desktop::threshold(double value){
+    if(!std::isfinite(value))return;
+    value=qBound(.05,value,3.);prefs.setValue("sync/threshold",value);room.setThreshold(value);
+}
+bool Desktop::setKey(int index,int key,int modifiers){
+    if(index<0||index>=commands.size())return false;
+    if(key&&!(key>=Qt::Key_F1&&key<=Qt::Key_F24)&&
+        !(modifiers&(Qt::AltModifier|Qt::ControlModifier|Qt::ShiftModifier|Qt::MetaModifier)))return false;
+    if(key&&!((key>=Qt::Key_0&&key<=Qt::Key_9)||(key>=Qt::Key_A&&key<=Qt::Key_Z)||
+            (key>=Qt::Key_F1&&key<=Qt::Key_F24)||key==Qt::Key_Space||key==Qt::Key_Up||key==Qt::Key_Down||key==Qt::Key_Left||key==Qt::Key_Right))return false;
+    auto seq=key?QKeySequence(QKeyCombination(Qt::KeyboardModifiers(modifiers),Qt::Key(key))):QKeySequence();
+    for(int i=0;key&&i<commands.size();++i)
+        if(i!=index&&seq==QKeySequence(prefs.value("keys/"+QString::number(i)).toString()))return false;
+    if(auto k=static_cast<Keys*>(hotkeys)){
+        k->clear();bool available=k->bind(index,seq);
+        if(!available){applyKeys();return false;}
+    }
+    prefs.setValue("keys/"+QString::number(index),seq.toString());applyKeys();return true;
+}
+void Desktop::applyKeys(){
+    if(!hotkeys)return;
+    auto k=static_cast<Keys*>(hotkeys);k->clear();
+    for(int i=0;i<commands.size();i++)
+        if(!k->bind(i,QKeySequence(prefs.value("keys/"+QString::number(i)).toString())))emit toast(commands[i]+" 快捷键不可用",false);
+}
+bool Desktop::hideInTray(){
+    if(primary&&prefs.value("tray").toBool()&&QSystemTrayIcon::isSystemTrayAvailable()){primary->hide();return true;}
+    return false;
+}
+void Desktop::shellOptions(QString op){
+    if(op=="addServer"&&installed("voice")){voice.connectionDialog("",64738,-1,prefs.value("nickname","我").toString());return;}
+    if(op=="listen-in"||op=="listen-out"){
+        bool joined=op=="listen-in";
+        sound(prefs.value(joined?"notify/in":"notify/out").toInt(),prefs.value("notify/volume",30).toInt(),joined);return;
+    }
+    if(op=="stereo"){sound(1,35,true,true);return;}
+    if(op=="legacy"){importBeta();return;}
+    if(op=="update"){updates(this,prefs,false);return;}
+    if(op=="check"){
+        QDialog d;d.setWindowTitle("单人测试");d.setMinimumWidth(390);QFormLayout form(&d);
+        form.setContentsMargins(20,20,20,20);form.setVerticalSpacing(11);
+        auto title=new QLabel("耳机试听与自检");title->setStyleSheet("font-size:18px");form.addRow(title);
+        VoiceAudio test(true);test.start();test.receive(1,VoiceAudio::testTone());
+        form.addRow("Qt",new QLabel(qVersion()));
+        form.addRow("Opus 编解码",new QLabel(test.decoded()?"正常":"不可用"));
+        form.addRow("RNNoise",new QLabel(VoiceAudio::noiseAvailable()?"可用":"不可用"));
+        form.addRow("音轨读取",new QLabel(QFileInfo::exists(QCoreApplication::applicationDirPath()+"/ffmpeg.exe")?"可用":"未找到"));
+        form.addRow("收藏扩展",new QLabel(bookmarkPort?"本机服务正常":"未启动"));
+        form.addRow("设备数量",new QLabel(QString("输入 %1   输出 %2").arg(VoiceAudio::devices(true).size()).arg(VoiceAudio::devices(false).size())));
+        auto tone=new QPushButton("试听左右声道");form.addRow(tone);
+        connect(tone,&QPushButton::clicked,&d,[]{sound(1,35,true,true);});
+        auto testMic=new QPushButton("测试麦克风电平（不录音）");form.addRow(testMic);
+        auto bar=new QProgressBar;bar->setRange(0,100);bar->setValue(0);form.addRow(bar);
+        testMic->setEnabled(!voice.online());VoiceAudio local(false);
+        connect(testMic,&QPushButton::clicked,&d,[&]{
+            local.configure(voice.audioPreferences());local.start();
+            if(!local.microphone(true)){local.close();testMic->setText("设备不可用");return;}
+            testMic->setEnabled(false);QTimer::singleShot(4000,&d,[&]{local.close();testMic->setEnabled(true);});
+        });
+        connect(&local,&VoiceAudio::level,bar,&QProgressBar::setValue);
+        auto row=new QHBoxLayout;auto save=new QPushButton("保存报告");auto finish=new QPushButton("完成");
+        finish->setObjectName("brand");row->addStretch();row->addWidget(save);row->addWidget(finish);form.addRow(row);
+        connect(finish,&QPushButton::clicked,&d,&QDialog::accept);
+        connect(save,&QPushButton::clicked,&d,[&]{
+            auto file=QFileDialog::getSaveFileName(&d,"保存自检报告","CineSync-自检.txt","文本 (*.txt)");
+            if(file.isEmpty())return;
+            QStringList lines{"CineSync   "+QDateTime::currentDateTime().toString(Qt::ISODate)};
+            for(int i=0;i<form.rowCount();++i){
+                auto label=form.itemAt(i,QFormLayout::LabelRole),value=form.itemAt(i,QFormLayout::FieldRole);
+                if(!label||!value)continue;
+                auto a=qobject_cast<QLabel*>(label->widget()),b=qobject_cast<QLabel*>(value->widget());
+                if(a&&b)lines<<a->text()+"    "+b->text();
+            }
+            auto bytes=lines.join("\r\n").toUtf8();QSaveFile out(file);
+            if(!out.open(QFile::WriteOnly)||out.write(bytes)!=bytes.size()||!out.commit())
+                QMessageBox::warning(&d,"保存失败","请更换目标位置");
+            else save->setText("已保存");
+        });
+        d.exec();local.close();return;
+    }
+    QDialog box;box.setMinimumWidth(375);QFormLayout form(&box);
+    if(op=="keys"){
+        box.setWindowTitle("全局快捷键");QList<QKeySequenceEdit*> edits;
+        form.addRow(new QLabel("支持功能键，以及带修饰键的字母、数字、方向键和空格"));
+        for(int i=0;i<commands.size();i++){
+            auto edit=new QKeySequenceEdit(QKeySequence(prefs.value("keys/"+QString::number(i)).toString()));
+            edit->setMaximumSequenceLength(1);edit->setClearButtonEnabled(true);edits<<edit;form.addRow(commands[i],edit);
+        }
+        accept(box,form);if(!box.exec())return;
+        for(int i=0;i<edits.size();i++)prefs.setValue("keys/"+QString::number(i),edits[i]->keySequence().toString());
+        applyKeys();return;
+    }
+    box.setWindowTitle("成员进出通知");
+    QMap<QString,QCheckBox*> flags;
+    for(auto key:QStringList{"voice","movie","popup"}){
+        auto cb=new QCheckBox(key=="voice"?"语音频道":key=="movie"?"观影房间":"显示右下角通知");
+        cb->setChecked(prefs.value("notify/"+key,true).toBool());form.addRow(cb);flags[key]=cb;
+    }
+    auto volume=new QSpinBox;volume->setRange(0,100);volume->setValue(prefs.value("notify/volume",30).toInt());volume->setSuffix("%");form.addRow("音量",volume);
+    for(auto key:QStringList{"in","out"}){
+        auto effect=new QComboBox;effect->setObjectName(key);effect->addItems({"关闭","轻铃","木琴","水滴"});effect->setCurrentIndex(prefs.value("notify/"+key,0).toInt());
+        auto preview=new QPushButton("试听");auto row=new QHBoxLayout;row->addWidget(effect);row->addWidget(preview);form.addRow(key=="in"?"加入":"退出",row);
+        connect(preview,&QPushButton::clicked,&box,[=]{sound(effect->currentIndex(),volume->value(),key=="in");});
+    }
+    auto bubbles=new QCheckBox("在座位上显示观影消息");bubbles->setChecked(!setting("noBubbles"));form.addRow(bubbles);
+    auto lo=new QSpinBox,hi=new QSpinBox;lo->setRange(1,30);hi->setRange(1,60);
+    lo->setValue(prefs.value("bubbleMin",4).toInt());hi->setValue(prefs.value("bubbleMax",12).toInt());
+    form.addRow("气泡最短秒数",lo);form.addRow("气泡最长秒数",hi);
+    accept(box,form);if(!box.exec())return;
+    prefs.setValue("noBubbles",!bubbles->isChecked());prefs.setValue("bubbleMin",lo->value());prefs.setValue("bubbleMax",qMax(lo->value(),hi->value()));
+    for(auto it=flags.cbegin();it!=flags.cend();++it)prefs.setValue("notify/"+it.key(),it.value()->isChecked());
+    for(auto f:box.findChildren<QComboBox*>())prefs.setValue("notify/"+f->objectName(),f->currentIndex());
+    prefs.setValue("notify/volume",volume->value());
+}

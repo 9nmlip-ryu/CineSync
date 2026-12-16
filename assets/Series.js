@@ -1,0 +1,132 @@
+function key(s) {
+    return String(s||"").toLowerCase().replace(/[\s._・·,，:：!！?？()（）【】\[\]'’\-—_]/g,"")
+}
+function pad(n) { return (n<10?"0":"")+n }
+function number(s) {
+    if (!s) return 1
+    if (/^\d+$/.test(s)) return Number(s)
+    var table="〇一二三四五六七八九", a=s.split("十")
+    if (a.length===1) return Math.max(1,table.indexOf(s))
+    return (a[0]?table.indexOf(a[0]):1)*10+(a[1]?table.indexOf(a[1]):0)
+}
+function clean(s) {
+    return String(s||"").replace(/^\s*\[[^\]]+\]\s*(?=[^\[])/,"")
+        .replace(/^\s*\[[^\]]+\]\[([^\]]+)\].*$/,"$1")
+        .replace(/\s*\[.*$/,"").replace(/[._]+/g," ").replace(/^[\s\-–—(]+|[\s\-–—(]+$/g,"").trim()
+}
+function parse(filename,parent,ancestor,title,ep) {
+    var name=String(filename||"").replace(/\.[a-zA-Z0-9]{2,5}$/,"").replace(/【/g,"[").replace(/】/g,"]")
+    var fallback=/^S(\d{1,2})E(\d{1,4})$/i.exec(ep||"")
+    var sm=/(?:^|[\s.\-_[(])(?:S(?:eason)?[ ._-]*|第)([0-9一二三四五六七八九十]{1,2})(?:季|期|(?=$|[ ._\-\])]|E\d))/i
+    var chinese=/第\s*([0-9一二三四五六七八九十]{1,2})\s*[季期]/
+    var m=/S(\d{1,2})[\s._-]*E(\d{1,4})(?!\d)/i.exec(name)
+    var ss=sm.exec(name)||chinese.exec(name),folderSeason=sm.exec(parent)||chinese.exec(parent)
+    var season=m?Number(m[1]):ss?number(ss[1]):folderSeason?number(folderSeason[1]):fallback?Number(fallback[1]):1
+    var special=/(?:^|[\s._\[\-])(NCOP|NCED|OVA|OAD|SP|PV|OP|ED|特典|特别篇|特别编)[ ._-]*(\d{1,3})?(?=$|[\s._\]\-])/i.exec(name)
+    var marker=m || special || /第\s*(\d{1,4})\s*[话話集回]/.exec(name) ||
+        /(?:^|[\s.\-_\[])(?:EP?|Episode)[ ._-]*(\d{1,4})(?!\d)/i.exec(name) ||
+        /(?:^|\[\s*| [–—-] |[_\.])(\d{1,3})(?:v\d+)?(?=$|[\s.\]_\-])/i.exec(name) ||
+        /\s(\d{2,3})(?:v\d+)?(?=\s*(?:$|\[|\())/i.exec(name)
+    var n=m?Number(m[2]):special?Number(special[2]||1):marker?Number(marker[1]):fallback?Number(fallback[2]):0
+    var kind=special?special[1].toUpperCase():""
+    if (special) season=0
+    var show=!!(marker||fallback)
+    var work=String(title||"")
+    if (show) {
+        var end=marker?marker.index:name.length
+        if (ss && ss.index<end) end=ss.index
+        var prefix=name.slice(0,end).replace(/\s*[(\[]?(?:19|20)\d\d[)\]]?\s*$/,"")
+        work=clean(prefix)
+        if (!work || /^\[[^\]]+\]$/.test(work)) {
+            var folder=folderSeason?String(parent).slice(0,folderSeason.index):parent
+            work=clean(folder)||clean(ancestor)||title
+        }
+    }
+    if (!show && name.indexOf("][")>0 && (work.indexOf("][")>=0 || work.indexOf("[")===0))
+        work=clean(name)||work
+    return {title:work||name,show:show,season:season,number:n,kind:kind,
+            ep:show?"S"+pad(season)+"E"+pad(n):""}
+}
+function group(rows,aliases) {
+    var lookup={}, byKey={}, works=[]
+    for (var a=0;a<aliases.length;a++) {
+        var set=aliases[a]
+        for (var b=0;b<set.length;b++) lookup["#"+key(set[b])]=set
+    }
+    for(var i=0;i<rows.length;i++) {
+        var r=rows[i], desc=parse(r.filename,r.folder,r.ancestor,r.title,r.ep)
+        if (r.customTitle) desc.title=r.title
+        if (r.customEpisode) {
+            var ep=/^S(\d+)E(\d+)$/i.exec(r.ep)
+            desc.show=!!ep;desc.season=ep?Number(ep[1]):1;desc.number=ep?Number(ep[2]):0;desc.kind=""
+        }
+        var known=lookup["#"+key(desc.title)]
+        var title=r.seriesName || (known?known[0]:desc.title)
+        var id=r.groupId||(desc.show?"series/":"film/")+key(title)+(desc.show?"":"/"+(r.year||""))
+        var w=byKey[id]
+        if (!w) {
+            var preferred=known?known.filter(function(s){return /[\u3400-\u9fff]/.test(s) && !/[\u3040-\u30ff]/.test(s)})[0]:""
+            var display=r.displayTitle || (r.customTitle||r.seriesName?title:preferred||title)
+            w={id:id,web:!!r.web,title:display,series:desc.show,year:r.year||"",cover:"",banner:"",logo:"",seasons:[],seasonMap:{},episodes:0,
+               files:[],favorite:false,added:0,latest:0,lastId:0,
+               words:[display,title,known?known.join(" "):"",desc.show?"剧集 电视剧":"电影"],category:r.category||(known?"动画":desc.show?"电视剧":"电影")}
+            byKey[id]=w;works.push(w)
+        }
+        var season=w.seasonMap[desc.season]
+        if(!season) {
+            season={id:desc.season,label:desc.season===0?"特别篇":"第 "+desc.season+" 季",entries:[],map:{}}
+            w.seasonMap[desc.season]=season;w.seasons.push(season)
+        }
+        var episodeKey=desc.kind+"."+desc.number, item=season.map[episodeKey]
+        if (!item) {
+            item={num:desc.number,kind:desc.kind,label:desc.show?(desc.kind?desc.kind+" "+pad(desc.number):"第 "+pad(desc.number)+" 集"):"正片",
+                  files:[],seen:false,code:desc.ep}
+            season.map[episodeKey]=item;season.entries.push(item);w.episodes++
+        }
+        item.files.push(r);item.seen=item.seen||!!r.seen
+        w.files.push(r)
+        if (Number(r.played)>w.latest) {w.latest=Number(r.played);w.lastId=r.ident}
+        w.words.push([r.category,r.title,r.displayTitle,r.filename,r.aliases,r.sub,desc.ep,r.folder].join(" "))
+        if(!w.cover && r.poster) w.cover=r.poster
+        if(!w.banner && r.banner) w.banner=r.banner
+        if(!w.logo && r.logo) w.logo=r.logo
+        w.favorite=w.favorite||!!r.favorite
+        w.added=Math.max(w.added,r.ident)
+    }
+    for (var j=0;j<works.length;j++) {
+        var g=works[j]
+        g.seasons.sort(function(a,b){return (a.id||999)-(b.id||999)})
+        for (var k=0;k<g.seasons.length;k++) {
+            var s=g.seasons[k]
+            s.entries.sort(function(a,b){return a.num-b.num || a.kind.localeCompare(b.kind)})
+            for (var q=0;q<s.entries.length;q++) s.entries[q].files.sort(function(a,b){
+                return (Number(b.played)||0)-(Number(a.played)||0) || a.ident-b.ident
+            })
+        }
+        g.meta=g.series?((g.seasons.length>1?g.seasons.length+" 季   ·   ":"")+g.episodes+" 集"):
+             (g.year || "电影")+(g.files.length>1?"   ·   "+g.files.length+" 个版本":"")
+        if(g.web)g.meta="在线  ·  "+(g.files[0].quality||g.files[0].folder)
+        g.search=key(g.words.join(" "))
+        var h=0
+        for (var c=0;c<g.title.length;c++) h=(h*31+g.title.charCodeAt(c))%65521
+        g.hue=h%8
+    }
+    works.sort(function(a,b){return a.title.localeCompare(b.title)})
+    return works
+}
+function filter(works,query) {
+    var tokens=String(query).toLowerCase().trim().split(/\s+/).map(key)
+    return works.filter(function(w){return tokens.every(function(t){return w.search.indexOf(t)>=0})})
+}
+function pick(work,seasonId,fileId) {
+    var season=work.seasons[0]
+    for(var i=0;i<work.seasons.length;i++) {
+        var s=work.seasons[i]
+        if(s.id===seasonId) season=s
+        if(fileId) for(var j=0;j<s.entries.length;j++) {
+            var e=s.entries[j]
+            for(var k=0;k<e.files.length;k++) if(e.files[k].ident===fileId) return {season:s,episode:e,file:e.files[k]}
+        }
+    }
+    return {season:season,episode:season.entries[0],file:season.entries[0].files[0]}
+}

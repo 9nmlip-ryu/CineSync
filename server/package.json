@@ -1,0 +1,20 @@
+{
+  "name": "cinesync-sync-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CineSync 私人同步服务（自托管）",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "codes": "node src/codes.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  },
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,269 @@
+#include "room.h"
+#include <QJsonDocument>
+#include <QMessageAuthenticationCode>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QDateTime>
+
+QString roomId() {
+    QByteArray bytes(16,Qt::Uninitialized);
+    for (int i=0;i<16;i+=4) {
+        auto n=QRandomGenerator::system()->generate();
+        memcpy(bytes.data()+i,&n,4);
+    }
+    return QString::fromLatin1(bytes.toHex());
+}
+QByteArray roomProof(const QString &key,const QString &nonce) {
+    return QMessageAuthenticationCode::hash("lite-route:"+nonce.toLatin1(),key.toLatin1(),QCryptographicHash::Sha256).toHex();
+}
+static bool opaque(const QString &text) {
+    static QRegularExpression re("^[a-f0-9]{32}$");
+    return re.match(text).hasMatch();
+}
+static bool validSeat(const QString &text) {
+    return text.size()==2 && QString("ABCD").contains(text.at(0)) && QString("123456").contains(text.at(1));
+}
+static void sendPacket(QTcpSocket *s,const QJsonObject &o) {
+    if (s->state()!=QAbstractSocket::ConnectedState) return;
+    if (s->bytesToWrite()>2500000) { s->disconnectFromHost(); return; }
+    s->write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');
+}
+RoomHost::RoomHost() {
+    clock.start();
+    connect(&server,&QTcpServer::newConnection,this,[this]{accept(server);});
+    connect(&alternate,&QTcpServer::newConnection,this,[this]{accept(alternate);});
+    connect(&reap,&QTimer::timeout,this,[this]{
+        for (auto s:peers.keys()) {
+            auto v=peers.value(s);
+            if (clock.elapsed()-v.seen>(v.ready?16000:6000)) s->abort();
+        }
+    });
+}
+RoomHost::~RoomHost() { stop(); }
+QString RoomHost::listen(const QHostAddress &address,quint16 port,const QString &uid,const QString &token,const QHostAddress &backup) {
+    stop();
+    if (!server.listen(address,port)) return {};
+    host=leader=uid;
+    secret=token;
+    key=roomId();
+    mode="all";
+    seq=0;
+    reap.start(2000);
+    QString addr=address.toString();
+    if (addr.contains(':')) addr="["+addr+"]";
+    QString via;
+    if(!backup.isNull()&&backup!=address&&alternate.listen(backup,server.serverPort()))
+        via="?via="+backup.toString();
+    return QString("cinesync://%1:%2%3#%4").arg(addr).arg(server.serverPort()).arg(via,key);
+}
+QString RoomHost::remoteAddress()const{
+    for(auto s:peers.keys())if(peers[s].ready&&peers[s].uid!=host)return s->peerAddress().toString();
+    return {};
+}
+void RoomHost::stop() {
+    reap.stop();
+    server.close();alternate.close();
+    for (auto s:peers.keys()) {
+        s->disconnect(this);
+        s->abort();
+        s->deleteLater();
+    }
+    peers.clear();schedule={};holds={};calibration={};page={};calibrating=false;
+    media.clear();
+    key.clear();
+}
+void RoomHost::sendAll(const QJsonObject &o,QTcpSocket *except) {
+    for (auto s:peers.keys()) if (s!=except && peers.value(s).ready) sendPacket(s,o);
+}
+void RoomHost::publish() {
+    QJsonArray members;
+    for (auto &p:peers) if (p.ready) members.append(p.profile);
+    sendAll({{"t","room"},{"host",host},{"leader",leader},{"control",mode},{"members",members},
+             {"schedule",schedule.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(schedule)},
+             {"calib",calibrating?QJsonValue(QJsonObject{{"ready",QJsonArray::fromStringList(calibration.keys())}}):QJsonValue(QJsonValue::Null)},{"hold",holds}});
+}
+void RoomHost::drop(QTcpSocket *s) {
+    auto p=peers.take(s);
+    s->deleteLater();
+    if (!p.ready) return;
+    holds.remove(p.uid);calibration.remove(p.uid);
+    if (leader==p.uid) { calibrating=false;page={};leader=host; media.clear(); }
+    publish();
+}
+void RoomHost::accept(QTcpServer &listener) {
+    while (auto s=listener.nextPendingConnection()) {
+        if (peers.size()>=24) { s->abort(); s->deleteLater(); continue; }
+        peers[s].seen=clock.elapsed();
+        s->setSocketOption(QAbstractSocket::LowDelayOption,1);
+        s->setReadBufferSize(2400001);
+        connect(s,&QTcpSocket::disconnected,this,[this,s]{drop(s);});
+        connect(s,&QTcpSocket::readyRead,this,[this,s]{
+            while (peers.contains(s) && s->canReadLine()) {
+                const auto line=s->readLine();
+                if (line.size()>(peers[s].ready?2400000:4096)) {s->abort(); return;}
+                const auto doc=QJsonDocument::fromJson(line);
+                if (!doc.isObject()) {s->abort(); return;}
+                packet(s,doc.object());
+                if (s->state()!=QAbstractSocket::ConnectedState) return;
+            }
+            if (s->bytesAvailable()>=2400000) s->abort();
+        });
+    }
+}
+void RoomHost::packet(QTcpSocket *s,QJsonObject o) {
+    auto &p=peers[s];
+    const QString t=o["t"].toString();
+    const auto now=clock.elapsed();
+    if (now-p.window>=1000) {p.window=now;p.count=0;}
+    if (++p.count>60) {s->abort();return;}
+    p.seen=now;
+    auto reject=[s](const QString &msg){
+        sendPacket(s,{{"t","error"},{"text",msg}});
+        s->disconnectFromHost();
+    };
+    auto available=[&](const QString &seat){
+        if (!validSeat(seat)) return false;
+        for (const auto &m:peers) if (&m!=&p && m.ready && m.profile["seat"]==seat) return false;
+        return true;
+    };
+    if (!p.ready) {
+        if (t=="path" && ++p.probes<=3 && opaque(o["nonce"].toString())) {
+            sendPacket(s,{{"t","path"},{"mac",QString::fromLatin1(roomProof(key,o["nonce"].toString()))}});
+            return;
+        }
+        auto uid=o["uid"].toString(),token=o["token"].toString();
+        if (t!="hello" || o["proto"]!=5) return reject("直连协议版本不兼容");
+        if (!opaque(uid) || !opaque(token) || key!=o["key"].toString() || (uid==host && token!=secret))
+            return reject("邀请无效，请重新复制链接");
+        int count=0;
+        for (auto old:peers.keys()) {
+            auto &v=peers[old];
+            if (!v.ready) continue;
+            if (v.uid!=uid) { ++count; continue; }
+            if (token!=v.token) return reject("该身份已经在线");
+            o["seat"]=v.profile["seat"];
+            v.ready=false;
+            old->disconnectFromHost();
+        }
+        if (count>=8) return reject("房间已满，最多 8 人");
+        QString seat=o["seat"].toString();
+        for (QString preferred:{"C3","C4","B3","B4","C2","C5","B2","B5"})
+            if (!available(seat)) seat=preferred;
+        auto name=o["name"].toString().simplified().left(20);
+        p.uid=uid; p.token=token; p.ready=true;
+        p.profile={{"uid",uid},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
+                   {"tz",qBound(-720,o["tz"].toInt(),840)},{"src",o["src"].toString().left(20)},
+                   {"offset",0},{"offset_on",false},{"requesting",false}};
+        sendPacket(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","3.0.0-beta.2.7"}});
+        publish();
+        if(!page.isEmpty()&&uid!=leader)sendPacket(s,{{"t","page"},{"from",leader},{"page",page}});
+        if (!media.isEmpty() && uid!=leader) sendPacket(s,{{"t","media"},{"from",leader},{"data",media}});
+        return;
+    }
+    const bool lead=p.uid==leader;
+    if (t=="ping") {
+        if (o["ts"].isDouble()) sendPacket(s,{{"t","pong"},{"ts",o["ts"]},{"utc",QDateTime::currentMSecsSinceEpoch()/1000.}});
+        return;
+    }
+    if (t=="hb" || t=="state") {
+        if (!o["playing"].isBool() || !o["pos"].isDouble() || qAbs(o["pos"].toDouble())>1e7) return;
+        if (t=="state" && mode=="leader" && !lead) return;
+        QJsonObject frame{{"t",t},{"from",p.uid},{"pos",o["pos"]},{"playing",o["playing"]},
+                          {"dur",o["dur"].toDouble()},{"rtt",o["rtt"].toDouble()}};
+        if (opaque(o["clip"].toString())) frame["clip"]=o["clip"];
+        if (t=="state") {
+            frame["seq"]=++seq;
+            frame["op"]=o["op"].toInt();
+            frame["reason"]=o["reason"].toString().left(12);
+        }
+        sendAll(frame,t=="hb"?s:nullptr);
+        return;
+    }
+    if (t=="media" && lead) {
+        auto data=o["data"].toString();
+        if (data.size()>2048) return;
+        auto v=QJsonDocument::fromJson(data.toUtf8()).object();
+        auto movie=v["movie"];
+        if (!opaque(v["id"].toString()) || (!movie.isNull() && !validMovie(movie.toObject()))) return;
+        media=QString::fromUtf8(QJsonDocument(QJsonObject{{"id",v["id"]},{"movie",movie}}).toJson(QJsonDocument::Compact));
+        sendAll({{"t","media"},{"from",p.uid},{"data",media}},s);
+        return;
+    }
+    if(t=="resource"){
+        auto data=o["data"].toString();
+        if(data.size()<=1400000)sendAll({{"t","resource"},{"data",data},{"from",p.uid}},s);
+        return;
+    }
+    if(t=="page"&&lead){
+        auto next=o["page"].toObject();
+        if(next["url"].toString().size()>2048||next["id"].toString().size()>256)return;
+        page={{"id",next["id"]},{"url",next["url"]}};
+        sendAll({{"t","page"},{"from",p.uid},{"page",page}},s);return;
+    }
+    if(t=="hold"){
+        auto reason=o["reason"].toString();
+        if(reason=="ad"||reason=="buffering")holds[p.uid]=reason;else holds.remove(p.uid);
+        publish();return;
+    }
+    if(t=="schedule"&&(lead||mode=="all")){
+        if(o["utc"].isNull())schedule={};
+        else if(o["utc"].toDouble()>0&&o["utc"].toDouble()<17179869184.&&o["start"].toDouble(-1)>=0&&o["start"].toDouble()<1e7)
+            schedule={{"utc",o["utc"]},{"start",o["start"]},{"by",p.uid}};
+        publish();return;
+    }
+    if((t=="calib_start"||t=="calib_cancel")&&lead){
+        calibrating=t=="calib_start";calibration={};publish();return;
+    }
+    if(t=="calib_ready"&&calibrating&&o["pos"].toDouble(-1)>=0&&o["pos"].toDouble()<1e7){
+        calibration[p.uid]=o["pos"].toDouble();
+        if(calibration.contains(leader)){
+            double base=0;
+            for(auto &member:peers)if(member.uid==leader&&member.profile["offset_on"].toBool())base=member.profile["offset"].toDouble();
+            bool complete=true;
+            for(auto &member:peers)if(member.ready){
+                if(!calibration.contains(member.uid)){complete=false;continue;}
+                if(member.uid==leader)continue;
+                member.profile["offset"]=calibration[member.uid].toDouble()-calibration[leader].toDouble()+base;
+                member.profile["offset_on"]=true;
+            }
+            calibrating=!complete;
+        }
+        publish();return;
+    }
+    if(t.startsWith("align_")){
+        if(QJsonDocument(o).toJson(QJsonDocument::Compact).size()>14000)return;
+        o["from"]=p.uid;
+        if((lead&&t=="align_feat")||t=="align_report")sendAll(o,s);
+        if((lead&&t=="align_result")||(!lead&&t=="align_back")){
+            auto to=lead?o["to"].toString():leader;
+            for(auto peer:peers.keys())if(peers[peer].ready&&peers[peer].uid==to)sendPacket(peer,o);
+        }
+        return;
+    }
+    if (t=="chat") {
+        auto text=o["text"].toString().trimmed().left(500);
+        auto image=o["img"].toString();
+        if(image.size()>2100000)return;
+        if (!text.isEmpty()||!image.isEmpty())
+            sendAll({{"t","chat"},{"img",image},{"kind","chat"},{"from",p.uid},{"seat",p.profile["seat"]},
+                     {"name",p.profile["name"]},{"text",text},{"ts",QDateTime::currentMSecsSinceEpoch()/1000.}});
+        return;
+    }
+    if (t=="seat" && available(o["seat"].toString())) p.profile["seat"]=o["seat"];
+    else if (t=="offset" && o["value"].isDouble() && qAbs(o["value"].toDouble())<=86400) {
+        p.profile["offset"]=o["value"]; p.profile["offset_on"]=o["on"].toBool();
+    } else if (t=="control" && lead && (o["mode"]=="all" || o["mode"]=="leader")) mode=o["mode"].toString();
+    else if (t=="leader_request" && !lead) p.profile["requesting"]=o["on"].toBool();
+    else if(t=="leader_deny"&&lead){
+        for(auto &other:peers)if(other.ready&&other.uid==o["to"].toString())other.profile["requesting"]=false;
+    }
+    else if (t=="leader_give" && lead) {
+        for (auto &other:peers) if (other.ready && other.uid==o["to"].toString() && other.uid!=leader) {
+            leader=other.uid;calibrating=false;page={};
+            other.profile["requesting"]=false;
+            media.clear();
+            break;
+        }
+    } else return;
+    publish();
+}

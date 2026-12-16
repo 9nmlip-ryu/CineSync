@@ -1,0 +1,26 @@
+import QtQuick
+import QtQuick.Controls.Basic
+ComboBox {
+    id: combo
+    implicitHeight:34;implicitWidth:210
+    leftPadding:12;rightPadding:25;hoverEnabled:true
+    contentItem:Txt {text:combo.displayText}
+    background:Rectangle{color:combo.hovered?Theme.hover:Theme.btn;border.color:combo.visualFocus?Theme.orange:Theme.edge;radius:8}
+    indicator: Icon {name:"down";size:14;tint:Theme.dim;x:combo.width-23;anchors.verticalCenter:parent.verticalCenter}
+    delegate:ItemDelegate {
+        required property int index
+        width:combo.width-10;height:33
+        contentItem:Txt {text:combo.textAt(index);color:highlighted?Theme.orange:Theme.ink}
+        highlighted:combo.highlightedIndex===index
+        background:Rectangle {radius:6;color:parent.highlighted?Theme.selected:"transparent"}
+    }
+    popup:Popup {
+        y:combo.height+2;width:combo.width;padding:5
+        implicitHeight:Math.min(260,contentItem.implicitHeight+10)
+        contentItem:ListView {
+            implicitHeight:contentHeight;clip:true;model:combo.delegateModel;currentIndex:combo.highlightedIndex
+            ScrollBar.vertical:ScrollBar{interactive:true}
+        }
+        background:Rectangle{color:Theme.card;radius:9;border.color:Theme.edge}
+    }
+}

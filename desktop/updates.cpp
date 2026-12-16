@@ -1,0 +1,214 @@
+#include "desktop.h"
+#include <QApplication>
+#include <QPushButton>
+#include <QBuffer>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QDesktopServices>
+#include <QNetworkReply>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QDateTime>
+#include <QEventLoop>
+#include <QFile>
+#include <QtConcurrentRun>
+#include <QtCore/private/qzipreader_p.h>
+#include <openssl/evp.h>
+
+namespace {
+constexpr auto version="1.0.0";
+constexpr qint64 maxBytes=400ll*1024*1024;
+QString digest(const QByteArray &b){return QString::fromLatin1(QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex());}
+QList<int> versionParts(QString text){
+    static QRegularExpression format(R"(^(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-(alpha|beta|rc)\.(\d{1,6})(?:\.(\d{1,6}))?)?$)");
+    auto m=format.match(text);if(!m.hasMatch())return {};
+    return {m.captured(1).toInt(),m.captured(2).toInt(),m.captured(3).toInt(),int(QStringList{"alpha","beta","rc",""}.indexOf(m.captured(4))),m.captured(5).toInt(),m.captured(6).toInt()};
+}
+bool safe(QString rel){
+    if(rel.isEmpty()||rel.size()>200||rel.contains('\\')||rel.contains(':')||rel.contains(QChar(0)))return false;
+    for(auto part:rel.split('/'))if(part.isEmpty()||part=="."||part==".."||cleanName(part)!=part)return false;
+    return true;
+}
+void require(bool valid,QString error){if(!valid)throw error;}
+QByteArray download(const QUrl &url,qint64 limit){
+    if(url.isLocalFile()){
+        QFile file(url.toLocalFile());require(file.open(QFile::ReadOnly)&&file.size()<=limit,"无法读取更新文件");return file.read(limit);
+    }
+    QNetworkAccessManager network;
+    QNetworkRequest request(url);request.setTransferTimeout(20000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    auto reply=network.get(request);reply->setReadBufferSize(1024*1024);
+    QEventLoop loop;QByteArray data;
+    QObject::connect(reply,&QNetworkReply::readyRead,&loop,[&]{
+        data+=reply->readAll();if(data.size()>limit)reply->abort();
+    });
+    QObject::connect(reply,&QNetworkReply::finished,&loop,&QEventLoop::quit);
+    if(!reply->isFinished())loop.exec();
+    require(reply->error()==QNetworkReply::NoError&&reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200&&data.size()<=limit,"更新请求失败或文件过大");
+    return data;
+}
+QJsonObject validate(QByteArray data,QByteArray signature,QString channel,QByteArray key){
+    auto sig=QJsonDocument::fromJson(signature).object();
+    auto bytes=QByteArray::fromBase64(sig["sig"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    require(sig["key"]=="cinesync-2026-12"&&bytes.size()==64&&key.size()==32,"签名格式不正确");
+    auto pub=EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519,nullptr,reinterpret_cast<const uchar*>(key.constData()),32);
+    auto ctx=EVP_MD_CTX_new();
+    bool ok=pub&&ctx&&EVP_DigestVerifyInit(ctx,nullptr,nullptr,nullptr,pub)==1&&
+        EVP_DigestVerify(ctx,reinterpret_cast<const uchar*>(bytes.constData()),64,reinterpret_cast<const uchar*>(data.constData()),data.size())==1;
+    EVP_MD_CTX_free(ctx);EVP_PKEY_free(pub);require(ok,"签名无效，已拒绝更新");
+    auto manifest=QJsonDocument::fromJson(data).object();
+    auto v=versionParts(manifest["version"].toString());
+    require(manifest["product"]=="CineSync"&&manifest["edition"]=="desktop"&&manifest["platform"]=="win-x64"&&
+        manifest["channel"]==channel&&!v.isEmpty()&&(channel=="beta"||v[3]==3),"版本或更新渠道不适用");
+    auto parts=manifest["components"].toObject();
+    QSet<QString> names;static QRegularExpression sha("^[a-f0-9]{64}$");
+    for(auto name:parts.keys()){
+        auto part=parts[name].toObject(),files=part["files"].toObject();QStringList hashes;
+        require(QStringList{"app","runtime","native","launcher"}.contains(name)&&sha.match(part["sha256"].toString()).hasMatch()&&!files.isEmpty(),"组件格式无效");
+        for(auto path:files.keys()){
+            auto lower=path.toLower();
+            require(safe(path)&&!names.contains(lower)&&!lower.endsWith(".pyd")&&!lower.endsWith(".py")&&!lower.startsWith("runtime/")&&sha.match(files[path].toString()).hasMatch(),"更新文件无效或属于旧架构");
+            names<<lower;hashes<<path+"\t"+files[path].toString();
+        }
+        require(digest(hashes.join('\n').toUtf8())==part["digest"].toString(),"组件摘要不一致");
+    }
+    require(names.contains("cinesyncnative.exe")&&names.contains("qt6core.dll"),"此更新不适用于 Qt 原生客户端");
+    return manifest;
+}
+QString install(const QUrl &base,const QJsonObject &manifest,const QString &app){
+    QTemporaryDir stage(QFileInfo(app).absolutePath()+"/CineSync-"+manifest["version"].toString()+"-XXXXXX");
+    require(stage.isValid(),"更新目录不可写");
+    auto components=manifest["components"].toObject();
+    for(auto name:components.keys()){
+        auto comp=components[name].toObject(),files=comp["files"].toObject();
+        bool reuse=true;
+        for(auto path:files.keys()){
+            QFile f(app+"/"+path);
+            if(!f.open(QIODevice::ReadOnly)||f.size()>maxBytes||digest(f.readAll())!=files[path].toString()){reuse=false;break;}
+        }
+        QBuffer buffer;
+        std::unique_ptr<QZipReader> archive;
+        if(!reuse){
+            auto rel=comp["url"].toString();
+            require(safe(rel)&&!rel.contains('%')&&!rel.contains('?')&&!rel.contains('#'),"更新包地址无效");
+            auto raw=download(base.resolved(QUrl(rel)),maxBytes);
+            require(comp["size"].toInteger(raw.size())==raw.size()&&digest(raw)==comp["sha256"].toString(),"更新包摘要不一致");
+            buffer.setData(raw);buffer.open(QIODevice::ReadOnly);archive=std::make_unique<QZipReader>(&buffer);
+            QSet<QString> seen;qint64 total=0;
+            for(auto item:archive->fileInfoList()){
+                if(item.isDir)continue;
+                require(!item.isSymLink&&item.isFile,QString("更新包存在非常规文件 [entry] %1").arg(item.filePath.left(160)));
+                require(files.contains(item.filePath)&&!seen.contains(item.filePath),
+                        QString("更新包文件名与清单不一致 [path] %1").arg(item.filePath.left(160)));
+                require(item.size>=0&&item.size<=maxBytes&&(total+=item.size)<=maxBytes*3,"更新包解压超出大小限制 [size]");
+                seen<<item.filePath;
+            }
+            require(seen.size()==files.size(),"更新包缺少文件");
+        }
+        for(auto path:files.keys()){
+            QByteArray raw;
+            if(reuse){
+                QFile f(app+"/"+path);require(f.open(QIODevice::ReadOnly),"无法复用组件");raw=f.read(maxBytes);
+            }else raw=archive->fileData(path);
+            require(digest(raw)==files[path].toString(),"更新文件校验失败");
+            QFile out(stage.filePath(path));QDir().mkpath(QFileInfo(out).absolutePath());
+            require(out.open(QIODevice::NewOnly|QIODevice::WriteOnly)&&out.write(raw)==raw.size()&&out.flush(),"更新写入失败");
+        }
+    }
+    auto exe=stage.filePath("CineSyncNative.exe");
+    QProcess probe;auto env=QProcessEnvironment::systemEnvironment();
+    env.insert("QT_QPA_PLATFORM","offscreen");env.insert("QT_QUICK_BACKEND","software");probe.setProcessEnvironment(env);
+    probe.start(exe,{"--smoke"});
+    require(probe.waitForFinished(25000)&&probe.exitStatus()==QProcess::NormalExit&&probe.exitCode()==0,"新版自检失败，继续使用当前版本");
+    stage.setAutoRemove(false);return exe;
+}
+}
+bool updateTest(const QUrl &fixture){
+    if(safe("../bin")||safe("sub/C:/app")||safe("x/./file")||safe("/a")||!safe("worker/app.dll"))return false;
+    if(versionParts(version)>=versionParts("3.0.0"))return false;
+    try{
+        validate("{}",R"({"key":"cinesync-2026-12","sig":"bad"})","stable",{});
+        return false;
+    }catch(const QString &){}
+    if(fixture.isEmpty())return true;
+    // The test runner supplies a local, disposable release, signed with a one-off test key.
+    if(!fixture.isLocalFile()||!fixture.host().isEmpty())return false;
+    try{
+        auto raw=download(fixture.resolved(QUrl("beta.json")),1024*1024);
+        auto sig=download(fixture.resolved(QUrl("beta.json.sig")),4096);
+        auto key=download(fixture.resolved(QUrl("test.pub")),32);
+        auto manifest=validate(raw,sig,"beta",key);
+        try{validate(raw+" ",sig,"beta",key);return false;}catch(const QString &){}
+        QTemporaryDir local;
+        if(!local.isValid())return false;
+        auto target=install(fixture,manifest,local.filePath("old"));
+        return QFileInfo::exists(target);
+    }catch(const QString &reason){qWarning()<<reason;return false;}
+}
+void updates(Desktop *desk,QSettings &prefs,bool automatic){
+    if(desk->property("checking").toBool())return;
+    QString url=prefs.value("updates/url").toString(),channel=prefs.value("updates/channel","beta").toString();
+    if(!automatic){
+        QDialog d;d.setWindowTitle("关于与更新");d.setMinimumWidth(460);QFormLayout l(&d);
+        l.addRow(new QLabel(QString("CineSync  %1   ·   个人原生版   ·   Qt %2").arg(version,qVersion())));
+        auto src=new QLineEdit(url);src->setPlaceholderText("原生版发布目录的 HTTPS 地址");
+        auto choice=new QComboBox;choice->addItems({"测试版","正式版"});choice->setCurrentIndex(channel=="beta"?0:1);
+        auto autoCheck=new QCheckBox("每天检查一次，只提示");autoCheck->setChecked(prefs.value("updates/auto").toBool());
+        l.addRow("更新地址",src);l.addRow("渠道",choice);l.addRow(autoCheck);
+        l.addRow(new QLabel("验证发布者签名和文件摘要，在新目录自检，保留旧版供回退。"));
+        auto btn=new QDialogButtonBox(QDialogButtonBox::Cancel);
+        auto save=btn->addButton("保存",QDialogButtonBox::ActionRole);btn->addButton("检查更新",QDialogButtonBox::AcceptRole);
+        QObject::connect(save,&QPushButton::clicked,&d,[&]{d.done(2);});
+        QObject::connect(btn,&QDialogButtonBox::accepted,&d,&QDialog::accept);QObject::connect(btn,&QDialogButtonBox::rejected,&d,&QDialog::reject);l.addRow(btn);
+        auto outcome=d.exec();if(!outcome)return;
+        url=src->text().trimmed();channel=choice->currentIndex()==0?"beta":"stable";
+        prefs.setValue("updates/url",url);prefs.setValue("updates/channel",channel);prefs.setValue("updates/auto",autoCheck->isChecked());
+        if(outcome==2)return;
+    }else if(!prefs.value("updates/auto").toBool()||QDateTime::currentSecsSinceEpoch()-prefs.value("updates/last").toLongLong()<86400)return;
+    if(!url.endsWith('/'))url+="/";
+    QUrl base(url,QUrl::StrictMode);
+    if(!base.isValid()||(!base.isLocalFile()&&base.scheme()!="https")||base.hasQuery()||base.hasFragment()||!base.userInfo().isEmpty()||
+        (base.isLocalFile()&&!base.host().isEmpty())){if(!automatic)QMessageBox::warning(nullptr,"更新","请填写原生版更新地址");return;}
+    prefs.setValue("updates/last",QDateTime::currentSecsSinceEpoch());
+    desk->setProperty("checking",true);
+    auto w=new QFutureWatcher<QJsonObject>(desk);
+    QObject::connect(w,&QFutureWatcher<QJsonObject>::finished,desk,[=]{
+        desk->setProperty("checking",false);w->deleteLater();auto m=w->result();
+        if(m.contains("error")||versionParts(m["version"].toString())<=versionParts(version)){
+            if(!automatic)QMessageBox::information(nullptr,"关于与更新",m["error"].toString("已是最新版本"));return;
+        }
+        if(automatic){emit desk->toast("发现新版，请打开关于与更新",true);return;}
+        if(QMessageBox::question(nullptr,"发现新版",QString("下载并校验 %1 的变更组件？").arg(m["version"].toString()))!=QMessageBox::Yes)return;
+        desk->setProperty("checking",true);
+        auto job=new QFutureWatcher<QStringList>(desk);
+        QObject::connect(job,&QFutureWatcher<QStringList>::finished,desk,[=]{
+            desk->setProperty("checking",false);job->deleteLater();auto result=job->result();
+            if(result.size()==1){QMessageBox::warning(nullptr,"更新",result[0]);return;}
+            auto path=result[1];
+            if(desk->voice.online()||desk->room.online()||
+               QMessageBox::question(nullptr,"已完成自检","切换到新版本？启动异常时会自动重新打开当前版本。")!=QMessageBox::Yes){
+                QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));return;
+            }
+            qApp->setProperty("stagedUpgrade",path);
+            qApp->quit();
+        });
+        job->setFuture(QtConcurrent::run([=]()->QStringList{
+            try{return {"ok",install(base,m,QCoreApplication::applicationDirPath())};}catch(const QString &s){return {s};}
+        }));
+    });
+    w->setFuture(QtConcurrent::run([=]()->QJsonObject{
+        try{
+            auto data=download(base.resolved(QUrl(channel+".json")),1024*1024);
+            auto sig=download(base.resolved(QUrl(channel+".json.sig")),4096);
+            return validate(data,sig,channel,QByteArray::fromBase64("2falAWI0TI9CjpNAY16kZ20T1uP7/IlDmOWbckxcl6U="));
+        }catch(const QString &s){return {{"error",s}};}
+    }));
+}

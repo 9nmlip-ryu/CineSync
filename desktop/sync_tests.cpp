@@ -1,0 +1,224 @@
+#include "room.h"
+#include "routes.h"
+#include <QCoreApplication>
+#include <QThread>
+#include <QJsonDocument>
+#include <QUrl>
+#include <cmath>
+#include <QTemporaryDir>
+#include <QDataStream>
+#include <QFile>
+#include <QDateTime>
+QJsonObject audioSignature(QString,int,double);
+QJsonObject matchSignature(QString,int,double,QJsonObject);
+#include <iostream>
+
+#define CHECK(expr) do { if (!(expr)) {std::cerr<<__LINE__<<" failed: "<<#expr<<"\n";return 1;} } while (false)
+template<class P> bool until(P test,int timeout=3500);
+static int testAlignment(){
+    QTemporaryDir dir;
+    QStringList files;
+    for(int delay:{0,8000}){
+        auto path=dir.filePath(QString::number(delay)+".wav");
+        QFile f(path);CHECK(f.open(QIODevice::WriteOnly));QDataStream out(&f);out.setByteOrder(QDataStream::LittleEndian);
+        const int size=8000*10*2;
+        f.write("RIFF");out<<quint32(size+36);f.write("WAVEfmt ");out<<quint32(16)<<quint16(1)<<quint16(1)<<quint32(8000)<<quint32(16000)<<quint16(2)<<quint16(16);
+        f.write("data");out<<quint32(size);
+        quint32 x=90;
+        for(int i=0;i<size/2;i++){
+            if(i>=delay)x=x*1664525+1013904223;
+            out<<qint16(i<delay?0:(x>>17)-16384);
+        }
+        files<<path;
+    }
+    const auto tracks=parseTracks(" Stream #0:1(jpn): Audio: aac, 48000 Hz, stereo, fltp (default)\n  title : 主音轨\n Stream #0:2(chi): Audio: ac3, 48000 Hz, 5.1\n Stream #0:3: Subtitle: ass\n title : 字幕");
+    CHECK(tracks.size()==2&&tracks[0].primary&&tracks[0].description.contains("日语")&&tracks[0].description.contains("主音轨"));
+    CHECK(tracks[1].description.contains("中文")&&!tracks[1].description.contains("字幕"));
+    CHECK(probeTracks(files.first()).size()==1);
+    auto s=audioSignature(files.first(),0,4);
+    auto m=matchSignature(files.last(),-1,4,s);
+    CHECK(m["conf"].toDouble()>.35&&std::abs(m["value"].toDouble()-1.)<.025);
+    CHECK(matchSignature(files.last(),0,4,{}).isEmpty());
+    std::cout<<"audio alignment +1s OK\n";return 0;
+}
+static QVariantMap film(int,int,const QString &);
+static int cloudTest(QString origin){
+    CHECK(origin.startsWith("http://127.0.0.1:"));
+    Room a,b;
+    a.cloud("Alpha",origin);
+    if(!until([&]{return a.leading();},7000)){std::cerr<<a.info()["status"].toString().toStdString();return 1;}
+    Room intermediate;
+    intermediate.cloud("Beta",origin,a.invitation());
+    CHECK(until([&]{return intermediate.online();},6500));
+    CHECK(b.adopt(intermediate)&&b.info()["cloud"].toBool());
+    CHECK(until([&]{return b.online()&&a.info()["members"].toList().size()==2;}));
+    b.sendChat("web");CHECK(until([&]{return !a.messages().isEmpty();}));
+    a.useSimulator({true,false,45,400});b.useSimulator({true,false,0,400});
+    a.opened(a.beginOpen(),film(1,1,"test"),1,false);b.opened(b.beginOpen(),film(1,1,"test"),1,false);
+    CHECK(until([&]{return b.timeline()["position"].toDouble()==45;},6500));
+    a.seek(98);
+    CHECK(until([&]{return b.timeline()["position"].toDouble()==98;}));
+    b.requestLead(true);a.give(b.myId());CHECK(until([&]{return b.leading();}));
+    std::cout<<"web room OK"<<std::endl;return 0;
+}
+template<class P> bool until(P test,int timeout) {
+    QElapsedTimer t;t.start();
+    do {
+        QCoreApplication::processEvents(QEventLoop::AllEvents,20);
+        if (test()) return true;
+        QThread::msleep(8);
+    } while(t.elapsed()<timeout);
+    return false;
+}
+static QVariantMap film(int index,int ep,const QString &path) {
+    return {{"ident",index},{"title","春日"},{"ep",QString("S01E0%1").arg(ep)},{"year","2026"},
+            {"duration",500},{"bytes",520000},{"sample",QString(64,ep==1?'a':'b')},{"path",path}};
+}
+static int integration(bool serving) {
+    Room client;
+    if (serving) {
+        client.host("native","127.0.0.1",0);
+        CHECK(until([&]{return client.online();}));
+        std::cout<<client.invitation().toStdString()<<std::endl;
+    } else {
+        std::string url;
+        std::getline(std::cin,url);
+        if (!url.starts_with("cinesync://127.0.0.1:")) return 2;
+        client.join("native",QString::fromStdString(url));
+    }
+    CHECK(until([&]{return client.info()["members"].toList().size()==2;},8000));
+    client.useSimulator({true,false,0,500});
+    client.opened(client.beginOpen(),film(1,1,"C:/test.mkv"),1,false);
+    CHECK(until([&]{return client.timeline()["ready"].toBool();}));
+    client.sendChat("hello-from-native");
+    CHECK(until([&]{
+        for (auto v:client.messages()) if (v.toMap()["text"]=="hello-from-beta") return true;
+        return false;
+    },7000));
+    CHECK(until([&]{return std::abs(client.timeline()["position"].toDouble()-71.)<.4;},5000));
+    client.seek(90);
+    CHECK(until([&]{
+        for (auto v:client.messages()) if (v.toMap()["text"]=="done") return true;
+        return false;
+    },7000));
+    return 0;
+}
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    {
+        Room old,guest,failed,target;
+        old.host("Old","127.0.0.1",0);
+        CHECK(until([&]{return old.leading();}));
+        guest.join("Guest",old.invitation());CHECK(until([&]{return guest.online();}));
+        failed.join("Fail",old.invitation().section('#',0,0)+"#"+roomId());
+        CHECK(until([&]{return !failed.connected();}));
+        CHECK(!old.adopt(failed)&&old.leading()&&guest.online());
+        target.host("New","127.0.0.1",0);CHECK(until([&]{return target.online();}));
+        CHECK(old.adopt(target)&&old.leading());
+        guest.leave();guest.join("Guest",old.invitation());
+        CHECK(until([&]{return guest.online();}));
+        old.sendChat("handover");CHECK(until([&]{return !guest.messages().isEmpty();}));
+    }
+    auto invite=QString("cinesync://100.64.0.1?via="),key=roomId();
+    CHECK(invitationAddresses(QUrl(invite+"fd7a:115c:a1e0::1#"+key)).size()==2);
+    CHECK(invitationAddresses(QUrl(invite+"192.168.1.2#"+key)).isEmpty());
+    QJsonObject peer{{"Active",true},{"Relay","tok"},{"TailscaleIPs",QJsonArray{"100.64.0.1"}}};
+    auto label=[&]{return peerPath({{"Peer",QJsonObject{{"a",peer}}}},"100.64.0.1");};
+    CHECK(label().contains("DERP"));peer["CurAddr"]="1.2.3.4:1234";CHECK(label().endsWith("直连"));
+    {
+        RoomHost local;
+        QUrl url(local.listen(QHostAddress::LocalHost,0,roomId(),roomId()));
+        bool won=false;
+        startRace(&app,{"127.0.0.1","127.0.0.1"},url.port(),url.fragment(),[&](QTcpSocket *s,QString,bool){
+            if(s){won=true;s->abort();s->deleteLater();}
+        });
+        CHECK(until([&]{return won;}));
+    }
+    if(app.arguments().contains("--cloud"))return cloudTest(app.arguments().last());
+    if (argc>1) return integration(app.arguments().contains("--host"));
+    CHECK(testAlignment()==0);
+    CHECK(Room::origin("http://example.org").isEmpty());
+    Room a,b,wrong;
+    a.host("甲","127.0.0.1",0);
+    CHECK(until([&]{return a.leading();}));
+    auto tampered=a.invitation();
+    tampered.back()=tampered.back()=='0'?'1':'0';
+    wrong.join("无效邀请",tampered);
+    CHECK(until([&]{return !wrong.connected();}));
+    CHECK(a.info()["members"].toList().size()==1);
+    b.join("乙",a.invitation());
+    CHECK(until([&]{return a.info()["members"].toList().size()==2 && b.online();}));
+    CHECK(!b.leading());
+    CHECK(a.info()["seats"].toList().size()==24);
+    b.chooseSeat("D6");
+    CHECK(until([&]{return a.info()["seats"].toList().last().toMap()["uid"]==b.myId();}));
+    b.sendChat("本地测试");
+    CHECK(until([&]{return a.messages().size()==1 && b.messages().size()==1;}));
+    auto first=film(1,1,"E:/A/第一集.mkv"), second=film(2,2,"E:/A/第二集.mkv");
+    auto local=film(12,1,"D:/B/我的副本.mkv"), other=film(13,2,"D:/B/第2集.mkv");
+    CHECK(!movieHint(first).contains("path"));
+    auto forged=movieHint(first);
+    forged["title"]="C:/bad";
+    CHECK(!validMovie(forged));
+    forged=movieHint(first);forged["path"]="bad";CHECK(!validMovie(forged));
+    a.useSimulator({true,false,11,500});
+    b.useSimulator({true,false,22,500});
+    int autoId=0;
+    QObject::connect(&b,&Room::openLocal,[&](int id,bool automatic){if (automatic) autoId=id;});
+    b.catalogue({local,other},true);
+    a.opened(a.beginOpen(),first,1,true);
+    CHECK(until([&]{return autoId==12;}));
+    b.opened(b.beginOpen(),local,1,false);
+    auto at=[&](Room &r,double pos){return r.timeline()["ready"].toBool() && std::abs(r.timeline()["position"].toDouble()-pos)<.4;};
+    CHECK(until([&]{return at(b,11);}));
+    a.seek(133);
+    CHECK(until([&]{return at(b,133);}));
+    a.toggle();
+    CHECK(until([&]{return b.timeline()["playing"].toBool();}));
+    b.toggle();
+    CHECK(until([&]{return !a.timeline()["playing"].toBool()&&!b.timeline()["playing"].toBool();}));
+    a.setLocked(true);
+    CHECK(until([&]{return b.info()["locked"].toBool();}));
+    b.seek(170);
+    CHECK(!until([&]{return at(a,170);},500));
+    a.seek(150);
+    CHECK(until([&]{return at(b,150);}));
+    b.offset(3);
+    CHECK(until([&]{return at(b,153);}));
+    b.enableOffset(false);
+    CHECK(!b.info()["offsetEnabled"].toBool()&&b.info()["offsetValue"].toDouble()==3);
+    CHECK(until([&]{return at(b,150);}));
+    b.enableOffset(true);b.nudge(.1);b.nudge(-.1);
+    CHECK(until([&]{return at(b,153);}));
+    auto requesting=[&]{
+        for(auto v:a.info()["members"].toList())if(v.toMap()["uid"]==b.myId())return v.toMap()["requesting"].toBool();
+        return false;
+    };
+    b.requestLead(true);CHECK(until(requesting));a.deny(b.myId());
+    CHECK(until([&]{return !requesting();}));CHECK(a.leading());
+    a.calibrate("start");
+    CHECK(until([&]{return b.info()["calibrating"].toBool();}));
+    a.calibrate("ready");b.calibrate("ready");
+    CHECK(until([&]{return !a.info()["calibrating"].toBool();}));
+    a.scheduleAt(QDateTime::currentMSecsSinceEpoch()/1000.+120,10);
+    CHECK(until([&]{return !b.info()["schedule"].toString().isEmpty();}));
+    a.scheduleAt(0,0);CHECK(until([&]{return b.info()["schedule"].toString().isEmpty();}));
+    auto late=b.beginOpen();
+    autoId=0;
+    auto duplicate=other; duplicate["ident"]=14;
+    b.catalogue({local,other,duplicate},true);
+    a.opened(a.beginOpen(),second,1,true);
+    CHECK(until([&]{return b.candidates().size()==2;}));
+    CHECK(autoId==0 && b.info()["offset"].toDouble()==0);
+    b.opened(late,local,1,false);
+    CHECK(!b.info()["selected"].toBool());
+    b.opened(b.beginOpen(),other,1,false);
+    a.give(b.myId());
+    CHECK(until([&]{return b.leading() && !a.leading();}));
+    CHECK(!b.timeline()["ready"].toBool() && b.candidates().isEmpty());
+    b.leave();
+    CHECK(until([&]{return a.leading() && a.info()["members"].toList().size()==1;}));
+    CHECK(b.messages().isEmpty());
+    a.leave();
+    std::cout<<"loopback, permissions, media, offset and stale selection OK\n";
+}

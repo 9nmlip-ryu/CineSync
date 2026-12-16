@@ -1,0 +1,32 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+Popup {
+    id:prompt
+    property string title
+    property string confirmText:"确定"
+    property string message
+    property bool acceptable:true
+    property alias fields:rows.data
+    signal accepted()
+    anchors.centerIn:parent
+    width:Math.min(360,parent.width-22)
+    modal:true;padding:20;focus:true
+    background:Card{}
+    enter:Transition {
+        NumberAnimation {property:"scale";from:.96;to:1;duration:165;easing.type:Easing.OutQuart}
+        NumberAnimation {property:"opacity";from:0;to:1;duration:165;easing.type:Easing.OutQuart}
+    }
+    contentItem:ColumnLayout {
+        spacing:14
+        Txt {text:prompt.title;Layout.fillWidth:true;font.pixelSize:18}
+        Txt {text:prompt.message;visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:Theme.dim}
+        ColumnLayout {id:rows;Layout.fillWidth:true;visible:children.length>0}
+        RowLayout {
+            Layout.fillWidth:true;spacing:8
+            Item {Layout.fillWidth:true}
+            Btn {kind:"normal";text:"取消";onClicked:prompt.close()}
+            Btn {kind:"primary";text:prompt.confirmText;enabled:prompt.acceptable;onClicked:{prompt.close();prompt.accepted()}}
+        }
+    }
+}

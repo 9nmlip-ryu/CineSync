@@ -1,0 +1,5 @@
+{
+  "tmdb": "https://api.themoviedb.org/3",
+  "cdn": "https://image.tmdb.org/t/p",
+  "bangumi": "https://api.bgm.tv"
+}

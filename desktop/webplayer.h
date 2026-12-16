@@ -1,0 +1,32 @@
+#pragma once
+#include "room.h"
+#include <QtWebSockets/QWebSocketServer>
+#include <QtWebSockets/QWebSocket>
+
+class WebPlayer final: public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString status READ status NOTIFY changed)
+    Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
+public:
+    explicit WebPlayer(Room &room);
+    ~WebPlayer() override;
+    QString status()const{return note;}
+    bool enabled()const{return server.isListening();}
+    Q_INVOKABLE void enable(bool on);
+    Q_INVOKABLE void release();
+    quint16 listenPort()const{return server.serverPort();}
+    void listen(quint16 port);
+    std::function<QString(QString,QString,bool)> enterRoom;
+signals:
+    void changed();
+private:
+    Room &room;
+    QWebSocketServer server{"CineSync",QWebSocketServer::NonSecureMode};
+    QPointer<QWebSocket> peer;
+    QString note="浏览器扩展未连接",bound,frame,pendingTab;
+    void bindTab(QString tab);
+    void accept();
+    void receive(QWebSocket *socket,const QString &data);
+    void send(const QJsonObject &message);
+    void sync();
+};

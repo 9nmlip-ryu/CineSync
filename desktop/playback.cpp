@@ -1,0 +1,179 @@
+#include "desktop.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QThread>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QDateTime>
+#include <QCryptographicHash>
+#include <windows.h>
+
+QString locatePlayer(const QString &configured) {
+    if (QFileInfo(configured).isFile()) return configured;
+    const QStringList roots={qEnvironmentVariable("ProgramFiles"),qEnvironmentVariable("ProgramFiles(x86)"),
+                             QDir(QCoreApplication::applicationDirPath()).rootPath()+"Program Files"};
+    for (auto drive: QDir::drives()) {
+        if (GetDriveTypeW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(drive.absoluteFilePath()).utf16()))!=DRIVE_FIXED)
+            continue;
+        for (const auto &name : {"PotPlayerMini64.exe","PotPlayerMini.exe"}) {
+            auto path=drive.absoluteFilePath()+"Program Files/DAUM/PotPlayer/"+name;
+            if (QFileInfo(path).isFile()) return path;
+        }
+    }
+    for (const auto &root : roots) {
+        if (root.isEmpty()) continue;
+        for (const auto &name : {"PotPlayerMini64.exe","PotPlayerMini.exe"}) {
+            auto path=QDir(root).filePath(QString("DAUM/PotPlayer/")+name);
+            if (QFileInfo(path).isFile()) return path;
+        }
+    }
+    return {};
+}
+
+static constexpr UINT fileRequest=0x6020;
+static LRESULT CALLBACK receive(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+    if (msg==WM_COPYDATA && lp) {
+        auto data=reinterpret_cast<COPYDATASTRUCT*>(lp);
+        auto value=reinterpret_cast<QString*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+        if (value && data->dwData==fileRequest && data->lpData && data->cbData>0 && data->cbData<=65536) {
+            auto bytes=QByteArray(static_cast<char*>(data->lpData),data->cbData);
+            if (bytes.size()>=4 && bytes.at(1)==0 && bytes.at(3)==0)
+                *value=QString::fromUtf16(reinterpret_cast<const char16_t*>(bytes.constData()),bytes.size()/2);
+            else *value=QString::fromUtf8(bytes);
+            *value=value->section(QChar(0),0,0);
+            return TRUE;
+        }
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static QString queryPath(HWND reply,HWND hwnd,QString &actual) {
+    actual.clear();
+    DWORD_PTR out=0;
+    SendMessageTimeoutW(hwnd,WM_USER,fileRequest,reinterpret_cast<LPARAM>(reply),SMTO_ABORTIFHUNG,400,&out);
+    MSG msg;
+    while (PeekMessageW(&msg,reply,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+    return QDir::fromNativeSeparators(actual);
+}
+static HWND receiver(QString &actual) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc=receive;
+    wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"CineSyncNativePotReply";
+    if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return nullptr;
+    HWND hwnd=CreateWindowExW(0,wc.lpszClassName,nullptr,0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
+    if (hwnd) SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&actual));
+    return hwnd;
+}
+QString playerTitle(quintptr window){
+    if(!window)return {};
+    wchar_t text[1024]={};
+    int n=GetWindowTextW(reinterpret_cast<HWND>(window),text,1024);
+    return QString::fromWCharArray(text,n);
+}
+QList<PotTarget> openPlayers(){
+    QList<PotTarget> result;
+    QString actual;HWND reply=receiver(actual);if(!reply)return {};
+    for(auto name:{L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}){
+        HWND hwnd=nullptr;
+        while((hwnd=FindWindowExW(nullptr,hwnd,name,nullptr))&&result.size()<12){
+            auto path=queryPath(reply,hwnd,actual);
+            if(path.size()>3&&path[1]==':'&&QFileInfo(path).isFile())
+                result.append({reinterpret_cast<quintptr>(hwnd),path});
+        }
+    }
+    DestroyWindow(reply);return result;
+}
+bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next){
+    if(!prior.window||!next.window||prior.window==next.window||prior.path.isEmpty()||next.path.isEmpty())return false;
+    auto old=reinterpret_cast<HWND>(prior.window),current=reinterpret_cast<HWND>(next.window);
+    if(!IsWindow(old)||!IsWindow(current))return false;
+    QString actual;
+    HWND reply=receiver(actual);
+    if(!reply)return false;
+    const bool same=queryPath(reply,current,actual).compare(next.path,Qt::CaseInsensitive)==0&&
+                    queryPath(reply,old,actual).compare(prior.path,Qt::CaseInsensitive)==0;
+    DestroyWindow(reply);
+    if(!same)return false;
+    DWORD_PTR result=0;
+    return SendMessageTimeoutW(old,WM_CLOSE,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,800,&result)!=0;
+}
+LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior) {
+    const auto path=record["path"].toString();
+    QFileInfo fi(path);
+    if (!fi.isFile() || fi.isSymLink() || fi.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0)
+        return {"文件已移动或不可用，请重扫目录"};
+    if (fi.size()!=record["bytes"].toLongLong() || fi.lastModified().toMSecsSinceEpoch()!=record["modified"].toLongLong())
+        return {"文件已改变，请重扫目录"};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {"无法读取本地文件"};
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QByteArray::number(fi.size()));
+    qint64 previous=-1;
+    for (auto pos:{qint64(0),qMax<qint64>(0,fi.size()/2-32768),qMax<qint64>(0,fi.size()-65536)}) {
+        if (pos==previous) continue;
+        if (!file.seek(pos)) return {"无法读取片源"};
+        hash.addData(file.read(65536));
+        previous=pos;
+    }
+    if (hash.result().toHex()!=record["sample"].toString().toLatin1()) return {"本地文件指纹已变化，请重新扫描"};
+    QDir dir=fi.dir();
+    do {
+        if (dir.exists(".cinesync-incomplete")) return {"请等待文件完成校验"};
+    } while (dir.cdUp());
+    QString actual;
+    HWND reply=receiver(actual);
+    if (!reply) return {"无法创建回读窗口"};
+    quintptr verified=0;
+    QString result="未确认播放器实例，请手动检查播放文件";
+    if (QProcess::startDetached(exe,{QDir::toNativeSeparators(path)},QFileInfo(exe).absolutePath())) {
+        QElapsedTimer wait;
+        wait.start();
+        bool found=false;
+        while (!found && wait.elapsed()<12000) {
+            for (auto cls : {L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}) {
+                HWND hwnd=nullptr;
+                while ((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr)) && wait.elapsed()<12000) {
+                    if (queryPath(reply,hwnd,actual).compare(path,Qt::CaseInsensitive)==0) {
+                        if(found){DestroyWindow(reply);return {"多个 PotPlayer 窗口打开了同一影片，请在房间操作中选择实例"};}
+                        found=true;
+                        verified=reinterpret_cast<quintptr>(hwnd);
+                        result="已核对 PotPlayer 文件  ·  "+fi.fileName();
+                    }
+                }
+            }
+            if (!found) QThread::msleep(250);
+        }
+    } else result="无法启动 PotPlayer，请在设置中指定程序";
+    DestroyWindow(reply);
+    if(verified&&prior.window&&prior.window!=verified)
+        closeReplacedPlayer(prior,{verified,path});
+    return {result,verified};
+}
+Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation) {
+    auto hwnd=reinterpret_cast<HWND>(target.window);
+    if (epoch->load()!=generation || !IsWindow(hwnd)) return {};
+    QString actual;
+    HWND reply=receiver(actual);
+    if (!reply) return {};
+    const bool match=queryPath(reply,hwnd,actual).compare(target.path,Qt::CaseInsensitive)==0;
+    DestroyWindow(reply);
+    if (!match) return {};
+    bool ok=true;
+    auto message=[&](WPARAM op,LPARAM param=0) {
+        DWORD_PTR value=0;
+        if (!ok || epoch->load()!=generation || !SendMessageTimeoutW(hwnd,WM_USER,op,param,SMTO_ABORTIFHUNG,300,&value))
+            ok=false;
+        return static_cast<qintptr>(value);
+    };
+    auto status=message(0x5006);
+    if (!ok || (status!=1 && status!=2)) return {};
+    double current=message(0x5004)/1000.,duration=message(0x5002)/1000.;
+    if (cmd.active && ok) {
+        if (!cmd.playing && status==2) message(0x5007,1);
+        if (qAbs(current-cmd.position)>.09) message(0x5005,qRound64(cmd.position*1000));
+        if (cmd.playing && status==1) message(0x5007,2);
+        return {ok,cmd.playing,cmd.position,duration};
+    }
+    return {ok,status==2,current,duration};
+}

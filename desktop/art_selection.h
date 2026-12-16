@@ -1,0 +1,9 @@
+#pragma once
+#include <QVariantList>
+#include <QJsonArray>
+#include <QString>
+
+void selectLocalArt(QVariantList &movies,const QStringList &roots);
+QString preferredImage(const QJsonArray &candidates,const QString &kind);
+QString chineseTitle(QString title);
+QString localizedName(QString title,const QVariantList &aliases);

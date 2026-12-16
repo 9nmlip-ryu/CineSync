@@ -1,0 +1,289 @@
+#include "room.h"
+#include <QtConcurrentRun>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QFileInfo>
+#include <cmath>
+
+extern "C" int cs_match(const unsigned int*,int,int*);
+QJsonObject movieHint(const QVariantMap &entry) {
+    QJsonObject result;
+    for (QString k:{"title","year","ep","duration","bytes","sample"})
+        result[k]=QJsonValue::fromVariant(entry.value(k));
+    return result;
+}
+bool validMovie(const QJsonObject &movie) {
+    static const QRegularExpression year("^(?:[0-9]{4})?$"),ep("^(?:S[0-9]{1,2}E[0-9]{1,4})?$"),
+        hash("^[a-f0-9]{64}$"),unsafe(R"([/\\\x00-\x1f])");
+    auto title=movie["title"].toString();
+    auto size=movie["bytes"].toInteger(-1),duration=movie["duration"].toInteger(-1);
+    return movie.size()==6 && !title.trimmed().isEmpty() && title.size()<=160 && !unsafe.match(title).hasMatch() &&
+        movie["year"].isString() && year.match(movie["year"].toString()).hasMatch() &&
+        movie["ep"].isString() && ep.match(movie["ep"].toString()).hasMatch() &&
+        hash.match(movie["sample"].toString()).hasMatch() && size>0 && size<(1ll<<53) && duration>=0 && duration<10000000;
+}
+static QString normalized(QString s) {
+    static QRegularExpression noise("[^\\p{L}\\p{N}]");
+    return s.normalized(QString::NormalizationForm_KC).toCaseFolded().remove(noise);
+}
+void Room::catalogue(const QVariantList &rows,bool autoOpen) {
+    library=rows;
+    automatic=autoOpen;
+    if (!hint.isEmpty()) updateMatches(false);
+    emit changed();
+}
+void Room::updateMatches(bool allowAuto) {
+    matches.clear();
+    if (hint.isEmpty()) return;
+    QVector<unsigned int> evidence;
+    QVector<int> scores(library.size());
+    const auto name=normalized(hint["title"].toString());
+    for (const auto &v:library) {
+        auto row=v.toMap();
+        auto r=movieHint(row);
+        unsigned bits=(!name.isEmpty()&&normalized(r["title"].toString())==name)?1:0;
+        const auto ep=r["ep"].toString(),other=hint["ep"].toString();
+        if (!ep.isEmpty()&&!other.isEmpty()) bits|=ep==other?2:4;
+        else if (ep!=other) bits|=1024;
+        if (!r["year"].toString().isEmpty()&&!hint["year"].toString().isEmpty()) bits|=r["year"]==hint["year"]?8:16;
+        if (hint["sample"]==r["sample"]) bits|=32;
+        if (hint["bytes"]==r["bytes"]) bits|=64;
+        auto a=r["duration"].toInteger(),b=hint["duration"].toInteger();
+        if (a&&b) bits|=qAbs(a-b)<=5?128:qAbs(a-b)>90?256:0;
+        evidence.append(bits);
+    }
+    int exact=cs_match(evidence.data(),int(library.size()),scores.data());
+    QList<int> indices;
+    for (int i=0;i<scores.size();i++) if (scores[i]) indices<<i;
+    std::stable_sort(indices.begin(),indices.end(),[&](int a,int b){return scores[a]>scores[b];});
+    for (auto index:indices) {
+        auto r=library[index].toMap();
+        matches<<QVariantMap{{"ident",r["ident"]},{"title",QFileInfo(r["path"].toString()).fileName()},
+                            {"sub",r["sub"]},{"exact",index==exact}};
+        if (matches.size()==40) break;
+    }
+    if (!ready) notice=matches.isEmpty()?"本机暂无匹配，请添加片源或在影视库中手动选择":
+        QString("本机找到 %1 个版本，请确认片源").arg(indices.size());
+    if (allowAuto && automatic && exact>=0 && indices.size()==1 && !(evidence[exact]&1024))
+        emit openLocal(library[exact].toMap()["ident"].toInt(),true);
+}
+void Room::choose(int id) {
+    for (auto &m:matches) if (m.toMap()["ident"].toInt()==id) { emit openLocal(id,false);return; }
+}
+PotTarget selectPlayer(const QList<PotTarget> &players,quintptr previous){
+    for(const auto &p:players)if(previous&&p.window==previous)return p;
+    return players.size()==1?players.front():PotTarget{};
+}
+double filteredPosition(double expected,double actual){
+    return std::abs(expected-actual)<=.6?expected+(actual-expected)*.08:actual;
+}
+void Room::discover(){
+    if(!discoverPlayers||simulated||browser||opening||identifying||ready||clock.elapsed()-lastScan<1100)return;
+    identifying=true;lastScan=clock.elapsed();
+    const auto stamp=epoch->load();
+    auto job=new QFutureWatcher<QList<PotTarget>>(this);
+    connect(job,&QFutureWatcherBase::finished,this,[this,stamp,job]{
+        job->deleteLater();identifying=false;
+        if(stamp!=epoch->load()||!discoverPlayers||!online()||browser||ready||opening||simulated)return;
+        const auto players=job->result();
+        auto p=selectPlayer(players,previousPlayer);
+        if(p.window){
+            auto ticket=beginOpen();
+            opened(ticket,{{"path",p.path},{"title",QFileInfo(p.path).completeBaseName()}},p.window,false);
+            emit event("已自动接管 PotPlayer 本地片源");
+        }else if(players.size()>1&&notice!="有多个播放器，请手动选择")dialogMessage("有多个播放器，请手动选择");
+    });
+    job->setFuture(QtConcurrent::run(openPlayers));
+}
+void Room::invalidate() {
+    if(ready)emit closingMedia();
+    previousPlayer=0;opening=false;
+    stopLoopback(this);page={};
+    browser=false;
+    ++*epoch;
+    ready=false;
+    runId.clear();alignFile.clear();alignTrack=-1;
+    ownId.clear();remoteId.clear();matches.clear();hint={};local.clear();target={};
+    state={};pending={};remote={};
+    lastSample=lastOwn=commandAt=0;
+    rememberedOffset=adjust=0;
+    emit timeChanged();
+}
+quint64 Room::beginOpen() {
+    if(ready)emit closingMedia();
+    opening=true;
+    stopLoopback(this);if(leading())page={};
+    if(!holdReason.isEmpty())webHold({});
+    runId.clear();alignFile.clear();alignTrack=-1;rememberedOffset=adjust=0;
+    browser=false;
+    auto ticket=++*epoch;
+    pending={};state={};ready=false;target={};local.clear();
+    if (leading()&&!ownId.isEmpty()) {
+        auto reset=QJsonDocument(QJsonObject{{"id",roomId()},{"movie",QJsonValue::Null}});
+        write({{"t","media"},{"data",QString::fromUtf8(reset.toJson(QJsonDocument::Compact))}});
+        ownId.clear();
+    }
+    notice="正在核对本地播放器…";
+    emit changed();emit timeChanged();
+    return ticket;
+}
+void Room::failed(quint64 ticket,const QString &why) {
+    if (ticket==epoch->load()) { opening=false;notice=why;emit changed(); }
+}
+void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce) {
+    if (ticket!=epoch->load() || !online() || !window) return;
+    target={window,record["path"].toString()};
+    opening=false;previousPlayer=window;
+    local=record;
+    ready=true;
+    rememberedOffset=adjust=0;
+    lastSample=0;
+    lastBeat=-1000;
+    write({{"t","offset"},{"on",false},{"value",0}});
+    notice="已确认本机片源";
+    if (leading() && announce && validMovie(movieHint(record))) {
+        ownId=roomId();
+        auto data=QJsonDocument(QJsonObject{{"id",ownId},{"movie",movieHint(record)}});
+        write({{"t","media"},{"data",QString::fromUtf8(data.toJson(QJsonDocument::Compact))}});
+        notice="已向房间分享当前影片信息";
+    }
+    if(loopbackEnabled&&!simulated&&!startLoopback(this))notice+=" · 无法读取系统输出";
+    if (!leading()) follow(true);
+    emit changed();emit timeChanged();
+}
+void Room::useSimulator(const Transport &snapshot) {
+    simulated=true;
+    model=snapshot;
+    modelTime=clock.elapsed();
+}
+void Room::useWeb(bool on){
+    if(browser==on)return;
+    beginOpen();
+    browser=on;webAt=0;opening=false;
+    if(on&&loopbackEnabled)startLoopback(this);
+    if(on)local["title"]="浏览器";
+    notice=on?"等待扩展报告视频进度":"已解除网页绑定";
+    emit changed();
+}
+void Room::webState(Transport st){
+    if(!online()||!browser)return;
+    model=st;webAt=clock.elapsed();
+    if(!ready){ready=true;notice="已连接浏览器视频";if(!leading())follow(true);emit changed();}
+}
+void Room::nudge(double step){
+    if(!online()||!(qAbs(step)==.1||qAbs(step)==1.))return;
+    if(calibrating){
+        if(ready&&state.valid)seek(qMax(0.,state.position+step));
+    }else offset(adjust+step);
+}
+void Room::enableOffset(bool enabled){
+    if(!online()||enabled==(adjust!=0))return;
+    if(enabled)offset(rememberedOffset);
+    else{
+        auto old=adjust;
+        offset(0);
+        rememberedOffset=old;
+        emit changed();
+    }
+}
+void Room::offset(double seconds) {
+    if (!online() || !std::isfinite(seconds) || qAbs(seconds)>86400) return;
+    rememberedOffset=adjust=seconds;
+    write({{"t","offset"},{"value",seconds},{"on",seconds!=0}});
+    if (!leading()) follow(true);
+    emit changed();
+}
+void Room::push(double pos,bool playing,const QString &reason) {
+    if (!ready || !online() || (!leading() && locked)) return;
+    QJsonObject packet{{"t","state"},{"op",++op},{"reason",reason},{"pos",pos-adjust},{"playing",playing}};
+    auto id=leading()?ownId:remoteId;
+    if (!id.isEmpty()) packet["clip"]=id;
+    emit event(QString("发送%1 · %2 秒").arg(reason=="seek"?"跳转":playing?"播放":"暂停").arg(pos,0,'f',2));
+    write(packet);
+    lastOwn=clock.elapsed();
+    remote={};
+}
+void Room::seek(double seconds) {
+    if (!ready || !state.valid || !std::isfinite(seconds)||(!leading()&&locked&&!calibrating)) return;
+    seconds=qBound(0.,seconds,state.duration>0?state.duration:1e7);
+    pending={true,state.playing,seconds};
+    if(!calibrating)push(seconds,state.playing,"seek");
+}
+void Room::toggle() {
+    if (!ready||!state.valid||(!leading()&&locked)) return;
+    pending={true,!state.playing,state.position};
+    push(state.position,!state.playing,!state.playing?"play":"pause");
+}
+void Room::follow(bool exact) {
+    if (!remote.active || !ready) return;
+    double position=remote.position+adjust;
+    if (remote.playing) position+=qMin(.75,rtt*.5)+(clock.elapsed()-remoteTime)/1000.;
+    position=qBound(0.,position,state.duration>0?state.duration:1e7);
+    if (exact || !state.valid || state.playing!=remote.playing || std::abs(state.position-position)>threshold){
+        if(clock.elapsed()-lastCorrection>=3000){
+            emit event(QString("跟随主控 · 校正 %1 ms").arg(qRound((position-state.position)*1000)));
+            lastCorrection=clock.elapsed();
+        }
+        pending={true,remote.playing,position};
+    }
+}
+void Room::pulse() {
+    auto now=clock.elapsed();
+    if ((ws||socket) && now-lastSeen>(online()?14500:5500)) {lost();return;}
+    if (!online()) return;
+    if (now-lastPing>=2500) {
+        write({{"t","ping"},{"ts",now/1000.},{"last",rtt}});
+        lastPing=now;
+    }
+    refreshRoute();syncTick();
+    if(!ready)discover();
+    if (!ready || pollTicket!=0) return;
+    auto cmd=pending;
+    pending={};
+    if (cmd.active) commandAt=now;
+    if(browser){
+        if(now-webAt>3800){ready=false;state={};notice="网页视频暂不可用";emit changed();emit timeChanged();return;}
+        auto current=model;if(current.playing)current.position+=(now-webAt)/1000.;
+        if(cmd.active){
+            emit webCommand(cmd.position,cmd.playing);current.position=cmd.position;current.playing=cmd.playing;
+            webAt=now;model=current;
+        }
+        ingest(current,cmd.active);
+    } else if (simulated) {
+        if (model.playing) model.position+=(now-modelTime)/1000.;
+        modelTime=now;
+        if (cmd.active) { model.playing=cmd.playing; model.position=cmd.position; }
+        ingest(model,cmd.active);
+    } else {
+        applying=cmd.active;
+        pollTicket=epoch->load();
+        poller.setFuture(QtConcurrent::run(exchangePlayer,target,cmd,epoch,pollTicket));
+    }
+}
+void Room::ingest(Transport st,bool applied) {
+    if (!ready) return;
+    if (!st.valid) {
+        auto ticket=beginOpen();
+        failed(ticket,discoverPlayers?"检测到播放器关闭或换片，等待新片源":"播放器未响应或已换片，请从影视库重新确认");
+        return;
+    }
+    const auto now=clock.elapsed();
+    const double expected=state.position+(state.playing?(now-lastSample)/1000.:0);
+    const bool change=state.playing!=st.playing,seeked=qAbs(st.position-expected)>.6;
+    if(!simulated&&!browser&&state.valid&&!applied&&!pending.active&&!calibrating&&!waiting&&state.playing&&st.playing)
+        st.position=qBound(0.,filteredPosition(expected,st.position),qMax(st.position,st.duration));
+    if(calibrating||waiting){state=st;lastSample=now;emit timeChanged();return;}
+    if (state.valid && !applied && !pending.active && now-commandAt>550 && (change||seeked)) {
+        if (leading()||!locked) push(st.position,st.playing,change?(st.playing?"play":"pause"):"seek");
+        else follow(true);
+    }
+    state=st;lastSample=now;
+    if (now-lastBeat>=850) {
+        QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
+        auto clip=leading()?ownId:remoteId;
+        if (!clip.isEmpty()) frame["clip"]=clip;
+        write(frame);
+        lastBeat=now;
+    }
+    emit timeChanged();
+}

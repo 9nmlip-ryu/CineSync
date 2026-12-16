@@ -1,0 +1,114 @@
+// Windows bootstrap only. The installed client and worker are native C++.
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Windows.Forms;
+
+[assembly:AssemblyTitle("CineSync v1")]
+[assembly:AssemblyVersion("1.0.0.0")]
+internal sealed class Setup : Form {
+    readonly TextBox folder = new TextBox();
+    readonly CheckBox shortcut = new CheckBox();
+    readonly Button install = new Button();
+    readonly Label note = new Label();
+    const string Product = "CineSync v1";
+    Setup() {
+        Text = Product + "  ·  安装";
+        Font = new Font("Microsoft YaHei UI", 10);
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        ClientSize = new Size(556, 267);
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Controls.Add(new Label {Text = Product, Font = new Font(Font.FontFamily, 19, FontStyle.Bold), Left = 24, Top = 18, AutoSize = true});
+        Controls.Add(new Label {Text = "Windows 64 位个人完整版    /    选择安装目录", Left = 26, Top = 68, AutoSize = true});
+        folder.SetBounds(28, 98, 408, 30);
+        folder.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "CineSync-v1");
+        Controls.Add(folder);
+        var browse = new Button {Left = 446, Top = 95, Width = 80, Height = 32, Text = "浏览…"};
+        browse.Click += delegate {
+            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 CineSync-v1 子目录"}) {
+                if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = Path.Combine(dlg.SelectedPath, "CineSync-v1");
+            }
+        };
+        Controls.Add(browse);
+        shortcut.SetBounds(28, 141, 400, 27);
+        shortcut.Text = "创建桌面快捷方式";
+        shortcut.Checked = true;
+        Controls.Add(shortcut);
+        note.SetBounds(28, 192, 365, 60);
+        note.Text = "已有版本和个人数据将保留。\n播放本地影片需要另外安装 PotPlayer。";
+        Controls.Add(note);
+        install.SetBounds(402, 194, 124, 40);
+        install.Text = "安装";
+        install.Click += delegate {
+            try {
+                Enabled = false;
+                Cursor = Cursors.WaitCursor;
+                note.Text = "正在校验和解压…";
+                note.Refresh();
+                var path = Path.GetFullPath(folder.Text.Trim());
+                Extract(path);
+                if (shortcut.Checked) {
+                    try {
+                        string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Product + ".lnk");
+                        if (!File.Exists(link)) {
+                            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                            dynamic item = shell.CreateShortcut(link);
+                            item.TargetPath = Path.Combine(path,"CineSyncNative.exe");
+                            item.WorkingDirectory = path;
+                            item.Save();
+                        }
+                    } catch (Exception ex) { MessageBox.Show("安装已完成，未创建快捷方式。\n" + ex.Message); }
+                }
+                if (MessageBox.Show("已安装到 " + path + "\n立即打开 CineSync？", Product, MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    Process.Start(new ProcessStartInfo(Path.Combine(path, "CineSyncNative.exe")) {WorkingDirectory = path});
+                Close();
+            } catch (Exception ex) { Enabled = true; Cursor = Cursors.Default; note.Text = "请检查安装位置后重试。"; MessageBox.Show(ex.Message,Product); }
+        };
+        Controls.Add(install);
+        AcceptButton = install;
+    }
+    static void Extract(string target) {
+        if (Directory.Exists(target) || File.Exists(target)) throw new IOException("安装目录已存在，请选择一个新目录。");
+        var parent = Directory.GetParent(target);
+        if (parent == null) throw new IOException("请指定安装子目录。");
+        var temp = Path.Combine(parent.FullName, ".cinesync-" + Guid.NewGuid().ToString("N"));
+        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("client.zip"))
+        using (var sha = SHA256.Create()) {
+            if (BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","") != Digest.Value)
+                throw new IOException("安装包校验失败，请重新下载。");
+            stream.Position = 0;
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
+                string prefix = "CineSync-v1/";
+                Directory.CreateDirectory(temp);
+                try {
+                    foreach (var entry in zip.Entries) {
+                        if (!entry.FullName.StartsWith(prefix, StringComparison.Ordinal)) throw new IOException("无效的安装包。");
+                        if (entry.Name.Length == 0) continue;
+                        var dest = Path.GetFullPath(Path.Combine(temp, entry.FullName.Substring(prefix.Length)));
+                        if (!dest.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException("无效路径。");
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        using (var src = entry.Open())
+                        using (var dst = new FileStream(dest, FileMode.CreateNew, FileAccess.Write)) src.CopyTo(dst);
+                    }
+                    if (!File.Exists(Path.Combine(temp,"CineSyncNative.exe"))) throw new IOException("未找到主程序。");
+                    Directory.Move(temp,target);
+                } finally { if (Directory.Exists(temp)) Directory.Delete(temp,true); }
+            }
+        }
+    }
+    [STAThread]
+    static int Main(string[] args) {
+        if (args.Length == 2 && args[0] == "--extract") {
+            try { Extract(Path.GetFullPath(args[1])); return 0; } catch { return 1; }
+        }
+        Application.EnableVisualStyles();
+        Application.Run(new Setup());
+        return 0;
+    }
+}

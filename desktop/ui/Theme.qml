@@ -1,0 +1,81 @@
+pragma Singleton
+import QtQuick
+QtObject {
+    property int revision:0
+    readonly property var listener:Connections {
+        target:desk
+        function onUpdated(){Theme.revision++}
+    }
+    function option(name,fallback){
+        let rev=revision,key=desk.preferenceText("hall/"+name)
+        return key===""?fallback:Number(key)
+    }
+    function rgb(name,fallback){return "#"+("000000"+option(name,fallback).toString(16)).slice(-6)}
+    readonly property int shape:option("shape",1)
+    readonly property bool realistic:option("style",0)===1
+    readonly property int radius:option("radius",19)
+    readonly property int glow:option("glow",78)
+    readonly property int curve:option("curve",31)
+    readonly property color seat:rgb("seat",0x87909e)
+    readonly property color screenColor:rgb("screen",day?0xd07e39:0xfff2df)
+    readonly property bool day: desk.light
+    readonly property color brand: "#ff903f"
+    readonly property color bg: day ? "#f1f3f7" : "#101216"
+    readonly property color side: day ? "#fafbfc" : "#12151b"
+    readonly property color card: day ? "#ffffff" : "#181b22"
+    readonly property color stroke: day ? "#d8dfe8" : "#303441"
+    readonly property color field: day ? "#f8fafc" : "#111318"
+    readonly property color line: day ? "#dde3eb" : "#2b2e37"
+    readonly property color btn: day ? "#eef2f7" : "#292d35"
+    readonly property color edge: day ? "#ced6e0" : "#383d47"
+    readonly property color hover: day ? "#e9edf3" : "#303541"
+    readonly property color selected: day ? "#ffead8" : "#37291f"
+    readonly property color orange: day ? "#b04906" : "#ff903f"
+    readonly property color ink: day ? "#1d2736" : "#edf0f5"
+    readonly property color dim: day ? "#59667a" : "#a9b0bd"
+    readonly property color green: day ? "#08784d" : "#68dea1"
+    readonly property color red: day ? "#b5323e" : "#ff9386"
+    readonly property color outline: day ? "#fff5eb" : "#221c17"
+    readonly property color bubble: day ? "#edf2f7" : "#22262e"
+    readonly property color segment: day ? "#e6ebf2" : "#0e1014"
+    readonly property color checked: day ? "#fdfefe" : "#2b303a"
+    readonly property var paths: ({
+    "leave": "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M10 12h11 M16 7l5 5-5 5",
+    "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",
+    "network": "M3 9q9-9 18 0 M6 12.5q6-6 12 0 M9 16q3-3 6 0 M12 19h.1",
+    "test": "M9 3h6 M10 3v6l-6 10q-1 2 2 2h12q3 0 2-2L14 9V3 M8 14h8",
+    "info": "M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0 M12 11v5 M12 8h.1",
+    "bell": "M5 12V9a7 7 0 0 1 14 0v3l2 5H3z M10 20q2 3 4 0",
+    "minimize": "M4 12h16",
+    "maximize": "M5 5h14v14H5z",
+    "sidebar": "M3 5h18v14H3z M10 5v14",
+    "chat": "M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-6 4v-4a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2 M7 8h10 M7 12h6",
+    "talk": "M2 11v2 M6 8v8 M10 4v16 M14 7v10 M18 9v6 M22 11v2",
+    "users": "M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M19 8v8 M15 12h8",
+    "layout": "M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1 M3 9h18 M14 9v12",
+    "settings": "M9 3l1-1h4l1 3 2 1 3-.5 2 4-2 2v2l2 2-2 4-3-.5-2 1-1 3h-4l-1-3-2-1-3 .5-2-4 2-2v-2l-2-2 2-4 3 .5 2-1z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+    "mic": "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z M5 10v1a7 7 0 0 0 14 0v-1 M12 18v4 M9 22h6",
+    "mute": "M9 5a3 3 0 0 1 6 0v6 M5 10v1a7 7 0 0 0 12 5 M19 12v-2 M12 18v4 M9 22h6 M3 3l18 18",
+    "head": "M3 17v-5a9 9 0 0 1 18 0v5 M3 13h4v8H5q-2 0-2-2z M21 13h-4v8h2q2 0 2-2z",
+    "speaker": "M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8 M19 5q7 7 0 14",
+    "image": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M3 17l6-6 6 6 M13 15l3-3 5 5 M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
+    "send": "M2 10l20-8-8 20-4-8z M10 14L22 2",
+    "clock": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2",
+    "align": "M3 10v4 M7 6v12 M12 2v20 M17 7v10 M21 10v4",
+    "back": "M6 2L2 6l4 4 M2 6h11a8 8 0 1 1-8 10",
+    "next": "M18 2l4 4-4 4 M22 6H11a8 8 0 1 0 8 10",
+    "pause": "M8.5 5v14 M15.5 5v14",
+    "play": "M7 4l13 8-13 8z",
+    "down": "M6 9l6 6 6-6",
+    "right": "M9 6l6 6-6 6",
+    "close": "M6 6l12 12 M6 18L18 6",
+    "drag": "M4 6h16 M4 12h16 M4 18h16",
+    "more": "M4 12h1 M11 12h1 M18 12h1",
+    "copy": "M8 8h13v13H8z M16 5V3H3v13h2",
+    "camera": "M3 7h4l2-3h6l2 3h4v13H3z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+    "library": "M2 4h5v16H2z M10 4h3v16h-3z M16 5l3-1 3 15-3 1z",
+    "film": "M3 11h18v10H3z M3 11L2 6l18-4 1 5z M7 5l4 4 M14 4l4 4",
+    "restore": "M4 8h12v12H4z M8 8V4h12v12h-4",
+    "deaf": "M3 17v-5a9 9 0 0 1 18 0v5 M3 13h4v8H5q-2 0-2-2z M21 13h-4v8h2q2 0 2-2z M3 3l18 18"
+})
+}

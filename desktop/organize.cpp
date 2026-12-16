@@ -1,0 +1,378 @@
+#include "desktop.h"
+#include "art_selection.h"
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QFileDialog>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QCheckBox>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QSpinBox>
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QStorageInfo>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QtConcurrentRun>
+#include <QJsonArray>
+#include <QInputDialog>
+#include <QCryptographicHash>
+
+namespace {
+
+const QStringList modes{"auto","link","copy","index"};
+const QStringList choices{"同卷硬链接，跨卷校验复制","只建硬链接","校验后复制","仅入库"};
+QString taskLabel(QString mode){
+    return mode=="link"?"硬链接":mode=="copy"?"复制":"迁移";
+}
+QLineEdit *folderField(QFormLayout &form,QString label,QString value){
+    auto edit=new QLineEdit(value);edit->setClearButtonEnabled(true);edit->setPlaceholderText("留空沿用上级规则");
+    auto pick=new QPushButton("选择…");
+    QObject::connect(pick,&QPushButton::clicked,edit,[edit]{
+        auto v=QFileDialog::getExistingDirectory(edit,"选择目录",edit->text());
+        if(!v.isEmpty())edit->setText(v);
+    });
+    auto line=new QHBoxLayout;line->addWidget(edit);line->addWidget(pick);form.addRow(label,line);return edit;
+}
+bool inside(QString path,QString root){
+    return !root.isEmpty()&&path.startsWith(QDir::cleanPath(root)+"/",Qt::CaseInsensitive);
+}
+QString mark(const QVariantMap &r){return pathKey(r["path"].toString()+"|"+r["sample"].toString());}
+}
+QVariantMap Desktop::decorate(QVariantMap row) const{
+    auto k="items/"+row["ident"].toString()+"/";
+    auto title=prefs.value(k+"name",row["title"]).toString();
+    auto series=prefs.value(k+"seriesName").toString();
+    bool manual=!series.isEmpty()||prefs.contains(k+"name");
+    auto episode=prefs.value(k+"episode",row["ep"]).toString();
+    row["ep"]=episode;row["customEpisode"]=prefs.contains(k+"episode");
+    bool show=!episode.isEmpty(),known=false;
+    static const QVariantList names=aliases();
+    if(series.isEmpty()){
+        series=title;
+        for(auto &set:names){
+            auto list=set.toStringList();
+            for(const auto &alias:list)if(workKey(title,true)==workKey(alias,true)){
+                series=list.first();known=true;break;
+            }
+        }
+    }
+    auto id=workKey(series,show,row["year"].toString());
+    row["work"]=series;row["groupId"]=id;
+    const auto wk="work/"+pathKey(id)+"/";
+    // Keep group keys stable across language changes and online matches.
+    auto display=prefs.value(wk+"displayName").toString();
+    if(display.isEmpty()&&manual)display=prefs.value(k+"seriesName").toString().isEmpty()?title:series;
+    if(display.isEmpty())display=row["nfoName"].toString();
+    if(display.isEmpty())display=prefs.value(wk+"zh").toString();
+    if(display.isEmpty())display=localizedName(title,names);
+    row["displayTitle"]=display.isEmpty()?series:display;
+    QString kind=show?"电视剧":"电影",why=show?"季集编号":"单片";
+    int rank=1;
+    auto prefer=[&](const QString &name,int level,const QString &basis){
+        if(level>rank&&categories.contains(name)){kind=name;rank=level;why=basis;}
+    };
+    prefer(row["typeHint"].toString(),row["typeRank"].toInt(),row["typeWhy"].toString());
+    if(known)prefer("动画",87,"动画别名");
+    prefer(prefs.value(wk+"matchedType").toString(),91,"匹配的在线作品");
+    auto suggestion=inferred.value(id);
+    prefer(suggestion.first,100,suggestion.second);
+    auto saved=prefs.value(wk+"category").toString();
+    prefer(saved=="剧集"?QString("电视剧"):saved,110,"手动指定");
+    row["category"]=kind;row["typeWhy"]=why;row["typeRank"]=rank;
+    row["omitted"]=prefs.value("filed/"+mark(row),false).toBool();
+    return row;
+}
+Filing Desktop::plan(const QVariantMap &row,QString task)const{
+    auto folder=destination(prefs,row,task);
+    auto mode=prefs.value("sort/mode","auto").toString();
+    auto reserve=prefs.value("sort/reserve",0).toLongLong()*1024*1024*1024;
+    auto available=[&](QString path){
+        if(!QFileInfo(path).isDir())return false;
+        auto free=QStorageInfo(path).bytesAvailable();
+        return free>=reserve+(mode=="link"||(mode=="auto"&&QStorageInfo(path).device()==QStorageInfo(row["path"].toString()).device())?0:row["bytes"].toLongLong());
+    };
+    if(!folder.isEmpty()&&!available(folder)){
+        auto backup=prefs.value("sort/spare").toString();
+        if(!backup.isEmpty()&&available(backup))folder=backup;
+        else {Filing j;j.source=row["path"].toString();j.error="目标不可用或剩余空间不足";return j;}
+    }
+    return planFiling(row,mode=="index"?QString():folder,prefs.value("sort/folder","{类型}/{片名}/{季度}").toString(),
+                      prefs.value("sort/name","{原名}").toString(),mode);
+}
+void Desktop::organizeSettings(){
+    QDialog dialog;dialog.setWindowTitle("自动整理与迁移目录");dialog.setMinimumWidth(530);
+    auto layout=new QFormLayout(&dialog);auto &form=*layout;
+    QFile f(modulePage("organize").toLocalFile());f.open(QFile::ReadOnly);auto defaults=QJsonDocument::fromJson(f.readAll()).object();
+    form.addRow(new QLabel("优先级从高到低为单次任务、作品、分类、全局。未设目标只入库。"));
+    QMap<QString,QLineEdit*> directories;
+    auto add=[&](QString key,QString name){directories[key]=folderField(form,name,prefs.value("sort/"+key).toString());};
+    add("default","全局目标");
+    for(auto v:categories)add("category/"+v,v);
+    add("spare","备用目标");
+    auto reserve=new QSpinBox;reserve->setRange(0,100000);reserve->setSuffix(" GiB");reserve->setValue(prefs.value("sort/reserve").toInt());
+    form.addRow("保留可用空间",reserve);
+    auto mode=new QComboBox;mode->addItems(choices);
+    mode->setCurrentIndex(qMax(0,int(modes.indexOf(prefs.value("sort/mode","auto").toString()))));form.addRow("保留下载源",mode);
+    auto folder=new QLineEdit(prefs.value("sort/folder",defaults["folder"].toString()).toString());
+    auto name=new QLineEdit(prefs.value("sort/name",defaults["filename"].toString()).toString());
+    form.addRow("相对目录模板",folder);form.addRow("文件名模板",name);
+    form.addRow(new QLabel("可用变量    {类型}  {片名}  {年份}  {季度}  {季集}  {画质}  {原名}"));
+    auto automatic=new QCheckBox("内置下载完成并校验后自动整理");automatic->setChecked(prefs.value("sort/auto",true).toBool());form.addRow(automatic);
+    add("watch","监控源目录");
+    directories["watch"]->setPlaceholderText("可选，仅整理新增且稳定的文件，留空关闭");
+    auto buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
+    auto preview=buttons->addButton("保存并预览已有资源",QDialogButtonBox::ActionRole);
+    form.addRow(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(preview,&QPushButton::clicked,&dialog,[&]{dialog.done(2);});
+    auto result=dialog.exec();if(!result)return;
+    auto watch=QDir::fromNativeSeparators(directories["watch"]->text().trimmed());
+    auto oldWatch=prefs.value("sort/watch").toString();
+    for(auto it=directories.begin();it!=directories.end();++it){
+        auto path=QDir::fromNativeSeparators(it.value()->text().trimmed());
+        if(!path.isEmpty()&&(!QDir::isAbsolutePath(path)||!QFileInfo(path).isDir())){
+            QMessageBox::warning(nullptr,"无法保存","请指定有效的绝对目录 "+path);return;
+        }
+        if(it.key()!="watch"&&!watch.isEmpty()&&(watch.compare(path,Qt::CaseInsensitive)==0||inside(path,watch))){
+            QMessageBox::warning(nullptr,"无法保存","整理目标不能位于监控源目录内");return;
+        }
+    }
+    for(auto it=directories.begin();it!=directories.end();++it)
+        prefs.setValue("sort/"+it.key(),QDir::fromNativeSeparators(it.value()->text().trimmed()));
+    prefs.setValue("sort/reserve",reserve->value());prefs.setValue("sort/auto",automatic->isChecked());
+    prefs.setValue("sort/mode",modes[mode->currentIndex()]);
+    prefs.setValue("sort/name",name->text());prefs.setValue("sort/folder",folder->text());
+    if(!watch.isEmpty()){
+        if(oldWatch!=watch)prefs.setValue("sort/since",QDateTime::currentMSecsSinceEpoch());
+        stable.clear();saveRoot(watch);
+    }
+    if(result==2){
+        QList<Filing> plans;
+        for(auto &v:library){
+            auto row=decorate(v.toMap());
+            if(!row["omitted"].toBool()&&!prefs.value("items/"+row["ident"].toString()+"/hidden").toBool())plans<<plan(row);
+        }
+        filePlans(plans);
+    }
+}
+void Desktop::fileMenu(const QVariantMap &row){
+    QDialog d;d.setWindowTitle(row["work"].toString()+"  ·  整理");d.setMinimumWidth(490);
+    auto form=new QFormLayout(&d);
+    auto key="work/"+pathKey(row["groupId"].toString())+"/";
+    auto cat=new QComboBox;cat->addItems(categories);cat->setCurrentText(row["category"].toString());form->addRow("作品分类",cat);
+    auto automaticType=new QCheckBox("自动识别    ·    当前依据为"+row["typeWhy"].toString());
+    automaticType->setChecked(!categories.contains(prefs.value(key+"category").toString())&&prefs.value(key+"category")!="剧集");
+    connect(cat,&QComboBox::activated,automaticType,[automaticType]{automaticType->setChecked(false);});
+    form->addRow(automaticType);
+    auto ep=new QLineEdit(row["ep"].toString());form->addRow("本文件季集（S01E01）",ep);
+    auto root=installed("organize")?folderField(*form,"作品专属目录",prefs.value(key+"target").toString()):nullptr;
+    auto name=new QLineEdit(QFileInfo(row["path"].toString()).completeBaseName());form->addRow("本文件名称",name);
+    auto mode=new QComboBox;mode->addItems({"只保存分类与季集","改名或移动选中文件","复制选中文件","为选中文件创建硬链接"});
+    if(root)mode->addItem("按规则整理整部作品");
+    form->addRow("操作",mode);
+    auto box=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(box);
+    connect(box,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(box,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    if(!d.exec())return;
+    auto code=ep->text().trimmed().toUpper();
+    if(!code.isEmpty()&&!QRegularExpression("^S[0-9]{2}E[0-9]{2,4}$").match(code).hasMatch()){notify("季集格式应为 S01E01");return;}
+    if(code!=row["ep"].toString())prefs.setValue("items/"+row["ident"].toString()+"/episode",code);
+    if(automaticType->isChecked())prefs.remove(key+"category");
+    else prefs.setValue(key+"category",cat->currentText());
+    if(root)prefs.setValue(key+"target",QDir::fromNativeSeparators(root->text().trimmed()));
+    render();
+    if(mode->currentIndex()==0)return;
+    if(mode->currentIndex()==4){
+        QList<Filing> plans;
+        for(auto &v:library){
+            auto item=decorate(v.toMap());
+            if(item["groupId"]==row["groupId"]&&!item["omitted"].toBool())plans<<plan(item);
+        }
+        filePlans(plans);return;
+    }
+    auto dest=QFileDialog::getExistingDirectory(nullptr,"选择目标目录，原目录可用于改名",QFileInfo(row["path"].toString()).absolutePath());
+    if(dest.isEmpty())return;
+    filePlans({planFiling(row,dest,{},name->text(),QStringList{"","move","copy","link"}[mode->currentIndex()])});
+}
+void Desktop::filePlans(QList<Filing> plans,bool ask){
+    QStringList details;QList<Filing> accepted;QSet<QString> targets;
+    qint64 total=0;
+    for(auto j:plans){
+        auto low=j.target.toCaseFolded();
+        if(j.source==playingPath||j.source==opening["path"].toString())j.error="播放中";
+        for(auto &t:tasks){
+            auto path=t["path"].toString();
+            if(inside(j.target,path)||(j.mode=="move"&&inside(j.source,path)))j.error="下载任务占用";
+        }
+        if(j.error.isEmpty()&&inside(j.target,prefs.value("sort/watch").toString()))j.error="目标位于监控范围";
+        if(j.error.isEmpty()&&targets.contains(low))j.error="同名目标冲突";
+        if(j.error.isEmpty()){
+            targets.insert(low);accepted<<j;
+            if(j.mode!="link")total+=j.bytes;
+        }
+        details<<(j.error.isEmpty()?taskLabel(j.mode):"跳过 · "+j.error)+"  "+j.source+"\n    → "+j.target+
+                     (j.from.size()>1?"    附带 "+QString::number(j.from.size()-1)+" 个字幕或音轨":"");
+    }
+    if(!ask&&accepted.isEmpty()&&!details.isEmpty()){
+        auto reason=details.first().section("  ",0,0);
+        if(!reason.contains("未设置目标"))note=reason;
+        return;
+    }
+    if(ask){
+        QDialog box;box.setWindowTitle("整理预览");box.resize(760,440);
+        auto layout=new QVBoxLayout(&box);
+        layout->addWidget(new QLabel(QString("计划 %1 项，跳过 %2 项，预计新增 %3。迁移会在校验后将源文件移至回收站。").arg(accepted.size()).arg(plans.size()-accepted.size()).arg(QLocale().formattedDataSize(total))));
+        auto edit=new QPlainTextEdit(details.join("\n\n"));edit->setReadOnly(true);layout->addWidget(edit);
+        auto buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+        if(!accepted.isEmpty())buttons->addButton("确认执行",QDialogButtonBox::AcceptRole);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&box,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&box,&QDialog::reject);
+        if(!box.exec())return;
+    }
+    for(auto &j:accepted)if(current.source!=j.source&&std::none_of(waiting.cbegin(),waiting.cend(),[&](const Filing &v){return v.source==j.source;}))waiting<<j;
+    if(!waiting.isEmpty())nextFiling();
+}
+void Desktop::nextFiling(){
+    if(filing.isRunning()||!current.source.isEmpty()||quitting||paused)return;
+    if(waiting.isEmpty()){
+        if(filingActive){filingActive=false;refresh=false;scan();}
+        return;
+    }
+    current=waiting.takeFirst();filingActive=true;
+    notify("正在整理 "+QFileInfo(current.source).fileName()+"，剩余 "+QString::number(waiting.size()));
+    filing.setFuture(QtConcurrent::run(executeFiling,current,abortFile));
+}
+void Desktop::startHistory(){
+    if(!prefs.contains("sort/category/电视剧")&&prefs.contains("sort/category/剧集"))
+        prefs.setValue("sort/category/电视剧",prefs.value("sort/category/剧集"));
+    connect(&verifier,&QFutureWatcher<QSet<int>>::finished,this,[this]{
+        duplicates=verifier.result();note=QString("已确认 %1 个内容重复的文件，未自动删除").arg(duplicates.size());render();
+    });
+    connect(&filing,&QFutureWatcher<QString>::finished,this,[this]{
+        const auto j=current;current={};
+        auto result=filing.result();
+        if(result.isEmpty()){
+            auto roots=prefs.value("roots").toStringList();
+            auto dir=QFileInfo(j.target).absolutePath();
+            if(!roots.contains(dir,Qt::CaseInsensitive))roots<<dir;
+            prefs.setValue("roots",roots);
+            for(const auto &v:library)if(v.toMap()["path"].toString()==j.source){
+                auto r=decorate(v.toMap());
+                if(j.mode=="move"){
+                    prefs.setValue("undo/source",j.source);prefs.setValue("undo/target",j.target);
+                    prefs.setValue("undo/sample",r["sample"]);prefs.setValue("undo/files",j.to);
+                }
+                auto dest="relocated/"+pathKey(j.target)+"/";
+                prefs.setValue(dest+"sample",r["sample"]);
+                prefs.setValue(dest+"from",j.id);
+                prefs.setValue(dest+"work",r["work"]);prefs.setValue(dest+"episode",r["ep"]);
+                if(j.mode!="move")prefs.setValue("filed/"+mark(r),true);
+                break;
+            }
+        }
+        auto note=result.isEmpty()?taskLabel(j.mode)+"完成":result;
+        QFile log(home+"/filing.log");
+        if(log.open(QIODevice::WriteOnly|QIODevice::Append))log.write((QDateTime::currentDateTime().toString(Qt::ISODate)+" "+note+" "+j.source+" → "+j.target+"\n").toUtf8());
+        filingNote=note+"   ·   "+QFileInfo(j.source).fileName();
+        prefs.sync();notify(filingNote);nextFiling();
+    });
+    if(installed("organize")){
+        connect(&monitor,&QTimer::timeout,this,&Desktop::scanForNew);monitor.start(60000);
+    }
+}
+void Desktop::scanForNew(){
+    if(!prefs.value("sort/watch").toString().isEmpty()&&!watcher.isRunning()&&!filingActive&&!paused)scan();
+}
+void Desktop::automaticFiling(){
+    bool automation=installed("organize");
+    auto watch=prefs.value("sort/watch").toString();
+    auto since=prefs.value("sort/since").toLongLong();
+    QSet<QString> now;
+    QList<Filing> plans;
+    for(auto &v:library){
+        auto r=decorate(v.toMap());if(r["omitted"].toBool())continue;
+        auto file=r["path"].toString();
+        auto target="relocated/"+pathKey(file)+"/";
+        if(prefs.value(target+"sample")==r["sample"]){
+            auto orig="items/"+prefs.value(target+"from").toString()+"/";
+            auto k="items/"+r["ident"].toString()+"/";
+            for(auto field:{"name","favorite","seen","later","played","position"})if(prefs.contains(orig+field))prefs.setValue(k+field,prefs.value(orig+field));
+            prefs.setValue(k+"seriesName",prefs.value(target+"work"));prefs.setValue(k+"episode",prefs.value(target+"episode"));prefs.remove(target.chopped(1));
+            continue;
+        }
+        if(!automation)continue;
+        for(auto &path:pendingRoots)if(inside(file,path)){
+            for(auto &job:tasks)if(job["path"]==path&&(!job["target"].toString().isEmpty()||prefs.value("sort/auto",true).toBool()))plans<<plan(r,job["target"].toString());
+        }
+        if(inside(file,watch)&&r["modified"].toLongLong()>since){
+            auto sig=mark(r)+r["modified"].toString();now.insert(sig);
+            if(stable.contains(sig)&&QFileInfo(file).lastModified().secsTo(QDateTime::currentDateTime())>120)plans<<plan(r);
+        }
+    }
+    stable=now;
+    if(!automation)return;
+    for(auto id:tasks.keys())if(pendingRoots.contains(tasks[id]["path"].toString())){
+        tasks[id]["organized"]=true;saveJob(id);
+    }
+    pendingRoots.clear();prefs.remove("sort/pending");
+    if(!plans.isEmpty())filePlans(plans,false);
+}
+void Desktop::undoMove(){
+    const auto target=prefs.value("undo/target").toString();
+    const auto original=QFileInfo(prefs.value("undo/source").toString());
+    for(auto &v:library){
+        auto row=v.toMap();
+        if(row["path"].toString()!=target||row["sample"]!=prefs.value("undo/sample"))continue;
+        auto j=planFiling(decorate(row),original.absolutePath(),{},original.completeBaseName(),"move");
+        if(j.from!=prefs.value("undo/files").toStringList()){notify("文件或关联字幕已发生变化，无法撤销");return;}
+        filePlans({j});return;
+    }
+    notify("未找到上次移动后的文件，请先重新扫描");
+}
+void Desktop::verifyDuplicates(){
+    if(verifier.isRunning())return;
+    notify("正在校验相同大小和指纹的文件…");
+    verifier.setFuture(QtConcurrent::run([rows=library,cancel=stop]{
+        QMap<QString,QList<QVariantMap>> buckets;
+        for(const auto &v:rows){auto r=v.toMap();buckets[r["sample"].toString()]<<r;}
+        QSet<int> result;
+        for(auto &candidates:buckets){
+            if(candidates.size()<2)continue;
+            QMap<QByteArray,int> found;
+            for(const auto &r:candidates){
+                QFile file(r["path"].toString());if(!file.open(QFile::ReadOnly))continue;
+                QCryptographicHash h(QCryptographicHash::Sha256);
+                while(!file.atEnd()){
+                    if(cancel->load())return result;
+                    auto data=file.read(1024*1024);if(data.isEmpty())break;h.addData(data);
+                }
+                if(file.error()||file.pos()!=r["bytes"].toLongLong())continue;
+                auto hash=h.result();int id=r["ident"].toInt();
+                if(found.contains(hash))result<<id<<found[hash];
+                found[hash]=id;
+            }
+        }
+        return result;
+    }));
+}
+void Desktop::importRoots(){
+    auto path=qEnvironmentVariable("APPDATA")+"/CineSync 3 Preview/media.sqlite3";
+    if(!QFileInfo::exists(path)){notify("未找到兼容版索引");return;}
+    QStringList paths;
+    {
+        auto db=QSqlDatabase::addDatabase("QSQLITE","old");db.setConnectOptions("QSQLITE_OPEN_READONLY");db.setDatabaseName(path);
+        if(db.open()){
+            QSqlQuery q("SELECT path FROM roots",db);
+            while(q.next())if(QFileInfo(q.value(0).toString()).isDir())paths<<QDir::fromNativeSeparators(q.value(0).toString());
+        }
+    }
+    QSqlDatabase::removeDatabase("old");
+    if(paths.isEmpty()){notify("没有可用的兼容版媒体目录");return;}
+    if(QMessageBox::question(nullptr,"导入媒体目录","仅导入以下目录并重新索引，不迁移或更改媒体文件。\n"+paths.join("\n"))!=QMessageBox::Yes)return;
+    auto roots=prefs.value("roots").toStringList();roots<<paths;roots.removeDuplicates();prefs.setValue("roots",roots);scan();
+}

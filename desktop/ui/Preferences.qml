@@ -1,0 +1,484 @@
+import QtQuick
+import CineSync.Frames 1.0
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+Window {
+    id: prefs
+    objectName:"optionsWindow"
+    required property var shell
+    property int page:0
+    readonly property var names:["常规","快捷键","通知与聊天","语音","影厅音效","自动音量","播放与同步","影厅外观","网络与扩展","单人测试","关于与更新","功能模块"]
+    readonly property var icons:["settings","keyboard","bell","mic","head","talk","play","film","network","test","info","layout"]
+    property var samples:[]
+    property int serial:0
+    width:Math.min(772,screen.width);height:Math.min(692,screen.height-30)
+    minimumWidth:650;minimumHeight:588
+    title:"设置  ·  CineSync"
+    color:Theme.bg
+    transientParent:shell
+    modality:Qt.WindowModal
+    flags:Qt.Dialog|Qt.FramelessWindowHint
+    property string feedback:""
+    property int captureIndex:-1
+    property int oldPage:0
+    property bool testingVolume:false
+    Timer {id:feedbackReset;interval:2400;onTriggered:prefs.feedback=""}
+    Timer {id:duckReset;interval:3000;onTriggered:prefs.testingVolume=false}
+    function say(s){feedback=s;feedbackReset.restart()}
+    function go(n){
+        if(n===page)return
+        dissolve.stop();still.visible=false
+        if(visible&&still.capture(flick)){
+            still.visible=true;drift.to=n>page?-14:14;dissolve.restart()
+        }
+        page=n
+    }
+    FrozenFrame {
+        id:still;visible:false;z:5;x:flick.x;y:flick.y;width:flick.width;height:flick.height
+        transform:Translate {id:stillShift}
+        ParallelAnimation {
+            id:dissolve
+            NumberAnimation {id:drift;target:stillShift;property:"x";from:0;duration:205;easing.type:Easing.OutQuart}
+            NumberAnimation {target:still;property:"opacity";from:1;to:0;duration:205;easing.type:Easing.OutQuart}
+            onStopped:{still.visible=false;still.clear()}
+        }
+    }
+    function stopTests(){
+        if(voice.info.trial)voice.testInput(false)
+        if(testingVolume){voice.previewDuck(false);testingVolume=false;duckReset.stop()}
+    }
+    onVisibleChanged:{
+        captureIndex=-1
+        if(visible){serial++;flick.contentY=0;oldPage=page}
+        else {dissolve.stop();still.clear();stopTests()}
+    }
+    onPageChanged:{
+        if(!flick)return
+        captureIndex=-1;feedback="";stopTests();flick.contentY=0
+        if(visible){slide.from=page>oldPage?14:-14;slide.restart();fade.restart()}
+        oldPage=page
+    }
+    Connections {target:desk;function onUpdated(){prefs.serial++}}
+    Shortcut {sequence:"Escape";onActivated:if(prefs.captureIndex>=0)prefs.captureIndex=-1;else prefs.close()}
+    function saved(key,fallback){
+        let revision=serial
+        return desk.preferenceText(key)===""?fallback:desk.setting(key)
+    }
+    function number(key,fallback){
+        let revision=serial,v=desk.preferenceText(key)
+        return v===""?fallback:Number(v)
+    }
+    function audio(key,fallback){
+        let value=voice.audio[key]
+        if(value===undefined||value===null)return fallback
+        if(typeof fallback==="boolean")return value===true||value==="true"||value===1
+        if(typeof fallback==="number")return Number(value)
+        return String(value)
+    }
+    function action(op){desk.shellOptions(op);serial++}
+    MouseArea {anchors.fill:parent;onPositionChanged:if(pressed)prefs.startSystemMove()}
+    Column {
+        id:sidebar;x:13;y:18;spacing:4
+        Repeater {
+            model:prefs.names
+            delegate:Column {
+                required property int index
+                required property string modelData
+                width:156
+                visible:(![3,4,5].includes(index)||prefs.shell.hasVoice)&&(![6,7].includes(index)||prefs.shell.hasSync)
+                Item {
+                    width:parent.width;height:[3,6,8].includes(index)?15:0
+                    Rectangle {visible:parent.height>0;width:parent.width;height:1;y:5;color:Theme.line}
+                }
+                Btn {
+                    width:parent.width;height:36;alignLeft:true;symbol:prefs.icons[index];text:modelData;pixels:14;size:17
+                    checked:prefs.page===index;ink:checked?Theme.orange:Theme.dim
+                    objectName:"preference"+index
+                    onClicked:prefs.go(index)
+                }
+            }
+        }
+    }
+    Btn {x:12;y:parent.height-47;width:164;height:34;kind:"primary";text:"完成";objectName:"finishOptions";onClicked:prefs.close()}
+    Txt {x:196;y:17;height:30;font.pixelSize:22;text:prefs.names[prefs.page]}
+    component Group:Card {
+        property string title
+        default property alias fields:fields.data
+        Layout.fillWidth:true;implicitHeight:fields.implicitHeight+30
+        ColumnLayout {
+            id:fields;x:17;y:14;width:parent.width-34;spacing:10
+            Txt {text:parent.parent.title;font.pixelSize:15}
+        }
+    }
+    component Line:RowLayout {
+        property string label
+        Layout.fillWidth:true;spacing:10;Layout.minimumHeight:32
+        Txt {text:parent.label;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone}
+    }
+    component Flag:Line {
+        id:flag
+        property bool audioKey:false
+        property bool fallback:false
+        property bool inverted:false
+        property string key
+        SwitchBar {
+            checked:flag.inverted!==(flag.audioKey?prefs.audio(flag.key,flag.fallback):prefs.saved(flag.key,flag.fallback))
+            Accessible.name:flag.label
+            onClicked:{
+                let state=flag.inverted!==checked
+                if(flag.audioKey)voice.option(flag.key,state)
+                else desk.preference(flag.key,state)
+                if(flag.key==="miniFloat")prefs.shell.floating=state
+            }
+        }
+    }
+    component SoundFlag:Flag {audioKey:true}
+    component Level:Line {
+        id:level
+        property string key
+        property int fallback:100
+        property int maximum:200
+        property int minimum:0
+        property string suffix:"%"
+        property bool sound:true
+        Layout.minimumHeight:19
+        RangeBar {
+            id:range;Layout.preferredWidth:Math.min(248,prefs.width*.34);from:level.minimum;to:level.maximum;stepSize:1
+            value:level.sound?prefs.audio(level.key,level.fallback):prefs.number(level.key,level.fallback)
+            onMoved:if(level.sound)voice.option(level.key,value);else desk.uiValue(level.key,value)
+        }
+        Txt {Layout.preferredWidth:55;text:Math.round(range.value)+level.suffix;color:Theme.dim;horizontalAlignment:Text.AlignRight}
+    }
+    component SoundChoice:Line {
+        id:choice
+        property string key
+        property var choices
+        property int fallback:0
+        Combo {implicitWidth:235;model:choice.choices;currentIndex:prefs.audio(choice.key,choice.fallback);onActivated:voice.option(choice.key,currentIndex)}
+    }
+    component Link:Line {
+        id:link
+        property string caption
+        signal run()
+        Btn {kind:"normal";text:link.caption;onClicked:link.run()}
+    }
+    component Device:Line {
+        id:device
+        property bool input
+        readonly property string key:input?"input":"output"
+        Combo {
+            Layout.preferredWidth:Math.min(prefs.width-490,300)
+            model:prefs.visible&&prefs.page===3?voice.devices(device.input):["系统默认"]
+            currentIndex:Math.max(0,model.indexOf(prefs.audio(device.key,"")))
+            onActivated:voice.option(device.key,currentIndex?currentText:"")
+        }
+    }
+    Txt {x:354;y:19;height:28;width:prefs.width-408;text:prefs.feedback;color:Theme.orange;horizontalAlignment:Text.AlignRight}
+    Flickable {
+        id:flick;x:196;y:58;width:parent.width-x-9;height:parent.height-y-13
+        clip:true;boundsBehavior:Flickable.StopAtBounds
+        contentWidth:width;contentHeight:body.implicitHeight+4
+        transform:Translate {id:pageShift}
+        NumberAnimation {id:slide;target:pageShift;property:"x";to:0;duration:205;easing.type:Easing.OutQuart}
+        NumberAnimation {id:fade;target:flick;property:"opacity";from:.28;to:1;duration:205;easing.type:Easing.OutQuart}
+        ScrollBar.vertical:ScrollBar{interactive:true}
+        ColumnLayout {
+            id:body;width:flick.width-16;spacing:12
+            Group {
+                visible:prefs.page===0;title:"个人偏好"
+                Line {
+                    label:"界面模式"
+                    Rectangle {
+                        implicitWidth:235;implicitHeight:40;radius:11;color:Theme.segment;border.color:Theme.line
+                        Row {
+                            x:4;y:4;spacing:3
+                            Repeater {
+                                model:["深色模式","浅色模式"]
+                                Btn {required property int index;required property string modelData
+                                    width:112;text:modelData;checked:desk.light===(index===1);fill:checked?Theme.checked:"transparent";ink:checked?Theme.ink:Theme.dim
+                                    onClicked:desk.preference("light",index===1)}
+                            }
+                        }
+                    }
+                }
+                Line {label:"昵称";Field {implicitWidth:240;maximumLength:20;text:prefs.shell.nickname
+                    onEditingFinished:{prefs.shell.nickname=text.trim()||"我";desk.saveName(prefs.shell.nickname)}}}
+            }
+            Group {
+                visible:prefs.page===0;title:"窗口与布局"
+                Flag {label:"显示迷你悬浮窗";key:"miniFloat"}
+                Flag {label:"关闭主窗口时最小化到托盘";key:"tray"}
+                Link {label:"布局";caption:"恢复默认布局";onRun:prefs.shell.resetLayout()}
+            }
+            Group {
+                visible:prefs.page===1;title:"全局快捷键"
+                Repeater {
+                    model:["播放与暂停","快退十秒","快进十秒","重新同步","切换麦克风","切换耳机静音"]
+                    Line {
+                        required property int index
+                        required property string modelData
+                        label:modelData
+                        Btn {
+                            id:recorder
+                            objectName:"shortcut"+parent.index
+                            property bool listening:prefs.captureIndex===parent.index
+                            kind:listening?"outline":"normal";implicitWidth:180
+                            text:{let rev=prefs.serial;return listening?"请按下快捷键":desk.preferenceText("keys/"+parent.index)||"未设置"}
+                            onClicked:{forceActiveFocus();prefs.captureIndex=listening?-1:parent.index}
+                            onActiveFocusChanged:if(!activeFocus&&listening)prefs.captureIndex=-1
+                            Keys.onPressed:e=>{
+                                if(!listening)return
+                                e.accepted=true
+                                if(e.isAutoRepeat||[Qt.Key_Control,Qt.Key_Shift,Qt.Key_Alt,Qt.Key_Meta].includes(e.key))return
+                                if(e.key!==Qt.Key_Escape){
+                                    if(!desk.setKey(parent.index,[Qt.Key_Backspace,Qt.Key_Delete].includes(e.key)?0:e.key,e.modifiers)){
+                                        prefs.say("按键不可用或已占用");return
+                                    }
+                                    prefs.serial++
+                                }
+                                prefs.captureIndex=-1
+                            }
+                        }
+                    }
+                }
+                Txt {text:"功能键可单独使用，其他键需配合修饰键。退格清除，Esc 取消。";color:Theme.dim;font.pixelSize:13}
+                Link {label:"按键说话";caption:"设置说话按键";onRun:prefs.go(3)}
+                Line {label:"切换标签页";Txt{text:"Ctrl + Tab  /  Ctrl + Shift + Tab";color:Theme.dim}}
+            }
+            Group {
+                visible:prefs.page===2;title:"成员进出通知"
+                Flag {label:"语音频道";key:"notify/voice";fallback:true}
+                Flag {label:"观影房间";key:"notify/movie";fallback:true}
+                Flag {label:"右下角弹窗";key:"notify/popup";fallback:true}
+            }
+            Group {
+                visible:prefs.page===2;title:"提示音"
+                Repeater {
+                    model:["in","out"]
+                    Line {
+                        required property string modelData
+                        label:modelData==="in"?"加入提示音":"退出提示音"
+                        Combo {model:["关闭","轻铃","木琴","水滴"];currentIndex:prefs.number("notify/"+parent.modelData,0);onActivated:desk.uiValue("notify/"+parent.modelData,currentIndex)}
+                        Btn {text:"试听";kind:"normal";onClicked:prefs.action("listen-"+parent.modelData)}
+                    }
+                }
+                Level {label:"提示音量";sound:false;key:"notify/volume";maximum:100;fallback:30}
+            }
+            Group {
+                visible:prefs.page===2;title:"影厅聊天气泡"
+                Flag {label:"显示聊天气泡";key:"noBubbles";inverted:true}
+                Level {label:"最短冒泡时间";key:"bubbleMin";maximum:prefs.number("bubbleMax",12);minimum:1;sound:false;fallback:4;suffix:" 秒"}
+                Level {label:"最长冒泡时间";key:"bubbleMax";maximum:60;minimum:prefs.number("bubbleMin",4);sound:false;fallback:12;suffix:" 秒"}
+            }
+            Group {
+                visible:prefs.page===3;title:"麦克风与耳机"
+                Device {input:true;label:"麦克风"}
+                Device {label:"耳机 / 扬声器"}
+                Level {label:"麦克风音量";key:"gain"}
+                Level {label:"耳机音量";key:"volume"}
+                SoundChoice {label:"接收端降噪";key:"receiveFilter";enabled:voice.canDenoise();choices:["关闭","适中","强"]}
+            }
+            Group {
+                visible:prefs.page===3;title:"说话与试麦"
+                SoundChoice {label:"连接语音时";key:"startup";choices:["闭麦","开麦","记住上次状态"]}
+                Line {
+                    label:"说话方式"
+                    Combo {implicitWidth:235;model:["常开麦克风","语音激活","按键说话"]
+                        currentIndex:prefs.audio("ptt",false)?2:prefs.audio("gate",true)?1:0
+                        onActivated:{voice.option("ptt",currentIndex===2);voice.option("gate",currentIndex===1)}}
+                }
+                Line {
+                    visible:prefs.audio("ptt",false);label:"说话按键"
+                    Combo {model:["F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","鼠标侧键 1","鼠标侧键 2","右 Ctrl"]
+                        property var codes:[112,113,114,115,116,117,118,119,120,121,122,123,5,6,163]
+                        currentIndex:codes.indexOf(prefs.audio("pttKey",119));onActivated:voice.option("pttKey",codes[currentIndex])}
+                }
+                RowLayout {
+                    Layout.fillWidth:true;spacing:2
+                    Repeater {
+                        model:46
+                        Rectangle {required property int index;Layout.fillWidth:true;implicitHeight:12;radius:1
+                            color:voice.inputLevel>0&&(20*Math.log10(voice.inputLevel/100)+80)*46/80>index?(index<34?"#72b3b6":Theme.green):Theme.edge}
+                    }
+                }
+                Level {label:"说话阈值";key:"gateDb";fallback:-45;minimum:-80;maximum:-10;suffix:" dB"}
+                Link {
+                    visible:!voice.info.online&&!voice.info.busy
+                    label:"本机麦克风电平";caption:voice.info.trial?"停止试麦":"开始试麦"
+                    onRun:if(voice.info.trial)voice.testInput(false);else if(!voice.testInput(true))prefs.say("麦克风无法打开")
+                }
+                Link {label:"左右声道";caption:"试听";onRun:prefs.action("stereo")}
+            }
+            Group {
+                visible:prefs.page===3;title:"麦克风处理"
+                RowLayout {
+                    Layout.fillWidth:true
+                    SoundFlag {label:"回声消除";key:"echo";fallback:true}
+                    Item {Layout.fillWidth:true}
+                    SoundFlag {label:"降噪";key:"noise";fallback:true;enabled:voice.canDenoise()}
+                    Item {Layout.fillWidth:true}
+                    SoundFlag {label:"自动增益";key:"agc"}
+                }
+            }
+            Group {
+                visible:prefs.page===4;title:"影厅音效"
+                SoundFlag {label:"根据座位启用空间音效";key:"spatial"}
+                SoundFlag {label:"KEMAR 双耳定位";key:"hrtf";fallback:true;enabled:voice.canLocate()}
+                SoundFlag {label:"影厅混响";key:"reverb"}
+                Level {label:"混响强度";key:"wet";fallback:25;maximum:100}
+                Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.dim;text:"按昵称匹配观影座位。右键语音成员可以手动指定座位。"}
+                Link {label:"左右声道";caption:"试听";onRun:prefs.action("stereo")}
+            }
+            Group {
+                visible:prefs.page===5;title:"触发条件"
+                SoundFlag {label:"自动压低其他应用";key:"duck"}
+                SoundFlag {label:"别人说话时触发";key:"others";fallback:true}
+                SoundFlag {label:"自己说话时触发";key:"self"}
+            }
+            Group {
+                visible:prefs.page===5;title:"音量与过渡"
+                Level {label:"音量保留";key:"level";fallback:45;maximum:100}
+                Level {label:"淡出";key:"down";fallback:150;maximum:5000;suffix:" ms"}
+                Level {label:"保持";key:"wait";fallback:600;maximum:5000;suffix:" ms"}
+                Level {label:"恢复";key:"up";fallback:800;maximum:5000;suffix:" ms"}
+            }
+            Group {
+                visible:prefs.page===5;title:"应用与预设"
+                SoundChoice {label:"应用范围";key:"target";fallback:1;choices:["所有其他应用","仅下列应用","排除下列应用"]}
+                Field {Layout.fillWidth:true;maximumLength:512;text:prefs.audio("apps","PotPlayerMini64.exe PotPlayerMini.exe");onEditingFinished:voice.option("apps",text)}
+                SoundFlag {label:"按是否进入观影房间自动套用预设";key:"autoDuck"}
+                Flow {
+                    Layout.fillWidth:true;spacing:6
+                    Btn {kind:"normal";text:"保存为游戏预设";onClicked:{voice.saveDuck(false);prefs.say("已保存游戏预设")}}
+                    Btn {kind:"normal";text:"保存为观影预设";onClicked:{voice.saveDuck(true);prefs.say("已保存观影预设")}}
+                    Btn {kind:"outline";text:prefs.testingVolume?"停止试听":"试听 3 秒"
+                        onClicked:{prefs.testingVolume=!prefs.testingVolume;voice.previewDuck(prefs.testingVolume);duckReset.restart()}}
+                }
+            }
+            Group {
+                visible:prefs.page===6;title:"播放与同步"
+                Line {
+                    label:"来源"
+                    Combo {model:["PotPlayer","浏览器"];currentIndex:webPlayer.enabled?1:0
+                        onActivated:webPlayer.enable(currentIndex===1)}
+                }
+                Flag {label:"记住播放进度和偏移";key:"skipHistory";inverted:true}
+                Link {label:"本机续播记录";caption:"清空记录";onRun:desk.roomMenu("clearHistory")}
+                Link {label:"本地播放器";caption:"指定 PotPlayer 路径";onRun:desk.action("player",0)}
+                Flag {visible:prefs.shell.hasLibrary;label:"唯一指纹匹配时自动打开本机影片";key:"autoMatch";fallback:desk.autoMatch()}
+                Flag {label:"入房后自动发现 PotPlayer 和外部换片";key:"sync/discover";fallback:true}
+                Flag {label:"自动分析当前文件的音轨";key:"sync/autoFile";fallback:true}
+                Flag {label:"播放时允许系统声音回环（含其他应用，仅在内存中处理）";key:"sync/loopback";fallback:false}
+                Flag {label:"自动校正播放进度";key:"sync/correct";fallback:true}
+                Flag {label:"等待成员缓冲和广告结束";key:"sync/wait";fallback:true}
+                Line {
+                    label:"自动校正阈值"
+                    RangeBar {id:threshold;Layout.preferredWidth:188;from:50;to:3000;stepSize:10
+                        value:1000*prefs.number("sync/threshold",.30);onMoved:desk.threshold(value/1000)}
+                    Txt {text:Math.round(threshold.value)+" ms";color:Theme.dim;Layout.preferredWidth:65}
+                }
+                Link {label:"单机定时播放";caption:"设置时间";onRun:desk.roomMenu("solo")}
+            }
+            Group {
+                visible:prefs.page===6;title:"播放器诊断"
+                Link {label:"PotPlayer";caption:"诊断进度读数";onRun:desk.roomMenu("diagnose")}
+                Txt {text:desk.diagnosis;visible:!!text;color:Theme.dim;Layout.fillWidth:true;elide:Text.ElideNone;wrapMode:Text.Wrap}
+            }
+            HallStyle {Layout.fillWidth:true;visible:prefs.page===7}
+            Group {
+                visible:prefs.page===7;title:"座位与银幕"
+                Flag {label:"显示银幕";key:"hallNoScreen";inverted:true}
+                Flag {label:"显示座位昵称";key:"hallNoNames";inverted:true}
+                Flag {label:"同时连接语音时默认显示聊天";key:"movieBothChat"}
+                Flag {label:"单独观影时默认显示聊天";key:"movieSoloChat";fallback:true}
+                Link {label:"影厅卡片与侧栏";caption:"恢复默认布局";onRun:prefs.shell.resetLayout()}
+            }
+            Group {
+                visible:prefs.page===8;title:"连接质量"
+                Txt {text:(screening.info.online?"观影往返  "+screening.info.rtt+" ms":"观影未连接")+"      "+(voice.info.online?"语音  "+(voice.info.udp?"UDP":"TLS")+"    "+Math.max(0,voice.info.rtt)+" ms":"语音未连接")}
+                Txt {text:"最近 60 秒往返延迟  ·  ms";font.pixelSize:13;color:Theme.dim}
+                Canvas {
+                    id:chart;Layout.fillWidth:true;implicitHeight:112
+                    onPaint:{
+                        const c=getContext("2d");c.reset()
+                        let top=Math.max(100,...prefs.samples)
+                        c.fillStyle=Theme.dim;c.font="13px sans-serif"
+                        for(let i=0;i<3;i++){c.fillText(Math.round(top*(2-i)/2),7,16+44*i);c.strokeStyle=Theme.stroke;c.beginPath();c.moveTo(45,12+44*i);c.lineTo(width,12+44*i);c.stroke()}
+                        c.strokeStyle=Theme.orange;c.lineWidth=2;c.beginPath()
+                        prefs.samples.forEach((p,j)=>{const x=width-2-(prefs.samples.length-j-1)*(width-47)/60,y=100-p/top*88;if(!j)c.moveTo(x-2,y);c.lineTo(x,y)})
+                        c.stroke()
+                    }
+                    Timer {interval:1000;repeat:true;running:prefs.visible&&prefs.page===8;triggeredOnStart:true
+                        onTriggered:{if(screening.info.online||voice.info.online)prefs.samples=prefs.samples.slice(-59).concat([Math.max(0,screening.info.online?screening.info.rtt:voice.info.rtt)]);chart.requestPaint()}}
+                }
+                Txt {
+                    visible:screening.info.online;Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.dim
+                    text:screening.info.route+(screening.info.dual?" · 双地址择优":"")+"    抖动 "+screening.info.jitter+" ms    重连 "+screening.info.reconnects+" 次    "+
+                         (screening.info.clockSynced?"时钟偏差 "+Math.round(1000*screening.info.clockOffset)+" ms":"等待校时")
+                }
+                Txt {visible:!!desk.clockReport;text:desk.clockReport;color:Theme.dim;Layout.fillWidth:true}
+                Line {
+                    label:"连接记录"
+                    Btn {kind:"normal";text:"网络校时";enabled:desk.clockReport!=="正在校时…";onClicked:desk.networkClock()}
+                    Btn {visible:screening.info.online;kind:"normal";text:"房间校时";onClicked:screening.syncClock()}
+                    Btn {kind:"normal";text:"查看日志";onClicked:prefs.shell.logs()}
+                }
+                Link {visible:prefs.shell.hasVoice;label:"语音连接";caption:"网络诊断";onRun:voice.options("stats")}
+                SoundFlag {visible:prefs.shell.hasVoice;label:"优先 UDP，受阻时使用 TLS（重连后生效）";key:"udp";fallback:true}
+                SoundFlag {visible:prefs.shell.hasVoice;label:"语音掉线自动重连";key:"reconnect";fallback:true}
+            }
+            Group {
+                visible:prefs.page===8&&prefs.shell.hasSync;title:"同步服务器与浏览器扩展"
+                Flag {label:"允许扩展直接创建和加入房间";key:"webBridge"}
+                Link {label:"网页播放器";caption:webPlayer.enabled?"解除绑定":"绑定网页";onRun:webPlayer.enable(!webPlayer.enabled)}
+                Combo {id:servers;Layout.fillWidth:true;model:{let rev=prefs.serial;return desk.syncServers()}
+                    currentIndex:Math.max(0,model.indexOf(desk.preferenceText("sync/default")))}
+                RowLayout {
+                    Layout.fillWidth:true
+                    Btn {kind:"normal";text:"添加";onClicked:desk.roomMenu("addSync")}
+                    Btn {kind:"normal";text:"设为默认 / 建房码";onClicked:desk.manageServer(servers.currentText,false)}
+                    Btn {kind:"danger";text:servers.currentIndex===0?"清除建房码":"移除";onClicked:desk.manageServer(servers.currentText,true)}
+                }
+            }
+            Group {
+                visible:prefs.page===9;title:"单人测试"
+                Link {label:"麦克风电平、左右声道与组件检测";caption:"开始检测";onRun:prefs.action("check")}
+                Line {
+                    label:"独立演示窗口"
+                    Combo {id:guests;model:["1 位成员","2 位成员","3 位成员","4 位成员","5 位成员","6 位成员","7 位成员"]}
+                    Btn {text:"启动演示";kind:"outline";onClicked:desk.launchDemo(guests.currentIndex+1)}
+                }
+            }
+            Group {
+                visible:prefs.page===10;title:"CineSync v1  ·  个人完整版"
+                Link {label:"C++  /  Qt 6  /  QML";caption:"检查更新";onRun:prefs.action("update")}
+                Link {label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
+            }
+            Group {
+                visible:prefs.page===11;title:"功能模块"
+                Txt {text:"安装和卸载在重启后生效，保留配置和媒体文件。";color:Theme.dim;font.pixelSize:13}
+                Repeater {
+                    model:desk.modules
+                    Line {
+                        required property var modelData
+                        label:modelData.label
+                        Btn {
+                            kind:"normal";enabled:parent.modelData.available
+                            text:parent.modelData.installed===parent.modelData.wanted?(parent.modelData.installed?"卸载":"安装"):(parent.modelData.wanted?"撤销安装":"撤销卸载")
+                            onClicked:desk.toggleModule(parent.modelData.key)
+                        }
+                    }
+                }
+            }
+            Group {
+                visible:prefs.page===11&&prefs.shell.hasLibrary;title:"影视库"
+                Flag {label:"记住本机播放进度";key:"skipHistory";inverted:true}
+                Link {visible:desk.enabled;label:"下载限速与联机策略";caption:"下载设置";onRun:desk.action("limits",0)}
+                Link {visible:desk.installed("organize");label:"自动整理与迁移目录";caption:"迁移设置";onRun:desk.action("organize",0)}
+                Link {visible:desk.installed("art");label:"在线海报来源";caption:"海报设置";onRun:desk.action("artSettings",0)}
+            }
+        }
+    }
+    ResizeFrame{}
+}

@@ -1,0 +1,116 @@
+#include "webplayer.h"
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QWebSocketCorsAuthenticator>
+#include <cmath>
+
+WebPlayer::WebPlayer(Room &r):room(r){
+    connect(&server,&QWebSocketServer::originAuthenticationRequired,this,[](QWebSocketCorsAuthenticator *auth){
+        static const QRegularExpression safe("^chrome-extension://kaefmodcghmfdebcmpjefhkbecekhgmc$");
+        auth->setAllowed(safe.match(auth->origin()).hasMatch());
+    });
+    connect(&server,&QWebSocketServer::newConnection,this,&WebPlayer::accept);
+    connect(&room,&Room::changed,this,&WebPlayer::sync);
+    connect(&room,&Room::navigate,this,[this](const QString &url){
+        if(!bound.isEmpty())send({{"t","cmd"},{"op","navigate"},{"tab",bound},{"value",url}});
+    });
+    connect(&room,&Room::webCommand,this,[this](double pos,bool playing){
+        if(!frame.isEmpty())send({{"t","cmd"},{"tab",frame},{"op","sync"},
+            {"value",QJsonObject{{"pos",pos},{"playing",playing},{"rate",1},{"force",true}}}});
+    });
+}
+WebPlayer::~WebPlayer(){
+    if(peer){peer->disconnect(this);peer->close();}
+    server.close();
+}
+void WebPlayer::enable(bool on){
+    if(on){listen(52521);return;}
+    release();server.close();if(peer)peer->close();
+    note="浏览器连接已关闭";emit changed();
+}
+void WebPlayer::listen(quint16 port){
+    if(server.isListening())return;
+    note=server.listen(QHostAddress::LocalHost,port)?"请用扩展绑定当前视频标签页":"无法监听扩展端口，请退出其他版本的 CineSync";
+    emit changed();
+}
+void WebPlayer::send(const QJsonObject &msg){
+    if(peer&&peer->bytesToWrite()<128*1024)peer->sendTextMessage(QString::fromUtf8(QJsonDocument(msg).toJson(QJsonDocument::Compact)));
+}
+void WebPlayer::accept(){
+    while(auto *s=server.nextPendingConnection()){
+        if(peer||!s->peerAddress().isLoopback()){s->close();s->deleteLater();continue;}
+        peer=s;s->setParent(this);s->setMaxAllowedIncomingMessageSize(128*1024);
+        connect(s,&QWebSocket::textMessageReceived,this,[this,s](const QString &str){receive(s,str);});
+        connect(s,&QWebSocket::disconnected,this,[this,s]{
+            if(peer==s){peer.clear();release();note="扩展已断开";emit changed();}
+            s->deleteLater();
+        });
+        note="扩展已连接，请在视频页点击绑定";emit changed();
+    }
+}
+void WebPlayer::release(){
+    pendingTab.clear();bound.clear();frame.clear();
+    if(room.webActive())room.useWeb(false);
+    send({{"t","bound"},{"tab",QJsonValue::Null}});
+    note="扩展未绑定";emit changed();
+}
+void WebPlayer::bindTab(QString tab){
+    pendingTab.clear();
+    if(!bound.isEmpty())release();
+    room.useWeb(true);bound=tab;frame.clear();
+    send({{"t","bound"},{"tab",bound}});
+    note="已绑定标签页 "+bound;emit changed();
+}
+void WebPlayer::sync(){
+    if(!pendingTab.isEmpty()){
+        if(room.online()){bindTab(pendingTab);return;}
+        if(!room.connected()){pendingTab.clear();note=room.info()["status"].toString();emit changed();}
+    }
+    if(!bound.isEmpty()&&(!room.online()||!room.webActive()))release();
+}
+void WebPlayer::receive(QWebSocket *s,const QString &data){
+    if(s!=peer||!enabled())return;
+    auto msg=QJsonDocument::fromJson(data.toUtf8()).object();
+    auto t=msg["t"].toString(),tab=msg["tab"].toString();
+    auto rid=msg["rid"];
+    if(t=="status_req"||t=="ext_hello"){
+        send({{"t","status"},{"rid",rid},{"ok",true},{"version","3.0.0-beta.2.7"},{"connected",room.online()},
+              {"nickname",room.info()["nickname"].toString()},{"error",!room.connected()?room.info()["status"].toString():QString()},
+              {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
+              {"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});
+    }else if(t=="leave_cloud"&&room.info()["cloud"].toBool()){
+        room.leave();send({{"t","leave_cloud_result"},{"rid",rid},{"ok",true}});
+    }else if(t=="unbind"){
+        release();send({{"t","unbind_result"},{"rid",rid},{"ok",true}});
+    }else if(t=="bind"){
+        auto reject=[&](QString why){send({{"t","bind_result"},{"rid",rid},{"ok",false},{"text",why}});};
+        bool create=msg["create"].toBool();
+        auto link=msg["link"].toString().trimmed();
+        if(!QRegularExpression("^[0-9]{1,12}$").match(tab).hasMatch()||link.size()>2800||!pendingTab.isEmpty())
+            return reject("标签页无效或正在连接中");
+        if(room.connected()){
+            if(!room.online()||create||(!link.isEmpty()&&link!=room.invitation()))return reject("请先退出当前桌面房间");
+            bindTab(tab);
+        }else{
+            if(!enterRoom||create!=link.isEmpty())return reject("请先创建或加入房间");
+            auto why=enterRoom(msg["name"].toString().simplified().left(20),link,create);
+            if(!why.isEmpty()||!room.connected())return reject(why.isEmpty()?"连接失败":why);
+            pendingTab=tab;sync();
+        }
+        send({{"t","bind_result"},{"rid",rid},{"ok",true}});
+    }else if(!bound.isEmpty()&&room.webActive()&&tab.section(':',0,0)==bound){
+        if(t=="audio"&&tab==frame&&msg["sr"].toInt()==8000&&msg["pcm"].toString().size()<=5000){
+            if(!room.findChild<QObject*>("speakerLoopback"))feedAudio(&room,QByteArray::fromBase64(msg["pcm"].toString().toLatin1()),msg["pos"].toDouble());
+            return;
+        }
+        if(t=="page"&&tab==bound+":0"){room.webPage(msg["pageId"].toString(),msg["url"].toString());return;}
+        if(t=="gone"&&frame==tab){frame.clear();room.webHold({});}
+        if(t=="state"&&(frame.isEmpty()||frame==tab))room.webHold(msg["ad"].toBool()?"ad":msg["buffering"].toBool()?"buffering":"");
+        if(t!="state"||msg["ad"].toBool()||msg["buffering"].toBool()||msg["seeking"].toBool())return;
+        auto pos=msg["pos"].toDouble(-1),dur=msg["dur"].toDouble(-1);
+        if(!(pos>=0&&pos<1e7&&dur>0&&dur<1e7)||!msg["playing"].isBool())return;
+        if(!frame.isEmpty()&&frame!=tab&&!msg["user"].toBool())return;
+        frame=tab;
+        room.webState({true,msg["playing"].toBool(),pos,dur});
+    }
+}

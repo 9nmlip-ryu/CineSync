@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "CineSync 网页同步",
+  "version": "2.7.0",
+  "description": "一键收藏当前观看页到 CineSync 影视库，或绑定标签页同步播放。",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "server.js",
+        "video-id.js",
+        "panel.js",
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "CineSync",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "permissions": [
+    "activeTab",
+    "storage",
+    "clipboardWrite"
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtGLpK7qnezVojjh4LkbhQMnx+N1Ma84Ajl2YLEPWAEgZ1AbuFS6eWmk2EM+EpSVGFR97zSI+hUwzHBhqtDvh9/Q9b3aUcfu8lKmJHNUTGGZPcZNUHxe/QI2Y28NM0JDsq2CdTPtvQm5QP3YYweZKQm2G5o3d/53ZC01tONzGtJ4bSBlXH91gsMkFzEp3mK+wg5/wgsfjsqGPp1tAR6OswwHuhJz6VExqUgNch9KeoiFBD8vj0/9x/9S/wr8+VVZk+WgQsNrhe5YbK2QZfQ44YXVoMs5Uju22LEMHi7Wj5ua3nkH3lvgSwcawPdTkFWjByORbE42aBSQb5i81ZBHUjQIDAQAB",
+  "minimum_chrome_version": "116",
+  "host_permissions": [
+    "https://cinesync.9nmlip.workers.dev/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icon48.png",
+        "sampler.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

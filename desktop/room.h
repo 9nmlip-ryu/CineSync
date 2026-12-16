@@ -1,0 +1,240 @@
+#pragma once
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QTcpServer>
+#include <QWebSocket>
+#include <QNetworkReply>
+#include <QTcpSocket>
+#include <QElapsedTimer>
+#include <QTimer>
+#include <QPointer>
+#include <QFutureWatcher>
+#include <QSet>
+#include <QProcess>
+#include <atomic>
+#include <memory>
+
+class Room;
+void feedAudio(Room* room,QByteArray pcm,double start);
+void stopLoopback(Room* room);
+bool startLoopback(Room* room);
+QString roomId();
+QByteArray roomProof(const QString &key,const QString &nonce);
+bool validMovie(const QJsonObject &movie);
+QJsonObject movieHint(const QVariantMap &entry);
+struct Peer {
+    QString uid,token;
+    QJsonObject profile;
+    qint64 seen=0,window=0;
+    int probes=0,count=0;
+    bool ready=false;
+};
+class RoomHost final: public QObject {
+    Q_OBJECT
+public:
+    RoomHost();
+    bool listening() const {return server.isListening();}
+    ~RoomHost() override;
+    QString listen(const QHostAddress &address,quint16 port,const QString &uid,const QString &token,const QHostAddress &backup={});
+    QString remoteAddress()const;
+    void stop();
+private:
+    QTcpServer server,alternate;
+    QMap<QTcpSocket*,Peer> peers;
+    QElapsedTimer clock;
+    QTimer reap;
+    QString key,host,secret,leader,mode,media;
+    QJsonObject schedule,holds,calibration,page;
+    bool calibrating=false;
+    qint64 seq=0;
+    void accept(QTcpServer &listener);
+    void packet(QTcpSocket *s,QJsonObject o);
+    void drop(QTcpSocket *s);
+    void publish();
+    void sendAll(const QJsonObject &o,QTcpSocket *except=nullptr);
+};
+
+struct Transport {
+    bool valid=false,playing=false;
+    double position=0,duration=0;
+};
+struct PotTarget {
+    quintptr window=0;
+    QString path;
+};
+QString playerTitle(quintptr window);
+QList<PotTarget> openPlayers();
+bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next);
+PotTarget selectPlayer(const QList<PotTarget> &players,quintptr previous);
+double filteredPosition(double expected,double actual);
+struct AudioTrack { QString description; bool primary=false; };
+QList<AudioTrack> parseTracks(const QString &text);
+QList<AudioTrack> probeTracks(QString path);
+struct Command {
+    bool active=false,playing=false;
+    double position=0;
+};
+using Epoch=std::shared_ptr<std::atomic_uint64_t>;
+Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation);
+
+class Room final: public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantMap info READ info NOTIFY changed)
+    Q_PROPERTY(QVariantMap timeline READ timeline NOTIFY timeChanged)
+    Q_PROPERTY(QVariantList messages READ messages NOTIFY chatChanged)
+    Q_PROPERTY(QVariantList candidates READ candidates NOTIFY changed)
+    Q_PROPERTY(QStringList addresses READ addresses CONSTANT)
+public:
+    explicit Room(QObject *parent=nullptr);
+    ~Room() override;
+    QVariantMap info() const;
+    QVariantMap timeline() const;
+    QVariantList messages() const { return chat; }
+    QVariantList candidates() const { return matches; }
+    QStringList addresses() const;
+    bool validBinding(QString address)const;
+    Q_INVOKABLE QString hostingAddress(int mode) const;
+    QString invitation() const { return link; }
+    bool online() const { return !members.isEmpty(); }
+    bool leading() const { return online() && leader==uid; }
+    bool connected() const { return !link.isEmpty(); }
+    QString myId() const { return uid; }
+    Q_INVOKABLE void host(const QString &name,const QString &address,int port);
+    Q_INVOKABLE void join(const QString &name,const QString &url);
+    Q_INVOKABLE void leave();
+    Q_INVOKABLE void copyInvite();
+    Q_INVOKABLE void sendChat(const QString &text);
+    Q_INVOKABLE void chooseSeat(const QString &seat);
+    Q_INVOKABLE void give(const QString &id);
+    Q_INVOKABLE void requestLead(bool on);
+    Q_INVOKABLE void setLocked(bool on);
+    Q_INVOKABLE void offset(double seconds);
+    Q_INVOKABLE void seek(double seconds);
+    Q_INVOKABLE void toggle();
+    Q_INVOKABLE void choose(int id);
+    void catalogue(const QVariantList &rows,bool automatic);
+    quint64 beginOpen();
+    void opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce);
+    void failed(quint64 ticket,const QString &why);
+    bool adopt(Room &candidate);
+    void useSimulator(const Transport &snapshot);
+    static QString origin(const QString &link);
+    void cloud(const QString &name,const QString &origin,const QString &invite={},const QString &code={});
+    void useWeb(bool on);
+    void webPage(QString id,QString url);
+    void webHold(QString why);
+    Q_INVOKABLE void scheduleAt(double utc,double start);
+    Q_INVOKABLE void calibrate(QString action);
+    Q_INVOKABLE void align();
+    void setAlignmentSource(QString file,int track);
+    double referenceOffset()const{return clockSynced?deltaUtc:(networkAt>=0&&clock.elapsed()-networkAt<3600000?networkOffset:0.);}
+    void updateNetworkClock(qint64 ms){networkAt=clock.elapsed();networkOffset=ms/1000.;emit changed();}
+    bool discoverPlayers=false,loopbackEnabled=false,autoFile=true;
+    void configureAudio(bool loopback,bool file);
+    PotTarget activePlayer()const{return ready&&!browser&&!simulated?target:PotTarget{};}
+    QString localPath()const{return target.path;}
+    quint64 mediaGeneration()const{return epoch->load();}
+    bool correct=true,bufferWait=true;
+    void setThreshold(double value){threshold=qBound(.05,value,3.);}
+    void sendPicture(const QString &jpeg);
+    void sendResource(QString data);
+    void demo(int guests=1);
+    Q_INVOKABLE void deny(const QString &id);
+    Q_INVOKABLE void nudge(double step);
+    Q_INVOKABLE void enableOffset(bool enabled);
+    Q_INVOKABLE void syncClock(){lastPing=-5000;}
+    Q_INVOKABLE void resync(bool publish);
+    Q_INVOKABLE QString inviteUrl()const{return link;}
+    Q_INVOKABLE QString interfaceAddress(bool tailscale)const;
+    void webState(Transport st);
+    bool webActive()const{return browser;}
+    QString historySource() const {
+        return !online()||simulated||!ready?QString():browser?page["url"].toString():target.path;
+    }
+    double activeOffset()const{return adjust;}
+signals:
+    void closingMedia();
+    void speakerFrame(QByteArray pcm);
+    void event(QString message);
+    void navigate(QString url);
+    void resource(QString who,QString data);
+    void webCommand(double position,bool playing);
+    void changed();
+    void timeChanged();
+    void chatChanged();
+    void openLocal(int id,bool automatic);
+    void receivedState();
+private:
+    QList<Room*> companions;
+    double rememberedOffset=0,jitter=0;
+    int reconnects=0;
+    bool clockSynced=false;
+    struct PeerState {qint64 stamp;double position,lag;bool playing;};
+    QHash<QString,PeerState> peerState;
+    std::unique_ptr<RoomHost> relay=std::make_unique<RoomHost>();
+    QPointer<QWebSocket> ws;
+    QPointer<QNetworkReply> creating;
+    QString originUrl,runId,alignFile,holdReason;
+    int attempts=0,alignTrack=-1;
+    QJsonObject snapshot,schedule,page;
+    bool calibrating=false,waiting=false,resume=false;
+    double scheduled=0,deltaUtc=0,threshold=.3;
+    qint64 networkAt=-1;
+    double networkOffset=0;
+    qint64 lastAlign=-15000;
+    void connectCloud();
+    void fromCloud(QJsonObject o);
+    void toCloud(QJsonObject o);
+    void roomFlags(const QJsonObject &o);
+    void autoSync(const QJsonObject &o);
+    void onPage(QJsonObject next);
+    void syncTick();
+    void dialogMessage(const QString &text){notice=text;emit changed();}
+    void refreshRoute();
+    void attachSocket(QTcpSocket *s,bool handshake=true);
+    void attachCloud(QWebSocket *w);
+    QPointer<QObject> racing;
+    QPointer<QProcess> pathQuery;
+    QString routeLabel,activeAddress;
+    qint64 pathChecked=-8000;
+    QPointer<QTcpSocket> socket;
+    QTimer tick,retry;
+    QElapsedTimer clock;
+    QString uid,token,nickname,link,key,leader,notice,remoteId,ownId;
+    QStringList routes;
+    int port=0,route=0;
+    QVariantList members,chat,matches,library;
+    QJsonObject hint;
+    bool locked=false,automatic=false,simulated=false,ready=false,welcomed=false;
+    double adjust=0,rtt=0;
+    qint64 lastPing=-5000,lastSeen=0,lastBeat=-1000,lastSample=0,lastSeq=-1;
+    qint64 commandAt=0,lastOwn=0;
+    int op=0;
+    QFutureWatcher<Transport> poller;
+    PotTarget target;
+    QVariantMap local;
+    Transport state,model;
+    Command pending,remote;
+    qint64 remoteTime=0,modelTime=0;
+    Epoch epoch=std::make_shared<std::atomic_uint64_t>(1);
+    quint64 pollTicket=0;
+    bool applying=false;
+    bool browser=false;
+    qint64 webAt=0;
+    void dial();
+    void disconnectClient();
+    void lost();
+    void stop(const QString &why);
+    void write(QJsonObject o);
+    void process(const QJsonObject &o);
+    void pulse();
+    void follow(bool exact);
+    bool opening=false,identifying=false;
+    qint64 lastScan=-1500,lastCorrection=-3000;
+    quintptr previousPlayer=0;
+    void discover();
+    void ingest(Transport st,bool applied);
+    void push(double pos,bool playing,const QString &reason);
+    void updateMatches(bool allowAuto);
+    void invalidate();
+};

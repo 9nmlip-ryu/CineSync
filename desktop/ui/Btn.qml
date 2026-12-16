@@ -1,0 +1,44 @@
+import QtQuick
+import QtQuick.Controls.Basic
+AbstractButton {
+    id: b
+    property string symbol
+    property string tip
+    property string kind: "flat"
+    property int size: 18
+    property int pixels: 14
+    property bool alignLeft: false
+    property color ink: kind==="primary"?"#171410":kind==="danger"?Theme.red:checked||kind==="outline"?Theme.orange:Theme.ink
+    property color iconColor:ink
+    property color fill: kind==="primary"?Theme.brand:kind==="danger"?(Theme.day?"#fae4e2":"#301e23"):checked?Theme.selected:kind==="normal"?Theme.btn:kind==="outline"?Theme.outline:"transparent"
+    property int rounding: 8
+    implicitWidth: text ? label.implicitWidth+(symbol?size+7:0)+22 : Math.max(32,size+10)
+    implicitHeight: 32
+    padding: 0
+    opacity: enabled?1:.46
+    hoverEnabled: true
+    Accessible.name: text||tip
+    ToolTip.visible: hovered&&!!tip
+    ToolTip.delay: 650
+    ToolTip.text: tip
+    HoverHandler {cursorShape:Qt.PointingHandCursor}
+    background: Rectangle {
+        radius:b.rounding
+        color:b.down?Theme.edge:b.hovered?(b.kind==="primary"?"#ffaa68":b.kind==="danger"?"#993e38":b.checked||b.kind==="outline"?Theme.selected:Theme.hover):b.fill
+        border.width: b.kind==="normal"||b.kind==="outline"||b.kind==="danger"||b.visualFocus?1:0
+        border.color:b.visualFocus||b.kind==="outline"?Theme.orange:b.kind==="danger"?"#744542":Theme.edge
+    }
+    contentItem: Item {
+        Row {
+            spacing:b.text&&b.symbol?7:0
+            anchors.verticalCenter:parent.verticalCenter
+            x:b.alignLeft?10:Math.round((parent.width-width)/2)
+            Icon {visible:!!b.symbol;name:b.symbol;size:b.size;tint:b.iconColor;anchors.verticalCenter:parent.verticalCenter}
+            Txt {
+                id:label;visible:!!b.text;text:b.text;font.pixelSize:b.pixels;color:b.ink
+                anchors.verticalCenter:parent.verticalCenter
+                width:Math.max(0,Math.min(implicitWidth,b.width-(b.symbol?b.size+7:0)-(b.alignLeft?18:4)))
+            }
+        }
+    }
+}
