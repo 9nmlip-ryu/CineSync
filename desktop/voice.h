@@ -3,6 +3,7 @@
 #include <QObject>
 #include "datagram.h"
 #include "spatial.h"
+#include "mumble_sync.h"
 #include <QProcess>
 #include <QMap>
 #include <QVariant>
@@ -108,6 +109,7 @@ public:
     bool online() const {return session>=0;}
     int decoded() const {return sound.decoded();}
     void sendTestAudio();
+    MumbleBus &syncBus(){return pluginBus;}
 signals:
     void changed();
     void textChanged();
@@ -178,4 +180,6 @@ private:
     void dispatch(int type,const QByteArray &data);
     void post(const QString &name,const QString &text,int peer=-1,QString image={},bool mine=false);
     void read();
+    MumbleBus pluginBus;
+    void publishSync();
 };

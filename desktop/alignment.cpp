@@ -222,6 +222,7 @@ void Room::setAlignmentSource(QString file,int track){
     dialogMessage(file=="loopback"?"已启用系统声音对齐，仅本片有效":"已切换音轨来源");
 }
 void Room::align(){
+    if(viaMumble)return dialogMessage(unsupportedOverMumble({{"t","align_feat"}}));
     if(!leading()||!ready||!state.valid)return dialogMessage("请由主控选片后发起");
     runId=roomId();
     autoSync({{"t","begin"},{"run",runId}});

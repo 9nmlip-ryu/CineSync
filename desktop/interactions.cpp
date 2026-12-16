@@ -86,6 +86,16 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
         if(offer.isEmpty()||mark==0){QMessageBox::warning(nullptr,"邀请","邀请中的语音信息无效");return false;}
         invite.truncate(mark);
     }
+    if(invite.isEmpty()&&address=="Mumble 频道"){
+        // Sync over Mumble plugin data: members in the same voice channel form the room.
+        if(!voice.online()){QMessageBox::warning(nullptr,"Mumble 同步","请先连接 Mumble 语音并进入频道");return false;}
+        if(!original.isEmpty()){
+            if(!ready())return false;
+            room.leave();
+        }
+        room.mumble(nick);
+        return room.connected();
+    }
     if(!invite.isEmpty()&&invite.startsWith("cinesync://")){
         const auto u=QUrl::fromEncoded(invite.toUtf8(),QUrl::StrictMode);
         if(invitationAddresses(u).isEmpty()){

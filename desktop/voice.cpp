@@ -7,18 +7,14 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include "vault.h"
+#include "mumble_wire.h"
 QString checkedImage(QString);
 
 namespace {
-QByteArray varint(quint64 n) {
-    QByteArray out;
-    while(n>127){out.append(char(128|(n&127)));n>>=7;}
-    return out.append(char(n));
-}
-QByteArray num(int id,quint64 n){return varint(id*8)+varint(n);}
-QByteArray str(int id,const QString &s){
-    auto utf=s.toUtf8();return varint(id*8+2)+varint(utf.size())+utf;
-}
+using mumble::varint;
+using mumble::num;
+using mumble::str;
+using mumble::Packet;
 QByteArray vint(quint64 n){
     QByteArray b(8,0);
     qToBigEndian(n,b.data());
@@ -36,34 +32,6 @@ bool take(const QByteArray &b,int &i,quint64 &n){
     while(more--)n=(n<<8)|uchar(b[i++]);
     return true;
 }
-struct Packet{
-    QMap<int,quint64> n;
-    QMap<int,QByteArray> t;
-    QString text(int k)const{return QString::fromUtf8(t.value(k));}
-    bool parse(const QByteArray &data){
-        int i=0;
-        auto read=[&](quint64 &v){
-            v=0;
-            for(int bit=0;bit<64&&i<data.size();bit+=7){
-                uchar c=data[i++];v|=quint64(c&127)<<bit;if(!(c&128))return true;
-            }
-            return false;
-        };
-        for(int j=0;i<data.size();++j){
-            quint64 k,v;
-            if(j>10000||!read(k)||k<8||k>0xffffffffu)return false;
-            int id=int(k>>3);
-            switch(k&7){
-                case 0: if(!read(v))return false;n[id]=v;break;
-                case 1:i+=8;break;
-                case 2: if(!read(v)||v>quint64(data.size()-i))return false;t[id]=data.mid(i,v);i+=int(v);break;
-                case 5:i+=4;break;
-                default:return false;
-            }
-        }
-        return i==data.size();
-    }
-};
 }
 Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,QSettings::IniFormat),simulated(simulation) {
     elapsed.start();loadSettings();
@@ -80,6 +48,13 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     });
     connect(&udp,&Datagram::voice,this,[this](QByteArray data){dispatch(1,data);});
     connect(&udp,&Datagram::changed,this,&Voice::changed);
+    // Room sync over Mumble: plugin data only goes to sessions in our channel.
+    connect(&pluginBus,&MumbleBus::outgoing,this,[this](QList<int> to,QByteArray data){
+        QList<quint32> receivers;
+        for(int s:to)if(s!=session&&users.contains(s)&&users.value(s).channel==current())receivers<<quint32(s);
+        if(!online()||previewing||receivers.isEmpty())return;
+        send(mumble::pluginDataType,mumble::pluginData(receivers,MumbleBus::dataId(),data));
+    });
     host=config.value("server").toString();port=config.value("port",64738).toInt();nick=config.value("name","观众").toString();
     connect(&sound,&VoiceAudio::encoded,this,[this](const QByteArray &b,quint64 stamp){
         if(mic&&stamp==ticket&&!blocked()){talking=elapsed.elapsed();transmit(b);}
@@ -213,6 +188,7 @@ void Voice::stop(const QString &s){
     previewing=false;activity.clear();speaking.clear();parents.clear();talking=hearing=-3000;
     notice=s;users.clear();channels.clear();chat.clear();pass.clear();pending.clear();buffer.clear();
     session=-1;sequence=0;authenticated=mic=deaf=false;
+    publishSync();
     emit changed();emit textChanged();
 }
 void Voice::lost(QString why){
@@ -357,7 +333,7 @@ void Voice::dispatch(int type,const QByteArray &data){
         auto frame=data.mid(i,size);hearing=elapsed.elapsed();activity[int(from)]=hearing;
         QMetaObject::invokeMethod(&sound,[this,from,frame]{sound.receive(from,frame);},Qt::QueuedConnection);return;
     }
-    if(type==10||type<3||(type>12&&type!=15&&type!=24))return;
+    if(type==10||type<3||(type>12&&type!=15&&type!=24&&type!=mumble::pluginDataType))return;
     Packet p;if(!p.parse(data))return;
     int id=int(p.n.value(1));
     switch(type){
@@ -368,6 +344,13 @@ void Voice::dispatch(int type,const QByteArray &data){
             if(p.t.isEmpty()&&udp.cipher.tx.size()==16)send(15,varint(18)+varint(16)+udp.cipher.tx);
             else udp.setup(socket->peerAddress(),socket->peerPort(),p.t[1],p.t[2],p.t[3]);
             return;
+        case mumble::pluginDataType:{
+            // PluginDataTransmission: murmur fills senderSession itself, so it cannot be spoofed.
+            const int from=p.n.contains(1)?int(p.n.value(1)):-1;
+            if(online()&&from!=session&&users.contains(from)&&users.value(from).channel==current()&&p.t.value(4)==MumbleBus::dataId())
+                pluginBus.deliver(from,p.t.value(3));
+            return;
+        }
         case 24:
             html=p.n.value(3,html);
             imageBytes=qBound(0,int(p.n.value(5,imageBytes)),524000);messageBytes=qBound(0,int(p.n.value(4,messageBytes)),12000);
@@ -398,7 +381,7 @@ void Voice::dispatch(int type,const QByteArray &data){
             }
             fromRetry=false;
             if(target<0)target=current();
-            arrival();selfUpdate();return;
+            arrival();selfUpdate();publishSync();return;
         }
         case 6:channels.remove(id);parents.remove(id);if(id==target){guard=true;restoreMic=false;setMic(false);notice="原频道已删除，请确认当前频道";}break;
         case 7:
@@ -442,5 +425,13 @@ void Voice::dispatch(int type,const QByteArray &data){
         }
         case 12:notice=p.text(4).left(200);break;
     }
+    if(type>=6&&type<=9)publishSync();
     if(online())emit changed();
+}
+void Voice::publishSync(){
+    if(!online()||previewing){pluginBus.update(-1,-1,{},{});return;}
+    QMap<int,QString> peers;
+    const int here=current();
+    for(auto it=users.cbegin();it!=users.cend();++it)if(it.key()!=session&&it->channel==here)peers[it.key()]=it->name;
+    pluginBus.update(session,here,users.value(session).name.isEmpty()?nick:users.value(session).name,peers,host+" / "+channels.value(here));
 }
