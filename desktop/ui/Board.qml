@@ -13,6 +13,10 @@ Item {
     readonly property var leftItems:arrange(0)
     readonly property var rightItems:arrange(1)
     readonly property bool doubleLane:!single&&(editing||(leftItems.length&&rightItems.length))
+    readonly property bool resizing:resizePause.running
+    onWidthChanged:resizePause.restart()
+    onHeightChanged:resizePause.restart()
+    Timer {id:resizePause;interval:180}
     readonly property int laneWidth:doubleLane?Math.min(width-317,Math.max(302,desired)):width
     property int dragging:0
     property point ghost
@@ -81,7 +85,7 @@ Item {
         Txt {visible:!lane.ids.length&&board.editing;anchors.centerIn:parent;text:"拖动卡片到此处";color:Theme.dim}
     }
     Lane {
-        id:first;ids:board.leftItems
+        id:first;objectName:"leftHallLane";ids:board.leftItems
         width:board.doubleLane?board.width-board.laneWidth-12:board.leftItems.length?board.width:0
     }
     Lane {

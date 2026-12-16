@@ -35,6 +35,7 @@ static bool write(const QString &s,const QByteArray &data){
 }
 int main(int argc,char **argv){
     QApplication app(argc,argv);
+    app.setProperty("offlineArtwork",!app.arguments().contains("--test-online-art"));
 #ifdef Q_OS_WIN
     ENSURE(QSslSocket::activeBackend()=="openssl"&&QSslSocket::supportsSsl());
 #endif
@@ -69,6 +70,26 @@ int main(int argc,char **argv){
     QTemporaryDir base(QDir::currentPath()+"/native-tests-XXXXXX");ENSURE(base.isValid());
     QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
     auto dir=base.path();
+    if(app.arguments().contains("--test-online-art")){
+        const auto root=dir+"/media";
+        ENSURE(QDir().mkpath(root+"/anime"));
+        ENSURE(write(root+"/Inception (2010).mkv","test"));
+        ENSURE(write(root+"/anime/Cowboy Bebop.S01E01.mp4","test"));
+        QSettings config(dir+"/app/native.ini",QSettings::IniFormat);
+        config.setValue("roots",QStringList{root});config.sync();
+        Desktop index(dir+"/app","");
+        index.scan();
+        bool ready=QTest::qWaitFor([&]{
+            auto art=index.artwork();if(art.size()!=2)return false;
+            for(auto entry:art)if(!entry.toMap().contains("poster")||!entry.toMap().contains("banner"))return false;
+            return true;
+        },42000);
+        for(auto v:index.movies()){
+            auto row=v.toMap();auto key=row["groupId"].toString();
+            qInfo()<<key<<row["category"].toString()<<index.artwork()[key].toMap().keys();
+        }
+        ENSURE(ready);return 0;
+    }
     if(argc==3&&app.arguments()[1]=="--test-identity"){
         Desktop legacy(dir+"/native","");
         auto config=app.arguments().at(2);
@@ -261,6 +282,13 @@ int main(int argc,char **argv){
             {"file_path":"/clear.jpg","width":1600,"height":900,"iso_639_1":null}])").array();
         ENSURE(preferredImage(data,"poster")=="/zh.jpg"&&preferredImage(data,"banner")=="/clear.jpg");
         ENSURE(chineseTitle("Some Show / 某部影片")=="某部影片");
+        auto results=QJsonDocument::fromJson(R"([
+            {"type":"movie","id":"tt1000001","name":"Sample: One","releaseInfo":"2020","poster":"poster","background":"https://images.metahub.space/background/medium/tt1000001/img"},
+            {"type":"movie","id":"tt1000002","name":"Sample One","releaseInfo":"1999","poster":"poster"}])").array();
+        ENSURE(matchArtwork(results,"Sample One","",false,false).isEmpty());
+        ENSURE(matchArtwork(results,"Sample One","2020",false,false).size()==2);
+        ENSURE(matchArtwork(results,"Sample One","2019",false,false).isEmpty());
+        ENSURE(matchArtwork(results,"Sample One","2020",false,true).isEmpty());
         QImage logo(480,270,QImage::Format_RGB32);logo.fill(Qt::black);
         for(int y=95;y<175;y++)for(int x=195;x<285;x++)logo.setPixelColor(x,y,Qt::white);
         ENSURE(stillScore(logo)<0);
@@ -582,7 +610,14 @@ int main(int argc,char **argv){
     click(item("gainInput"));ENSURE(!desk.voice.info()["mic"].toBool());
     click(item("gainOutput"));ENSURE(desk.voice.info()["deaf"].toBool());
     click(item("movieTab"));click(item("seatsTab"));
+    ENSURE(item("sourceChoice")->property("count").toInt()==2);
+    ENSURE(item("libraryTab")->isVisible());
+    auto chosen=lib->property("chosen");
+    click(item("libraryTab"));ENSURE(item("library")==lib&&lib->isVisible()&&lib->property("chosen")==chosen);
+    click(item("movieTab"));ENSURE(item("libraryTab")->isVisible());
+    auto chair=item("seatC3");ENSURE(chair->width()>0&&chair->height()>.5*chair->width());
     auto board=item("hallBoard");board->setProperty("editing",true);QTest::qWait(100);
+    ENSURE(item("playbackCard")->y()>=board->y()+board->height());
     auto dragPoint=[&](QQuickItem *from,QPoint delta){
         auto start=from->mapToScene(from->boundingRect().center()).toPoint();
         QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,start);
@@ -596,6 +631,10 @@ int main(int argc,char **argv){
     QMetaObject::invokeMethod(board,"reset");
     ENSURE(board->property("order")=="19234");
     win->resize(795,560);QTest::qWait(320);ENSURE(board->property("single").toBool());
+    auto lane=item("leftHallLane");auto bottom=item("playbackCard")->mapToScene({0,0});
+    lane->setProperty("contentY",80);QTest::qWait(50);
+    ENSURE(lane->property("contentY").toDouble()>0&&item("playbackCard")->mapToScene({0,0})==bottom);
+    lane->setProperty("contentY",0);QTest::qWait(50);
     auto tabBottom=item("seatsTab")->mapToScene({0,item("seatsTab")->height()}).y();
     ENSURE(item("seatNumber5")->mapToScene({0,0}).y()>=tabBottom+8);
     win->resize(before);QTest::qWait(230);ENSURE(!board->property("single").toBool());
@@ -632,7 +671,17 @@ int main(int argc,char **argv){
     ENSURE(scheduleWindow);
     auto mainWindow=win;win=scheduleWindow;click(item("saveTime"));win=mainWindow;
     ENSURE(QTest::qWaitFor([&]{return desk.room.info()["utc"].toDouble()>0;},1300));
+    ENSURE(item("scheduleBadge")->isVisible()&&item("scheduleBadge")->property("text").toString().contains(desk.room.info()["schedule"].toString()));
+    if(app.arguments().contains("--snapshot"))win->grabWindow().save("schedule-badge.png");
+    for(auto size:{QSize(790,560),QSize(985,690),QSize(1440,940),before}){
+        win->resize(size);QTest::qWait(330);
+        auto close=item("windowButton2");
+        ENSURE(close->mapToScene({close->width(),0}).x()<=win->width());
+        ENSURE(item("scheduleBadge")->isVisible());
+        if(app.arguments().contains("--snapshot"))win->grabWindow().save(QString("hall-%1.png").arg(size.width()));
+    }
     desk.room.scheduleAt(0,0);
+    ENSURE(QTest::qWaitFor([&]{return !item("scheduleBadge")->isVisible();},1300));
     ENSURE(desk.room.invitation()==invitation);
     click(item("openLogs"));bool logs=false;
     for(auto w:app.allWindows())if(w->objectName()=="logWindow"&&w->isVisible()){logs=true;w->close();}

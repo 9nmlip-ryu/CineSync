@@ -102,7 +102,7 @@ QJsonObject Desktop::bookmark(QJsonObject request){
     if(!links.contains(id))prefs.setValue("nextLink",id-1);
     prefs.sync();
     if(prefs.status()!=QSettings::NoError)return {{"error","保存失败，请检查配置目录"}};
-    links[id]=item;render();notify("已保存在线入口  ·  "+title);
+    links[id]=item;render();refreshPictures();notify("已保存在线入口  ·  "+title);
     return {{"ok",true},{"id",id}};
 }
 void Desktop::addWebRows(){
@@ -143,7 +143,7 @@ void Desktop::linkAction(int id,QString op){
         auto a=menu.exec(QCursor::pos());
         if(a==copy){linkAction(id,"folder");return;}
         if(a==remove&&QMessageBox::question(nullptr,"移除收藏","只移除此在线入口？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
-            links.remove(id);prefs.remove("webItems/"+QString::number(id));render();return;
+            links.remove(id);prefs.remove("webItems/"+QString::number(id));render();refreshPictures();return;
         }
         if(a!=edit)return;
     }

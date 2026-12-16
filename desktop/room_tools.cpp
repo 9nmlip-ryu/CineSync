@@ -45,15 +45,16 @@ void Room::calibrate(QString action){
 void Room::roomFlags(const QJsonObject &o){
     schedule=o["schedule"].toObject();
     if(schedule.isEmpty())scheduled=0;
+    armSchedule();
     bool wait=bufferWait&&(!o["hold"].toObject().isEmpty()||o["waiting"].toBool());
     if(wait!=waiting){
         waiting=wait;
         if(waiting){
             resume=state.playing;
-            if(ready&&holdReason.isEmpty())pending={true,false,state.position};
+            if(ready&&holdReason.isEmpty())enqueue(false,currentPosition());
             notice="正在等待成员缓冲或广告结束";
         }else{
-            if(resume&&leading()&&ready){pending={true,true,state.position};push(state.position,true,"play");}
+            if(resume&&leading()&&ready){enqueue(true,state.position);push(state.position,true,"play");}
             notice="已恢复同步";resume=false;
         }
     }
@@ -63,21 +64,29 @@ void Room::roomFlags(const QJsonObject &o){
             auto m=entry.toObject();
             if(m["uid"]==uid&&m["offset_on"].toBool()&&qAbs(m["offset"].toDouble())<=86400)rememberedOffset=adjust=m["offset"].toDouble();
         }
-        if(active&&!calibrating&&ready)pending={true,false,state.position};
+        if(active&&!calibrating&&ready)enqueue(false,currentPosition());
         if(active)notice="分别拖到同一画面，点击「确认画面」";
         else notice="手动对齐已结束";
         calibrating=active;
     }
 }
+void Room::armSchedule(){
+    scheduledWake.stop();
+    const auto utc=schedule["utc"].toDouble();
+    if(utc>0&&utc!=scheduled){
+        const double wait=(utc-referenceOffset())*1000-QDateTime::currentMSecsSinceEpoch();
+        scheduledWake.start(qCeil(qBound(0.,wait,3600000.)));
+    }
+}
 void Room::syncTick(){
     double utc=schedule["utc"].toDouble();
-    if(!ready||waiting||calibrating||!utc||scheduled==utc)return;
+    if(!online()||!ready||waiting||calibrating||!utc||scheduled==utc)return;
     double late=QDateTime::currentMSecsSinceEpoch()/1000.+referenceOffset()-utc;
-    if(late<0)return;
+    if(late<0){if(!scheduledWake.isActive())armSchedule();return;}
     scheduled=utc;
     if(late<10){
         double start=qBound(0.,schedule["start"].toDouble()+adjust+late,1e7);
-        pending={true,true,start};
+        enqueue(true,start);
         if(leading())push(start,true,"schedule");
         dialogMessage("已按计划播放");
     }

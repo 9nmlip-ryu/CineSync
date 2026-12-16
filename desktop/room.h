@@ -265,7 +265,7 @@ private:
     QString routeLabel,activeAddress;
     qint64 pathChecked=-8000;
     QPointer<QTcpSocket> socket;
-    QTimer tick,retry;
+    QTimer tick,retry,scheduledWake;
     QElapsedTimer clock;
     QString uid,token,nickname,link,key,leader,notice,remoteId,ownId;
     QStringList routes;
@@ -282,6 +282,12 @@ private:
     QVariantMap local;
     Transport state,model;
     Command pending,remote;
+    qint64 queuedAt=0;
+    double remoteTransit=0;
+    double currentPosition()const;
+    void enqueue(bool playing,double position);
+    void dispatch();
+    void armSchedule();
     qint64 remoteTime=0,modelTime=0;
     Epoch epoch=std::make_shared<std::atomic_uint64_t>(1);
     quint64 pollTicket=0;

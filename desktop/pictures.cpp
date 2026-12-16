@@ -65,6 +65,8 @@ void Desktop::refreshPictures(){
             if(!url.isEmpty())entry[field]=url;
         }
         pictures[key]=entry;
+        auto item=it.value();
+        queueArtwork(key,item["title"].toString(),{},item["category"]=="动画",item["category"]=="动画"||item["category"]=="电视剧");
     }
     QMap<QString,QVariantMap> representatives;
     QMap<QString,QVariantMap> local;
@@ -102,16 +104,7 @@ void Desktop::refreshPictures(){
             });
             w->setFuture(QtConcurrent::run(&thumbs,thumbnail,r["path"].toString()));
         }
-        bool needsTitle=chineseTitle(r["displayTitle"].toString()).isEmpty();
-        if(installed("art")&&prefs.value("images/auto",false).toBool()&&
-            (needsTitle||!entry.contains("poster")||(!apiToken.isEmpty()&&!entry.contains("banner")))&&!lookedUp.contains(key)){
-            bool bgm=apiToken.isEmpty();
-            if(bgm&&r["category"]!="动画")continue;
-            lookedUp<<key;
-            QTimer::singleShot(850*lookedUp.size(),this,[this,key,title=r["displayTitle"].toString(),bgm]{
-                if(prefs.value("images/auto",false).toBool())onlinePictures(key,title,false,bgm);
-            });
-        }
+        queueArtwork(key,r["work"].toString(),r["year"].toString(),r["category"]=="动画",!r["ep"].toString().isEmpty());
     }
     emit artChanged();
 }
@@ -157,16 +150,16 @@ void Desktop::artMenu(const QString &key,int id){
 void Desktop::imageSettings(){
     QDialog dlg;dlg.setWindowTitle("在线海报来源");dlg.setMinimumWidth(450);
     auto form=new QFormLayout(&dlg);
-    form->addRow(new QLabel("本地图片优先。联网时发送片名，不发送视频文件或本地路径。"));
+    form->addRow(new QLabel("手动和本地图片优先。联网查图只按片名检索，不发送视频、网址或本地路径。"));
     auto token=new QLineEdit(apiToken);token->setEchoMode(QLineEdit::Password);
     form->addRow("TMDB 读取令牌（本次运行）",token);
-    auto automatic=new QCheckBox("自动补全中文片名、封面和横幅，重名时跳过");
-    automatic->setChecked(prefs.value("images/auto",false).toBool());form->addRow(automatic);
-    form->addRow(new QLabel("不填令牌时仅从 Bangumi 查找动画片名和封面。\nThis product uses the TMDB API but is not endorsed or certified by TMDB."));
+    auto automatic=new QCheckBox("联网自动补全海报和横幅，重名无法区分时跳过");
+    automatic->setChecked(prefs.value("images/auto",true).toBool());form->addRow(automatic);
+    form->addRow(new QLabel("默认使用 Cinemeta、MetaHub 和 AniList。可手动查找 Bangumi，或填写 TMDB 令牌。\nThis product uses the TMDB API but is not endorsed or certified by TMDB."));
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
-    if(dlg.exec()){apiToken=token->text().trimmed();prefs.setValue("images/auto",automatic->isChecked());lookedUp.clear();refreshPictures();}
+    if(dlg.exec()){apiToken=token->text().trimmed();prefs.setValue("images/auto",automatic->isChecked());artTimer.stop();artQueue.clear();lookedUp.clear();refreshPictures();}
 }
 void Desktop::onlinePictures(QString key,QString title,bool interactive,bool bgm){
     QFile f(modulePage("art").toLocalFile());if(!f.open(QFile::ReadOnly))return;
@@ -179,15 +172,16 @@ void Desktop::onlinePictures(QString key,QString title,bool interactive,bool bgm
     }
     QUrl url(bgm?endpoints["bangumi"].toString()+"/v0/search/subjects?limit=10":tm+"/search/"+kind+"?language=zh-CN&query="+QString::fromLatin1(QUrl::toPercentEncoding(title)));
     auto receive=[this,key,interactive](QString part,QUrl u){
-        if(!interactive&&pictures.value(key).toMap().contains(part))return;
+        if(!interactive&&(!autoArtwork()||pictures.value(key).toMap().contains(part)))return;
         if(u.scheme()!="https"||!QStringList{"image.tmdb.org","lain.bgm.tv","lain.bangumi.tv"}.contains(u.host()))return;
         fetch(u,16*1024*1024,[this,key,part,interactive](QByteArray data,QString error){
             if(!error.isEmpty()){if(interactive)notify("图片获取失败 "+error);return;}
-            storeImage(key,part,data,interactive);
+            if(interactive||(autoArtwork()&&pictures.contains(key)&&!pictures[key].toMap().contains(part)))storeImage(key,part,data,interactive);
         });
     };
     if(interactive)notify("正在查找 "+title);
     fetch(url,4*1024*1024,[=,this](QByteArray data,QString error){
+        if(!interactive&&(!autoArtwork()||!pictures.contains(key)))return;
         auto items=QJsonDocument::fromJson(data).object()[bgm?"data":"results"].toArray();
         QStringList labels;QList<QJsonObject> options;
         for(auto value:items){

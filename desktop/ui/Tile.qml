@@ -17,8 +17,8 @@ Card {
     height:collapsed?52:custom?Math.max(lower,custom):slot!==1?natural:Math.max(315,board.height-(board.orderOf(slot).length>1?board.orderOf(slot).filter(i=>i!==1).reduce((h,i)=>h+(board.tiles[i-1]?board.tiles[i-1].height+10:0),0):0))
     opacity:board.dragging===slot?.42:1
     border.color:board.editing?Theme.orange:Theme.stroke
-    Behavior on y {enabled:!board.dragging;NumberAnimation{duration:265;easing.type:Easing.OutQuart}}
-    Behavior on height {enabled:!board.editing&&visible;NumberAnimation{duration:265;easing.type:Easing.OutQuart}}
+    Behavior on y {enabled:!board.dragging&&!board.resizing&&!board.single;NumberAnimation{duration:205;easing.type:Easing.OutQuart}}
+    Behavior on height {enabled:!board.editing&&!board.resizing&&visible;NumberAnimation{duration:205;easing.type:Easing.OutQuart}}
     Behavior on opacity {NumberAnimation{duration:165;easing.type:Easing.OutQuart}}
     MouseArea {
         id:headerDrag;objectName:"moveCard"+tile.slot

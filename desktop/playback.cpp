@@ -171,7 +171,7 @@ Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,
     double current=message(0x5004)/1000.,duration=message(0x5002)/1000.;
     if (cmd.active && ok) {
         if (!cmd.playing && status==2) message(0x5007,1);
-        if (qAbs(current-cmd.position)>.09) message(0x5005,qRound64(cmd.position*1000));
+        if (qAbs(current-cmd.position)>.04) message(0x5005,qRound64(cmd.position*1000));
         if (cmd.playing && status==1) message(0x5007,2);
         return {ok,cmd.playing,cmd.position,duration};
     }

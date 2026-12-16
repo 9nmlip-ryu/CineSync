@@ -1,5 +1,4 @@
 import QtQuick
-import CineSync.Frames 1.0
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
 import "qrc:/ui" as B
@@ -10,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.1.1  ·  个人完整版"
+    title: "CineSync v1.1.2  ·  个人完整版"
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -23,6 +22,11 @@ ApplicationWindow {
     palette.highlightedText:B.Theme.orange
     palette.base:B.Theme.field
     readonly property var room: screening.info
+    property real wallTime: Date.now()/1000
+    readonly property real roomTime: wallTime+(room.clockOffset||0)
+    readonly property bool showSchedule: room.online&&room.utc>0&&room.utc>=roomTime-2
+    readonly property bool shortHeader: width<(theaterOnly?820:985)
+    Timer {interval:250;repeat:true;running:win.room.online&&win.room.utc>0;triggeredOnStart:true;onTriggered:win.wallTime=Date.now()/1000}
     readonly property var talk: voice.info
     readonly property bool hasVoice:desk.installed("voice")
     readonly property bool hasSync:desk.installed("sync")
@@ -36,6 +40,8 @@ ApplicationWindow {
     property bool floating:desk.setting("miniFloat")
     property bool roomOpen:false
     property bool voiceOpen:false
+    property bool libraryOpen:false
+    onModeChanged:if(mode===0&&hasLibrary)libraryOpen=true
     property bool compact:false
     property int fullWidth:1180
     property int sideWidth:315
@@ -93,14 +99,7 @@ ApplicationWindow {
     onCompactChanged:if(initialized&&visible)resizeFade.restart()
     function maximize(){if(maxed)showNormal();else showMaximized()}
     function openPage(n){
-        if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized){
-            pageTransition.stop();pageFrame.visible=false
-            if(pageFrame.capture(pages)){
-                pageFrame.visible=true
-                pageDrift.to=n>mode?-14:14
-                pageTransition.restart()
-            }
-        }
+        if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()
         if(n!==2)theater=false
         if(compact)resizePanel()
         if(n===1){if(lib.item)lib.item.switchPage(2);n=0}
@@ -187,7 +186,7 @@ ApplicationWindow {
         fill:checked?B.Theme.bubble:"transparent"
         ink:checked?B.Theme.ink:B.Theme.dim
         pixels:15
-        implicitHeight:50;rounding:10;Layout.topMargin:10;Layout.bottomMargin:-1;implicitWidth:112
+        implicitHeight:50;rounding:10;Layout.topMargin:10;Layout.bottomMargin:-1;implicitWidth:win.shortHeader?86:112
         onClicked:win.openPage(page)
         Rectangle {visible:tab.checked;width:30;height:3;radius:1.5;color:B.Theme.brand;anchors.horizontalCenter:parent.horizontalCenter}
         Rectangle {visible:tab.checked;y:parent.height-9;width:parent.width;height:9;color:tab.background.color}
@@ -195,6 +194,11 @@ ApplicationWindow {
     }
     Rectangle {
         id:header
+        readonly property int tabCount:(win.libraryOpen?1:0)+(win.theaterOnly?0:Number(win.voiceOpen||win.mode===3)+Number(win.roomOpen||win.mode===2))
+        // Budget for the window buttons and schedule first. On narrower
+        // windows the member and player shortcuts can be reached in the page.
+        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.leftSize+30)
+            -tabCount*(win.shortHeader?92:124)-(win.shortHeader?240:260)-(win.showSchedule?150:0)
         height:61;width:parent.width;color:B.Theme.side
         MouseArea {
             anchors.fill:parent
@@ -206,21 +210,29 @@ ApplicationWindow {
             anchors.fill:parent;anchors.bottomMargin:1;anchors.leftMargin:win.compact?Math.max(8,(win.width-252)/2):16
             anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
-            B.Txt {text:"CineSync";font.pixelSize:20;visible:!win.compact;Layout.leftMargin:3}
-            Item {visible:!win.compact&&!win.theaterOnly;Layout.preferredWidth:Math.max(0,win.leftSize-191);Layout.minimumWidth:0}
+            B.Txt {text:"CineSync";font.pixelSize:20;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
+            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.leftSize-191,win.width-985));Layout.minimumWidth:0}
             B.Btn {objectName:"panelButton";visible:!win.theaterOnly;symbol:"sidebar";tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()}
             RowLayout {
-                visible:!win.compact;spacing:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.theaterOnly?29:14
-                B.Txt {visible:win.theaterOnly;text:"同步观影";font.pixelSize:17}
-                Tab {page:3;objectName:"voiceTab";symbol:"chat";text:"语音聊天";visible:!win.theaterOnly&&(win.voiceOpen||win.mode===3);Layout.alignment:Qt.AlignBottom}
-                Tab {page:2;objectName:"movieTab";symbol:"film";text:"同步观影";visible:!win.theaterOnly&&(win.roomOpen||win.mode===2);Layout.alignment:Qt.AlignBottom}
-                Tab {page:0;symbol:"library";text:"影视库";visible:win.mode===0;Layout.alignment:Qt.AlignBottom}
+                visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
+                B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:17}
+                Tab {page:3;objectName:"voiceTab";symbol:win.shortHeader?"":"chat";text:"语音聊天";visible:!win.theaterOnly&&(win.voiceOpen||win.mode===3);Layout.alignment:Qt.AlignBottom}
+                Tab {page:2;objectName:"movieTab";symbol:win.shortHeader?"":"film";text:"同步观影";visible:!win.theaterOnly&&(win.roomOpen||win.mode===2);Layout.alignment:Qt.AlignBottom}
+                Tab {page:0;objectName:"libraryTab";symbol:win.shortHeader?"":"library";text:"影视库";visible:win.libraryOpen;Layout.alignment:Qt.AlignBottom}
                 B.Btn {
-                    visible:win.room.online&&win.width>=(win.theaterOnly?640:1000)&&win.mode!==0
+                    visible:win.room.online&&header.freeSpace>=115&&win.mode!==0
                     text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
                     rounding:19;implicitHeight:38;implicitWidth:101;tip:"房间与连接";onClicked:win.connection()
                 }
-                B.Btn {visible:win.room.online&&win.width>=(win.theaterOnly?720:1060)&&win.mode!==0;text:webPlayer.enabled?"网页":"PotPlayer";kind:"normal";rounding:19;implicitHeight:38;pixels:13;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
+                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.enabled?"浏览器":"PotPlayer";kind:"normal";rounding:19;implicitHeight:38;pixels:13;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
+                B.Btn {
+                    objectName:"scheduleBadge";visible:win.showSchedule
+                    symbol:"clock";size:17;rounding:19;implicitHeight:38
+                    text:"定时  "+win.room.schedule
+                    tip:"本地时间  "+Qt.formatDateTime(new Date(win.room.utc*1000),"MM-dd  hh:mm:ss")
+                    ink:B.Theme.day?"#9e4606":"#ffb165";fill:B.Theme.day?"#ffecda":"#3a291a"
+                    enabled:win.room.canControl;onClicked:win.schedule()
+                }
                 Item {Layout.fillWidth:true}
                 B.Btn {symbol:"layout";objectName:"layoutButton";visible:win.room.online;size:19;tip:"布局与显示";onClicked:{win.openPage(2);screeningView.item.layoutMenu()}}
                 B.Btn {symbol:"settings";objectName:"headerSettings";size:19;tip:"设置";onClicked:win.preferences(0)}
@@ -232,6 +244,7 @@ ApplicationWindow {
                 delegate:B.Btn {
                     required property string modelData
                     required property int index
+                    objectName:"windowButton"+index
                     symbol:modelData;tip:["最小化",win.maxed?"还原":"最大化","关闭"][index]
                     implicitWidth:win.compact?Math.min(52,(win.width-117)/3):39;implicitHeight:37
                     ink:index===2?B.Theme.red:B.Theme.dim
@@ -262,17 +275,7 @@ ApplicationWindow {
     }
     Item {
         id:pages
-        FrozenFrame {
-            id:pageFrame;visible:false;anchors.fill:parent;z:10
-            transform:Translate {id:frameShift}
-            ParallelAnimation {
-                id:pageTransition
-                NumberAnimation {id:pageDrift;target:frameShift;property:"x";from:0;duration:205;easing.type:Easing.OutQuart}
-                NumberAnimation {target:pageFrame;property:"opacity";from:1;to:0;duration:205;easing.type:Easing.OutQuart}
-                onStopped:{pageFrame.visible=false;pageFrame.clear()}
-            }
-            onVisibleChanged:if(!visible)clear()
-        }
+        NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.86;to:1;duration:100;easing.type:Easing.OutCubic}
         clip:true;visible:!win.compact;x:win.theaterOnly?0:side.width+9;y:61
         width:Math.max(0,parent.width-x);height:parent.height-y
         Page {

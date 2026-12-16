@@ -32,6 +32,7 @@ if ($Deploy) {
     & "$sdk\bin\windeployqt.exe" --release --qmldir "$source\desktop" --no-translations --no-opengl-sw --no-system-d3d-compiler --dir $target "$target\CineSyncNative.exe"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     # ToolTip resolves QtQuick.Controls at runtime. The scanner only sees Basic.
+    Copy-Item -LiteralPath "$sdk\plugins\imageformats\qwebp.dll" -Destination "$target\imageformats" -Force
     $controls = Join-Path $target "qml\QtQuick\Controls"
     New-Item -ItemType Directory -Force -Path $controls | Out-Null
     foreach ($file in "qmldir","plugins.qmltypes","qtquickcontrols2plugin.dll") {

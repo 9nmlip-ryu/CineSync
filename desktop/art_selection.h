@@ -10,3 +10,4 @@ QString localizedName(QString title,const QVariantList &aliases);
 class QImage;
 int stillScore(QImage &image);
 QByteArray thumbnail(QString file);
+QVariantMap matchArtwork(QJsonArray items,QString title,QString year,bool animation,bool series);

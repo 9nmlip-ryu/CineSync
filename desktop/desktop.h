@@ -140,6 +140,12 @@ private:
     QVariantMap pictures;
     QString apiToken;
     QSet<QString> lookedUp;
+    QMap<QString,QVariantMap> artQueue;
+    QTimer artTimer;
+    bool autoArtwork()const;
+    void queueArtwork(QString key,QString title,QString year,bool animation,bool series);
+    void nextArtwork();
+    void retrieveArtwork(const QString &key,QVariantMap query,bool anime);
     void artMenu(const QString &key,int id);
     void imageSettings();
     void refreshPictures();

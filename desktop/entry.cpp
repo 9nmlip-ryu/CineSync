@@ -66,6 +66,7 @@ static int runClient(QApplication &app){
     bool smoke=app.arguments().contains("--smoke") || transfer;
     std::unique_ptr<QTemporaryDir> temp;
     bool demo=!smoke&&app.arguments().contains("--demo");
+    app.setProperty("offlineArtwork",smoke||demo);
     if(smoke||demo)temp=std::make_unique<QTemporaryDir>();
     if(temp&&!temp->isValid())return 2;
     QString base=temp?temp->path():QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);

@@ -163,6 +163,9 @@ void Room::flushMumble(){
     // Keep one send available for an immediate goodbye even at sustained load.
     if(!limiter.ready(now,1))return;
     auto batch=outbox.take(now,presentSessions(),[](QJsonObject &body,const PluginItem &item,qint64 at){
+        if((body["t"]=="state"||body["t"]=="hb")&&body["playing"].toBool()){
+            body["pos"]=body["pos"].toDouble()+(at-item.queued)/1000.;
+        }
         if(body["t"]=="pong"){
             body["held"]=(at-item.queued)/1000.;
             body["utc"]=QDateTime::currentMSecsSinceEpoch()/1000.;

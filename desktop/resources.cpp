@@ -68,6 +68,8 @@ void Desktop::fetch(const QUrl &url,int limit,std::function<void(QByteArray,QStr
     QNetworkRequest request(url);
     request.setTransferTimeout(16000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::SameOriginRedirectPolicy);
+    if(url.host()=="images.metahub.space")
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
     request.setRawHeader("User-Agent","CineSync/3.0 (Windows; personal media library)");
     if(url.host()=="api.themoviedb.org")request.setRawHeader("Authorization","Bearer "+apiToken.toUtf8());
@@ -77,8 +79,14 @@ void Desktop::fetch(const QUrl &url,int limit,std::function<void(QByteArray,QStr
     connect(reply,&QNetworkReply::readyRead,this,[=]{
         *data+=reply->readAll();if(data->size()>limit)reply->abort();
     });
-    connect(reply,&QNetworkReply::finished,this,[=]{
+    connect(reply,&QNetworkReply::finished,this,[=,this]{
         reply->deleteLater();
+        if(url.host()=="images.metahub.space"&&payload.isEmpty()){
+            auto target=reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+            if(target.scheme()=="https"&&target.host()=="live.metahub.space"&&target.port(443)==443&&target.userInfo().isEmpty()){
+                fetch(target,limit,done);return;
+            }
+        }
         auto code=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString error;
         if(data->size()>limit)error="响应过大";

@@ -8,6 +8,7 @@ $cache = Join-Path $dev 'deps'
 $sdk = Join-Path $dev 'qt-sdk'
 New-Item -ItemType Directory -Path $cache,$sdk -Force | Out-Null
 $hashes = [ordered]@{
+    qtimageformats = '8CA361259B8C9A72AD9117E064AC6FBEF58342002B4EED1EA27678DBE560F0C8'
     qtwebsockets = 'C77F049FDADBCBBFC5C8146D27177D34A1BC08496A5B834B9E11D86EF72C4D9E'
     mingw1310 = 'A7B502294A903B64FCCD4A41BA39F48D3F6C9A5ECE167F0CFAEAC920D15B344F'
     qtbase = 'A2CD09053E907B161D84696EC5F1C316CFC089482C5B04DE9141B949FA19ACD1'
@@ -21,6 +22,7 @@ foreach ($name in $hashes.Keys) {
     if (!(Test-Path -LiteralPath $archive) -and $Fetch) {
         $uri = "$base/qt6_683/qt6_683/qt.qt6.683.win64_mingw/6.8.3-0-202503201308$name-Windows-Windows_10_22H2-Mingw-Windows-Windows_10_22H2-X86_64.7z"
         if ($name -eq 'qtwebsockets') { $uri=$uri.Replace('qt.qt6.683.win64_mingw','qt.qt6.683.addons.qtwebsockets.win64_mingw') }
+        if ($name -eq 'qtimageformats') { $uri=$uri.Replace('qt.qt6.683.win64_mingw','qt.qt6.683.addons.qtimageformats.win64_mingw') }
         if ($name -eq 'mingw1310') {
             $uri = "$base/tools_mingw1310/qt.tools.win64_mingw1310/13.1.0-202407240918mingw1310.7z"
         }
@@ -29,6 +31,7 @@ foreach ($name in $hashes.Keys) {
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $hashes[$name]) {
         throw "Unexpected archive hash for $name"
     }
-    tar -xkf $archive -C $sdk
+    if ($name -eq 'qtimageformats') { tar -xkf $archive -C $sdk plugins/imageformats/qwebp.dll }
+    else { tar -xkf $archive -C $sdk }
     if ($LASTEXITCODE) { throw "Unable to extract $name" }
 }

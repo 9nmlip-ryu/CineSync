@@ -20,7 +20,7 @@ for(const file of readdirSync(source,{recursive:true})){
     const path=join(source,file),stat=lstatSync(path),rel=file.split(sep).join("/");
     if(stat.isDirectory())continue;
     if(!stat.isFile()||/\.(ini|pem|key|sqlite|db|log|py|pyd|torrent|dmp|pdb)$/i.test(rel))throw Error("Unexpected file "+rel);
-    const group=rel==="README.md"||(/\.exe$/i.test(rel)&&rel!=="ffmpeg.exe")?"app":"runtime";
+    const group=rel==="README.md"||rel==="imageformats/qwebp.dll"||(/\.exe$/i.test(rel)&&rel!=="ffmpeg.exe")?"app":"runtime";
     groups[group][rel]=hash(readFileSync(path));
 }
 if(!groups.app["CineSyncNative.exe"]||!groups.runtime["Qt6Core.dll"])throw Error("Incomplete deployment");

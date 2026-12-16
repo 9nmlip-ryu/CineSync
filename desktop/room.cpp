@@ -17,11 +17,16 @@ Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
     retry.setSingleShot(true);
     connect(&retry,&QTimer::timeout,this,&Room::dial);
     connect(&tick,&QTimer::timeout,this,&Room::pulse);
+    scheduledWake.setTimerType(Qt::PreciseTimer);
+    scheduledWake.setSingleShot(true);
+    connect(&scheduledWake,&QTimer::timeout,this,&Room::syncTick);
     connect(&poller,&QFutureWatcher<Transport>::finished,this,[this]{
         if (pollTicket==epoch->load()) ingest(poller.result(),applying);
         pollTicket=0;
+        if(pending.active)dispatch();
     });
-    tick.start(180);
+    tick.setTimerType(Qt::PreciseTimer);
+    tick.start(150);
 }
 Room::~Room() {
     tick.stop();
@@ -78,7 +83,7 @@ bool Room::validBinding(QString address)const{
 }
 void Room::resync(bool publish){
     if(!online()||!ready||!state.valid||calibrating)return;
-    if(publish||leading())push(state.position,state.playing,"seek");
+    if(publish||leading())push(currentPosition(),state.playing,"seek");
     else follow(true);
 }
 QStringList Room::addresses()const{
@@ -167,7 +172,8 @@ bool Room::adopt(Room &c){
     welcomed=c.welcomed;lastSeq=c.lastSeq;locked=c.locked;notice=c.notice;
     snapshot=c.snapshot;schedule=c.schedule;scheduled=c.scheduled;deltaUtc=c.deltaUtc;
     page=c.page;remoteId=c.remoteId;hint=c.hint;remote=c.remote;
-    remoteTime=clock.elapsed()-(c.clock.elapsed()-c.remoteTime);
+    remoteTime=clock.elapsed()-(c.clock.elapsed()-c.remoteTime);remoteTransit=c.remoteTransit;
+    armSchedule();
     activeAddress=c.activeAddress;routeLabel=c.routeLabel;lastSeen=clock.elapsed();lastPing=-5000;
     if(auto s=c.socket.data()){
         c.socket.clear();s->disconnect(&c);s->setParent(this);attachSocket(s,false);
@@ -226,7 +232,7 @@ void Room::stop(const QString &why) {
     invalidate();
     members.clear(); chat.clear(); leader.clear(); routes.clear();
     locked=welcomed=calibrating=waiting=resume=simulated=false;
-    scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
+    scheduledWake.stop();scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
     rtt=jitter=deltaUtc=0;clockSynced=false;reconnects=0;peerState.clear();
     viaMumble=false;authority=-1;term=0;joinedChannel=-1;knocking.clear();nudged.clear();lastRoom={};outbox.clear();
     resetFeatures();
@@ -319,6 +325,7 @@ void Room::process(const QJsonObject &o) {
             emit event(QString("房间往返延迟 %1 ms").arg(qRound(sample*1000)));
         if(stamp>0)clockSynced=true;
         if(stamp>0)deltaUtc=qBound(-300.,stamp-QDateTime::currentMSecsSinceEpoch()/1000.+sample*.5,300.);
+        if(stamp>0&&!schedule.isEmpty())armSchedule();
         if (sample>=0 && sample<15) {if(rtt)jitter=.75*jitter+.25*qAbs(sample-rtt);rtt=rtt?rtt*.7+sample*.3:sample;emit changed();}
     } else if (type=="chat") {
         auto text=o["text"].toString().left(500);
@@ -364,6 +371,12 @@ void Room::process(const QJsonObject &o) {
         // lastOwn==0 means we never pushed; do not drop the first heartbeat of a fresh Room.
         if (type=="hb" && ((!correct&&state.valid&&state.playing==o["playing"].toBool())||(lastOwn>0&&clock.elapsed()-lastOwn<900))) return;
         remoteTime=clock.elapsed();
+        // Direct and cloud messages cross sender->server and server->receiver.
+        // Mumble pings already include the authority's leg, so don't add it twice.
+        double peer=qBound(0.,o["rtt"].toDouble(),15.);
+        auto prior=peerState.constFind(sender);
+        if(!peer&&prior!=peerState.cend()&&remoteTime-prior->stamp<10000)peer=prior->lag;
+        remoteTransit=qMin(.75,.5*(viaMumble?qMax(peer,rtt):peer+rtt));
         remote={true,o["playing"].toBool(),o["pos"].toDouble()};
         follow(type=="state");
         emit receivedState();

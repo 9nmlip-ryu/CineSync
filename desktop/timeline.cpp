@@ -195,7 +195,7 @@ void Room::offset(double seconds) {
 }
 void Room::push(double pos,bool playing,const QString &reason) {
     if (!ready || !online() || (!leading() && locked)) return;
-    QJsonObject packet{{"t","state"},{"op",++op},{"reason",reason},{"pos",pos-adjust},{"playing",playing}};
+    QJsonObject packet{{"t","state"},{"op",++op},{"reason",reason},{"pos",pos-adjust},{"playing",playing},{"rtt",rtt}};
     auto id=leading()?ownId:remoteId;
     if (!id.isEmpty()) packet["clip"]=id;
     emit event(QString("发送%1 · %2 秒").arg(reason=="seek"?"跳转":playing?"播放":"暂停").arg(pos,0,'f',2));
@@ -203,28 +203,44 @@ void Room::push(double pos,bool playing,const QString &reason) {
     lastOwn=clock.elapsed();
     remote={};
 }
+double Room::currentPosition()const{
+    auto position=pending.active?pending.position:state.position;
+    if(pending.active?pending.playing:state.playing)
+        position+=qMax<qint64>(0,clock.elapsed()-(pending.active?queuedAt:lastSample))/1000.;
+    return qBound(0.,position,state.duration>0?state.duration:1e7);
+}
+void Room::enqueue(bool playing,double position){
+    // Coalesce same-turn changes. If a PotPlayer read is in flight its completion
+    // drains this slot instead of making the command wait for another poll.
+    bool posted=pending.active;
+    pending={true,playing,position};queuedAt=clock.elapsed();
+    if(!posted)QTimer::singleShot(0,this,[this]{if(pending.active)dispatch();});
+}
 void Room::seek(double seconds) {
     if (!ready || !state.valid || !std::isfinite(seconds)||(!leading()&&locked&&!calibrating)) return;
     seconds=qBound(0.,seconds,state.duration>0?state.duration:1e7);
-    pending={true,state.playing,seconds};
-    if(!calibrating)push(seconds,state.playing,"seek");
+    bool playing=pending.active?pending.playing:state.playing;
+    enqueue(playing,seconds);
+    if(!calibrating)push(seconds,playing,"seek");
 }
 void Room::toggle() {
     if (!ready||!state.valid||(!leading()&&locked)) return;
-    pending={true,!state.playing,state.position};
-    push(state.position,!state.playing,!state.playing?"play":"pause");
+    bool playing=!(pending.active?pending.playing:state.playing);
+    double pos=currentPosition();
+    enqueue(playing,pos);
+    push(pos,playing,playing?"play":"pause");
 }
 void Room::follow(bool exact) {
     if (!remote.active || !ready) return;
     double position=remote.position+adjust;
-    if (remote.playing) position+=qMin(.75,rtt*.5)+(clock.elapsed()-remoteTime)/1000.;
+    if (remote.playing) position+=remoteTransit+(clock.elapsed()-remoteTime)/1000.;
     position=qBound(0.,position,state.duration>0?state.duration:1e7);
-    if (exact || !state.valid || state.playing!=remote.playing || std::abs(state.position-position)>threshold){
+    if (exact || !state.valid || state.playing!=remote.playing || std::abs(currentPosition()-position)>threshold){
         if(clock.elapsed()-lastCorrection>=3000){
-            emit event(QString("跟随主控 · 校正 %1 ms").arg(qRound((position-state.position)*1000)));
+            emit event(QString("跟随主控 · 校正 %1 ms").arg(qRound((position-currentPosition())*1000)));
             lastCorrection=clock.elapsed();
         }
-        pending={true,remote.playing,position};
+        enqueue(remote.playing,position);
     }
 }
 void Room::pulse() {
@@ -238,8 +254,13 @@ void Room::pulse() {
     }
     refreshRoute();syncTick();
     if(!ready)discover();
-    if (!ready || pollTicket!=0) return;
+    dispatch();
+}
+void Room::dispatch(){
+    if (!online() || !ready || pollTicket!=0) return;
+    auto now=clock.elapsed();
     auto cmd=pending;
+    if(cmd.active&&cmd.playing)cmd.position=currentPosition();
     pending={};
     if (cmd.active) commandAt=now;
     if(browser){
@@ -270,8 +291,8 @@ void Room::ingest(Transport st,bool applied) {
     }
     const auto now=clock.elapsed();
     const double expected=state.position+(state.playing?(now-lastSample)/1000.:0);
-    const bool change=state.playing!=st.playing,seeked=qAbs(st.position-expected)>.6;
-    if(!simulated&&!browser&&state.valid&&!applied&&!pending.active&&!calibrating&&!waiting&&state.playing&&st.playing)
+    const bool change=state.playing!=st.playing,seeked=qAbs(st.position-expected)>.55;
+    if(!seeked&&!simulated&&!browser&&state.valid&&!applied&&!pending.active&&!calibrating&&!waiting&&state.playing&&st.playing)
         st.position=qBound(0.,filteredPosition(expected,st.position),qMax(st.position,st.duration));
     if(calibrating||waiting){state=st;lastSample=now;emit timeChanged();return;}
     if (state.valid && !applied && !pending.active && now-commandAt>550 && (change||seeked)) {
@@ -280,7 +301,7 @@ void Room::ingest(Transport st,bool applied) {
     }
     state=st;lastSample=now;
     // Mumble plugin data is limited to about 4 messages per second per user.
-    if (now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
+    if (!pending.active&&now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
         QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
         auto clip=leading()?ownId:remoteId;
         if (!clip.isEmpty()) frame["clip"]=clip;
