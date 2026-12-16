@@ -87,7 +87,7 @@ Window {
                 required property int index
                 required property string modelData
                 width:156
-                visible:(![3,4,5].includes(index)||prefs.shell.hasVoice)&&(![6,7].includes(index)||prefs.shell.hasSync)
+                visible:(index!==5||Qt.platform.os!=="osx")&&(![3,4,5].includes(index)||prefs.shell.hasVoice)&&(![6,7].includes(index)||prefs.shell.hasSync)
                 Item {
                     width:parent.width;height:[3,6,8].includes(index)?15:0
                     Rectangle {visible:parent.height>0;width:parent.width;height:1;y:5;color:Theme.line}
@@ -214,7 +214,7 @@ Window {
                 Link {label:"布局";caption:"恢复默认布局";onRun:prefs.shell.resetLayout()}
             }
             Group {
-                visible:prefs.page===1;title:"全局快捷键"
+                visible:prefs.page===1;title:Qt.platform.os==="osx"?"应用内快捷键":"全局快捷键"
                 Repeater {
                     model:["播放与暂停","快退十秒","快进十秒","重新同步","切换麦克风","切换耳机静音"]
                     Line {
@@ -316,7 +316,7 @@ Window {
                 visible:prefs.page===3;title:"麦克风处理"
                 RowLayout {
                     Layout.fillWidth:true
-                    SoundFlag {label:"回声消除";key:"echo";fallback:true}
+                    SoundFlag {label:Qt.platform.os==="osx"?"回声抑制":"回声消除";key:"echo";fallback:true}
                     Item {Layout.fillWidth:true}
                     SoundFlag {label:"降噪";key:"noise";fallback:true;enabled:voice.canDenoise()}
                     Item {Layout.fillWidth:true}
@@ -362,16 +362,16 @@ Window {
                 visible:prefs.page===6;title:"播放与同步"
                 Line {
                     label:"来源"
-                    Combo {model:["PotPlayer","浏览器"];currentIndex:webPlayer.enabled?1:0
+                    Combo {model:[(Qt.platform.os==="osx"?"本地播放":"PotPlayer"),"浏览器"];currentIndex:webPlayer.enabled?1:0
                         onActivated:webPlayer.enable(currentIndex===1)}
                 }
                 Flag {label:"记住播放进度和偏移";key:"skipHistory";inverted:true}
                 Link {label:"本机续播记录";caption:"清空记录";onRun:desk.roomMenu("clearHistory")}
-                Link {label:"本地播放器";caption:"指定 PotPlayer 路径";onRun:desk.action("player",0)}
+                Link {visible:Qt.platform.os!=="osx";label:"本地播放器";caption:"指定 PotPlayer 路径";onRun:desk.action("player",0)}
                 Flag {visible:prefs.shell.hasLibrary;label:"唯一指纹匹配时自动打开本机影片";key:"autoMatch";fallback:desk.autoMatch()}
-                Flag {label:"入房后自动发现 PotPlayer 和外部换片";key:"sync/discover";fallback:true}
+                Flag {visible:Qt.platform.os!=="osx";label:"入房后自动发现 PotPlayer 和外部换片";key:"sync/discover";fallback:true}
                 Flag {label:"自动分析当前文件的音轨";key:"sync/autoFile";fallback:true}
-                Flag {label:"播放时允许系统声音回环（含其他应用，仅在内存中处理）";key:"sync/loopback";fallback:false}
+                Flag {visible:Qt.platform.os!=="osx";label:"播放时允许系统声音回环（含其他应用，仅在内存中处理）";key:"sync/loopback";fallback:false}
                 Flag {label:"自动校正播放进度";key:"sync/correct";fallback:true}
                 Flag {label:"等待成员缓冲和广告结束";key:"sync/wait";fallback:true}
                 Line {
@@ -384,7 +384,7 @@ Window {
             }
             Group {
                 visible:prefs.page===6;title:"播放器诊断"
-                Link {label:"PotPlayer";caption:"诊断进度读数";onRun:desk.roomMenu("diagnose")}
+                Link {label:(Qt.platform.os==="osx"?"本地播放":"PotPlayer");caption:"诊断进度读数";onRun:desk.roomMenu("diagnose")}
                 Txt {text:desk.diagnosis;visible:!!text;color:Theme.dim;Layout.fillWidth:true;elide:Text.ElideNone;wrapMode:Text.Wrap}
             }
             HallStyle {Layout.fillWidth:true;visible:prefs.page===7}
@@ -468,8 +468,8 @@ Window {
             }
             Group {
                 visible:prefs.page===10;title:"CineSync v1.0.0  ·  "+(desk.betaBuild?"测试版":"正式版")
-                Link {label:"C++  /  Qt 6  /  QML";caption:"检查更新";onRun:prefs.action("update")}
-                Link {label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
+                Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
+                Link {visible:Qt.platform.os!=="osx";label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
             }
             Group {
                 visible:prefs.page===11;title:"功能模块"

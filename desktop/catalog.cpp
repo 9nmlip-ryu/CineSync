@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "desktop.h"
 #include "art_selection.h"
 #include <QSqlDatabase>
@@ -53,7 +54,7 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse) {
         previous=pos;
     }
     QString resolution,duration,tracks;
-    const auto ffmpeg=QCoreApplication::applicationDirPath()+"/ffmpeg.exe";
+    const auto ffmpeg=QCoreApplication::applicationDirPath()+platform::ffmpeg;
     if (QFileInfo::exists(ffmpeg)) {
         QProcess probe;
         probe.start(ffmpeg,{"-nostdin","-hide_banner","-protocol_whitelist","file","-i",fi.absoluteFilePath()});

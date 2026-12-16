@@ -6,7 +6,12 @@
 #include <QStorageInfo>
 #include <QUuid>
 #include <QDateTime>
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <unistd.h>
+#include <stdio.h>
+#endif
 
 QString workKey(const QString &name,bool show,const QString &year){
     auto key=name.toLower().remove(QRegularExpression(R"([\s._・·,，:：!！?？()（）【】\[\]'’\-—])"));
@@ -109,7 +114,11 @@ QString executeFiling(const Filing &j,const std::shared_ptr<std::atomic_bool> &s
         stamps.append({f.size(),f.lastModified().toMSecsSinceEpoch()});
         auto tmp=dir+"/.cinesync-"+QUuid::createUuid().toString(QUuid::Id128)+".part";
         if(j.mode=="link"){
+#ifdef Q_OS_WIN
             if(!CreateHardLinkW(wide(tmp).c_str(),wide(p).c_str(),nullptr))return fail("卷不支持硬链接，请改用复制");
+#else
+            if(::link(QFile::encodeName(p),QFile::encodeName(tmp))!=0)return fail("卷不支持硬链接，请改用复制");
+#endif
             staged<<tmp;
         }else{
             QFile in(p),out(tmp);
@@ -132,7 +141,11 @@ QString executeFiling(const Filing &j,const std::shared_ptr<std::atomic_bool> &s
     };
     for(int i=0;i<j.from.size();i++)if(!unchanged(i)||stop->load())return fail("文件已变动或整理暂停");
     for(int i=staged.size()-1;i>=0;--i){
+#ifdef Q_OS_WIN
         if(!MoveFileW(wide(staged[i]).c_str(),wide(j.to[i]).c_str()))return fail("目标冲突，源文件保留");
+#else
+        if(::renamex_np(QFile::encodeName(staged[i]),QFile::encodeName(j.to[i]),RENAME_EXCL)!=0)return fail("目标冲突，源文件保留");
+#endif
         staged.removeLast();
     }
     if(j.mode=="move"){

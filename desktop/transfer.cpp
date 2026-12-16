@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "desktop.h"
 #include <QFileDialog>
 #include <QInputDialog>
@@ -286,7 +287,7 @@ void Desktop::startJob(int id) {
     config["config"]=taskPath(home,id);
     const auto rates=transferLimits(prefs,j,workers.size(),room.online()||voice.online());
     for(auto it=rates.begin();it!=rates.end();++it)config[it.key()]=it.value();
-    p->start(helper+"/CineSyncTransfer.exe",QStringList{});
+    p->start(helper+platform::worker,QStringList{});
     p->write(line(config));
     applyLimits();
     emit downloadsChanged();

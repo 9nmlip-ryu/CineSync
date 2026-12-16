@@ -252,7 +252,7 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter
             color: page.dim
             text: query.text || page.filterName!=="全部影片" ? "试试其他关键词或筛选条件" :
-                page.downloads ? "添加种子或磁力链接，校验完成后自动入库" : "仅扫描你选择的目录，播放使用现有的 PotPlayer"
+                page.downloads ? "添加种子或磁力链接，校验完成后自动入库" : (Qt.platform.os==="osx"?"仅扫描你选择的目录，使用内置播放器":"仅扫描你选择的目录，播放使用现有的 PotPlayer")
         }
     }
 }

@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "desktop.h"
 #include <QFileInfo>
 #include <QSaveFile>
@@ -32,14 +33,27 @@ void updates(Desktop*,QSettings&,bool);
 #include <QDateTime>
 #include <QDesktopServices>
 #include <cmath>
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <mmsystem.h>
+#else
+#include <QShortcut>
+#include <QAudioSink>
+#include <QAudioFormat>
+#include <QBuffer>
+#endif
 
 namespace {
 void sound(int style,int volume,bool up,bool stereo=false){
     if(!style||!volume)return;
     static QByteArray wave;
-    PlaySoundW(nullptr,nullptr,0);wave.clear();
+#ifdef Q_OS_WIN
+    PlaySoundW(nullptr,nullptr,0);
+#else
+    static QPointer<QAudioSink> sink;
+    delete sink.data();
+#endif
+    wave.clear();
     int samples=stereo?62000:12600,bytes=samples*4;
     QDataStream out(&wave,QIODevice::WriteOnly);out.setByteOrder(QDataStream::LittleEndian);
     out.writeRawData("RIFF",4);out<<quint32(bytes+36);out.writeRawData("WAVEfmt ",8);
@@ -54,8 +68,15 @@ void sound(int style,int volume,bool up,bool stereo=false){
         auto x=qint16(110*volume*tone*std::min(t*150.,1.)*std::exp(-t*(stereo?5:33)));
         out<<qint16(stereo&&second?0:x)<<qint16(stereo&&!second?0:x);
     }
+#ifdef Q_OS_WIN
     PlaySoundW(reinterpret_cast<const wchar_t*>(wave.constData()),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT);
+#else
+    QAudioFormat f;f.setSampleRate(48000);f.setChannelCount(2);f.setSampleFormat(QAudioFormat::Int16);
+    sink=new QAudioSink(f,qApp);
+    auto data=new QBuffer(sink);data->setData(wave.mid(44));data->open(QIODevice::ReadOnly);sink->start(data);
+#endif
 }
+#ifdef Q_OS_WIN
 class Keys final:public QObject,public QAbstractNativeEventFilter{
 public:
     explicit Keys(Desktop &owner):QObject(&owner),desk(owner){qApp->installNativeEventFilter(this);}
@@ -90,6 +111,35 @@ public:
 private:
     Desktop &desk;QSet<int> ids;
 };
+#else
+class Keys final:public QObject{
+    Desktop &desk;
+    QList<QShortcut*> keys;
+public:
+    explicit Keys(Desktop &owner):QObject(&owner),desk(owner){}
+    ~Keys()override{clear();}
+    void clear(){while(!keys.isEmpty())delete keys.takeLast();}
+    bool bind(int code,QKeySequence seq){
+        if(seq.isEmpty())return true;
+        auto window=qApp->focusWindow();
+        if(!window)for(auto w:qApp->topLevelWindows())if(w->inherits("QQuickWindow")){window=w;break;}
+        if(!window)return false;
+        auto key=new QShortcut(seq,window);
+        key->setContext(Qt::ApplicationShortcut);key->setAutoRepeat(false);
+        keys<<key;
+        connect(key,&QObject::destroyed,this,[this,key]{keys.removeOne(key);});
+        connect(key,&QShortcut::activated,this,[this,code]{
+            auto &room=desk.room;auto &voice=desk.voice;
+            if(code==0)room.toggle();
+            if(code==1||code==2)room.seek(room.timeline()["position"].toDouble()+(code==1?-10:10));
+            if(code==3)room.resync(false);
+            if(code==4)voice.setMic(!voice.info()["mic"].toBool());
+            if(code==5)voice.setDeaf(!voice.info()["deaf"].toBool());
+        });
+        return true;
+    }
+};
+#endif
 const QStringList commands{"播放与暂停","快退十秒","快进十秒","重新同步","切换麦克风","切换耳机静音"};
 void accept(QDialog &box,QFormLayout &form){
     auto b=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);form.addRow(b);
@@ -121,6 +171,7 @@ void Desktop::shell(QWindow *window){
     refresh();connect(this,&Desktop::themeChanged,this,refresh);
     QTimer::singleShot(4500,this,[this]{updates(this,prefs,true);});
     primary=window;hotkeys=new Keys(*this);
+#ifdef Q_OS_WIN
     if(qApp->platformName()=="windows"){
         auto round=[](QWindow *w){
             if(!w||!w->flags().testFlag(Qt::FramelessWindowHint))return;
@@ -132,6 +183,7 @@ void Desktop::shell(QWindow *window){
         connect(qApp,&QGuiApplication::focusWindowChanged,this,round);
         connect(window,&QWindow::windowStateChanged,this,[round,window]{round(window);});
     }
+#endif
     if(qApp->platformName()!="offscreen"&&!qApp->arguments().contains("--demo")){
         bool narrow=prefs.value("layout/view-00",1).toInt()==1;
         int full=qBound(790,prefs.value("layout/full",1180).toInt(),8192);
@@ -272,13 +324,13 @@ void Desktop::shellOptions(QString op){
         form.addRow("Qt",new QLabel(qVersion()));
         form.addRow("TLS 加密连接",new QLabel(QSslSocket::supportsSsl()?QSslSocket::activeBackend():"不可用"));
         form.addRow("影视库数据库",new QLabel(QSqlDatabase::isDriverAvailable("QSQLITE")?"可用":"驱动缺失"));
-        form.addRow("下载组件",new QLabel(!enabled()?"未启用":QFileInfo(helper+"/CineSyncTransfer.exe").isFile()?"可用":"未找到"));
-        form.addRow("PotPlayer",new QLabel(locatePlayer(prefs.value("player").toString()).isEmpty()?"未找到，请在播放设置指定":"已找到"));
+        form.addRow("下载组件",new QLabel(!enabled()?"未启用":QFileInfo(helper+platform::worker).isFile()?"可用":"未找到"));
+        form.addRow(QString("%1").arg(platform::player),new QLabel(locatePlayer(prefs.value("player").toString()).isEmpty()?"未找到，请在播放设置指定":"已找到"));
         QTemporaryFile probe(home+"/.check-XXXXXX");
         form.addRow("配置目录",new QLabel(probe.open()?"可写":"不可写"));
         form.addRow("Opus 编解码",new QLabel(test.decoded()?"正常":"不可用"));
         form.addRow("RNNoise",new QLabel(VoiceAudio::noiseAvailable()?"可用":"不可用"));
-        form.addRow("音轨读取",new QLabel(QFileInfo::exists(QCoreApplication::applicationDirPath()+"/ffmpeg.exe")?"可用":"未找到"));
+        form.addRow("音轨读取",new QLabel(QFileInfo::exists(QCoreApplication::applicationDirPath()+platform::ffmpeg)?"可用":"未找到"));
         form.addRow("收藏扩展",new QLabel(bookmarkPort?"本机服务正常":"未启动"));
         form.addRow("设备数量",new QLabel(QString("输入 %1   输出 %2").arg(VoiceAudio::devices(true).size()).arg(VoiceAudio::devices(false).size())));
         VoiceAudio local(false);

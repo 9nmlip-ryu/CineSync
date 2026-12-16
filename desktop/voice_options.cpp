@@ -222,6 +222,9 @@ void Voice::previewDuck(bool on){
     duck();
 }
 void Voice::duck(){
+#ifdef Q_OS_MACOS
+    return;
+#endif
     auto now=elapsed.elapsed();
     bool testing=now<duckUntil;
     if(!testing)duckUntil=0;

@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "desktop.h"
 #include <QApplication>
 #include <QClipboard>
@@ -100,7 +101,7 @@ void soloSchedule(Desktop &app){
     QFormLayout f(&d);
     auto selected=new QComboBox;selected->setMaximumWidth(380);
     for(auto p:players)selected->addItem(QString("窗口 %1  ·  ").arg(selected->count()+1)+QFileInfo(p.path).fileName()+"  ·  "+QFileInfo(p.path).dir().dirName());
-    if(players.isEmpty())selected->addItem("先在 PotPlayer 打开本地影片，再重新进入");
+    if(players.isEmpty())selected->addItem(QString("先在 %1 打开本地影片，再重新进入").arg(platform::player));
     auto at=new QDateTimeEdit(QDateTime::currentDateTime().addSecs(120));at->setDisplayFormat("yyyy-MM-dd HH:mm:ss");
     auto pos=new QSpinBox;pos->setRange(0,9999999);pos->setSuffix(" 秒");
     auto input=new QLineEdit;input->setMaxLength(40);input->setPlaceholderText("粘贴 T- 开头的约定码");

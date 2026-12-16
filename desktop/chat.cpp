@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "desktop.h"
 #include <QFileDialog>
 #include <QInputDialog>
@@ -80,7 +81,7 @@ void Desktop::shareResource(){
         if(!validName(fi.fileName())||!f.open(QIODevice::ReadOnly)||f.size()>1024000||f.size()<=0){QMessageBox::warning(nullptr,"无法分享","文件无效或大于 1000 KiB");return;}
         auto raw=f.readAll();desc=fi.fileName();
         if(fi.suffix().toLower()=="torrent"){
-            QProcess p;p.start(helper+"/CineSyncTransfer.exe",QStringList{});
+            QProcess p;p.start(helper+platform::worker,QStringList{});
             p.write(QJsonDocument(QJsonObject{{"share",path}}).toJson(QJsonDocument::Compact)+"\n");p.closeWriteChannel();
             if(!p.waitForFinished(8000)||p.exitCode()||p.exitStatus()!=QProcess::NormalExit||!(raw=p.readAllStandardOutput()).startsWith("d4:info")){
                 QMessageBox::warning(nullptr,"无法分享","私有或无效的种子不能分享");return;

@@ -1,5 +1,8 @@
 #pragma once
 #include <QByteArray>
+#ifdef Q_OS_MACOS
+QByteArray vault(QByteArray plain,bool unlock=false);
+#else
 #include <windows.h>
 #include <wincrypt.h>
 
@@ -12,3 +15,4 @@ inline QByteArray vault(QByteArray plain,bool unlock=false){
     QByteArray result(reinterpret_cast<const char*>(out.pbData),out.cbData);
     SecureZeroMemory(out.pbData,out.cbData);LocalFree(out.pbData);return result;
 }
+#endif

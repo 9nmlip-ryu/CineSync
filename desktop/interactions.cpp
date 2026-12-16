@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "desktop.h"
 #include "routes.h"
 #include <QApplication>
@@ -165,7 +166,7 @@ void Desktop::diagnosePlayer(){
     extern QList<PotTarget> openPlayers();
     auto players=openPlayers();QStringList names;
     for(auto p:players)names<<QString("窗口 %1   ").arg(names.size()+1)+QFileInfo(p.path).fileName();
-    if(names.isEmpty()){playerReading="未识别到播放本地文件的 PotPlayer 窗口";emit playbackChanged();return;}
+    if(names.isEmpty()){playerReading=QString("未识别到播放本地文件的 %1 窗口").arg(platform::player);emit playbackChanged();return;}
     int index=names.size()==1?0:names.indexOf(QInputDialog::getItem(nullptr,"播放器诊断","选择保持播放的窗口",names,0,false));
     if(index<0)return;
     playerReading="正在采样，请保持播放 5 秒…";emit playbackChanged();
@@ -282,7 +283,7 @@ void Desktop::roomMenu(QString op){
     }
     QMenu menu;
     auto info=room.info();
-    auto bindPlayer=menu.addAction("接管已打开的 PotPlayer…");
+    auto bindPlayer=menu.addAction(QString("接管已打开的 %1…").arg(platform::player));
     auto rebuild=menu.addAction("用 Tailscale 重建并复制邀请");
     auto schedule=menu.addAction("定时播放…");schedule->setEnabled(info["canControl"].toBool());
     auto cancel=menu.addAction("取消定时");cancel->setEnabled(schedule->isEnabled()&&!info["schedule"].toString().isEmpty());
@@ -309,7 +310,7 @@ void Desktop::roomMenu(QString op){
         extern QList<PotTarget> openPlayers();
         auto players=openPlayers();QStringList names;
         for(auto &p:players)names<<QString("窗口 %1    ·    ").arg(names.size()+1)+QDir::toNativeSeparators(p.path);
-        if(names.isEmpty()){QMessageBox::information(nullptr,"接管播放器","未识别到正在播放本地文件的 PotPlayer 实例");return;}
+        if(names.isEmpty()){QMessageBox::information(nullptr,"接管播放器",QString("未识别到正在播放本地文件的 %1 实例").arg(platform::player));return;}
         auto selection=QInputDialog::getItem(nullptr,"接管播放器","仅控制选中的实例，保留当前播放进度",names,0,false);
         int i=names.indexOf(selection);if(i<0||room.invitation()!=context)return;
         auto chosen=players.at(i);

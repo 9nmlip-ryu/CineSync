@@ -183,7 +183,7 @@ Item {
                 B.Combo {
                     id:sourceChoice;implicitWidth:roomPage.small?108:124;implicitHeight:32
                     objectName:"sourceChoice"
-                    model:["PotPlayer","浏览器"]
+                    model:[(Qt.platform.os==="osx"?"本地播放":"PotPlayer"),"浏览器"]
                     currentIndex:webPlayer.enabled?1:0
                     onActivated:index=>{
                         webPlayer.enable(index===1)

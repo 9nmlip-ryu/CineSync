@@ -226,7 +226,7 @@ ApplicationWindow {
                     text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
                     rounding:19;implicitHeight:38;implicitWidth:101;tip:"房间与连接";onClicked:win.connection()
                 }
-                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.enabled?"浏览器":"PotPlayer";kind:"normal";rounding:19;implicitHeight:38;pixels:13;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
+                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.enabled?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:13;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
                 B.Btn {
                     objectName:"scheduleBadge";visible:win.showSchedule
                     symbol:"clock";size:17;rounding:19;implicitHeight:38

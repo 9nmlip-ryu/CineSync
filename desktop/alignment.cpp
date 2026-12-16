@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "room.h"
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -41,7 +42,7 @@ QList<AudioTrack> parseTracks(const QString &text){
 QList<AudioTrack> probeTracks(QString path){
     if(!QFileInfo(path).isFile())return {};
     QProcess probe;
-    probe.start(QCoreApplication::applicationDirPath()+"/ffmpeg.exe",{"-nostdin","-hide_banner","-protocol_whitelist","file,pipe","-i",path});
+    probe.start(QCoreApplication::applicationDirPath()+platform::ffmpeg,{"-nostdin","-hide_banner","-protocol_whitelist","file,pipe","-i",path});
     if(!probe.waitForFinished(5000)){probe.kill();probe.waitForFinished(500);return {};}
     return parseTracks(QString::fromUtf8(probe.readAllStandardError().left(512*1024)));
 }
@@ -141,7 +142,7 @@ Peak search(const Features &haystack,const Features &needle){
 }
 QByteArray readTrack(QString src,int track,double start,double duration){
     QProcess p;
-    p.start(QCoreApplication::applicationDirPath()+"/ffmpeg.exe",{"-nostdin","-v","error","-protocol_whitelist","file,pipe","-ss",QString::number(start,'f',3),"-i",src,"-t",QString::number(duration,'f',3),"-map","0:a:"+QString::number(track),"-ac","1","-ar","8000","-f","s16le","pipe:1"});
+    p.start(QCoreApplication::applicationDirPath()+platform::ffmpeg,{"-nostdin","-v","error","-protocol_whitelist","file,pipe","-ss",QString::number(start,'f',3),"-i",src,"-t",QString::number(duration,'f',3),"-map","0:a:"+QString::number(track),"-ac","1","-ar","8000","-f","s16le","pipe:1"});
     if(!p.waitForFinished(20000)){p.kill();p.waitForFinished(500);return {};}
     return p.exitCode()==0?p.readAllStandardOutput():QByteArray();
 }

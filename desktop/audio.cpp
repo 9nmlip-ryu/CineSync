@@ -11,23 +11,62 @@
 #include <deque>
 #include <map>
 #include <tuple>
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <mmsystem.h>
+#else
+#include <QAudioSink>
+#include <QAudioSource>
+#include <QMediaDevices>
+#include <QAudioDevice>
+#include <ApplicationServices/ApplicationServices.h>
+#endif
 
 namespace {
 constexpr int samples=960;
 using Frame=std::array<short,samples>;
 template<int channels> struct Clip {
+#ifdef Q_OS_WIN
     WAVEHDR hdr{};
+#endif
     std::array<short,samples*channels> pcm{};
+#ifdef Q_OS_WIN
     void setup() {
         hdr={};
         hdr.lpData=reinterpret_cast<char*>(pcm.data());
         hdr.dwBufferLength=sizeof(pcm);
     }
+#endif
 };
+#ifdef Q_OS_MACOS
+constexpr int VK_F8=119;
+bool held(int key){
+    static const CGKeyCode codes[]={122,120,99,118,96,97,98,100,101,109,103,111};
+    if(key==5||key==6)return CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState,CGMouseButton(key-2));
+    if(key==163)return CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,62);
+    return key>=112&&key<=123&&CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState,codes[key-112]);
+}
+QAudioDevice device(QString name,bool input){
+    if(name.isEmpty())return input?QMediaDevices::defaultAudioInput():QMediaDevices::defaultAudioOutput();
+    const auto list=input?QMediaDevices::audioInputs():QMediaDevices::audioOutputs();
+    QAudioDevice selected;
+    for(const auto &d:list)if(d.description()==name){
+        if(!selected.isNull())return {};
+        selected=d;
+    }
+    return selected;
+}
+QAudioFormat format(int channels){
+    QAudioFormat fmt;fmt.setSampleRate(48000);fmt.setChannelCount(channels);fmt.setSampleFormat(QAudioFormat::Int16);
+    return fmt;
+}
+#endif
 struct Codec {
+#ifdef Q_OS_WIN
     QLibrary dll{QCoreApplication::applicationDirPath()+"/opus.dll"};
+#else
+    QLibrary dll{QCoreApplication::applicationDirPath()+"/../Frameworks/libopus.0.dylib"};
+#endif
     using CreateEncoder=void*(*)(int,int,int,int*);
     using CreateDecoder=void*(*)(int,int,int*);
     using Destroy=void(*)(void*);
@@ -48,7 +87,11 @@ struct Codec {
 };
 Codec &codec() {static Codec instance;return instance;}
 struct RNNoise {
+#ifdef Q_OS_WIN
     QLibrary lib{QCoreApplication::applicationDirPath()+"/rnnoise.dll"};
+#else
+    QLibrary lib{QCoreApplication::applicationDirPath()+"/../Frameworks/librnnoise.dylib"};
+#endif
     using Create=void*(*)(void*);
     using Free=void(*)(void*);
     using Run=float(*)(void*,float*,const float*);
@@ -80,11 +123,19 @@ struct Speaker {
 };
 }
 struct VoiceAudio::Data {
+#ifdef Q_OS_WIN
     HWAVEIN input=nullptr;
     HWAVEOUT output=nullptr;
     std::array<Clip<1>,6> captured;
     std::array<Clip<2>,4> playback;
     WAVEFORMATEX stereo={WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
+#else
+    std::unique_ptr<QAudioSource> input;
+    std::unique_ptr<QAudioSink> output;
+    QIODevice *in=nullptr,*outStream=nullptr;
+    QByteArray pending;
+    std::array<Clip<2>,4> playback;
+#endif
     RNNoise noise;
     AudioProcessor apm;
     QElapsedTimer systemReference;
@@ -106,7 +157,11 @@ struct VoiceAudio::Data {
     std::array<double,2837> early{};
     bool filter(Frame &x){
         const bool processed=apm.active()&&apm.capture(x);
+#ifdef Q_OS_WIN
         if(ptt&&!(GetAsyncKeyState(pttKey)&0x8000))return false;
+#else
+        if(ptt&&!held(pttKey))return false;
+#endif
         if(denoise)noise.filter(x);
         double energy=0;
         for(auto v:x)energy+=double(v)*v;
@@ -125,7 +180,9 @@ struct VoiceAudio::Data {
         for(auto &v:x)v=short(std::clamp(v*g,-32768.,32767.));
         return true;
     }
+#ifdef Q_OS_WIN
     WAVEFORMATEX format={WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
+#endif
     std::map<quint32,Speaker> streams;
     void *encoder=nullptr;
     bool simulation=false,muted=false,active=false;
@@ -153,6 +210,7 @@ QByteArray VoiceAudio::testTone() {
     codec().freeEncoder(encoder);
     return result;
 }
+#ifdef Q_OS_WIN
 QStringList VoiceAudio::devices(bool input){
     QStringList list;WAVEINCAPSW in{};WAVEOUTCAPSW out{};
     for(UINT i=0;i<(input?waveInGetNumDevs():waveOutGetNumDevs());++i){
@@ -166,6 +224,14 @@ static UINT deviceId(QString name,bool input){
     auto list=VoiceAudio::devices(input);
     return list.count(name)==1?UINT(list.indexOf(name)):UINT(-2);
 }
+#else
+QStringList VoiceAudio::devices(bool input){
+    QStringList names;
+    const auto list=input?QMediaDevices::audioInputs():QMediaDevices::audioOutputs();
+    for(const auto &d:list)names<<d.description();
+    return names;
+}
+#endif
 void VoiceAudio::configure(QVariantMap s){
     auto &d=*data;
     d.mic=s["input"].toString();d.out=s["output"].toString();
@@ -198,6 +264,7 @@ void VoiceAudio::start() {
     d.muted=false;
     d.decoded=0;
     if (d.simulation) return;
+#ifdef Q_OS_WIN
     if (deviceId(d.out,false)==UINT(-2)||waveOutOpen(&d.output,deviceId(d.out,false),&d.stereo,0,0,CALLBACK_NULL)!=MMSYSERR_NOERROR) {
         d.output=nullptr;
         emit warning("无法打开所选音频输出，请检查播放设备");
@@ -208,16 +275,30 @@ void VoiceAudio::start() {
                 emit warning("音频播放缓冲区初始化失败");
         }
     }
+#else
+    const auto dev=device(d.out,false);
+    if(!dev.isNull()){
+        d.output=std::make_unique<QAudioSink>(dev,format(2));
+        d.output->setBufferSize(15360);
+        d.outStream=d.output->start();
+        if(!d.outStream)d.output.reset();
+    }
+    if(!d.output)emit warning("无法打开所选音频输出，请检查播放设备");
+#endif
     timer.start(5);
 }
 bool VoiceAudio::microphone(bool on,quint64 ticket) {
     auto &d=*data;
     d.ticket=ticket;
     if (d.input && !on) {
+#ifdef Q_OS_WIN
         waveInReset(d.input);
         for (auto &b:d.captured) if (b.hdr.dwFlags&WHDR_PREPARED) waveInUnprepareHeader(d.input,&b.hdr,sizeof(WAVEHDR));
         waveInClose(d.input);
         d.input=nullptr;
+#else
+        d.input->stop();d.input.reset();d.in=nullptr;d.pending.clear();
+#endif
     }
     if(!on){d.apm.clear();d.noise.clear();d.envelope=0;d.tail=0;}
     if (!on && d.encoder) {codec().freeEncoder(d.encoder);d.encoder=nullptr;}
@@ -226,6 +307,7 @@ bool VoiceAudio::microphone(bool on,quint64 ticket) {
     if (d.simulation) return true;
     int error=0;
     d.encoder=codec().encoder(48000,1,2048,&error);
+#ifdef Q_OS_WIN
     if (!d.encoder || deviceId(d.mic,true)==UINT(-2)||waveInOpen(&d.input,deviceId(d.mic,true),&d.format,0,0,CALLBACK_NULL)!=MMSYSERR_NOERROR) {
         d.input=nullptr;
         microphone(false);
@@ -238,9 +320,18 @@ bool VoiceAudio::microphone(bool on,quint64 ticket) {
             microphone(false);return false;
         }
     }
+#else
+    const auto dev=device(d.mic,true);
+    if(dev.isNull()||!d.encoder){microphone(false);return false;}
+    d.input=std::make_unique<QAudioSource>(dev,format(1));
+    d.input->setBufferSize(11520);d.in=d.input->start();
+    if(!d.in){microphone(false);return false;}
+#endif
     d.next=0;
     d.processSettings();d.inputClock.start();
+#ifdef Q_OS_WIN
     if (waveInStart(d.input)!=MMSYSERR_NOERROR) {microphone(false);return false;}
+#endif
     return true;
 }
 void VoiceAudio::silence(bool on) {
@@ -248,7 +339,15 @@ void VoiceAudio::silence(bool on) {
     if (on) {
         microphone(false);
         data->streams.clear();data->early.fill(0);data->reflections.fill(0);data->farLevel=0;
+#ifdef Q_OS_WIN
         if (data->output) waveOutReset(data->output);
+#else
+        if(data->output){
+            data->output->reset();
+            data->outStream=data->output->start();
+            if(!data->outStream)data->output.reset();
+        }
+#endif
     }
 }
 void VoiceAudio::close() {
@@ -257,9 +356,13 @@ void VoiceAudio::close() {
     silence(true);
     d.active=false;d.levels.clear();d.reduce.clear();
     if (d.output) {
+#ifdef Q_OS_WIN
         for (auto &b:d.playback) if (b.hdr.dwFlags&WHDR_PREPARED) waveOutUnprepareHeader(d.output,&b.hdr,sizeof(WAVEHDR));
         waveOutClose(d.output);
         d.output=nullptr;
+#else
+        d.output->stop();d.output.reset();d.outStream=nullptr;
+#endif
     }
 }
 void VoiceAudio::receive(quint32 session,const QByteArray &opus) {
@@ -305,6 +408,7 @@ void VoiceAudio::renderSystem(QByteArray pcm){
 }
 void VoiceAudio::poll(){
     auto &d=*data;
+#ifdef Q_OS_WIN
     if(d.input&&d.inputClock.elapsed()>1500&&!(d.captured[d.next].hdr.dwFlags&WHDR_DONE)){
         microphone(false);
         emit warning("麦克风长时间无数据，已停止发送，请确认设备");
@@ -329,13 +433,37 @@ void VoiceAudio::poll(){
         }
         d.next=(d.next+1)%int(d.captured.size());
     }
+#else
+    if(d.input){
+        d.pending+=d.in->read(11520);
+        while(d.pending.size()>=qsizetype(sizeof(Frame))){
+            Frame pcm;
+            memcpy(pcm.data(),d.pending.constData(),sizeof(pcm));
+            d.pending.remove(0,sizeof(pcm));d.inputClock.restart();
+            if(isSignalConnected(QMetaMethod::fromSignal(&VoiceAudio::level))){
+                int peak=0;for(auto v:pcm)peak=qMax(peak,std::abs(int(v)));emit level(peak*100/32767);
+            }
+            if(isSignalConnected(QMetaMethod::fromSignal(&VoiceAudio::encoded))&&d.filter(pcm)){
+                auto payload=codec().compress(d.encoder,pcm);
+                if(!payload.isEmpty())emit encoded(payload,d.ticket);
+            }
+        }
+        if(d.inputClock.elapsed()>1800){microphone(false);emit warning("麦克风无数据，已停止发送");}
+    }
+#endif
     if (!d.output || d.muted) return;
     const bool reference=d.echo&&d.apm.active();
     int queued=0;
+#ifdef Q_OS_WIN
     for(auto &block:d.playback)if(block.hdr.dwFlags&WHDR_INQUEUE)++queued;
+#endif
     for (auto &b:d.playback) {
         if(reference&&queued>=2)break;
+#ifdef Q_OS_WIN
         if ((b.hdr.dwFlags&WHDR_INQUEUE) || !(b.hdr.dwFlags&WHDR_PREPARED)) continue;
+#else
+        if(d.output->bytesFree()<qsizetype(sizeof(b.pcm)))break;
+#endif
         std::array<double,samples> left{},right{};
         bool any=false;
         for (auto &[id,speaker]:d.streams) {
@@ -361,7 +489,11 @@ void VoiceAudio::poll(){
             b.pcm[i*2+1]=short(std::clamp(right[i]*d.volume,-32768.,32767.));
         }
         d.farLevel=std::max(d.farLevel,d.volume*std::sqrt(loudness/samples));
+#ifdef Q_OS_WIN
         if(waveOutWrite(d.output,&b.hdr,sizeof(WAVEHDR))!=MMSYSERR_NOERROR){
+#else
+        if(d.outStream->write(reinterpret_cast<const char*>(b.pcm.data()),sizeof(b.pcm))!=sizeof(b.pcm)){
+#endif
             close();emit warning("播放设备不可用，请重新连接语音");return;
         }
         ++queued;

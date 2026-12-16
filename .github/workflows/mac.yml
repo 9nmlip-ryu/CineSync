@@ -40,8 +40,19 @@ jobs:
             ~/Qt/6.8.3
             ~/cine-tools/ffmpeg
           key: ${{ steps.deps.outputs.cache-primary-key }}
-      - name: Validate dependencies
+      - name: Compile shared desktop and macOS adapters
         run: |
-          pkg-config --modversion libtorrent-rasterbar
-          "$HOME/Qt/6.8.3/macos/bin/qmake" -query QT_VERSION
-          "$HOME/cine-tools/ffmpeg" -version
+          cmake -S desktop -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/Qt/6.8.3/macos" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          cmake --build build --parallel 3 -- -k 12
+      - name: Offline room and Mumble tests
+        run: |
+          cp ~/cine-tools/ffmpeg build/
+          ctest --test-dir build --output-on-failure
+      - name: Deploy and verify disk image
+        run: bash tools/mac-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CineSync-macOS-${{ runner.arch }}
+          path: build/*.dmg
+          if-no-files-found: error
+          retention-days: 10

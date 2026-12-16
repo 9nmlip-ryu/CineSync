@@ -1,5 +1,7 @@
 #include "desktop.h"
+#ifdef Q_OS_WIN
 #include "handover.h"
+#endif
 #include <QApplication>
 #include <QTranslator>
 #include <QQuickWindow>
@@ -40,8 +42,10 @@ public:
 };
 static int runClient(QApplication &app);
 int main(int argc,char **argv) {
+#ifdef Q_OS_WIN
     extern int duckWorker();
     if(argc==2&&QByteArray(argv[1])=="--duck-worker")return duckWorker();
+#endif
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc,argv);
     extern void setupDialogs(QApplication &);
@@ -52,14 +56,18 @@ int main(int argc,char **argv) {
     if(app.arguments().contains("--demo"))return 2;
 #endif
     // Load the same client-certificate provider in development and deployed builds.
+#ifdef Q_OS_WIN
     QSslSocket::setActiveBackend("openssl");
+#endif
     DialogLabels labels;app.installTranslator(&labels);
     const int result=runClient(app);
+#ifdef Q_OS_WIN
     const auto verified=app.property("stagedUpgrade").toString();
     if(!verified.isEmpty()&&!upgrade::launch(verified)){
         QMessageBox::warning(nullptr,"更新已回退","新版未能完成启动，将重新打开当前版本。");
         if(!QProcess::startDetached(app.applicationFilePath(),{}))return 10;
     }
+#endif
     return result;
 }
 static int runClient(QApplication &app){
@@ -68,9 +76,11 @@ static int runClient(QApplication &app){
     app.setApplicationDisplayName("CineSync");
     app.setOrganizationName("CineSync");
     app.setWindowIcon(QIcon(":/icon.ico"));
+#ifdef Q_OS_WIN
     if (app.platformName()=="offscreen")
         QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
     app.setFont(QFont("Microsoft YaHei UI",10));
+#endif
     bool transfer=app.arguments().contains("--smoke-bt");
     bool smoke=app.arguments().contains("--smoke") || transfer;
     std::unique_ptr<QTemporaryDir> temp;
@@ -174,7 +184,9 @@ static int runClient(QApplication &app){
     }else if(demo){
         desktop.voice.preview();emit desktop.showRoom();desktop.room.demo(app.arguments().value(app.arguments().indexOf("--demo")+1).toInt());
     }else{
+#ifdef Q_OS_WIN
         upgrade::acknowledge();
+#endif
         desktop.listenBookmarks();
         if(desktop.installed("sync")&&desktop.setting("webBridge"))desktop.web.enable(true);
         desktop.scan();

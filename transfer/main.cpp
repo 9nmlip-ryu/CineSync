@@ -8,7 +8,12 @@
 #include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/write_resume_data.hpp>
 #include <nlohmann/json.hpp>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <poll.h>
+#include <unistd.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -30,7 +35,9 @@ static void report(const json &obj) {
 }
 static std::optional<json> input() {
     static std::string buffer;
+#ifdef _WIN32
     auto pipe=GetStdHandle(STD_INPUT_HANDLE);
+#endif
     for (;;) {
         auto end=buffer.find('\n');
         if (end!=std::string::npos) {
@@ -38,12 +45,22 @@ static std::optional<json> input() {
             buffer.erase(0,end+1);
             return msg;
         }
+#ifdef _WIN32
         DWORD available=0,n=0;
         if (!PeekNamedPipe(pipe,nullptr,0,nullptr,&available,nullptr)) return json{{"stop",true}};
         if (!available) return {};
         char block[16384];
         if (!ReadFile(pipe,block,std::min<DWORD>(sizeof(block),available),&n,nullptr) || !n)
             return json{{"stop",true}};
+#else
+        pollfd fd{STDIN_FILENO,POLLIN,0};
+        auto ready=::poll(&fd,1,0);
+        if(!ready||(ready<0&&errno==EINTR))return {};
+        char block[16384];
+        auto n=::read(STDIN_FILENO,block,sizeof block);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)return json{{"stop",true}};
+#endif
         buffer.append(block,n);
         if (buffer.size()>2*1024*1024) throw std::runtime_error("任务参数过长");
     }
@@ -60,7 +77,11 @@ static void store(const fs::path &file,const char *bytes,std::size_t length) {
         std::ofstream out(temp,std::ios::binary|std::ios::trunc);
         if (!out.write(bytes,length).flush()) throw std::runtime_error("无法写入任务状态");
     }
+#ifdef _WIN32
     if (!MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+#else
+    if (::rename(temp.c_str(),file.c_str())!=0)
+#endif
         throw std::runtime_error("无法更新任务状态");
 }
 static json fileList(const lt::torrent_info &ti) {
@@ -236,8 +257,13 @@ int main() {
                     auto info=params.ti->info_section();
                     std::string clean="d4:info";
                     clean.append(info.data(),info.size());clean.push_back('e');
+#ifdef _WIN32
                     DWORD count=0;
                     return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),clean.data(),DWORD(clean.size()),&count,nullptr)&&count==clean.size()?0:5;
+#else
+                    std::cout.write(clean.data(),clean.size()).flush();
+                    return std::cout.good()?0:5;
+#endif
                 }
                 if (!job->value("stop",false)) {
                     const bool finished=run(*job);

@@ -1,3 +1,7 @@
+#ifdef __APPLE__
+#include <QCoreApplication>
+#include <QPermission>
+#endif
 #include "voice.h"
 #include <QCryptographicHash>
 #include <QTextDocumentFragment>
@@ -181,7 +185,7 @@ void Voice::trust(const QString &fingerprint){
 }
 void Voice::authorize(){
     authenticated=true;heardAt=elapsed.elapsed();
-    send(0,num(1,0x010400)+str(2,"CineSync")+str(3,"Windows"));
+    send(0,num(1,0x010400)+str(2,"CineSync")+str(3,QSysInfo::kernelType()=="darwin"?"macOS":"Windows"));
     send(2,str(1,nick)+(pass.isEmpty()?QByteArray():str(2,pass))+num(5,1));
     pass.clear();notice="验证中…";emit changed();read();
 }
@@ -292,6 +296,23 @@ void Voice::selfUpdate(){
 void Voice::setMic(bool on){
     if(dataOnly||!online()||mic==on||(on&&blocked()))return;
     if(previewing){mic=on;emit changed();return;}
+#ifdef Q_OS_MACOS
+    if(on){
+        QMicrophonePermission permission;
+        const auto state=qApp->checkPermission(permission);
+        if(state==Qt::PermissionStatus::Undetermined){
+            qApp->requestPermission(permission,this,[this,now=generation](const QPermission &granted){
+                if(now!=generation)return;
+                if(granted.status()==Qt::PermissionStatus::Granted)setMic(true);
+                else{notice="未授权麦克风，已保持闭麦";emit changed();}
+            });
+            return;
+        }
+        if(state!=Qt::PermissionStatus::Granted){
+            notice="请在系统设置的隐私与安全性中允许 CineSync 访问麦克风";emit changed();return;
+        }
+    }
+#endif
     if(on&&guard){target=current();targetName=channels.value(target);guard=false;}
     ++ticket;bool ok=false;
     QMetaObject::invokeMethod(&sound,[&]{ok=sound.microphone(on,ticket);},Qt::BlockingQueuedConnection);

@@ -3,6 +3,7 @@
 #include <QImage>
 #include <QScopeGuard>
 #include <QBuffer>
+#ifdef Q_OS_WIN
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -11,6 +12,7 @@
 #include <wrl/client.h>
 
 using Microsoft::WRL::ComPtr;
+#endif
 
 // Evaluate the area which survives a portrait crop as well as the whole still.
 // Flat edges on all sides are common in studio idents and title cards.
@@ -44,6 +46,7 @@ int stillScore(QImage &image){
     return contrast+1000*detailed+2500*center;
 }
 
+#ifdef Q_OS_WIN
 namespace {
 constexpr DWORD video=MF_SOURCE_READER_FIRST_VIDEO_STREAM;
 QImage readFrame(IMFSourceReader *reader,LONGLONG when){
@@ -138,3 +141,4 @@ QByteArray thumbnail(QString file){
     image.save(&buf,"PNG");
     return data;
 }
+#endif

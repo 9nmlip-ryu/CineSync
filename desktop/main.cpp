@@ -1,3 +1,4 @@
+#include "platform_paths.h"
 #include "desktop.h"
 #include "frozenframe.h"
 #include "vault.h"
@@ -332,7 +333,7 @@ void Desktop::action(const QString &key,int id) {
         QString path=QFileDialog::getExistingDirectory(nullptr,"添加媒体目录");
         if (!path.isEmpty()) saveRoot(path);
     } else if (key=="player") {
-        auto file=QFileDialog::getOpenFileName(nullptr,"选择 PotPlayer",{},"PotPlayer (PotPlayerMini64.exe PotPlayerMini.exe)");
+        auto file=QFileDialog::getOpenFileName(nullptr,QString("选择 %1").arg(platform::player),{},"PotPlayer (PotPlayerMini64.exe PotPlayerMini.exe)");
         if (!file.isEmpty()) prefs.setValue("player",file);
     } else if (key=="filter") {
         QMenu menu;
@@ -406,7 +407,7 @@ void Desktop::filmMenu(int id) {
         if (r["ident"].toInt()!=id) continue;
         QString key="items/"+QString::number(id)+"/";
         QMenu menu;
-        auto open=menu.addAction("用 PotPlayer 打开");
+        auto open=menu.addAction(QString("用 %1 打开").arg(platform::player));
         auto watch=menu.addAction(room.online()?(room.leading()?"一起看 · 分享影片信息":"选择为本机同步片源"):"进入同步观影…");
         auto detail=menu.addAction("文件信息");
         auto art=menu.addAction("封面、横幅与标题…");
@@ -501,7 +502,7 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic) {
     auto prior=room.activePlayer();
     if(!prior.window)prior=watching;
     ticket=room.online()?room.beginOpen():0;
-    notify("正在等待 PotPlayer 确认当前文件…");
+    notify(QString("正在等待 %1 确认当前文件…").arg(platform::player));
     player.setFuture(QtConcurrent::run(launchAndVerify,exe,row,prior));
 }
 bool Desktop::smoke(const QString &path) {
