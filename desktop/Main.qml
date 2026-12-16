@@ -10,7 +10,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.1  ·  个人完整版"
+    title: "CineSync v1.1.1  ·  个人完整版"
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14

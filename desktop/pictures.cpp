@@ -18,28 +18,15 @@
 #include <QtConcurrentRun>
 #include <QRegularExpression>
 #include <QTimer>
-#include <windows.h>
-#include <shobjidl.h>
+#include <QCoreApplication>
 
 namespace {
 QString cached(const QString &path){
     QFileInfo info(path);
     return info.isFile()?QUrl::fromLocalFile(path).toString():QString();
 }
-QByteArray thumbnail(QString file){
-    auto result=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-    if(FAILED(result))return {};
-    IShellItemImageFactory *factory=nullptr;
-    QByteArray data;
-    if(SUCCEEDED(SHCreateItemFromParsingName(QDir::toNativeSeparators(file).toStdWString().c_str(),nullptr,IID_PPV_ARGS(&factory)))){
-        HBITMAP bitmap=nullptr;
-        if(SUCCEEDED(factory->GetImage(SIZE{650,400},SIIGBF_THUMBNAILONLY,&bitmap))){
-            auto image=QImage::fromHBITMAP(bitmap);DeleteObject(bitmap);
-            QBuffer buf(&data);buf.open(QIODevice::WriteOnly);image.save(&buf,"JPG",85);
-        }
-        factory->Release();
-    }
-    CoUninitialize();return data;
+QString autoFile(const QString &kind){
+    return kind=="thumb"?"thumb-scene-v2.png":kind+"-auto.png";
 }
 QString canonical(QString name){return workKey(name,true);}
 }
@@ -52,17 +39,7 @@ void Desktop::storeImage(QString key,QString kind,QByteArray data,bool manual){
     if(size.width()>2200||size.height()>2200)reader.setScaledSize(size.scaled(2200,2200,Qt::KeepAspectRatio));
     auto image=reader.read();
     if(image.isNull()){if(manual)notify("无法解码图片");return;}
-    if(kind=="thumb"){
-        if(image.width()<240||image.height()<100||image.width()<image.height()*1.25)return;
-        // Discard black frames and single-color icons from shell providers.
-        auto probe=image.scaled(32,18,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
-        double mean=0,energy=0;
-        for(int y=0;y<18;++y)for(int x=0;x<32;++x){
-            auto value=qGray(probe.pixel(x,y));mean+=value;energy+=value*value;
-        }
-        if(energy/576-qPow(mean/576,2)<95)return;
-    }
-    auto target=folder+"/"+kind+(manual?"-user":"-auto")+".png";
+    auto target=folder+"/"+(manual?kind+"-user.png":autoFile(kind));
     QSaveFile file(target);
     if(!file.open(QFile::WriteOnly)||!image.save(&file,"PNG")||!file.commit()){notify("封面缓存无法写入");return;}
     auto entry=pictures.value(key).toMap();
@@ -76,6 +53,7 @@ void Desktop::refreshPictures(){
     pictures.clear();
     static QThreadPool thumbs;
     thumbs.setMaxThreadCount(1);
+    connect(qApp,&QCoreApplication::aboutToQuit,&thumbs,&QThreadPool::clear,Qt::UniqueConnection);
     int count=0;
     for(auto it=links.cbegin();it!=links.cend();++it){
         auto key="web/"+QString::number(-it.key());QVariantMap entry;
@@ -111,11 +89,11 @@ void Desktop::refreshPictures(){
             QString url=cached(folder+kind+"-user.png");
             if(kind=="logo"&&!url.isEmpty())entry["userLogo"]=true;
             if(url.isEmpty())url=local[key][kind].toString();
-            if(url.isEmpty())url=cached(folder+kind+"-auto.png");
+            if(url.isEmpty())url=cached(folder+autoFile(kind));
             if(!url.isEmpty())entry[kind]=url;
         }
         pictures[key]=entry;
-        if(!entry.contains("thumb")&&!entry.contains("banner")&&r["bytes"].toLongLong()>1024&&count++<120&&!lookedUp.contains("thumb/"+key)){
+        if(!entry.contains("thumb")&&!entry.contains("banner")&&r["bytes"].toLongLong()>1024&&!lookedUp.contains("thumb/"+key)&&count++<120){
             lookedUp<<"thumb/"+key;
             auto w=new QFutureWatcher<QByteArray>(this);
             connect(w,&QFutureWatcher<QByteArray>::finished,this,[this,w,key]{

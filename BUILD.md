@@ -62,6 +62,14 @@ MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机>
 
 `--limits` 故意超出服务器限制，用来确认 murmur 的 `pluginmessagelimit`/`pluginmessageburst` 与单条大小上限。请只对测试服务器使用。签名升级测试使用一次性测试密钥。请勿将个人设置、证书私钥、发布私钥、房间邀请或下载记录加入仓库。
 
+## 原生升级包
+
+发布者用 Node.js 和 PowerShell 7 执行 `node tools/build-feed.mjs 部署目录 空输出目录 版本号`，从标准输入传入 Ed25519 发布密钥。只使用已通过打包校验的干净部署目录。不要将密钥放入部署目录、仓库、命令行参数或日志。
+
+将生成的两个组件包、两个渠道的 JSON 清单和两份签名作为同一正式 Release 的独立附件上传。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录，不会切换正在使用的版本。
+
+v1.1 不支持 GitHub 下载重定向。单独的 `updates` 分支为完整 v1.1 提供一次性升级清单、签名和小型应用组件包。v1.1.1 会自动改用正式 Release，不需要继续向这个分支写入新版本。
+
 ## 组成与第三方组件
 
 - `desktop/` 包含 C++ 和 QML 客户端及测试。`core/` 包含片源匹配逻辑。`transfer/` 是独立下载进程。`server/` 是可选网页房间服务。`extension/` 是 Chromium 浏览器扩展。

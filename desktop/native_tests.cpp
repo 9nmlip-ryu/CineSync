@@ -16,6 +16,7 @@
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QTest>
 #include <QTemporaryDir>
@@ -50,6 +51,16 @@ int main(int argc,char **argv){
     extern bool playerTest();ENSURE(playerTest());
     extern bool scheduleTest();ENSURE(scheduleTest());
     extern bool updateTest(const QUrl &);
+    if(argc==4&&app.arguments()[1]=="--test-release"){
+        extern bool releaseTest(QUrl,QString);
+        ENSURE(releaseTest(QUrl::fromUserInput(app.arguments()[2]),app.arguments()[3]));
+        qInfo()<<"Published signature, component hashes and staged self-test OK";return 0;
+    }
+    if(argc==3&&app.arguments()[1]=="--test-still"){
+        auto data=thumbnail(app.arguments().at(2));
+        qInfo()<<"Poster fallback"<<QImage::fromData(data).size();
+        ENSURE(!data.isEmpty());return 0;
+    }
     if(argc==3&&app.arguments()[1]=="--test-upgrade"){
         ENSURE(updateTest(QUrl::fromLocalFile(QDir(app.arguments()[2]).absolutePath()+"/")));
         qInfo()<<"Signed local upgrade, tamper rejection and staged launch passed";return 0;
@@ -250,6 +261,34 @@ int main(int argc,char **argv){
             {"file_path":"/clear.jpg","width":1600,"height":900,"iso_639_1":null}])").array();
         ENSURE(preferredImage(data,"poster")=="/zh.jpg"&&preferredImage(data,"banner")=="/clear.jpg");
         ENSURE(chineseTitle("Some Show / 某部影片")=="某部影片");
+        QImage logo(480,270,QImage::Format_RGB32);logo.fill(Qt::black);
+        for(int y=95;y<175;y++)for(int x=195;x<285;x++)logo.setPixelColor(x,y,Qt::white);
+        ENSURE(stillScore(logo)<0);
+        QImage scene(480,270,QImage::Format_RGB32);scene.fill(Qt::black);
+        for(int y=32;y<238;y++)for(int x=0;x<480;x++)
+            scene.setPixelColor(x,y,QColor((x*5)%256,(y*4)%256,(x+y)%256));
+        ENSURE(stillScore(scene)>0&&scene.height()<245);
+        // A landscape still must reach both edges even in the small sidebar.
+        QQmlEngine engine;
+        QQmlComponent artView(&engine,QUrl("qrc:/Art.qml"));
+        QQuickWindow win;win.resize(38,54);
+        QVariantMap work{{"hue",0},{"title","Test"},{"cover",""},{"banner",""},{"still",selected["banner"]}};
+        std::unique_ptr<QObject> object(artView.createWithInitialProperties({{"work",work}}));
+        auto item=qobject_cast<QQuickItem*>(object.get());ENSURE(item);
+        item->setParentItem(win.contentItem());item->setSize({38,54});win.show();
+        ENSURE(QTest::qWaitFor([&]{
+            auto image=win.grabWindow();if(image.isNull())return false;
+            return image.pixelColor(18,3)==QColor("#693728")&&image.pixelColor(18,51)==QColor("#693728");
+        },2000));
+    }
+    {
+        for(QString name:{"Sample.Movie.2025.2160p.BluRay.TrueHD7.1.Atmos.H.265",
+                          "Sample.Movie.2025.2160p.WEB-DL.DDP5.1.H.265",
+                          "Sample.Movie.2025.UHD.x265.TrueHD.7.1","Sample Movie (2025)"}){
+            auto path=dir+"/"+name+".mkv";ENSURE(write(path,"test"));
+            auto row=oneMovie(path);
+            ENSURE(row["ep"].toString().isEmpty()&&row["title"]=="Sample Movie"&&row["year"]=="2025");
+        }
     }
     // Exercise the actual index and metadata rules before testing the QML views.
     {
@@ -368,7 +407,10 @@ int main(int argc,char **argv){
     },3000);
     if(!seekDelivered)for(auto &row:commands)qWarning()<<row.first().toString();
     ENSURE(seekDelivered);
-    desk.room.leave();
+    Room viewer;viewer.join("Guest",desk.room.invitation());
+    ENSURE(QTest::qWaitFor([&]{return viewer.online()&&desk.room.info()["members"].toList().size()>1;},3000));
+    desk.roomMenu("disconnect");
+    ENSURE(!desk.room.online());viewer.leave();
     Room host;
     host.host("Host","127.0.0.1",0);ENSURE(QTest::qWaitFor([&]{return host.online();},3000));
     auto join=QJsonDocument(QJsonObject{{"t","bind"},{"rid",2},{"name","Viewer"},{"tab","125"},{"link",host.invitation()}}).toJson(QJsonDocument::Compact);
@@ -376,7 +418,7 @@ int main(int argc,char **argv){
     ENSURE(QTest::qWaitFor([&]{return desk.room.online()&&desk.room.webActive();},3000));
     ext.sendTextMessage(R"({"t":"state","tab":"125:0","pos":43,"dur":200,"playing":false})");
     ENSURE(QTest::qWaitFor([&]{return desk.room.timeline()["position"].toDouble()==43;},3000));
-    ext.close();desk.web.enable(false);desk.room.leave();host.leave();
+    ext.close();desk.web.enable(false);desk.roomMenu("leaveBoth");ENSURE(!desk.room.online());host.leave();
     VoiceAudio audio(true);audio.start();audio.receive(2,audio.testTone());ENSURE(audio.decoded()==1);audio.close();
     QString err;
     auto m=parseFeed(R"(<rss><channel><item><title>a &amp; b</title><link>https://mikanani.me/Home/Episode/a</link><torrent><pubDate>2026-12-15</pubDate></torrent><enclosure url="https://mikanani.me/Download/01/example.torrent" length="123456"/></item></channel></rss>)",true,err);

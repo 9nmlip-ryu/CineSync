@@ -218,21 +218,20 @@ void Desktop::roomMenu(QString op){
         return;
     }
     if(op=="leave"||op=="leaveBoth"){
-        if(room.info()["host"].toBool()&&room.info()["members"].toList().size()>1&&!confirm("结束房间","你是直连房主，退出会结束所有成员的同步。确认退出？"))return;
         room.leave();if(op=="leaveBoth")voice.leave();return;
     }
     if(op=="disconnect"){
+        const bool audio=voice.online()&&!voice.syncOnly();
+        if(!room.online()){if(voice.online())voice.leave();return;}
+        if(!audio){room.leave();return;}
         QMenu menu;
-        auto mic=menu.addAction("退出语音");mic->setVisible(voice.online()&&!voice.syncOnly());
-        auto film=menu.addAction("退出观影");film->setVisible(room.online());
-        auto both=menu.addAction("全部断开");both->setVisible(room.online()&&voice.online()&&!voice.syncOnly());
+        auto mic=menu.addAction("退出语音");
+        auto film=menu.addAction("退出观影");
+        auto both=menu.addAction("全部断开");
         auto choice=menu.exec(QCursor::pos());if(!choice)return;
-        if(choice==film||choice==both){
-            if(room.info()["host"].toBool()&&room.info()["members"].toList().size()>1&&!confirm("结束房间","你是直连房主，退出会结束所有成员的同步。确认退出？"))return;
-            room.leave();
-        }
+        if(choice==film||choice==both){roomMenu(choice==both?"leaveBoth":"leave");return;}
         if(choice==mic&&room.overMumble())voice.setAudioEnabled(false);
-        else if(choice==mic||choice==both)voice.leave();
+        else if(choice==mic)voice.leave();
         return;
     }
     if(op=="solo"){extern void soloSchedule(Desktop &);soloSchedule(*this);return;}
@@ -316,7 +315,7 @@ void Desktop::roomMenu(QString op){
         auto chosen=players.at(i);
         auto row=oneMovie(chosen.path);if(row.isEmpty())return;
         room.opened(room.beginOpen(),row,chosen.window,false);
-    }else if(a==both){if(confirm("断开连接","退出观影和语音？直连房主退出会结束房间。")){voice.leave();room.leave();}}
+    }else if(a==both){roomMenu("leaveBoth");}
     else if(a==schedule){
         QDialog d;d.setWindowTitle("定时播放");QFormLayout form(&d);
         auto at=new QDateTimeEdit(QDateTime::currentDateTime().addSecs(120));at->setDisplayFormat("yyyy-MM-dd HH:mm:ss");

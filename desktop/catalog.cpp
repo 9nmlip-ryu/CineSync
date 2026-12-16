@@ -15,6 +15,30 @@
 #include <QLocale>
 #include <QJSEngine>
 
+static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &parse,QString duration){
+    static const QRegularExpression year(R"((?<!\d)((?:19|20)\d\d)(?!\d))");
+    static const QRegularExpression ep(R"((?i)S(\d{1,2})[._ -]*E(\d{1,4})|第\s*(\d{1,4})\s*[集话話])");
+    static const QRegularExpression quality(R"((?i)(2160p|1080[pi]|720p|480p|4k|8k))");
+    const auto name=fi.completeBaseName();
+    const auto y=year.match(name), e=ep.match(name), q=quality.match(name);
+    auto end=name.size();
+    for (const auto &m : {y,e,q}) if (m.hasMatch() && m.capturedStart()>0) end=qMin(end,m.capturedStart());
+    auto title=name.left(end).replace(QRegularExpression(R"([._]+)")," ").trimmed();
+    if (title.isEmpty()) title=name;
+    QString episode, resolution=row["quality"].toString();
+    if(resolution.isEmpty())resolution=q.captured().toUpper();
+    auto desc=parse.call({fi.fileName(),fi.dir().dirName(),QFileInfo(fi.dir().absolutePath()).dir().dirName(),title});
+    if (!desc.isError()) {
+        title=desc.property("title").toString();
+        episode=desc.property("ep").toString();
+    }
+    QStringList sub;
+    for(const auto &s : {y.captured(1),episode,resolution,duration})if(!s.isEmpty())sub<<s;
+    row["title"]=title;row["year"]=y.captured(1);row["ep"]=episode;
+    row["quality"]=resolution;row["badge"]=episode.isEmpty()?"电影":"电视剧";
+    row["sub"]=sub.join("  ·  ");row["labelVersion"]=2;
+}
+
 static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse) {
     QFile fp(fi.absoluteFilePath());
     if (!fp.open(QIODevice::ReadOnly)) return {};
@@ -28,21 +52,7 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse) {
         hash.addData(fp.read(65536));
         previous=pos;
     }
-    static const QRegularExpression year(R"((?<!\d)((?:19|20)\d\d)(?!\d))");
-    static const QRegularExpression ep(R"((?i)S(\d{1,2})[._ -]*E(\d{1,4})|第\s*(\d{1,4})\s*[集话話])");
-    static const QRegularExpression quality(R"((?i)(2160p|1080[pi]|720p|480p|4k|8k))");
-    const auto name=fi.completeBaseName();
-    const auto y=year.match(name), e=ep.match(name), q=quality.match(name);
-    auto end=name.size();
-    for (const auto &m : {y,e,q}) if (m.hasMatch() && m.capturedStart()>0) end=qMin(end,m.capturedStart());
-    auto title=name.left(end).replace(QRegularExpression(R"([._]+)")," ").trimmed();
-    if (title.isEmpty()) title=name;
-    QString episode, resolution=q.captured().toUpper(), duration, tracks;
-    auto desc=parse.call({fi.fileName(),fi.dir().dirName(),QFileInfo(fi.dir().absolutePath()).dir().dirName(),title});
-    if (!desc.isError()) {
-        title=desc.property("title").toString();
-        episode=desc.property("ep").toString();
-    }
+    QString resolution,duration,tracks;
     const auto ffmpeg=QCoreApplication::applicationDirPath()+"/ffmpeg.exe";
     if (QFileInfo::exists(ffmpeg)) {
         QProcess probe;
@@ -54,14 +64,13 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse) {
         if (pixels.hasMatch()) resolution=pixels.captured(1)+"P";
         tracks=QString("%1 音轨  ·  %2 字幕").arg(text.count("Audio:")).arg(text.count("Subtitle:"));
     }
-    QStringList sub;
-    for (const auto &s : {y.captured(1),episode,resolution,duration}) if (!s.isEmpty()) sub<<s;
     const auto time=duration.split(':');
     const auto seconds=time.size()==3?time.at(0).toInt()*3600+time.at(1).toInt()*60+time.at(2).toInt():0;
-    return {{"title",title},{"quality",resolution},{"year",y.captured(1)},{"ep",episode},{"duration",seconds},{"bytes",size},
-            {"sub",sub.join("  ·  ")},{"badge",episode.isEmpty()?"电影":"电视剧"},
+    QVariantMap row{{"duration",seconds},{"bytes",size},
             {"sample",QString::fromLatin1(hash.result().toHex())},{"tracks",tracks},
             {"fraction",0.0},{"detail",fi.fileName()+"    ·    "+QLocale().formattedDataSize(size)}};
+    labelMovie(row,fi,parse,duration);
+    return row;
 }
 
 QVariantMap oneMovie(const QString &path){
@@ -125,9 +134,15 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                     row=QJsonDocument::fromJson(q.value(3).toByteArray()).object().toVariantMap();
             }
             q.finish();
-            if (!row.contains("quality")) {
-                row=inspect(fi,parse);
-                if (row.isEmpty()) continue;
+            if (row["labelVersion"].toInt()!=2) {
+                if(!row.contains("quality")){
+                    row=inspect(fi,parse);
+                    if(row.isEmpty())continue;
+                }else{
+                    // Refresh cached labels without reopening videos or changing media IDs.
+                    const auto time=QRegularExpression(R"((\d+:\d+:\d+)$)").match(row["sub"].toString()).captured(1);
+                    labelMovie(row,fi,parse,time);
+                }
                 q.prepare("INSERT INTO media(path,bytes,modified,record) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
                           "bytes=excluded.bytes,modified=excluded.modified,record=excluded.record");
                 q.addBindValue(path);

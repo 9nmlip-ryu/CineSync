@@ -78,16 +78,34 @@ Rectangle {
             }
         }
         Image {
+            id:still
             visible:!art.wide
             source:visible&&art.work?art.work.still||art.work.banner||"":""
-            asynchronous:true;width:parent.width;height:parent.height*.47
-            anchors.top:parent.top;fillMode:Image.PreserveAspectCrop;sourceSize.width:440
+            anchors.fill:parent;asynchronous:true
+            fillMode:Image.PreserveAspectCrop
+            horizontalAlignment:Image.AlignHCenter;verticalAlignment:Image.AlignVCenter
+            sourceSize.height:art.width>85?420:144
+            mipmap:true
+        }
+        Rectangle {
+            visible:!art.wide && art.width>85 && still.status===Image.Ready
+            anchors.fill:parent
+            gradient:Gradient {
+                GradientStop {position:.38;color:"#00070b11"}
+                GradientStop {position:1;color:"#e6070b11"}
+            }
         }
         Text {
-            visible:!art.wide && art.width>85
-            text:art.work?art.work.title:"";textFormat:Text.PlainText
-            width:parent.width-26;x:13;y:parent.height*.51
-            color:"#fff";font.bold:true;font.pixelSize:Math.min(24,art.width*.14)
+            readonly property bool small:art.width<=85
+            visible:!art.wide && (!small||still.status!==Image.Ready)
+            readonly property string title:art.work?art.work.title||"":""
+            text:small?title.replace(/^[【「《\s]+/,"").slice(0,2):title
+            textFormat:Text.PlainText
+            anchors.horizontalCenter:parent.horizontalCenter
+            anchors.bottom:parent.bottom;anchors.bottomMargin:small?parent.height*.12:parent.height*.08
+            width:parent.width*(small?.90:.85)
+            horizontalAlignment:small?Text.AlignHCenter:Text.AlignLeft
+            color:"#fff";font.bold:true;font.pixelSize:small?Math.round(art.width*.35):Math.min(24,art.width*.14)
             wrapMode:Text.Wrap;maximumLineCount:3;elide:Text.ElideRight
         }
     }
@@ -96,7 +114,8 @@ Rectangle {
         source:art.work?(art.wide?art.work.banner:art.work.cover):""
         asynchronous:true;fillMode:Image.PreserveAspectCrop
         sourceSize.width:art.wide?1600:420
-        verticalAlignment:art.wide?Image.AlignVCenter:Image.AlignTop
+        verticalAlignment:Image.AlignVCenter
+        mipmap:!art.wide
     }
     Image {
         visible:art.wide&&photo.status!==Image.Ready

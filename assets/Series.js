@@ -23,15 +23,19 @@ function parse(filename,parent,ancestor,title,ep) {
     var ss=sm.exec(name)||chinese.exec(name),folderSeason=sm.exec(parent)||chinese.exec(parent)
     var season=m?Number(m[1]):ss?number(ss[1]):folderSeason?number(folderSeason[1]):fallback?Number(fallback[1]):1
     var special=/(?:^|[\s._\[\-])(NCOP|NCED|OVA|OAD|SP|PV|OP|ED|特典|特别篇|特别编)[ ._-]*(\d{1,3})?(?=$|[\s._\]\-])/i.exec(name)
+    // Bare numbers in a release suffix are often channel counts or codec IDs.
+    // Explicit episode codes stay valid even after a quality tag.
+    var stem=name.replace(/(?:^|[\s._\[(\-])(?:truehd|dts(?:[. -]?hd)?(?:[. -]?ma)?|ddp?|e?ac[. -]?3|aac|flac|atmos)[. \-]*[125678][. ][01](?:[. ][24])?|(?:[xh][. ]?26[45]|10[ .]?bit|8[ .]?bit)(?!\d)/gi,
+                          function(tag){return "x".repeat(tag.length)})
     var marker=m || special || /第\s*(\d{1,4})\s*[话話集回]/.exec(name) ||
         /(?:^|[\s.\-_\[])(?:EP?|Episode)[ ._-]*(\d{1,4})(?!\d)/i.exec(name) ||
-        /(?:^|\[\s*| [–—-] |[_\.])(\d{1,3})(?:v\d+)?(?=$|[\s.\]_\-])/i.exec(name) ||
-        /\s(\d{2,3})(?:v\d+)?(?=\s*(?:$|\[|\())/i.exec(name)
+        /(?:^|\[\s*| [–—-] |[_\.])(\d{1,3})(?:v\d+)?(?=$|[\s.\]_\-])/i.exec(stem) ||
+        /\s(\d{2,3})(?:v\d+)?(?=\s*(?:$|\[|\())/i.exec(stem)
     var n=m?Number(m[2]):special?Number(special[2]||1):marker?Number(marker[1]):fallback?Number(fallback[2]):0
     var kind=special?special[1].toUpperCase():""
     if (special) season=0
     var show=!!(marker||fallback)
-    var work=String(title||"")
+    var work=String(title||"").replace(/[\s(（\[]+$/,"")
     if (show) {
         var end=marker?marker.index:name.length
         if (ss && ss.index<end) end=ss.index

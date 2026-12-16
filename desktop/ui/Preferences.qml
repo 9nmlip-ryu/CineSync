@@ -451,7 +451,7 @@ Window {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.1  ·  个人完整版"
+                visible:prefs.page===10;title:"CineSync v1.1.1  ·  个人完整版"
                 Link {label:"C++  /  Qt 6  /  QML";caption:"检查更新";onRun:prefs.action("update")}
                 Link {label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
             }

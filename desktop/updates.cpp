@@ -24,7 +24,9 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.1.0";
+constexpr auto version="1.1.1";
+constexpr auto feed="https://github.com/9nmlip-ryu/CineSync/releases/latest/download/";
+constexpr auto bridge="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/";
 constexpr qint64 maxBytes=400ll*1024*1024;
 QString digest(const QByteArray &b){return QString::fromLatin1(QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex());}
 QList<int> versionParts(QString text){
@@ -38,7 +40,7 @@ bool safe(QString rel){
     return true;
 }
 void require(bool valid,QString error){if(!valid)throw error;}
-QByteArray download(const QUrl &url,qint64 limit){
+QByteArray download(const QUrl &url,qint64 limit,int redirects=0){
     if(url.isLocalFile()){
         QFile file(url.toLocalFile());require(file.open(QFile::ReadOnly)&&file.size()<=limit,"无法读取更新文件");return file.read(limit);
     }
@@ -52,6 +54,16 @@ QByteArray download(const QUrl &url,qint64 limit){
     });
     QObject::connect(reply,&QNetworkReply::finished,&loop,&QEventLoop::quit);
     if(!reply->isFinished())loop.exec();
+    const auto redirect=reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+    if(!redirect.isEmpty()){
+        auto next=url.resolved(redirect);
+        bool project=url.host()=="github.com"&&url.path().startsWith("/9nmlip-ryu/CineSync/releases/");
+        bool asset=next.host()=="release-assets.githubusercontent.com"||next.host()=="objects.githubusercontent.com";
+        bool release=next.host()=="github.com"&&next.path().startsWith("/9nmlip-ryu/CineSync/releases/download/");
+        require(redirects<3&&project&&next.isValid()&&next.scheme()=="https"&&next.userInfo().isEmpty()&&
+                next.port(443)==443&&(release||asset),"更新地址跳转不受信任");
+        return download(next,limit,redirects+1);
+    }
     require(reply->error()==QNetworkReply::NoError&&reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200&&data.size()<=limit,"更新请求失败或文件过大");
     return data;
 }
@@ -130,6 +142,32 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app)
     require(probe.waitForFinished(25000)&&probe.exitStatus()==QProcess::NormalExit&&probe.exitCode()==0,"新版自检失败，继续使用当前版本");
     stage.setAutoRemove(false);return exe;
 }
+QJsonObject loadRelease(const QUrl &base,const QString &channel){
+    auto data=download(base.resolved(QUrl(channel+".json")),1024*1024);
+    auto sig=download(base.resolved(QUrl(channel+".json.sig")),4096);
+    return validate(data,sig,channel,QByteArray::fromBase64("2falAWI0TI9CjpNAY16kZ20T1uP7/IlDmOWbckxcl6U="));
+}
+}
+bool releaseTest(QUrl base,QString old){
+    if(!base.isLocalFile()&&base!=QUrl(bridge)&&base!=QUrl(feed))return false;
+    if(!base.path().endsWith('/'))base.setPath(base.path()+"/");
+    try{
+        auto stable=loadRelease(base,"stable"),beta=loadRelease(base,"beta");
+        require(stable["version"]==version&&beta["version"]==version&&stable["components"]==beta["components"],"测试版本或渠道不一致");
+        QTemporaryDir temp;
+        require(temp.isValid(),"无法创建测试目录");
+        auto previous=temp.filePath("previous");
+        if(old!="-"){
+            QDir src(old);require(src.exists("CineSyncNative.exe"),"未找到旧客户端");
+            auto components=stable["components"].toObject();
+            for(auto key:components.keys())for(auto path:components[key].toObject()["files"].toObject().keys()){
+                if(!src.exists(path))continue;
+                auto dest=previous+"/"+path;
+                require(QDir().mkpath(QFileInfo(dest).absolutePath())&&QFile::copy(src.filePath(path),dest),"无法复制测试文件");
+            }
+        }
+        return QFileInfo::exists(install(base,stable,previous));
+    }catch(const QString &e){qWarning()<<e;return false;}
 }
 bool updateTest(const QUrl &fixture){
     if(safe("../bin")||safe("sub/C:/app")||safe("x/./file")||safe("/a")||!safe("worker/app.dll"))return false;
@@ -155,11 +193,17 @@ bool updateTest(const QUrl &fixture){
 }
 void updates(Desktop *desk,QSettings &prefs,bool automatic){
     if(desk->property("checking").toBool())return;
-    QString url=prefs.value("updates/url").toString(),channel=prefs.value("updates/channel","beta").toString();
+    QString url=prefs.value("updates/url").toString().trimmed(),channel=prefs.value("updates/channel","stable").toString();
+    if(url.isEmpty()||url==bridge||url+"/"==bridge)url=feed;
     if(!automatic){
         QDialog d;d.setWindowTitle("关于与更新");d.setMinimumWidth(460);QFormLayout l(&d);
         l.addRow(new QLabel(QString("CineSync  %1   ·   个人原生版   ·   Qt %2").arg(version,qVersion())));
-        auto src=new QLineEdit(url);src->setPlaceholderText("原生版发布目录的 HTTPS 地址");
+        auto folder=new QPushButton("打开当前版本目录");
+        QObject::connect(folder,&QPushButton::clicked,&d,[]{
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()));
+        });
+        l.addRow(folder);
+        auto src=new QLineEdit(url);src->setPlaceholderText("留空使用 GitHub 正式发布源");
         auto choice=new QComboBox;choice->addItems({"测试版","正式版"});choice->setCurrentIndex(channel=="beta"?0:1);
         auto autoCheck=new QCheckBox("每天检查一次，只提示");autoCheck->setChecked(prefs.value("updates/auto").toBool());
         l.addRow("更新地址",src);l.addRow("渠道",choice);l.addRow(autoCheck);
@@ -169,7 +213,8 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         QObject::connect(save,&QPushButton::clicked,&d,[&]{d.done(2);});
         QObject::connect(btn,&QDialogButtonBox::accepted,&d,&QDialog::accept);QObject::connect(btn,&QDialogButtonBox::rejected,&d,&QDialog::reject);l.addRow(btn);
         auto outcome=d.exec();if(!outcome)return;
-        url=src->text().trimmed();channel=choice->currentIndex()==0?"beta":"stable";
+        url=src->text().trimmed();if(url.isEmpty())url=feed;
+        channel=choice->currentIndex()==0?"beta":"stable";
         prefs.setValue("updates/url",url);prefs.setValue("updates/channel",channel);prefs.setValue("updates/auto",autoCheck->isChecked());
         if(outcome==2)return;
     }else if(!prefs.value("updates/auto").toBool()||QDateTime::currentSecsSinceEpoch()-prefs.value("updates/last").toLongLong()<86400)return;
@@ -206,9 +251,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
     });
     w->setFuture(QtConcurrent::run([=]()->QJsonObject{
         try{
-            auto data=download(base.resolved(QUrl(channel+".json")),1024*1024);
-            auto sig=download(base.resolved(QUrl(channel+".json.sig")),4096);
-            return validate(data,sig,channel,QByteArray::fromBase64("2falAWI0TI9CjpNAY16kZ20T1uP7/IlDmOWbckxcl6U="));
+            return loadRelease(base,channel);
         }catch(const QString &s){return {{"error",s}};}
     }));
 }
