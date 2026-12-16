@@ -1,0 +1,1 @@
+{"key":"cinesync-2026-12","sig":"uuc8TWA98x+8hMPsTU6rSIxSmCV+61+TGDocZDXGGFl5BTUV5MAVAmVAPXhBJeaVx54TBOXL5n8jOjED/lHsAQ=="}
