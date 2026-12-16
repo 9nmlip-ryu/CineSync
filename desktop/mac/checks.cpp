@@ -1,5 +1,6 @@
 #include "../desktop.h"
 #include <QApplication>
+#include <QWidget>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QElapsedTimer>
