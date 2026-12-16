@@ -10,7 +10,7 @@ struct Addon {QString key,label;QStringList files; bool needsLibrary=false;};
 const QList<Addon> catalog={
     {"voice","语音聊天",{"VoicePage.qml"}},
     {"sync","同步观影",{"Screening.qml"}},
-    {"library","影视库",{"Library.qml","Series.js","series-aliases.json","DragBar.qml","Art.qml"}},
+    {"library","影视库",{"Library.qml","Search.qml","Releases.js","Series.js","series-aliases.json","DragBar.qml","Art.qml"}},
     {"search","资源搜索",{"feeds.json"},true},
     {"download","下载管理",{"Collection.qml","DragBar.qml"},true},
     {"art","在线海报",{"images.json"},true},

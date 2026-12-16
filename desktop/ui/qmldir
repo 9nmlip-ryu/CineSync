@@ -1,4 +1,5 @@
 singleton Theme 1.0 Theme.qml
+ThemePicker 1.0 ThemePicker.qml
 Icon 1.0 Icon.qml
 Txt 1.0 Txt.qml
 Btn 1.0 Btn.qml
@@ -7,6 +8,7 @@ SwitchBar 1.0 SwitchBar.qml
 RangeBar 1.0 RangeBar.qml
 Card 1.0 Card.qml
 Combo 1.0 Combo.qml
+ActionMenu 1.0 ActionMenu.qml
 Messages 1.0 Messages.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml

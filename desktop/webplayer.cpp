@@ -11,6 +11,9 @@ WebPlayer::WebPlayer(Room &r):room(r){
     });
     connect(&server,&QWebSocketServer::newConnection,this,&WebPlayer::accept);
     connect(&room,&Room::changed,this,&WebPlayer::sync);
+    connect(&room,&Room::webVolume,this,[this](int percent){
+        if(!frame.isEmpty())send({{"t","cmd"},{"tab",frame},{"op","localVolume"},{"value",percent}});
+    });
     connect(&room,&Room::navigate,this,[this](const QString &url){
         if(!bound.isEmpty())send({{"t","cmd"},{"op","navigate"},{"tab",bound},{"value",url}});
     });
@@ -111,6 +114,7 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
         if(!(pos>=0&&pos<1e7&&dur>0&&dur<1e7)||!msg["playing"].isBool())return;
         if(!frame.isEmpty()&&frame!=tab&&!msg["user"].toBool())return;
         frame=tab;
-        room.webState({true,msg["playing"].toBool(),pos,dur});
+        const int level=msg["localVolume"].toInt(-1);
+        room.webState({true,msg["playing"].toBool(),pos,dur,level>=0&&level<=100?level:-1});
     }
 }

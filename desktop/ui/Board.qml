@@ -102,16 +102,16 @@ Item {
         onReset:{board.desired=302;desk.layoutValue("hall-width",302)}
     }
     Rectangle {
-        visible:board.inBounds;z:98;radius:2;color:Theme.orange
+        visible:board.inBounds;z:98;radius:2;color:Theme.accent
         width:board.targetLane.width-16;x:board.targetLane.x+8;height:3;y:board.insertAt
-        Behavior on y {NumberAnimation {duration:100;easing.type:Easing.OutQuart}}
+        Behavior on y {NumberAnimation {duration:Theme.fast;easing.type:Easing.OutCubic}}
     }
     Rectangle {
         visible:!!board.dragging;z:99;radius:10;opacity:.94
         width:board.snapshot?image.implicitWidth+2:133;height:board.snapshot?image.implicitHeight+2:44
         x:Math.max(0,Math.min(board.width-width,board.ghost.x-width/2));y:board.ghost.y-22
-        color:Theme.selected;border.color:Theme.orange
+        color:Theme.selected;border.color:Theme.accent
         Image {id:image;x:1;y:1;source:board.snapshot?board.snapshot.url:"";cache:false}
-        Txt {visible:!board.snapshot;anchors.centerIn:parent;color:Theme.orange;text:["","影厅与聊天","成员","定时播放","片源对齐"][board.dragging]}
+        Txt {visible:!board.snapshot;anchors.centerIn:parent;color:Theme.accent;text:["","影厅与聊天","成员","定时播放","片源对齐"][board.dragging]}
     }
 }

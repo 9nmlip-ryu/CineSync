@@ -14,7 +14,7 @@ Window {
         y=Math.max(shell.screen.virtualY,Math.min(shell.screen.virtualY+shell.screen.height-height,shell.y+(shell.height-height)/2))
         show();requestActivate();reveal.restart()
     }
-    NumberAnimation {id:reveal;target:sheet.contentItem;property:"opacity";from:.45;to:1;duration:185;easing.type:Easing.OutQuart}
+    NumberAnimation {id:reveal;target:sheet.contentItem;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     Shortcut {sequence:"Escape";onActivated:sheet.close()}
     MouseArea {anchors.fill:parent;onPositionChanged:if(pressed)sheet.startSystemMove()}
     Txt {x:23;y:20;font.pixelSize:21;text:sheet.title}

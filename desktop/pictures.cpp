@@ -49,8 +49,27 @@ void Desktop::storeImage(QString key,QString kind,QByteArray data,bool manual){
         pictures[key]=entry;emit artChanged();
     }
 }
+void Desktop::searchArtwork(const QString &value){
+    if(!autoArtwork())return;
+    auto item=QJsonDocument::fromJson(value.toUtf8()).object();
+    auto id=item["id"].toString();
+    if(id.isEmpty()||id.size()>160)return;
+    QString key="search/"+id;
+    if(!pictures.contains(key)){
+        QVariantMap entry;
+        for(QString part:{"poster","banner"}){
+            auto url=cached(home+"/art/"+pathKey(key)+"/"+autoFile(part));
+            if(!url.isEmpty())entry[part]=url;
+        }
+        pictures[key]=entry;if(!entry.isEmpty())emit artChanged();
+    }
+    queueArtwork(key,item["title"].toString(),item["year"].toString(),item["anime"].toBool(),item["series"].toBool());
+}
 void Desktop::refreshPictures(){
-    pictures.clear();
+    for(auto it=pictures.begin();it!=pictures.end();){
+        if(it.key().startsWith("search/"))++it;
+        else it=pictures.erase(it);
+    }
     static QThreadPool thumbs;
     thumbs.setMaxThreadCount(1);
     connect(qApp,&QCoreApplication::aboutToQuit,&thumbs,&QThreadPool::clear,Qt::UniqueConnection);

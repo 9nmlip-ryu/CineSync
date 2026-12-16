@@ -49,7 +49,6 @@ void Voice::arrival(){
 void Voice::connectionDialog(QString address,int p,int channel,QString name){
     QDialog box;box.setWindowTitle(address.isEmpty()?"添加语音服务器":"语音服务器");box.setMinimumWidth(448);QFormLayout l(&box);
     l.setContentsMargins(20,20,20,20);l.setVerticalSpacing(12);l.setHorizontalSpacing(8);
-    auto heading=new QLabel(box.windowTitle());heading->setStyleSheet("font-size:21px;font-weight:600;");l.addRow(heading);
     auto hostField=new QLineEdit(address);auto nickField=new QLineEdit(name);
     auto secret=new QLineEdit;secret->setEchoMode(QLineEdit::Password);auto portField=new QSpinBox;
     portField->setRange(1,65535);portField->setValue(p);
@@ -64,7 +63,7 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
     l.addRow("昵称",nickField);l.addRow("密码",secret);
     l.addRow(privateBox);l.addRow(tcp);
     l.addRow("频道 ID",channelField);l.setRowVisible(channelField,channel>=0);
-    auto identities=new QHBoxLayout;
+    auto identities=new QHBoxLayout;identities->setSpacing(9);
     for(const auto &text:QStringList{"导入身份","导出身份"}){
         auto button=new QPushButton(text);button->setAutoDefault(false);identities->addWidget(button);
         connect(button,&QPushButton::clicked,&box,[&,text]{
@@ -91,7 +90,7 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
         }
     }
     auto actions=new QHBoxLayout;auto save=new QPushButton("保存");auto join=new QPushButton("连接");
-    actions->addStretch();actions->addWidget(save);actions->addWidget(join);
+    actions->setSpacing(8);actions->addStretch();actions->addWidget(save);actions->addWidget(join);
     l.addRow(actions);join->setObjectName("brand");join->setDefault(true);save->setAutoDefault(false);
     bool saveOnly=false;
     auto submit=[&](bool only){

@@ -1,4 +1,5 @@
 import QtQuick
+import "qrc:/ui" as B
 
 Item {
     id: bar
@@ -36,7 +37,7 @@ Item {
         width:bar.horizontal ? bar.thumbSize : (hit.containsMouse||hit.pressed?9:6)
         height:bar.horizontal ? (hit.containsMouse||hit.pressed?9:6) : bar.thumbSize
         radius:4
-        color:hit.pressed?"#ffa05a":hit.containsMouse?"#92aac1":bar.day?"#95a7b6":"#52687d"
+        color:hit.pressed?B.Theme.brand:hit.containsMouse?"#92aac1":bar.day?"#95a7b6":"#52687d"
     }
     MouseArea {
         id:hit

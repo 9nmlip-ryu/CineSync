@@ -1,6 +1,9 @@
 #include "desktop.h"
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QTemporaryFile>
+#include <QSslSocket>
+#include <QSqlDatabase>
 #include <QFileDialog>
 #include <QFile>
 void updates(Desktop*,QSettings&,bool);
@@ -96,6 +99,7 @@ void accept(QDialog &box,QFormLayout &form){
 void Desktop::uiValue(const QString &key,int value){
     if(key=="hall/shape"||key=="hall/style")prefs.setValue(key,qBound(0,value,3));
     else if(key=="hall/radius"||key=="hall/glow"||key=="hall/curve")prefs.setValue(key,qBound(0,value,100));
+    else if(key=="hall/screen"&&value==-1)prefs.remove(key);
     else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
     else if(key=="notify/volume")prefs.setValue(key,qBound(0,value,100));
@@ -105,13 +109,16 @@ void Desktop::uiValue(const QString &key,int value){
 }
 void Desktop::shell(QWindow *window){
     qApp->setStyle("Fusion");
-    auto refresh=[this,current=-1]()mutable{
-        if(current==int(light()))return;
-        current=int(light());
+    auto refresh=[this]{
         QFile css(light()?":/ui/light.qss":":/ui/dark.qss");
-        if(css.open(QFile::ReadOnly))qApp->setStyleSheet(QString::fromUtf8(css.readAll()));
+        if(!css.open(QFile::ReadOnly))return;
+        auto style=QString::fromUtf8(css.readAll());
+        const auto colors=themeColors();
+        for(auto it=colors.cbegin();it!=colors.cend();++it)
+            style.replace("@"+it.key()+"@",it.value().toString());
+        qApp->setStyleSheet(style);
     };
-    refresh();connect(this,&Desktop::updated,this,refresh);
+    refresh();connect(this,&Desktop::themeChanged,this,refresh);
     QTimer::singleShot(4500,this,[this]{updates(this,prefs,true);});
     primary=window;hotkeys=new Keys(*this);
     if(qApp->platformName()=="windows"){
@@ -214,7 +221,9 @@ void Desktop::alerts(bool isVoice,QVariantMap state){
         if(!voice.info()["deaf"].toBool())sound(prefs.value(joined?"notify/in":"notify/out").toInt(),prefs.value("notify/volume",30).toInt(),joined);
     }
 }
+bool Desktop::betaBuild()const{return qApp->property("betaBuild").toBool();}
 void Desktop::launchDemo(int guests){
+    if(!betaBuild())return;
     if(!QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--demo",QString::number(qBound(1,guests,7))}))
         emit toast("无法启动演示窗口",false);
 }
@@ -257,27 +266,36 @@ void Desktop::shellOptions(QString op){
     if(op=="legacy"){importBeta();return;}
     if(op=="update"){updates(this,prefs,false);return;}
     if(op=="check"){
-        QDialog d;d.setWindowTitle("单人测试");d.setMinimumWidth(390);QFormLayout form(&d);
+        QDialog d;d.setWindowTitle("系统自检");d.setMinimumWidth(430);QFormLayout form(&d);
         form.setContentsMargins(20,20,20,20);form.setVerticalSpacing(11);
-        auto title=new QLabel("耳机试听与自检");title->setStyleSheet("font-size:18px");form.addRow(title);
         VoiceAudio test(true);test.start();test.receive(1,VoiceAudio::testTone());
         form.addRow("Qt",new QLabel(qVersion()));
+        form.addRow("TLS 加密连接",new QLabel(QSslSocket::supportsSsl()?QSslSocket::activeBackend():"不可用"));
+        form.addRow("影视库数据库",new QLabel(QSqlDatabase::isDriverAvailable("QSQLITE")?"可用":"驱动缺失"));
+        form.addRow("下载组件",new QLabel(!enabled()?"未启用":QFileInfo(helper+"/CineSyncTransfer.exe").isFile()?"可用":"未找到"));
+        form.addRow("PotPlayer",new QLabel(locatePlayer(prefs.value("player").toString()).isEmpty()?"未找到，请在播放设置指定":"已找到"));
+        QTemporaryFile probe(home+"/.check-XXXXXX");
+        form.addRow("配置目录",new QLabel(probe.open()?"可写":"不可写"));
         form.addRow("Opus 编解码",new QLabel(test.decoded()?"正常":"不可用"));
         form.addRow("RNNoise",new QLabel(VoiceAudio::noiseAvailable()?"可用":"不可用"));
         form.addRow("音轨读取",new QLabel(QFileInfo::exists(QCoreApplication::applicationDirPath()+"/ffmpeg.exe")?"可用":"未找到"));
         form.addRow("收藏扩展",new QLabel(bookmarkPort?"本机服务正常":"未启动"));
         form.addRow("设备数量",new QLabel(QString("输入 %1   输出 %2").arg(VoiceAudio::devices(true).size()).arg(VoiceAudio::devices(false).size())));
+        VoiceAudio local(false);
+        if(betaBuild()){
+            d.setWindowTitle("单人测试与自检");
         auto tone=new QPushButton("试听左右声道");form.addRow(tone);
         connect(tone,&QPushButton::clicked,&d,[]{sound(1,35,true,true);});
         auto testMic=new QPushButton("测试麦克风电平（不录音）");form.addRow(testMic);
         auto bar=new QProgressBar;bar->setRange(0,100);bar->setValue(0);form.addRow(bar);
-        testMic->setEnabled(!voice.online());VoiceAudio local(false);
-        connect(testMic,&QPushButton::clicked,&d,[&]{
+        testMic->setEnabled(!voice.online());
+        connect(testMic,&QPushButton::clicked,&d,[&,testMic]{
             local.configure(voice.audioPreferences());local.start();
             if(!local.microphone(true)){local.close();testMic->setText("设备不可用");return;}
-            testMic->setEnabled(false);QTimer::singleShot(4000,&d,[&]{local.close();testMic->setEnabled(true);});
+            testMic->setEnabled(false);QTimer::singleShot(4000,&d,[&,testMic]{local.close();testMic->setEnabled(true);});
         });
         connect(&local,&VoiceAudio::level,bar,&QProgressBar::setValue);
+        }
         auto row=new QHBoxLayout;auto save=new QPushButton("保存报告");auto finish=new QPushButton("完成");
         finish->setObjectName("brand");row->addStretch();row->addWidget(save);row->addWidget(finish);form.addRow(row);
         connect(finish,&QPushButton::clicked,&d,&QDialog::accept);

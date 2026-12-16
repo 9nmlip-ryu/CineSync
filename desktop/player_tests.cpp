@@ -8,6 +8,7 @@ namespace {
 struct Player {
     QString file;
     int status=1;
+    int volume=64;
     qint64 position=5000;
     int changes=0,closes=0;
     static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM op,LPARAM arg){
@@ -21,6 +22,8 @@ struct Player {
             return SendMessageW(reinterpret_cast<HWND>(arg),WM_COPYDATA,reinterpret_cast<WPARAM>(h),reinterpret_cast<LPARAM>(&data));
         }
         case 0x5006:return p->status;
+        case 0x5000:return p->volume;
+        case 0x5001:p->volume=int(arg);return 1;
         case 0x5007:++p->changes;p->status=int(arg);return 1;
         case 0x5004:return p->position;
         case 0x5005:++p->changes;p->position=arg;return 1;
@@ -53,6 +56,10 @@ bool playerTest(){
     if(exchangePlayer({second.window,first.path},{true,true,33},generation,1).valid||b.changes)return false;
     auto state=exchangePlayer(first,{true,false,42.},generation,1);
     if(!state.valid||state.playing||a.position!=42000||a.status!=1)return false;
+    const auto edits=a.changes;
+    if(state.localVolume!=64||exchangePlayer(first,{false,false,0,21},generation,1).localVolume!=21||
+       a.changes!=edits||b.volume!=64||a.position!=42000)return false;
+    if(exchangePlayer({second.window,first.path},{false,false,0,10},generation,1).valid||b.volume!=64)return false;
     if(closeReplacedPlayer(first,{})||closeReplacedPlayer(first,first)||
        closeReplacedPlayer(first,{second.window,first.path})||a.closes||b.closes)return false;
     if(!closeReplacedPlayer(first,second)||a.closes!=1||b.closes)return false;

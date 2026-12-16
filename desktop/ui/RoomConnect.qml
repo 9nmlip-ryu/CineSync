@@ -107,7 +107,7 @@ Sheet {
     }
     onVisibleChanged:if(!visible){waitReset();cancelSync()}
     onHeightChanged:if(visible)y=Math.max(shell.screen.virtualY,Math.min(y,shell.screen.virtualY+shell.screen.height-height))
-    Txt {text:"已加入";color:Theme.orange;visible:dialog.connected}
+    Txt {text:"已加入";color:Theme.accent;visible:dialog.connected}
     Field {id:current;Layout.fillWidth:true;readOnly:true;visible:dialog.connected}
     Btn {visible:dialog.connected&&dialog.state.mumble&&dialog.shell.hasVoice
         Layout.fillWidth:true;kind:"outline";text:voice.info.syncOnly?"加入语音（默认闭麦）":"关闭语音，保留同步"

@@ -8,14 +8,14 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Windows.Forms;
 
-[assembly:AssemblyTitle("CineSync v1.1.2")]
-[assembly:AssemblyVersion("1.1.2.0")]
+[assembly:AssemblyTitle("CineSync v1.1.3")]
+[assembly:AssemblyVersion("1.1.3.0")]
 internal sealed class Setup : Form {
     readonly TextBox folder = new TextBox();
     readonly CheckBox shortcut = new CheckBox();
     readonly Button install = new Button();
     readonly Label note = new Label();
-    const string Product = "CineSync v1.1.2";
+    const string Product = "CineSync v1.1.3";
     Setup() {
         Text = Product + "  ·  安装";
         Font = new Font("Microsoft YaHei UI", 10);
@@ -27,12 +27,12 @@ internal sealed class Setup : Form {
         Controls.Add(new Label {Text = Product, Font = new Font(Font.FontFamily, 19, FontStyle.Bold), Left = 24, Top = 18, AutoSize = true});
         Controls.Add(new Label {Text = "Windows 64 位个人完整版    /    选择安装目录", Left = 26, Top = 68, AutoSize = true});
         folder.SetBounds(28, 98, 408, 30);
-        folder.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "CineSync-v1.1.2");
+        folder.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "CineSync-v1.1.3");
         Controls.Add(folder);
         var browse = new Button {Left = 446, Top = 95, Width = 80, Height = 32, Text = "浏览…"};
         browse.Click += delegate {
-            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 CineSync-v1.1.2 子目录"}) {
-                if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = Path.Combine(dlg.SelectedPath, "CineSync-v1.1.2");
+            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 CineSync-v1.1.3 子目录"}) {
+                if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = Path.Combine(dlg.SelectedPath, "CineSync-v1.1.3");
             }
         };
         Controls.Add(browse);
@@ -59,14 +59,15 @@ internal sealed class Setup : Form {
                         if (!File.Exists(link)) {
                             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                             dynamic item = shell.CreateShortcut(link);
-                            item.TargetPath = Path.Combine(path,"CineSyncNative.exe");
+                            item.TargetPath = Path.Combine(path,"CineSync.exe");
+                            item.IconLocation = item.TargetPath + ",0";
                             item.WorkingDirectory = path;
                             item.Save();
                         }
                     } catch (Exception ex) { MessageBox.Show("安装已完成，未创建快捷方式。\n" + ex.Message); }
                 }
                 if (MessageBox.Show("已安装到 " + path + "\n立即打开 CineSync？", Product, MessageBoxButtons.YesNo) == DialogResult.Yes)
-                    Process.Start(new ProcessStartInfo(Path.Combine(path, "CineSyncNative.exe")) {WorkingDirectory = path});
+                    Process.Start(new ProcessStartInfo(Path.Combine(path, "CineSync.exe")) {WorkingDirectory = path});
                 Close();
             } catch (Exception ex) { Enabled = true; Cursor = Cursors.Default; note.Text = "请检查安装位置后重试。"; MessageBox.Show(ex.Message,Product); }
         };
@@ -84,7 +85,7 @@ internal sealed class Setup : Form {
                 throw new IOException("安装包校验失败，请重新下载。");
             stream.Position = 0;
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
-                string prefix = "CineSync-v1.1.2/";
+                string prefix = "CineSync-v1.1.3/";
                 Directory.CreateDirectory(temp);
                 try {
                     foreach (var entry in zip.Entries) {
@@ -96,7 +97,8 @@ internal sealed class Setup : Form {
                         using (var src = entry.Open())
                         using (var dst = new FileStream(dest, FileMode.CreateNew, FileAccess.Write)) src.CopyTo(dst);
                     }
-                    if (!File.Exists(Path.Combine(temp,"CineSyncNative.exe"))) throw new IOException("未找到主程序。");
+                    if (!File.Exists(Path.Combine(temp,"CineSync.exe")) || !File.Exists(Path.Combine(temp,"app","CineSync.exe")))
+                        throw new IOException("未找到启动器或主程序。");
                     Directory.Move(temp,target);
                 } finally { if (Directory.Exists(temp)) Directory.Delete(temp,true); }
             }

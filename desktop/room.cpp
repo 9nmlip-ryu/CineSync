@@ -23,7 +23,7 @@ Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
     connect(&poller,&QFutureWatcher<Transport>::finished,this,[this]{
         if (pollTicket==epoch->load()) ingest(poller.result(),applying);
         pollTicket=0;
-        if(pending.active)dispatch();
+        if(pending.active||pendingVolume>=0)dispatch();
     });
     tick.setTimerType(Qt::PreciseTimer);
     tick.start(150);
@@ -61,7 +61,8 @@ QVariantMap Room::info() const {
         {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()}};
 }
 QVariantMap Room::timeline() const {
-    return {{"ready",ready&&state.valid},{"playing",state.playing},{"position",state.position},{"duration",state.duration}};
+    return {{"ready",ready&&state.valid},{"playing",state.playing},{"position",state.position},{"duration",state.duration},
+            {"volume",ready&&state.valid?state.localVolume:-1}};
 }
 QString Room::interfaceAddress(bool tailscale)const{
     return hostingAddress(tailscale?1:2).section(',',0,0);

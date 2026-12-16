@@ -195,6 +195,13 @@
     if(m.op==='calib'){calib=!!m.value;return;}
     const v=vid;
     if(!v||!bound||ad)return;
+    if(m.op==='localVolume'){
+      if(desktop&&Number.isInteger(m.value)&&m.value>=0&&m.value<=100){
+        v.volume=m.value/100;
+        if(m.value>0&&v.muted)v.muted=false;
+      }
+      return;
+    }
     const sync=m.op==='sync',s=m.value;
     const pos=sync?s.pos:m.op==='seek'?s:null;
     const play=sync?s.playing:m.op==='play'?true:m.op==='pause'?false:null;
@@ -255,6 +262,7 @@
     const buffering=!!bufferStart&&now-bufferStart>700;
     const action=!v.seeking&&!ad&&!buffering&&now-lastUser<2400?lastEvent:'';
     post({t:'state',pos:v.currentTime,dur:Number.isFinite(v.duration)?v.duration:0,playing:!v.paused&&!v.ended,
+      ...(desktop?{localVolume:v.muted?0:Math.round(v.volume*100)}:{}),
       rate:tuning?base:v.playbackRate,buffering,ad,seeking:v.seeking,action,user:!!action,
       pageId:i.id,url:i.url,title:document.title.slice(0,160),size:v.clientWidth*v.clientHeight});
     if(!v.seeking)lastEvent='';

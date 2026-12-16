@@ -42,7 +42,15 @@ static int runClient(QApplication &app);
 int main(int argc,char **argv) {
     extern int duckWorker();
     if(argc==2&&QByteArray(argv[1])=="--duck-worker")return duckWorker();
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc,argv);
+    extern void setupDialogs(QApplication &);
+    setupDialogs(app);
+#ifdef CINESYNC_BETA
+    app.setProperty("betaBuild",true);
+#else
+    if(app.arguments().contains("--demo"))return 2;
+#endif
     // Load the same client-certificate provider in development and deployed builds.
     QSslSocket::setActiveBackend("openssl");
     DialogLabels labels;app.installTranslator(&labels);
@@ -56,7 +64,8 @@ int main(int argc,char **argv) {
 }
 static int runClient(QApplication &app){
     QQuickStyle::setStyle("Basic");
-    app.setApplicationName("CineSync Native");
+    app.setApplicationName("CineSync Native"); // Keep the existing AppLocalDataLocation.
+    app.setApplicationDisplayName("CineSync");
     app.setOrganizationName("CineSync");
     app.setWindowIcon(QIcon(":/icon.ico"));
     if (app.platformName()=="offscreen")
@@ -118,7 +127,7 @@ static int runClient(QApplication &app){
                 if (app.arguments().contains("--show-room")) {
                     window->setProperty("roomOpen",true);
                     window->setProperty("mode",2);
-                    if (app.arguments().contains("--preview")) {desktop.voice.preview();desktop.room.demo();}
+                    if (desktop.betaBuild()&&app.arguments().contains("--preview")) {desktop.voice.preview();desktop.room.demo();}
                     else if (app.arguments().contains("--test-host")) desktop.room.host("本机","127.0.0.1",0);
                 }
                 if(app.arguments().contains("--show-day"))desktop.preference("light",true);
@@ -132,15 +141,20 @@ static int runClient(QApplication &app){
                     if(app.arguments().contains("--show-voice"))window->setProperty("mode",3);
                     if(app.arguments().contains("--show-chat"))window->setProperty("previewChat",true);
                 });
-                if(app.arguments().contains("--show-diag")||app.arguments().contains("--show-picture")||app.arguments().contains("--show-volume")){
+                if(app.arguments().contains("--show-server")||app.arguments().contains("--show-sites")||app.arguments().contains("--show-check")||app.arguments().contains("--show-msg")||app.arguments().contains("--show-update")||app.arguments().contains("--show-diag")||app.arguments().contains("--show-picture")||app.arguments().contains("--show-volume")){
                     QTimer::singleShot(600,&app,[&,ok]{
                         QTimer::singleShot(260,&app,[&,ok]{
                             auto dlg=qobject_cast<QDialog*>(QApplication::activeModalWidget());
                             if(!dlg)return app.exit(10);
-                            bool good=dlg->grab().save("native-preview.png");
+                            bool good=dlg->windowFlags().testFlag(Qt::FramelessWindowHint)&&dlg->grab().save("native-preview.png");
                             dlg->reject();app.exit(ok&&good?0:4);
                         });
-                        if(app.arguments().contains("--show-diag"))desktop.voice.options("stats");
+                        if(app.arguments().contains("--show-server"))desktop.voice.options("add");
+                        else if(app.arguments().contains("--show-sites"))desktop.editSearchSites();
+                        else if(app.arguments().contains("--show-check"))desktop.shellOptions("check");
+                        else if(app.arguments().contains("--show-msg"))QMessageBox::question(nullptr,"添加下载","确认添加到下载管理？");
+                        else if(app.arguments().contains("--show-update"))desktop.shellOptions("update");
+                        else if(app.arguments().contains("--show-diag"))desktop.voice.options("stats");
                         else if(app.arguments().contains("--show-volume"))desktop.voice.memberVolume(2);
                         else{extern bool pictureDialog(QImage,QString);pictureDialog(QImage(":/icon64.png"),"观影房间");}
                     });

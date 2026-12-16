@@ -11,7 +11,7 @@ Slider {
     }
     handle: Rectangle {
         x:bar.visualPosition*(bar.width-width);y:(bar.height-height)/2;width:13;height:13;radius:7
-        color:bar.hovered||bar.visualFocus?"#ffac68":"#f2f1ef"
+        color:bar.hovered||bar.visualFocus?Theme.bright:"#eef5ff"
         border.color:Theme.day?Theme.edge:"transparent"
     }
 }

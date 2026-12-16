@@ -1,4 +1,5 @@
 import QtQuick
+import "qrc:/ui" as B
 import QtQuick.Layouts
 
 Rectangle {
@@ -13,14 +14,14 @@ Rectangle {
     property string status: ""
     property string filterName: "全部影片"
     readonly property color ink: day ? "#1d2736" : "#edf0f5"
-    readonly property color dim: day ? "#59667a" : "#a9b0bd"
-    readonly property color line: day ? "#d8dfe8" : "#303441"
-    readonly property color panel: day ? "#ffffff" : "#181b22"
-    readonly property color orange: day ? "#b04906" : "#ff994f"
+    readonly property color dim: day ? "#4e5b70" : "#a9b0bd"
+    readonly property color line: day ? "#c6ced9" : "#303441"
+    readonly property color panel: day ? "#eaeef3" : "#181b22"
+    readonly property color accent: B.Theme.accent
     readonly property bool grid: posters && !downloads
     signal action(string key, int ident)
     signal search(string query)
-    color: day ? "#f1f3f7" : "#101216"
+    color: day ? "#dfe3e9" : "#101216"
     component Txt: Text {
         color: page.ink
         font.family: "Microsoft YaHei UI"
@@ -37,7 +38,7 @@ Rectangle {
         implicitHeight: 34
         implicitWidth: content.implicitWidth+24
         radius: 6
-        color: accent ? (hit.containsMouse ? "#ffaa68" : "#ff903f")
+        color: accent ? (hit.containsMouse ? B.Theme.bright : B.Theme.brand)
                       : (hit.containsMouse ? page.line : page.panel)
         border.color: accent ? color : page.line
         Txt {
@@ -46,7 +47,7 @@ Rectangle {
             text: button.caption
             font.pixelSize: 13
             font.weight: Font.DemiBold
-            color: button.accent ? "#2a180d" : page.ink
+            color: button.accent ? B.Theme.onBrand : page.ink
         }
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
@@ -90,7 +91,7 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 35
                 color: page.panel
-                border.color: query.activeFocus ? page.orange : page.line
+                border.color: query.activeFocus ? page.accent : page.line
                 radius: 6
                 TextInput {
                     id: query
@@ -103,7 +104,7 @@ Rectangle {
                     font.family: "Microsoft YaHei UI"
                     font.pixelSize: 13
                     color: page.ink
-                    selectionColor: "#b65920"
+                    selectionColor: B.Theme.deep
                     selectByMouse: true
                     onTextChanged: debounce.restart()
                     Timer { id: debounce; interval: 140; onTriggered: page.search(query.text) }
@@ -152,7 +153,7 @@ Rectangle {
                     anchors.margins: 4
                     radius: 7
                     color: pointer.containsMouse ? page.line : page.panel
-                    border.color: pointer.containsMouse ? page.orange : page.line
+                    border.color: pointer.containsMouse ? page.accent : page.line
                     Rectangle {
                         id: art
                         x: page.grid ? 1 : 10
@@ -207,7 +208,7 @@ Rectangle {
                             height: 4; width: parent.width
                             color: page.line
                             visible: page.downloads
-                            Rectangle {height: 4; width: parent.width*tile.modelData.fraction; color: page.orange}
+                            Rectangle {height: 4; width: parent.width*tile.modelData.fraction; color: page.accent}
                         }
                     }
                     Txt {visible: !page.grid; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: "•••"; color: page.dim}
@@ -238,8 +239,8 @@ Rectangle {
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             width: 68; height: 68; radius: 16
-            color: page.day ? "#ffebdc" : "#37291f"
-            Txt { anchors.centerIn: parent; font.pixelSize: 30; color: page.orange; text: page.downloads ? "↓" : "▶" }
+            color: B.Theme.selected
+            Txt { anchors.centerIn: parent; font.pixelSize: 30; color: page.accent; text: page.downloads ? "↓" : "▶" }
         }
         Txt {
             anchors.horizontalCenter: parent.horizontalCenter

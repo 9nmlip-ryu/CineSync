@@ -1,6 +1,9 @@
 pragma Singleton
 import QtQuick
 QtObject {
+    readonly property int fast:105
+    readonly property int motion:165
+    readonly property int layoutMotion:205
     property int revision:0
     readonly property var listener:Connections {
         target:desk
@@ -17,28 +20,34 @@ QtObject {
     readonly property int glow:option("glow",78)
     readonly property int curve:option("curve",31)
     readonly property color seat:rgb("seat",0x87909e)
-    readonly property color screenColor:rgb("screen",day?0xd07e39:0xfff2df)
+    readonly property var colors:desk.themeColors
+    readonly property bool customScreen:option("screen",-1)>=0
+    readonly property color screenColor:customScreen?rgb("screen",0):colors.screen
+    readonly property color screenGlow:customScreen?screenColor:colors.glow
+    readonly property color onBrand:colors.ink
+    readonly property color bright:colors.hover
+    readonly property color deep:colors.deep
     readonly property bool day: desk.light
-    readonly property color brand: "#ff903f"
-    readonly property color bg: day ? "#f1f3f7" : "#101216"
-    readonly property color side: day ? "#fafbfc" : "#12151b"
-    readonly property color card: day ? "#ffffff" : "#181b22"
-    readonly property color stroke: day ? "#d8dfe8" : "#303441"
-    readonly property color field: day ? "#f8fafc" : "#111318"
-    readonly property color line: day ? "#dde3eb" : "#2b2e37"
-    readonly property color btn: day ? "#eef2f7" : "#292d35"
-    readonly property color edge: day ? "#ced6e0" : "#383d47"
-    readonly property color hover: day ? "#e9edf3" : "#303541"
-    readonly property color selected: day ? "#ffead8" : "#37291f"
-    readonly property color orange: day ? "#b04906" : "#ff903f"
+    readonly property color brand: colors.brand
+    readonly property color bg: day ? "#dfe3e9" : "#101216"
+    readonly property color side: day ? "#e4e8ee" : "#12151b"
+    readonly property color card: day ? "#eaeef3" : "#181b22"
+    readonly property color stroke: day ? "#c6ced9" : "#303441"
+    readonly property color field: day ? "#f1f3f6" : "#111318"
+    readonly property color line: day ? "#cdd4de" : "#2b2e37"
+    readonly property color btn: day ? "#dde3eb" : "#292d35"
+    readonly property color edge: day ? "#bfc9d6" : "#383d47"
+    readonly property color hover: day ? "#d4dce7" : "#303541"
+    readonly property color selected: colors.selected
+    readonly property color accent: colors.accent
     readonly property color ink: day ? "#1d2736" : "#edf0f5"
-    readonly property color dim: day ? "#59667a" : "#a9b0bd"
+    readonly property color dim: day ? "#4e5b70" : "#a9b0bd"
     readonly property color green: day ? "#08784d" : "#68dea1"
     readonly property color red: day ? "#b5323e" : "#ff9386"
-    readonly property color outline: day ? "#fff5eb" : "#221c17"
-    readonly property color bubble: day ? "#edf2f7" : "#22262e"
-    readonly property color segment: day ? "#e6ebf2" : "#0e1014"
-    readonly property color checked: day ? "#fdfefe" : "#2b303a"
+    readonly property color outline: colors.outline
+    readonly property color bubble: day ? "#dce2eb" : "#22262e"
+    readonly property color segment: day ? "#d5dce6" : "#0e1014"
+    readonly property color checked: day ? "#e9edf3" : "#2b303a"
     readonly property var paths: ({
     "leave": "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M10 12h11 M16 7l5 5-5 5",
     "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",

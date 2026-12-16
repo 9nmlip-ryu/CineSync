@@ -26,7 +26,7 @@ MouseArea {
             width:split.horizontal?3:Math.min(44,parent.width/4)
             height:split.horizontal?Math.min(46,parent.height/4):3
             anchors.centerIn:parent;radius:2
-            color:split.containsMouse||split.pressed?Theme.orange:Theme.dim;opacity:split.containsMouse?1:.5
+            color:split.containsMouse||split.pressed?Theme.accent:Theme.dim;opacity:split.containsMouse?1:.5
         }
     }
 }

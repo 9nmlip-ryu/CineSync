@@ -39,9 +39,12 @@ class Desktop final : public QObject {
     Q_PROPERTY(QString filter READ filter NOTIFY updated)
     Q_PROPERTY(bool enabled READ enabled NOTIFY updated)
     Q_PROPERTY(bool light READ light NOTIFY updated)
+    Q_PROPERTY(QVariantMap themeColors READ themeColors NOTIFY themeChanged)
     Q_PROPERTY(bool posters READ posters NOTIFY updated)
     Q_PROPERTY(QVariantList modules READ modules NOTIFY modulesChanged)
     Q_PROPERTY(QVariantMap artwork READ artwork NOTIFY artChanged)
+    Q_PROPERTY(QVariantList searchSites READ searchSites NOTIFY searchSitesChanged)
+    Q_PROPERTY(bool betaBuild READ betaBuild CONSTANT)
 public:
     Desktop(const QString &directory, const QString &worker);
     ~Desktop() override;
@@ -53,6 +56,9 @@ public:
     QString status() const { return note; }
     QString filter() const { return category; }
     bool enabled() const { return installed("download"); }
+    bool betaBuild() const;
+    QVariantList searchSites()const;
+    Q_INVOKABLE void editSearchSites();
     QVariantList modules() const;
     QVariantMap artwork()const{return pictures;}
     Q_INVOKABLE bool installed(const QString &key) const {return active.contains(key);}
@@ -60,6 +66,8 @@ public:
     Q_INVOKABLE void toggleModule(const QString &key);
     Voice voice;
     bool light() const { return prefs.value("light",false).toBool(); }
+    QVariantMap themeColors() const;
+    Q_INVOKABLE bool setThemeColor(QString hex, bool custom);
     bool posters() const { return prefs.value("grid",true).toBool(); }
     Q_INVOKABLE void request(const QString &op,const QString &value,int index);
     Q_INVOKABLE void screeningConnect(QString nick,QString invite,QString address,int port,bool withVoice);
@@ -96,11 +104,13 @@ public:
     Q_INVOKABLE void saveName(const QString &name) {prefs.setValue("nickname",name.trimmed().left(20));emit updated();}
     Q_INVOKABLE bool autoMatch() const {return prefs.value("autoMatch",false).toBool();}
 signals:
+    void themeChanged();
     void playbackChanged();
     void toast(QString text,bool joined);
     void memberAlert(bool joined,QString name,QString scope);
 
     void artChanged();
+    void searchSitesChanged();
     void resultsReady(QVariantList rows,QString message,bool waiting);
     void openDownloads();
     void modulesChanged();
@@ -199,9 +209,13 @@ private:
     void addJob(bool magnet,QString source={});
     QNetworkAccessManager network;
     int generation=0, awaiting=0;
+    QString lastSearch;
+    void searchArtwork(const QString &value);
+    QHash<QString,int> sourceRows;
     QVariantList sources;
     QStringList notices;
-    void fetch(const QUrl &url,int limit,std::function<void(QByteArray,QString)> callback,QByteArray body={});
+    void cancelSearch();
+    QNetworkReply *fetch(const QUrl &url,int limit,std::function<void(QByteArray,QString)> callback,QByteArray body={});
     void findResources(const QString &text);
     void jobMenu(int id);
     void startJob(int id);

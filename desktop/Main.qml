@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.1.2  ·  个人完整版"
+    title: "CineSync v1.1.3  ·  "+(desk.betaBuild?"测试版":"个人完整版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -19,7 +19,7 @@ ApplicationWindow {
     palette.button:B.Theme.btn
     palette.buttonText:B.Theme.ink
     palette.highlight:B.Theme.selected
-    palette.highlightedText:B.Theme.orange
+    palette.highlightedText:B.Theme.accent
     palette.base:B.Theme.field
     readonly property var room: screening.info
     property real wallTime: Date.now()/1000
@@ -94,7 +94,7 @@ ApplicationWindow {
         width=Math.min(screen.width,compact?sideWidth:Math.max(minimumWidth,fullWidth))
         x=Math.max(screen.virtualX,Math.min(sw-width,fixed?sw-width:gx));y=gy
     }
-    NumberAnimation {id:resizeFade;target:win.contentItem;property:"opacity";from:.45;to:1;duration:210;easing.type:Easing.OutCubic}
+    NumberAnimation {id:resizeFade;target:win.contentItem;property:"opacity";from:.8;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
     onTheaterOnlyChanged:if(initialized&&visible)resizeFade.restart()
     onCompactChanged:if(initialized&&visible)resizeFade.restart()
     function maximize(){if(maxed)showNormal();else showMaximized()}
@@ -135,7 +135,7 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
     Connections {
         target:desk
-        function onToast(text,joined){if(win.room.demo||win.talk.demo)return;popupText.text=text;popupText.color=joined?B.Theme.green:B.Theme.orange;toast.open();expire.restart()}
+        function onToast(text,joined){if(win.room.demo||win.talk.demo)return;popupText.text=text;popupText.color=joined?B.Theme.green:B.Theme.accent;toast.open();expire.restart()}
         function onMemberAlert(joined,name,scope){
             const what=(joined?"加入":"离开")+scope+(scope==="语音频道"&&win.talk.room?"  ·  "+win.talk.room:"")
             history.add(name+" "+what)
@@ -171,6 +171,8 @@ ApplicationWindow {
     Popup {
         id:toast;parent:Overlay.overlay;x:parent.width-width-16;y:parent.height-height-100
         width:Math.min(win.width-32,330);padding:14
+        enter:Transition {NumberAnimation{property:"opacity";from:0;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}}
+        exit:Transition {NumberAnimation{property:"opacity";to:0;duration:B.Theme.fast;easing.type:Easing.InCubic}}
         background:B.Card{}
         contentItem:B.Txt{id:popupText;wrapMode:Text.Wrap;MouseArea {anchors.fill:parent;onClicked:toast.close()}}
         Timer {id:expire;interval:4400;onTriggered:toast.close()}
@@ -190,7 +192,7 @@ ApplicationWindow {
         onClicked:win.openPage(page)
         Rectangle {visible:tab.checked;width:30;height:3;radius:1.5;color:B.Theme.brand;anchors.horizontalCenter:parent.horizontalCenter}
         Rectangle {visible:tab.checked;y:parent.height-9;width:parent.width;height:9;color:tab.background.color}
-        iconColor:checked?B.Theme.orange:ink
+        iconColor:checked?B.Theme.accent:ink
     }
     Rectangle {
         id:header
@@ -230,7 +232,7 @@ ApplicationWindow {
                     symbol:"clock";size:17;rounding:19;implicitHeight:38
                     text:"定时  "+win.room.schedule
                     tip:"本地时间  "+Qt.formatDateTime(new Date(win.room.utc*1000),"MM-dd  hh:mm:ss")
-                    ink:B.Theme.day?"#9e4606":"#ffb165";fill:B.Theme.day?"#ffecda":"#3a291a"
+                    ink:B.Theme.accent;fill:B.Theme.selected
                     enabled:win.room.canControl;onClicked:win.schedule()
                 }
                 Item {Layout.fillWidth:true}
@@ -275,7 +277,7 @@ ApplicationWindow {
     }
     Item {
         id:pages
-        NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.86;to:1;duration:100;easing.type:Easing.OutCubic}
+        NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.81;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
         clip:true;visible:!win.compact;x:win.theaterOnly?0:side.width+9;y:61
         width:Math.max(0,parent.width-x);height:parent.height-y
         Page {
@@ -329,7 +331,7 @@ ApplicationWindow {
             onLoaded:item.shell=win
             Connections {
                 target:screeningView.item;ignoreUnknownSignals:true
-                function onBrowse(){if(lib.item)win.openPage(0);else desk.action("manual",0)}
+                function onBrowse(){if(lib.item){lib.item.switchPage(1);win.openPage(0)}else desk.action("manual",0)}
                 function onDismiss(){win.openPage(lib.item?0:4);win.roomOpen=false}
             }
         }

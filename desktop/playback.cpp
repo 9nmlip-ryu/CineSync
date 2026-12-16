@@ -173,7 +173,11 @@ Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,
         if (!cmd.playing && status==2) message(0x5007,1);
         if (qAbs(current-cmd.position)>.04) message(0x5005,qRound64(cmd.position*1000));
         if (cmd.playing && status==1) message(0x5007,2);
-        return {ok,cmd.playing,cmd.position,duration};
+        status=cmd.playing?2:1;current=cmd.position;
     }
-    return {ok,status==2,current,duration};
+    // Volume support is optional. A failed query must not disconnect the timeline.
+    const bool valid=ok;
+    if(cmd.localVolume>=0)message(0x5001,qBound(0,cmd.localVolume,100));
+    const auto volume=message(0x5000);
+    return {valid,status==2,current,duration,ok&&volume>=0&&volume<=100?int(volume):-1};
 }

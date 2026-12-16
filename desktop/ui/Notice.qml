@@ -12,23 +12,23 @@ Window {
     width:278;height:72;color:"transparent";opacity:0
     x:screen.virtualX+screen.desktopAvailableWidth-width-16+slide
     y:screen.virtualY+screen.desktopAvailableHeight-height-16-slot*80
-    Behavior on y {NumberAnimation {duration:210;easing.type:Easing.OutQuart}}
+    Behavior on y {NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
     Rectangle {
         anchors.fill:parent;radius:16;color:Theme.card;border.color:Theme.edge
-        Rectangle {x:14;y:17;width:4;height:38;radius:2;color:note.joined?Theme.green:Theme.orange}
+        Rectangle {x:14;y:17;width:4;height:38;radius:2;color:note.joined?Theme.green:Theme.accent}
         Txt {x:31;y:11;width:parent.width-46;font.pixelSize:15;text:note.person}
-        Txt {x:31;y:39;width:parent.width-46;font.pixelSize:13;text:note.detail;color:note.joined?Theme.green:Theme.orange}
+        Txt {x:31;y:39;width:parent.width-46;font.pixelSize:13;text:note.detail;color:note.joined?Theme.green:Theme.accent}
     }
     SequentialAnimation {
         running:true
         ParallelAnimation {
-            NumberAnimation {target:note;property:"slide";from:23;to:0;duration:250;easing.type:Easing.OutQuart}
-            NumberAnimation {target:note;property:"opacity";from:0;to:1;duration:250;easing.type:Easing.OutQuart}
+            NumberAnimation {target:note;property:"slide";from:23;to:0;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
+            NumberAnimation {target:note;property:"opacity";from:0;to:1;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
         }
         PauseAnimation {duration:2650}
         ParallelAnimation {
-            NumberAnimation {target:note;property:"slide";to:23;duration:175;easing.type:Easing.InCubic}
-            NumberAnimation {target:note;property:"opacity";to:0;duration:175;easing.type:Easing.InCubic}
+            NumberAnimation {target:note;property:"slide";to:23;duration:Theme.fast;easing.type:Easing.InCubic}
+            NumberAnimation {target:note;property:"opacity";to:0;duration:Theme.fast;easing.type:Easing.InCubic}
         }
         ScriptAction {script:note.retired()}
     }

@@ -17,7 +17,7 @@ ListView {
         readonly property bool mine:!!modelData.mine
         width:feed.width-10;height:body.height
         Rectangle {
-            x:msg.mine?parent.width-32:2;width:32;height:32;radius:16;color:msg.mine?"#96431b":"#205e60"
+            x:msg.mine?parent.width-32:2;width:32;height:32;radius:16;color:msg.mine?Theme.deep:"#205e60"
             Txt {anchors.centerIn:parent;color:"white";text:(msg.modelData.name||"影").slice(0,1)}
         }
         Column {
@@ -32,7 +32,7 @@ ListView {
                     textFormat:TextEdit.PlainText;wrapMode:TextEdit.WrapAnywhere
                     color:Theme.ink;font.pixelSize:14;x:14;y:8;width:parent.width-28
                     TapHandler {acceptedButtons:Qt.RightButton;onTapped:copyMenu.popup()}
-                    Menu {
+                    ActionMenu {
                         id:copyMenu
                         MenuItem {text:"复制";onTriggered:{if(!content.selectedText)content.selectAll();content.copy()}}
                         MenuItem {text:"全选";onTriggered:content.selectAll()}

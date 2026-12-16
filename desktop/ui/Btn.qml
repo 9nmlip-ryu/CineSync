@@ -8,7 +8,7 @@ AbstractButton {
     property int size: 18
     property int pixels: 14
     property bool alignLeft: false
-    property color ink: kind==="primary"?"#171410":kind==="danger"?Theme.red:checked||kind==="outline"?Theme.orange:Theme.ink
+    property color ink: kind==="primary"?Theme.onBrand:kind==="danger"?Theme.red:checked||kind==="outline"?Theme.accent:Theme.ink
     property color iconColor:ink
     property color fill: kind==="primary"?Theme.brand:kind==="danger"?(Theme.day?"#fae4e2":"#301e23"):checked?Theme.selected:kind==="normal"?Theme.btn:kind==="outline"?Theme.outline:"transparent"
     property int rounding: 8
@@ -24,9 +24,10 @@ AbstractButton {
     HoverHandler {cursorShape:Qt.PointingHandCursor}
     background: Rectangle {
         radius:b.rounding
-        color:b.down?Theme.edge:b.hovered?(b.kind==="primary"?"#ffaa68":b.kind==="danger"?"#993e38":b.checked||b.kind==="outline"?Theme.selected:Theme.hover):b.fill
+        Behavior on color {ColorAnimation{duration:Theme.fast;easing.type:Easing.OutCubic}}
+        color:b.down?(b.kind==="primary"?Theme.colors.pressed:Theme.edge):b.hovered?(b.kind==="primary"?Theme.bright:b.kind==="danger"?"#993e38":b.checked||b.kind==="outline"?Theme.selected:Theme.hover):b.fill
         border.width: b.kind==="normal"||b.kind==="outline"||b.kind==="danger"||b.visualFocus?1:0
-        border.color:b.visualFocus||b.kind==="outline"?Theme.orange:b.kind==="danger"?"#744542":Theme.edge
+        border.color:b.visualFocus||b.kind==="outline"?Theme.accent:b.kind==="danger"?"#744542":Theme.edge
     }
     contentItem: Item {
         Row {

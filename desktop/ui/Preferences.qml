@@ -8,7 +8,7 @@ Window {
     objectName:"optionsWindow"
     required property var shell
     property int page:0
-    readonly property var names:["常规","快捷键","通知与聊天","语音","影厅音效","自动音量","播放与同步","影厅外观","网络与扩展","单人测试","关于与更新","功能模块"]
+    readonly property var names:["常规","快捷键","通知与聊天","语音","影厅音效","自动音量","播放与同步","影厅外观","网络与扩展",desk.betaBuild?"单人测试":"系统自检","关于与更新","功能模块"]
     readonly property var icons:["settings","keyboard","bell","mic","head","talk","play","film","network","test","info","layout"]
     property var samples:[]
     property int serial:0
@@ -39,8 +39,8 @@ Window {
         transform:Translate {id:stillShift}
         ParallelAnimation {
             id:dissolve
-            NumberAnimation {id:drift;target:stillShift;property:"x";from:0;duration:205;easing.type:Easing.OutQuart}
-            NumberAnimation {target:still;property:"opacity";from:1;to:0;duration:205;easing.type:Easing.OutQuart}
+            NumberAnimation {id:drift;target:stillShift;property:"x";from:0;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
+            NumberAnimation {target:still;property:"opacity";from:1;to:0;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
             onStopped:{still.visible=false;still.clear()}
         }
     }
@@ -50,9 +50,10 @@ Window {
     }
     onVisibleChanged:{
         captureIndex=-1
-        if(visible){serial++;flick.contentY=0;oldPage=page}
+        if(visible){serial++;flick.contentY=0;oldPage=page;opening.restart()}
         else {dissolve.stop();still.clear();stopTests()}
     }
+    NumberAnimation {id:opening;target:prefs.contentItem;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     onPageChanged:{
         if(!flick)return
         captureIndex=-1;feedback="";stopTests();flick.contentY=0
@@ -93,7 +94,7 @@ Window {
                 }
                 Btn {
                     width:parent.width;height:36;alignLeft:true;symbol:prefs.icons[index];text:modelData;pixels:14;size:17
-                    checked:prefs.page===index;ink:checked?Theme.orange:Theme.dim
+                    checked:prefs.page===index;ink:checked?Theme.accent:Theme.dim
                     objectName:"preference"+index
                     onClicked:prefs.go(index)
                 }
@@ -174,14 +175,14 @@ Window {
             onActivated:voice.option(device.key,currentIndex?currentText:"")
         }
     }
-    Txt {x:354;y:19;height:28;width:prefs.width-408;text:prefs.feedback;color:Theme.orange;horizontalAlignment:Text.AlignRight}
+    Txt {x:354;y:19;height:28;width:prefs.width-408;text:prefs.feedback;color:Theme.accent;horizontalAlignment:Text.AlignRight}
     Flickable {
         id:flick;x:196;y:58;width:parent.width-x-9;height:parent.height-y-13
         clip:true;boundsBehavior:Flickable.StopAtBounds
         contentWidth:width;contentHeight:body.implicitHeight+4
         transform:Translate {id:pageShift}
-        NumberAnimation {id:slide;target:pageShift;property:"x";to:0;duration:205;easing.type:Easing.OutQuart}
-        NumberAnimation {id:fade;target:flick;property:"opacity";from:.28;to:1;duration:205;easing.type:Easing.OutQuart}
+        NumberAnimation {id:slide;target:pageShift;property:"x";to:0;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
+        NumberAnimation {id:fade;target:flick;property:"opacity";from:.66;to:1;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
         ScrollBar.vertical:ScrollBar{interactive:true}
         ColumnLayout {
             id:body;width:flick.width-16;spacing:12
@@ -205,6 +206,7 @@ Window {
                 Line {label:"昵称";Field {implicitWidth:240;maximumLength:20;text:prefs.shell.nickname
                     onEditingFinished:{prefs.shell.nickname=text.trim()||"我";desk.saveName(prefs.shell.nickname)}}}
             }
+            ThemePicker {visible:prefs.page===0;Layout.fillWidth:true}
             Group {
                 visible:prefs.page===0;title:"窗口与布局"
                 Flag {label:"显示迷你悬浮窗";key:"miniFloat"}
@@ -405,7 +407,7 @@ Window {
                         let top=Math.max(100,...prefs.samples)
                         c.fillStyle=Theme.dim;c.font="13px sans-serif"
                         for(let i=0;i<3;i++){c.fillText(Math.round(top*(2-i)/2),7,16+44*i);c.strokeStyle=Theme.stroke;c.beginPath();c.moveTo(45,12+44*i);c.lineTo(width,12+44*i);c.stroke()}
-                        c.strokeStyle=Theme.orange;c.lineWidth=2;c.beginPath()
+                        c.strokeStyle=Theme.accent;c.lineWidth=2;c.beginPath()
                         prefs.samples.forEach((p,j)=>{const x=width-2-(prefs.samples.length-j-1)*(width-47)/60,y=100-p/top*88;if(!j)c.moveTo(x-2,y);c.lineTo(x,y)})
                         c.stroke()
                     }
@@ -442,16 +444,16 @@ Window {
                 }
             }
             Group {
-                visible:prefs.page===9;title:"单人测试"
-                Link {label:"麦克风电平、左右声道与组件检测";caption:"开始检测";onRun:prefs.action("check")}
+                visible:prefs.page===9;title:desk.betaBuild?"单人测试与自检":"系统自检"
+                Link {label:desk.betaBuild?"组件检测、麦克风电平与声道试听":"连接、音频、播放与影视库组件";caption:"开始自检";onRun:prefs.action("check")}
                 Line {
-                    label:"独立演示窗口"
+                    visible:desk.betaBuild;label:"独立演示窗口"
                     Combo {id:guests;model:["1 位成员","2 位成员","3 位成员","4 位成员","5 位成员","6 位成员","7 位成员"]}
                     Btn {text:"启动演示";kind:"outline";onClicked:desk.launchDemo(guests.currentIndex+1)}
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.1.2  ·  个人完整版"
+                visible:prefs.page===10;title:"CineSync v1.1.3  ·  "+(desk.betaBuild?"测试版":"个人完整版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:"检查更新";onRun:prefs.action("update")}
                 Link {label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
             }
@@ -473,6 +475,7 @@ Window {
             }
             Group {
                 visible:prefs.page===11&&prefs.shell.hasLibrary;title:"影视库"
+                Link {visible:desk.installed("search");label:"搜索来源 · 管理内置和自定义网站";caption:"管理网站";onRun:desk.editSearchSites()}
                 Flag {label:"记住本机播放进度";key:"skipHistory";inverted:true}
                 Link {visible:desk.enabled;label:"下载限速与联机策略";caption:"下载设置";onRun:desk.action("limits",0)}
                 Link {visible:desk.installed("organize");label:"自动整理与迁移目录";caption:"迁移设置";onRun:desk.action("organize",0)}

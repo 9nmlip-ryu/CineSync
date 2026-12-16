@@ -16,10 +16,10 @@ Card {
     y:board.extent(board.orderOf(slot),slot)
     height:collapsed?52:custom?Math.max(lower,custom):slot!==1?natural:Math.max(315,board.height-(board.orderOf(slot).length>1?board.orderOf(slot).filter(i=>i!==1).reduce((h,i)=>h+(board.tiles[i-1]?board.tiles[i-1].height+10:0),0):0))
     opacity:board.dragging===slot?.42:1
-    border.color:board.editing?Theme.orange:Theme.stroke
-    Behavior on y {enabled:!board.dragging&&!board.resizing&&!board.single;NumberAnimation{duration:205;easing.type:Easing.OutQuart}}
-    Behavior on height {enabled:!board.editing&&!board.resizing&&visible;NumberAnimation{duration:205;easing.type:Easing.OutQuart}}
-    Behavior on opacity {NumberAnimation{duration:165;easing.type:Easing.OutQuart}}
+    border.color:board.editing?Theme.accent:Theme.stroke
+    Behavior on y {enabled:!board.dragging&&!board.resizing&&!board.single;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on height {enabled:!board.editing&&!board.resizing&&visible;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on opacity {NumberAnimation{duration:Theme.motion;easing.type:Easing.OutCubic}}
     MouseArea {
         id:headerDrag;objectName:"moveCard"+tile.slot
         width:parent.width;height:42;z:42
@@ -27,7 +27,7 @@ Card {
         preventStealing:true;cursorShape:Qt.SizeAllCursor
         Rectangle {
             anchors.centerIn:parent;width:34;height:27;color:Theme.selected;radius:7
-            Icon {name:"drag";anchors.centerIn:parent;tint:Theme.orange}
+            Icon {name:"drag";anchors.centerIn:parent;tint:Theme.accent}
         }
         onPressed:m=>{
             tile.board.ghost=mapToItem(tile.board,m.x,m.y)

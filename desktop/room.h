@@ -75,6 +75,7 @@ private:
 struct Transport {
     bool valid=false,playing=false;
     double position=0,duration=0;
+    int localVolume=-1;
 };
 struct PotTarget {
     quintptr window=0;
@@ -91,6 +92,7 @@ QList<AudioTrack> probeTracks(QString path);
 struct Command {
     bool active=false,playing=false;
     double position=0;
+    int localVolume=-1; // Only populated at the final handoff to the local player.
 };
 using Epoch=std::shared_ptr<std::atomic_uint64_t>;
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation);
@@ -129,6 +131,7 @@ public:
     Q_INVOKABLE void offset(double seconds);
     Q_INVOKABLE void seek(double seconds);
     Q_INVOKABLE void toggle();
+    Q_INVOKABLE void setLocalVolume(int percent);
     Q_INVOKABLE void choose(int id);
     void catalogue(const QVariantList &rows,bool automatic);
     quint64 beginOpen();
@@ -183,6 +186,7 @@ signals:
     void navigate(QString url);
     void resource(QString who,QString data);
     void webCommand(double position,bool playing);
+    void webVolume(int percent);
     void changed();
     void timeChanged();
     void chatChanged();
@@ -282,6 +286,7 @@ private:
     QVariantMap local;
     Transport state,model;
     Command pending,remote;
+    int pendingVolume=-1;
     qint64 queuedAt=0;
     double remoteTransit=0;
     double currentPosition()const;

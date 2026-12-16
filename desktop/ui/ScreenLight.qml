@@ -16,7 +16,7 @@ Canvas {
         let y=7+bend*.29
         c.save();c.scale(width/380,1)
         let g=c.createRadialGradient(190,6,0,190,6,180)
-        let tone=tint.toString()==="#fff2df"?Qt.rgba(1,.68,.33,1):tint
+        let tone=tint===Theme.screenColor?Theme.screenGlow:tint
         const light=(playing?1:.18)*intensity/100
         g.addColorStop(0,Qt.rgba(tone.r,tone.g,tone.b,light*.44))
         g.addColorStop(.6,Qt.rgba(tone.r,tone.g,tone.b,light*.17))

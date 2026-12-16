@@ -9,11 +9,12 @@ AbstractButton {
     HoverHandler {cursorShape:Qt.PointingHandCursor}
     background: Rectangle {
         radius:height/2
-        color:control.checked?Theme.brand:(Theme.day?"#c3cad5":"#484e59")
+        Behavior on color {ColorAnimation{duration:Theme.fast}}
+        color:control.checked?Theme.colors.toggle:(Theme.day?"#c3cad5":"#484e59")
         border.color:control.visualFocus||control.hovered?Theme.ink:"transparent"
         Rectangle {
             width:16;height:16;radius:8;y:3;x:control.checked?parent.width-19:3;color:"white"
-            Behavior on x { NumberAnimation {duration:130;easing.type:Easing.OutCubic} }
+            Behavior on x { NumberAnimation {duration:Theme.motion;easing.type:Easing.OutCubic} }
         }
     }
 }

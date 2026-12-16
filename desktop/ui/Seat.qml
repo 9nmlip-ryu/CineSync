@@ -6,7 +6,7 @@ Item {
     property string nickname
     property bool occupied:!!nickname
     readonly property bool round:Theme.shape===2
-    readonly property color base:mine?"#ff9a4b":occupied?"#72dfb7":Theme.seat
+    readonly property color base:mine?Theme.brand:occupied?"#72dfb7":Theme.seat
     Rectangle {
         id:chair
         anchors.centerIn:parent
@@ -14,7 +14,7 @@ Item {
         height:tile.round?width:tile.height
         radius:tile.round?width/2:Theme.shape===1?height*Theme.radius/100:2
         color:tile.occupied?tile.base:tile.hovered?Theme.selected:Theme.realistic?Qt.darker(tile.base,1.55):"transparent"
-        border.color:tile.hovered?Theme.orange:tile.base
+        border.color:tile.hovered?Theme.accent:tile.base
         Rectangle {visible:Theme.realistic;anchors.fill:parent;anchors.margins:2;radius:Math.max(1,parent.radius-1)
             gradient:Gradient {
                 GradientStop {position:0;color:"#45ffffff"}
@@ -32,7 +32,7 @@ Item {
                 radius:2;color:tile.base;border.color:Qt.darker(tile.base,1.15)
             }
         }
-        Txt {anchors.centerIn:parent;width:parent.width-3;font.pixelSize:12;font.bold:true;color:"#141616"
+        Txt {anchors.centerIn:parent;width:parent.width-3;font.pixelSize:12;font.bold:true;color:tile.mine?Theme.onBrand:"#07192e"
             horizontalAlignment:Text.AlignHCenter;text:tile.nickname}
     }
 }

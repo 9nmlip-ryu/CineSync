@@ -33,7 +33,7 @@ Rectangle {
             Keys.onPressed:event=>{if(event.matches(StandardKey.Paste)&&desk.picture(box.channel,true))event.accepted=true}
             onAccepted:box.send()
             TapHandler {acceptedButtons:Qt.RightButton;onTapped:editMenu.popup()}
-            Menu {
+            ActionMenu {
                 id:editMenu
                 MenuItem {text:"撤销";enabled:entry.canUndo;onTriggered:entry.undo()}
                 MenuItem {text:"剪切";enabled:!!entry.selectedText;onTriggered:entry.cut()}
@@ -43,6 +43,6 @@ Rectangle {
             }
         }
         Btn {symbol:"image";size:21;tip:"发送图片";onClicked:desk.picture(box.channel,false)}
-        Btn {symbol:"send";size:22;ink:Theme.orange;tip:"发送";onClicked:box.send()}
+        Btn {symbol:"send";size:22;ink:Theme.accent;tip:"发送";onClicked:box.send()}
     }
 }

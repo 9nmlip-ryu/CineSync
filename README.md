@@ -1,18 +1,22 @@
-# CineSync v1.1.2
+# CineSync v1.1.3
 
 CineSync 是一款 Windows 桌面应用。两端分别用 PotPlayer 播放自己的本地文件，房间同步播放、暂停、跳转与进度。你可以继续使用自己的解码器、渲染器和字幕设置。
 
-[下载 Windows x64 版本](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.1.2) · [使用说明](desktop/README.md) · [构建指南](BUILD.md) · [Beta 2.6 迁移记录](desktop/BETA26-AUDIT.md)
+[下载 Windows x64 版本](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.1.3) · [使用说明](desktop/README.md) · [构建指南](BUILD.md) · [Beta 2.6 迁移记录](desktop/BETA26-AUDIT.md)
 
 ![同步观影与语音房间](docs/room.png)
 
 ## 快速开始
 
-1. 从 Release 下载 `CineSync-v1.1.2-Setup.exe`，或将 `CineSync-v1.1.2-win64.zip` 完整解压后运行 `CineSyncNative.exe`。请用随附的 SHA-256 清单核对文件。当前 Windows 包未做代码签名。
-2. 在设置中指定 PotPlayer。首次启动显示精简侧栏，点击左上角的布局按钮可展开完整窗口。想先体验界面，可以在设置中启动单人演示。
+1. 从 Release 下载 `CineSync-v1.1.3-Setup.exe`，或将 `CineSync-v1.1.3-win64.zip` 完整解压后运行 `CineSync.exe`。请用随附的 SHA-256 清单核对文件。当前 Windows 包未做代码签名。
+2. 在设置中指定 PotPlayer。首次启动显示精简侧栏，点击左上角的布局按钮可展开完整窗口。在「设置 → 系统自检」可检查组件并保存报告。
 3. 在“同步观影”中创建房间，将邀请私下发给一起看的朋友。双方各自打开本地视频。直连适合可信局域网或 Tailscale 网络。语音连接需要 Mumble 服务器，首次连接请核对证书指纹。
 
 ## 个人完整版
+
+在「设置 → 常规 → 主题色」选择六款预设或自定义颜色。默认蓝色为 `#5AA7FF`。安装目录中只需打开 `CineSync.exe`，请保留同级的 `app`、`docs` 和 `extension` 文件夹。
+
+v1.1.3 的搜索页按作品合并资源，剧集可以选季、字幕组与集数，电影可以选版本和画质。在「设置 → 功能模块 → 影视库 → 管理网站」中启停或添加搜索来源。双击本地集号播放，播放器上的影视库按钮返回本地资源。音量只影响当前电脑。网页音量需要重新加载随包的 2.7.1 扩展并刷新视频页。
 
 v1.1.2 让播放、暂停和跳转直接触发播放器操作，补偿同步消息的传输和排队时间。恢复顶部定时标签和座位比例，播放控制固定在影厅下方。观影渠道仅有 PotPlayer 和浏览器，选片和对齐音轨放在播放控制区的「…」里。
 

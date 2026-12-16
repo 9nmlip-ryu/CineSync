@@ -22,7 +22,7 @@ ColumnLayout {
             anchors.bottom:parent.bottom;anchors.bottomMargin:8;anchors.horizontalCenter:parent.horizontalCenter
             Btn {text:panel.playing?"预览暂停":"预览播放";kind:"normal";onClicked:panel.playing=!panel.playing}
             Btn {text:"恢复默认";onClicked:{
-                for(let pair of [["shape",1],["style",0],["radius",19],["curve",31],["glow",78],["seat",0x87909e],["screen",0xfff2df]])desk.uiValue("hall/"+pair[0],pair[1])
+                for(let pair of [["shape",1],["style",0],["radius",19],["curve",31],["glow",78],["seat",0x87909e],["screen",-1]])desk.uiValue("hall/"+pair[0],pair[1])
             }}
         }
     }
@@ -37,10 +37,11 @@ ColumnLayout {
         Repeater {
             model:tone.list
             delegate:Rectangle {
+                required property int index
                 required property string modelData
                 implicitHeight:22;implicitWidth:22;radius:11;color:modelData
-                border.width:tone.current.toString()===modelData?2:0;border.color:Theme.orange
-                MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:desk.uiValue("hall/"+tone.key,parseInt(parent.modelData.substring(1),16))}
+                border.width:tone.current.toString()===modelData?2:0;border.color:Theme.accent
+                MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:desk.uiValue("hall/"+tone.key,tone.key==="screen"&&parent.index===0?-1:parseInt(parent.modelData.substring(1),16))}
             }
         }
         Field {implicitWidth:100;text:tone.current.toString().toUpperCase();maximumLength:7
@@ -75,7 +76,7 @@ ColumnLayout {
             }
             Knob {label:"圆角半径";key:"radius";upper:50;amount:Theme.radius;visible:Theme.shape===1}
             Tone {label:"座椅颜色";key:"seat";current:Theme.seat;list:["#87909e","#4a5361","#8d3545","#ad6933","#27665e","#36598b","#71538e","#9096a2"]}
-            Tone {label:"银幕颜色";key:"screen";current:Theme.screenColor;list:["#fff2df","#ffab68","#ff7c89","#ffe095","#67e3ba","#70bdff","#bd9aff","#f5f7ff"]}
+            Tone {label:"银幕颜色";key:"screen";current:Theme.screenColor;list:[Theme.colors.screen,"#fff2df","#ff7c89","#ffe095","#67e3ba","#70bdff","#bd9aff","#f5f7ff"]}
             Knob {label:"银幕弧度";key:"curve";amount:Theme.curve}
             Knob {label:"播放时光晕";key:"glow";amount:Theme.glow}
         }

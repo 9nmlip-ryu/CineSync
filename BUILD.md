@@ -20,12 +20,16 @@ Qt 和 UCRT64 归档按脚本内的 SHA-256 验证。使用已缓存的归档时
 ./tools/build-desktop.ps1 -Deploy
 ```
 
-Qt 6.8.3 的 TLS 插件使用 OpenSSL 3。升级旧构建环境时也要重新执行 `python ./tools/prepare-transfer.py --fetch`，安装到独立的 `Dev/qt-openssl`。请保留随包的 `tls/qopensslbackend.dll`、`libssl-3-x64.dll` 和 `libcrypto-3-x64.dll`。下载进程和身份文件处理仍使用 OpenSSL 4。
+Qt 6.8.3 的 TLS 插件使用 OpenSSL 3。升级旧构建环境时也要重新执行 `python ./tools/prepare-transfer.py --fetch`，安装到独立的 `Dev/qt-openssl`。请保留随包 app 目录内的 `tls/qopensslbackend.dll`、`libssl-3-x64.dll` 和 `libcrypto-3-x64.dll`。下载进程和身份文件处理仍使用 OpenSSL 4。
+
+默认构建正式版。使用 `./tools/build-desktop.ps1 -Deploy -Beta` 另行部署含单人演示和试听功能的测试版。两个版本使用同一构建缓存，请依次运行，并保留各自的独立部署目录。
 
 脚本先构建并执行五项 CTest，随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
 
+安装目录的 `CineSync.exe` 使用 Windows 原生启动器，客户端和运行库位于 `app`。图标资源已经随源码提供。修改 `assets/CineSync.svg` 后，在已配置 Qt 和 MinGW 的环境中执行 `cmake --build ../Dev/desktop-v1 --target refresh-icons` 重新生成 Windows、Qt 与扩展图标，然后重新构建。
+
 ```powershell
-$deployment = Get-ChildItem ../dist -Directory -Filter 'CineSync-Native-*' |
+$deployment = Get-ChildItem ../dist -Directory -Filter 'CineSync-Stable-*' |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 ./tools/build-package.ps1 -Deployment $deployment.FullName
 ```
@@ -64,9 +68,9 @@ MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机>
 
 ## 原生升级包
 
-发布者用 Node.js 和 PowerShell 7 执行 `node tools/build-feed.mjs 部署目录 空输出目录 版本号`，从标准输入传入 Ed25519 发布密钥。只使用已通过打包校验的干净部署目录。不要将密钥放入部署目录、仓库、命令行参数或日志。
+发布者用 Node.js 和 PowerShell 7 执行 `node tools/build-feed.mjs 正式版部署目录 空输出目录 版本号 测试版部署目录`，从标准输入传入 Ed25519 发布密钥。只使用已通过打包校验的干净部署目录。不要将密钥放入部署目录、仓库、命令行参数或日志。
 
-将生成的两个组件包、两个渠道的 JSON 清单和两份签名作为同一正式 Release 的独立附件上传。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录，不会切换正在使用的版本。
+将生成的四个组件包（正式应用、测试应用、共用运行库和旧版升级兼容入口）、两个渠道的 JSON 清单和两份签名作为同一正式 Release 的独立附件上传。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录，不会切换正在使用的版本。
 
 v1.1 不支持 GitHub 下载重定向。单独的 `updates` 分支为完整 v1.1 提供一次性升级清单、签名和小型应用组件包。v1.1.1 会自动改用正式 Release，不需要继续向这个分支写入新版本。
 

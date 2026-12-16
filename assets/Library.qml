@@ -1,4 +1,5 @@
 import QtQuick
+import "qrc:/ui" as B
 import QtQuick.Layouts
 import "Series.js" as Series
 
@@ -22,11 +23,11 @@ Rectangle {
     property int fileId:0
     property bool latestFirst:true
     readonly property color ink:day?"#1d2736":"#edf0f5"
-    readonly property color dim:day?"#59667a":"#a9b0bd"
-    readonly property color panel:day?"#fff":"#181b22"
-    readonly property color line:day?"#d8dfe8":"#303441"
-    readonly property color active:day?"#ffead8":"#37291f"
-    readonly property color accent:day?"#b04906":"#ff994f"
+    readonly property color dim:day?"#4e5b70":"#a9b0bd"
+    readonly property color panel:day?"#eaeef3":"#181b22"
+    readonly property color line:day?"#c6ced9":"#303441"
+    readonly property color active:B.Theme.selected
+    readonly property color accent:B.Theme.accent
     readonly property bool narrow:width<665
     property int savedListWidth:0
     readonly property int maxListWidth:Math.max(165,Math.min(480,width-341))
@@ -46,7 +47,7 @@ Rectangle {
     readonly property int versionCount:picked?picked.episode.files.length:0
     signal action(string key,int ident)
     signal search(string query)
-    color:day?"#f1f3f7":"#101216"
+    color:day?"#dfe3e9":"#101216"
     function choose(id) {
         chosen=id;seasonId=-1;fileId=work?work.lastId:0
         if(work && query.text) {
@@ -76,22 +77,26 @@ Rectangle {
         property bool primary:false
         property bool selected:false
         signal go()
+        signal doubleGo()
+        Behavior on color {ColorAnimation{duration:105}}
         implicitWidth:txt.implicitWidth+(page.narrow?15:22);implicitHeight:32;radius:5
-        color:primary?(hot.containsMouse?"#ffaa68":"#ff903f"):selected?page.active:hot.containsMouse?page.line:page.panel
+        color:primary?(hot.containsMouse?B.Theme.bright:B.Theme.brand):selected?page.active:hot.containsMouse?page.line:page.panel
         border.color:activeFocus?page.accent:primary?color:page.line
         activeFocusOnTab:true
         Accessible.name:label;Accessible.role:Accessible.Button
         Keys.onReturnPressed:go()
-        Label {id:txt;anchors.centerIn:parent;text:b.label;font.weight:Font.DemiBold;color:b.primary?"#29180b":b.selected?page.accent:page.ink}
-        Hit {id:hot;onClicked:b.go()}
+        Label {id:txt;anchors.centerIn:parent;text:b.label;font.weight:Font.DemiBold;color:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
+        Hit {id:hot;onClicked:b.go();onDoubleClicked:b.doubleGo()}
     }
     property bool online:false
     property bool downloading:false
     property Component downloadView
+    NumberAnimation {id:tabFade;target:page;property:"opacity";from:.83;to:1;duration:165;easing.type:Easing.OutCubic}
     function switchPage(index) {
+        if(index!==(downloading?2:online?0:1))tabFade.restart()
         downloading=index===2 && downloadEnabled
         online=index===0 && searchEnabled
-        if(online)term.forceActiveFocus()
+        if(online)resourceSearch.focusTerm()
     }
     property bool home:false
     property bool canOrganize:false
@@ -103,12 +108,6 @@ Rectangle {
     readonly property var pictures:work?(artwork[work.id]||{}):({})
     readonly property int selectedId:file?file.ident:0
     signal request(string op,string value,int index)
-    function lookup() {
-        let q=term.text.trim()
-        if(!q || waiting) return
-        response="搜索中…";waiting=true;results=[]
-        request("lookup",q,0)
-    }
     function currentArt(w) {
         let p=artwork[w.id]||{}
         return {title:w.title,hue:w.hue,cover:p.poster||w.cover||"",banner:p.banner||w.banner||p.thumb||"",still:p.thumb||""}
@@ -134,7 +133,7 @@ Rectangle {
                     objectName:index===2?"openDownloads":index===0?"searchTab":"localTab"
                     implicitWidth:76;Layout.fillHeight:true
                     Label {anchors.centerIn:parent;text:tab.modelData;font.pixelSize:14;font.bold:tab.active;color:tab.active?page.accent:overTab.containsMouse?page.accent:page.dim}
-                    Rectangle {height:3;anchors.bottom:parent.bottom;width:parent.width;visible:tab.active;color:"#ff903f";radius:2}
+                    Rectangle {height:3;anchors.bottom:parent.bottom;width:parent.width;visible:tab.active;color:B.Theme.brand;radius:2}
                     Hit {id:overTab;onClicked:page.switchPage(tab.index)}
                 }
             }
@@ -148,57 +147,9 @@ Rectangle {
             visible:page.downloading
             sourceComponent:page.downloadView
         }
-        Item {
-            Layout.fillWidth:true;Layout.fillHeight:true;Layout.preferredHeight:420;visible:page.online&&!page.downloading
-            RowLayout {
-                id:form;visible:page.searchEnabled
-                anchors.horizontalCenter:parent.horizontalCenter
-                width:Math.min(parent.width-40,600);height:44
-                y:page.response||page.results.length?20:Math.max(16,(parent.height-height)*.36)
-                spacing:10
-                Rectangle {
-                    Layout.fillWidth:true;Layout.fillHeight:true;radius:7;color:page.panel;border.color:term.activeFocus?page.accent:page.line
-                    TextInput {
-                        id:term;objectName:"searchTerm";anchors.fill:parent;anchors.leftMargin:14;anchors.rightMargin:32
-                        clip:true;selectByMouse:true;maximumLength:80;verticalAlignment:Text.AlignVCenter;color:page.ink;font.pixelSize:15
-                        onAccepted:page.lookup()
-                        Label {anchors.fill:parent;visible:!term.text&&!term.preeditText;text:"输入片名或关键词";color:page.dim;font.pixelSize:15}
-                    }
-                    Label {anchors.right:parent.right;height:parent.height;width:26;visible:!!term.text;text:"×";font.pixelSize:17;Hit{onClicked:{term.clear();page.results=[];page.response="";page.waiting=false;page.request("cancel","",0)}}}
-                }
-                Btn {Layout.fillHeight:true;implicitWidth:84;primary:true;label:page.waiting?"搜索中":"搜索";onGo:page.lookup()}
-            }
-            Label {visible:!page.searchEnabled;anchors.centerIn:parent;text:"资源搜索模块未安装";color:page.dim}
-            ColumnLayout {
-                visible:page.searchEnabled&&(!!page.response||page.results.length>0);spacing:8
-                anchors.top:form.bottom;anchors.topMargin:14;anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter;width:Math.min(840,parent.width-30)
-                RowLayout {
-                    Layout.fillWidth:true
-                    Label {Layout.fillWidth:true;Layout.minimumWidth:0;text:page.response;color:page.dim;font.pixelSize:12;wrapMode:Text.Wrap;maximumLineCount:3}
-                    Btn {label:"SidHub 网页";onGo:page.request("site",term.text,0)}
-                }
-                Item {
-                    Layout.fillWidth:true;Layout.fillHeight:true
-                    ListView {
-                        id:hits;anchors.fill:parent;clip:true;model:page.results;spacing:5;boundsBehavior:Flickable.StopAtBounds
-                        delegate:Rectangle {
-                            id:result;required property var modelData;required property int index
-                            color:page.panel;width:hits.width-14;height:85;radius:6
-                            RowLayout {
-                                anchors.fill:parent;anchors.margins:10
-                                ColumnLayout {
-                                    Layout.fillWidth:true;Layout.minimumWidth:0
-                                    Label {Layout.fillWidth:true;Layout.minimumWidth:0;text:result.modelData.title;maximumLineCount:2;wrapMode:Text.Wrap}
-                                    Label {Layout.fillWidth:true;Layout.minimumWidth:0;color:page.dim;text:result.modelData.meta;font.pixelSize:12}
-                                }
-                                Btn {label:"详情";onGo:page.request("detail","",result.index)}
-                                Btn {visible:page.downloadEnabled&&!!result.modelData.available;label:"下载";primary:true;onGo:page.request("get","",result.index)}
-                            }
-                        }
-                    }
-                    DragBar {view:hits;day:page.day;objectName:"resultsBar"}
-                }
-            }
+        Search {
+            id:resourceSearch;library:page
+            Layout.fillWidth:true;Layout.fillHeight:true;visible:page.online&&!page.downloading
         }
         RowLayout {
             visible:!page.online&&!page.downloading;Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
@@ -214,7 +165,7 @@ Rectangle {
                         TextInput {
                             id:query;objectName:"libraryQuery";anchors.fill:parent;anchors.leftMargin:9;anchors.rightMargin:24
                             clip:true;font.pixelSize:13;color:page.ink;verticalAlignment:TextInput.AlignVCenter
-                            selectByMouse:true;selectionColor:"#b75c23"
+                            selectByMouse:true;selectionColor:B.Theme.deep
                             onTextChanged:{page.home=false;page.choose("");Qt.callLater(page.selectDefault)}
                             onAccepted:if(page.found.length)page.choose(page.found[0].id)
                             Label {anchors.fill:parent;text:"搜索作品或网站";color:page.dim;visible:!query.text&&!query.preeditText}
@@ -238,6 +189,7 @@ Rectangle {
                                 readonly property bool roomy:width>=226
                                 objectName:"entry"+index;x:5;width:nav.width-17;height:roomy?70:61;radius:5
                                 color:modelData.id===page.chosen?page.active:navHit.containsMouse?page.line:"transparent"
+                                Behavior on color {ColorAnimation {duration:105}}
                                 Rectangle {width:3;y:10;height:parent.height-20;visible:entry.modelData.id===page.chosen;color:page.accent}
                                 Art {x:9;y:8;width:entry.roomy?38:33;height:parent.height-16;work:page.currentArt(entry.modelData)}
                                 Label {x:entry.roomy?58:50;y:entry.roomy?13:11;width:parent.width-x-6;font.pixelSize:entry.roomy?14:13;text:(entry.modelData.favorite?"★ ":"")+entry.modelData.title;font.bold:true;color:entry.modelData.id===page.chosen?page.accent:page.ink}
@@ -301,6 +253,7 @@ Rectangle {
                             Rectangle {
                                 anchors.fill:parent;anchors.rightMargin:12;anchors.bottomMargin:9
                                 color:hover.containsMouse?page.line:page.posters?"transparent":page.panel
+                                Behavior on color {ColorAnimation {duration:105}}
                                 Art {id:cover;work:page.currentArt(tile.modelData);width:page.posters?parent.width:49;height:page.posters?parent.height-46:parent.height}
                                 Rectangle {
                                     visible:page.posters && tile.modelData.favorite
@@ -330,7 +283,10 @@ Rectangle {
 
 
                 ColumnLayout {
+                    id:localDetail
                     visible:!!page.work;Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
+                    NumberAnimation {id:workFade;target:localDetail;property:"opacity";from:.76;to:1;duration:165;easing.type:Easing.OutCubic}
+                    Connections {target:page;function onChosenChanged(){if(page.visible&&page.chosen)workFade.restart()}}
                     Art {
                         Layout.fillWidth:true;Layout.preferredHeight:Math.max(98,Math.min(220,page.height*.295))
                         work:page.work?page.currentArt(page.work):null;wide:true
@@ -383,6 +339,7 @@ Rectangle {
                                     selected:!!page.picked&&page.picked.episode.num===ep.modelData.num&&page.picked.episode.kind===ep.modelData.kind
                                     label:(ep.modelData.kind?ep.modelData.kind+" ":"")+Series.pad(ep.modelData.num)+(ep.modelData.seen?"  √":"")
                                     onGo:page.fileId=ep.modelData.files[0].ident
+                                    onDoubleGo:{page.fileId=ep.modelData.files[0].ident;page.play()}
                                     Rectangle {visible:ep.modelData.files.length>1;width:5;height:5;radius:3;color:page.accent;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:5}
                                 }
                             }

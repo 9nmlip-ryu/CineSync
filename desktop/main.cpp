@@ -305,6 +305,7 @@ void Desktop::preference(const QString &key,bool value) {
     if(key=="sync/wait"){prefs.setValue(key,value);room.bufferWait=value;if(!value)room.webHold({});}
     if(key=="skipHistory"){prefs.setValue(key,value);if(value)rememberPlayback();}
     if (key=="autoMatch") publishCatalogue();
+    if (key=="light") emit themeChanged();
     emit updated();
 }
 void Desktop::action(const QString &key,int id) {

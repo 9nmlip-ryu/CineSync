@@ -96,6 +96,7 @@ void Room::discover(){
     job->setFuture(QtConcurrent::run(openPlayers));
 }
 void Room::invalidate() {
+    pendingVolume=-1;
     if(ready)emit closingMedia();
     previousPlayer=0;opening=false;
     stopLoopback(this);page={};
@@ -110,6 +111,7 @@ void Room::invalidate() {
     emit timeChanged();
 }
 quint64 Room::beginOpen() {
+    pendingVolume=-1;
     if(ready)emit closingMedia();
     opening=true;
     stopLoopback(this);if(leading())page={};
@@ -256,6 +258,13 @@ void Room::pulse() {
     if(!ready)discover();
     dispatch();
 }
+void Room::setLocalVolume(int percent){
+    if(!ready||!state.valid||state.localVolume<0)return;
+    percent=qBound(0,percent,100);
+    if(browser)emit webVolume(percent);
+    else if(simulated){model.localVolume=state.localVolume=percent;emit timeChanged();}
+    else {pendingVolume=percent;dispatch();}
+}
 void Room::dispatch(){
     if (!online() || !ready || pollTicket!=0) return;
     auto now=clock.elapsed();
@@ -278,6 +287,7 @@ void Room::dispatch(){
         ingest(model,cmd.active);
     } else {
         applying=cmd.active;
+        cmd.localVolume=pendingVolume;pendingVolume=-1;
         pollTicket=epoch->load();
         poller.setFuture(QtConcurrent::run(exchangePlayer,target,cmd,epoch,pollTicket));
     }

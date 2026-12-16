@@ -7,6 +7,9 @@
 #include <QScrollArea>
 #include <QLabel>
 #include <QSlider>
+#include <QTreeWidget>
+#include <QDialogButtonBox>
+#include <QComboBox>
 #include <QApplication>
 #include <QMessageBox>
 #include <QCryptographicHash>
@@ -28,6 +31,8 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 
+bool validSearchUrl(QString);
+QVariantList parseSearch(const QByteArray&,const QVariantMap&,QString&);
 QVariantList parseFeed(const QByteArray &,bool,QString &);
 #define ENSURE(expr) do{if(!(expr)){qCritical()<<"Failed"<<__LINE__<<#expr;return 1;}}while(0)
 static bool write(const QString &s,const QByteArray &data){
@@ -249,15 +254,20 @@ int main(int argc,char **argv){
                 count=0;for(auto &r:v)if(r.toMap()["available"].toBool())++count;
                 qInfo()<<msg<<count;done=!waiting;
             });
-            d.request("lookup","1080p",0);
+            d.request("lookup","Sintel",0);
             ENSURE(QTest::qWaitFor([&]{return done;},30000));ENSURE(count>0);return 0;
         }
         ENSURE(d.modules().size()==7);
+        ENSURE(d.themeColors()["base"]=="#5aa7ff");
+        ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));
+        ENSURE(d.setThemeColor("#12AB67",true)&&d.themeColors()["base"]=="#12ab67");
         for(auto &m:d.modules())ENSURE(d.installed(m.toMap()["key"].toString()));
         for(auto k:{"sync","voice","library"})d.toggleModule(QString(k)=="library"?"download":k);
     }
     {
         Desktop d(dir,"");ENSURE(!d.installed("sync")&&!d.installed("voice")&&!d.enabled());
+        ENSURE(d.themeColors()["custom"]=="#12ab67"&&d.themeColors()["base"]=="#12ab67");
+        ENSURE(d.setThemeColor("#5aa7ff",false));
         ENSURE(d.modulePage("voice").isEmpty());for(auto k:{"voice","sync","download"})d.toggleModule(k);
     }
     {
@@ -422,9 +432,19 @@ int main(int argc,char **argv){
     ext.open(QUrl("ws://127.0.0.1:"+QString::number(desk.web.listenPort())));
     ENSURE(QTest::qWaitFor([&]{return ext.state()==QAbstractSocket::ConnectedState;},3000));
     ext.sendTextMessage(R"({"t":"bind","tab":"24","rid":1})");
-    ext.sendTextMessage(R"({"t":"state","tab":"24:0","pos":123,"dur":450,"playing":false})");
+    ext.sendTextMessage(R"({"t":"state","tab":"24:0","localVolume":62,"pos":123,"dur":450,"playing":false})");
     ENSURE(QTest::qWaitFor([&]{return desk.room.timeline()["position"].toDouble()==123;},2500));
     QSignalSpy commands(&ext,&QWebSocket::textMessageReceived);
+    ENSURE(desk.room.timeline()["volume"].toInt()==62);
+    desk.room.setLocalVolume(31);
+    ENSURE(QTest::qWaitFor([&]{
+        for(const auto &row:commands){
+            auto msg=QJsonDocument::fromJson(row.first().toString().toUtf8()).object();
+            if(msg["op"]=="localVolume"&&msg["tab"]=="24:0"&&msg["value"]==31)return true;
+        }
+        return false;
+    },1200));
+    ENSURE(!desk.room.timeline()["playing"].toBool()&&desk.room.timeline()["position"]==123);
     desk.room.seek(231);
     auto seekDelivered=QTest::qWaitFor([&]{
         for(auto &row:commands){
@@ -454,6 +474,38 @@ int main(int argc,char **argv){
     auto dm=parseFeed(R"(<rss><channel><item><title>test</title><link>http://share.dmhy.org/topics/view/a</link><enclosure url="magnet:?xt=urn:btih:0011223344556677889900112233445566778899&amp;dn=abc"/></item></channel></rss>)",false,err);
     ENSURE(dm.size()==1&&dm.first().toMap()["source"].toString().endsWith("8899"));
     ENSURE(parseFeed("<html>blocked</html>",false,err).isEmpty()&&!err.isEmpty());
+    ENSURE(validSearchUrl("https://example.org/rss?q={q}"));
+    ENSURE(!validSearchUrl("https://{q}.example.org/search")&&!validSearchUrl("file:///tmp/{q}"));
+    ENSURE(!validSearchUrl("https://a:b@example.org/?q={q}")&&!validSearchUrl("https://example.org/rss"));
+    auto sites=desk.searchSites();ENSURE(sites.size()>=9);
+    auto nyaa=parseSearch(R"(<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel><item><title>Test</title><link>https://nyaa.si/download/7.torrent</link><guid>https://nyaa.si/view/7</guid><nyaa:infoHash>0011223344556677889900112233445566778899</nyaa:infoHash><nyaa:seeders>23</nyaa:seeders></item></channel></rss>)",sites[2].toMap(),err);
+    ENSURE(nyaa.size()==1&&nyaa[0].toMap()["seeds"]==23&&nyaa[0].toMap()["source"].toString().startsWith("magnet:"));
+    auto yts=parseSearch(R"({"status":"ok","data":{"movies":[{"title":"Sintel","year":2010,"url":"https://yts.pw/movies/sintel","torrents":[{"quality":"1080p","hash":"0011223344556677889900112233445566778899"}]}]}})",sites[4].toMap(),err);
+    ENSURE(yts.size()==1&&yts[0].toMap()["category"]=="电影");
+    auto bay=parseSearch(R"([{"id":"24","category":"201","info_hash":"0011223344556677889900112233445566778899","name":"Sintel"}])",sites[5].toMap(),err);
+    ENSURE(bay.size()==1&&bay[0].toMap()["available"].toBool());
+    auto custom=parseSearch(R"(<rss><channel><item><title>A</title><link>https://example.org/show</link><enclosure url="https://not.example.org/bad.torrent"/></item></channel></rss>)",{{"url","https://example.org/rss?q={q}"},{"kind","rss"}},err);
+    ENSURE(custom.size()==1&&!custom[0].toMap()["available"].toBool());
+    // Exercise the actual provider editor, including the nested Add dialog.
+    QTimer::singleShot(80,&app,[&]{
+        auto d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto tree=d->findChild<QTreeWidget*>();if(!tree){d->reject();return;}
+        tree->topLevelItem(1)->setCheckState(0,Qt::Unchecked);
+        for(auto b:d->findChildren<QPushButton*>())if(b->text()=="添加网站"){
+            QTimer::singleShot(80,&app,[&]{
+                auto e=qobject_cast<QDialog*>(app.activeModalWidget());if(!e)return;
+                auto fields=e->findChildren<QLineEdit*>();
+                if(fields.size()!=2){e->reject();return;}
+                fields[0]->setText("自定义测试");fields[1]->setText("https://example.org/?q={q}");
+                e->findChild<QComboBox*>()->setCurrentIndex(1);e->accept();
+            });
+            b->click();break;
+        }
+        d->accept();
+    });
+    desk.editSearchSites();
+    auto saved=desk.searchSites();
+    ENSURE(saved.size()==sites.size()+1&&!saved[1].toMap()["enabled"].toBool()&&saved.last().toMap()["kind"]=="rss");
     auto input=dir+"/输入",output=dir+"/自定义";
     ENSURE(QDir().mkdir(input)&&QDir().mkdir(output));
     auto old=input+"/series.S01E01";
@@ -521,6 +573,27 @@ int main(int argc,char **argv){
     click(item("libraryEntry"));QTest::qWait(60);
     click(item("searchTab"));ENSURE(lib->property("online").toBool());
     ENSURE(item("searchTerm")->mapToScene({0,0}).y()>140&&item("searchTerm")->mapToScene({0,0}).y()<win->height()-80);
+    QVariantList releases;
+    auto release=[&](QString title,QString type="动画"){
+        releases<<QVariantMap{{"title",title},{"index",releases.size()},{"category",type},{"provider","Nyaa · 动漫花园"},{"seeds",43},{"size","631 MiB"},{"available",true},{"detail","https://example.org/item"}};
+    };
+    release("[星河字幕组] Cowboy Bebop [01-26] [1080p BDRip HEVC] [简日双语]");
+    for(int i=1;i<=26;++i)release(QString("[星河字幕组] 星际牛仔 - %1 [1080p BDRip HEVC] [简日双语]").arg(i,2,10,QChar('0')));
+    release("[风铃字幕社][星际牛仔][01][720p][繁中]");
+    release("Interstellar.2014.2160p.BluRay.HEVC","电影");
+    release("Interstellar (2014) 1080p WEB-DL","电影");
+    release("[星河字幕组] GNOSIA S02E03 [1080p]");
+    release("[星河字幕组] 古诺希亚 S01E02 [1080p]");
+    item("searchTerm")->setProperty("text","星");
+    emit desk.resultsReady(releases,"蜜柑计划 2   ·   动漫花园 28   ·   Nyaa 28",false);QTest::qWait(360);
+    auto searchView=item("resourceSearch");
+    ENSURE(searchView->property("workCount").toInt()==3&&searchView->property("groupCount").toInt()==2);
+    ENSURE(searchView->property("matches").toInt()==28);
+    if(app.arguments().contains("--snapshot"))win->grabWindow().save("search113.png");
+    click(item("releaseEpisode3"));ENSURE(searchView->property("episode").toInt()==3);
+    win->resize(795,560);QTest::qWait(220);
+    if(app.arguments().contains("--snapshot"))win->grabWindow().save("search113-small.png");
+    win->resize(before);QTest::qWait(70);
     click(item("openDownloads"));ENSURE(win->property("mode").toInt()==0&&lib->property("downloading").toBool()&&item("downloadPane")->isVisible());
     win->setProperty("mode",0);QTest::qWait(80);click(item("localTab"));
     QVariantList rows;int id=0;
@@ -540,6 +613,13 @@ int main(int argc,char **argv){
     choose("series/gnosia");ENSURE(lib->property("episodeCount").toInt()==21);
     lib->setProperty("fileId",7);QTest::qWait(80);ENSURE(lib->property("versionCount").toInt()==2);
     if(app.arguments().contains("--snapshot"))win->grabWindow().save("library-test.png");
+    QSignalSpy localPlay(lib,SIGNAL(action(QString,int)));
+    auto episode=item("episode3");
+    auto point=episode->mapToScene(episode->boundingRect().center()).toPoint();
+    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,point);QTest::qWait(80);
+    ENSURE(localPlay.isEmpty()&&lib->property("selectedId").toInt()==5);
+    QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,point);QTest::qWait(80);
+    ENSURE(localPlay.size()==1&&localPlay[0][0]=="play"&&localPlay[0][1]==5);
     auto split=item("workListDivider");
     const auto startWidth=item("workList")->width();
     ENSURE(startWidth>=295);
@@ -594,6 +674,20 @@ int main(int argc,char **argv){
     ENSURE(item("seatD5")->isVisible());
     click(item("seatD5"));
     ENSURE(QTest::qWaitFor([&]{return desk.room.info()["seats"].toList()[22].toMap()["name"]=="我";},1500));
+    ENSURE(item("playerVolume")->isEnabled()&&item("playerLibrary")->isVisible());
+    auto balancedControls=[&]{
+        auto center=[&](QString name){auto v=item(name);return v->mapToScene(v->boundingRect().center());};
+        const auto play=center("togglePlay");
+        return qAbs(center("playbackCard").x()-play.x())<=1 &&
+            center("sourceChoice").x()<center("playerLibrary").x()&&center("playerLibrary").x()<play.x()&&
+            center("playerVolume").x()>play.x()&&qAbs(center("playerVolume").y()-play.y())<=2;
+    };
+    ENSURE(balancedControls());
+    click(item("playerTitle"));ENSURE(!app.activeModalWidget());
+    desk.room.setLocalVolume(33);
+    ENSURE(desk.room.timeline()["volume"].toInt()==33);
+    click(item("playerLibrary"));ENSURE(win->property("mode")==0&&!lib->property("online").toBool()&&!lib->property("downloading").toBool());
+    click(item("movieTab"));
     bool playing=desk.room.timeline()["playing"].toBool();
     click(item("togglePlay"));
     ENSURE(QTest::qWaitFor([&]{return desk.room.timeline()["playing"].toBool()!=playing;},1800));
@@ -631,6 +725,7 @@ int main(int argc,char **argv){
     QMetaObject::invokeMethod(board,"reset");
     ENSURE(board->property("order")=="19234");
     win->resize(795,560);QTest::qWait(320);ENSURE(board->property("single").toBool());
+    ENSURE(balancedControls());
     auto lane=item("leftHallLane");auto bottom=item("playbackCard")->mapToScene({0,0});
     lane->setProperty("contentY",80);QTest::qWait(50);
     ENSURE(lane->property("contentY").toDouble()>0&&item("playbackCard")->mapToScene({0,0})==bottom);
@@ -642,6 +737,27 @@ int main(int argc,char **argv){
     QQuickWindow *options=nullptr;
     for(auto window:app.allWindows())if(window->objectName()=="optionsWindow")options=qobject_cast<QQuickWindow*>(window);
     ENSURE(options&&options->isVisible());
+    {
+        auto mainWindow=win;win=options;
+        QTest::qWait(180);
+        click(item("preset3"));ENSURE(desk.themeColors()["base"]=="#a38aff");
+        ENSURE(lib->property("accent").value<QColor>()==QColor(desk.themeColors()["accent"].toString()));
+        click(item("customAccent"));ENSURE(item("accentCode")->isVisible());
+        ENSURE(item("accentCode")->property("text")=="#12AB67");
+        ENSURE(item("accentPlane")->width()>200&&item("accentHue")->width()>200);
+        click(item("accentHue"));click(item("accentPlane"));
+        ENSURE(item("accentCode")->property("text")!="#12AB67");
+        click(item("accentCode"));QTest::keyClick(win,Qt::Key_A,Qt::ControlModifier);
+        for(auto key:{Qt::Key_2,Qt::Key_D,Qt::Key_C,Qt::Key_4,Qt::Key_A,Qt::Key_A})QTest::keyClick(win,key);
+        ENSURE(item("applyAccent")->isEnabled());
+        if(app.arguments().contains("--snapshot")){QTest::qWait(160);win->grabWindow().save("custom-theme.png");}
+        click(item("applyAccent"));ENSURE(desk.themeColors()["base"]=="#2dc4aa");
+        const auto darkAccent=desk.themeColors()["accent"];
+        desk.preference("light",true);ENSURE(desk.themeColors()["accent"]!=darkAccent);
+        desk.preference("light",false);
+        click(item("resetAccent"));ENSURE(desk.themeColors()["brand"]=="#5aa7ff");
+        win=mainWindow;
+    }
     for(int i=0;i<12;i++){
         auto tab=options->contentItem()->findChild<QQuickItem*>("preference"+QString::number(i));
         if(!tab){

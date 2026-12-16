@@ -109,7 +109,7 @@ void Room::demo(int guests){
         if(!online())return;
         chooseSeat("C3");
         setLocked(false);
-        useSimulator({true,true,4355,10143});
+        useSimulator({true,true,4355,10143,70});
         opened(beginOpen(),{{"title","星际穿越"}},1,false);
         const QStringList names{"小夏","小林","阿哲","小雨","阿澈","小溪","小鱼"};
         for(int i=0;i<qBound(1,guests,7);++i){
@@ -118,7 +118,7 @@ void Room::demo(int guests){
                 if(!bot->online()||bot->property("readyDemo").toBool())return;
                 bot->setProperty("readyDemo",true);
                 if(!i)bot->chooseSeat("C4");
-                bot->useSimulator({true,true,4355,10143});
+                bot->useSimulator({true,true,4355,10143,70});
                 bot->opened(bot->beginOpen(),{{"title","星际穿越"}},1,false);
                 if(!i)QTimer::singleShot(380,bot,[bot]{bot->sendChat("这段配乐好好听");});
             });
