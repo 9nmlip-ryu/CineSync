@@ -47,9 +47,18 @@ hdiutil create -quiet -srcfolder image -volname CineSync -fs HFS+ -format UDZO "
 hdiutil verify "$disk"
 mount="$PWD/mounted"
 hdiutil attach "$disk" -mountpoint "$mount" -readonly -nobrowse
-trap 'hdiutil detach "$mount"' EXIT
+detach_image() {
+  for attempt in 1 2 3; do
+    hdiutil detach "$mount" && return 0
+    sleep 2
+  done
+  return 1
+}
+trap detach_image EXIT
 codesign --verify --deep --strict "$mount/CineSync.app"
-export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+# The shipped Mac application uses Cocoa. Do not inherit a development Qt plugin path.
+unset QT_PLUGIN_PATH QML2_IMPORT_PATH DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH
+export QT_QPA_PLATFORM=cocoa QT_QUICK_BACKEND=software
 "$mount/CineSync.app/Contents/MacOS/CineSync" --smoke
 "$mount/CineSync.app/Contents/MacOS/CineSync" --smoke-bt
 "$mount/CineSync.app/Contents/MacOS/CineSync" --smoke-media
