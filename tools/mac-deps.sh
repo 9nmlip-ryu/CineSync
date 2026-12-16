@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
-brew install ninja pkgconf libtorrent-rasterbar nlohmann-json opus openssl@3
+if [[ "$(uname -m)" == arm64 ]]; then
+  brew install ninja pkgconf libtorrent-rasterbar nlohmann-json opus openssl@3
+fi
 if [[ ! -x "$HOME/Qt/6.8.3/macos/bin/macdeployqt" ]]; then
   python3 -m venv build-qt
   build-qt/bin/pip -q install 'aqtinstall>=3.2,<4'
