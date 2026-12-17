@@ -4,7 +4,7 @@
 
 **v1.1.0** · [Windows x64 安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-win64.zip) · [发行页和校验文件](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.1.0) · [Windows 使用说明](desktop/README.md) · [构建指南](BUILD.md)
 
-**macOS 15+** · [Apple 芯片版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-macOS-arm64.dmg) · [Intel 版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-macOS-x86_64.dmg) · [安装与平台差异](desktop/mac/README.md)
+**macOS 15+ · v1.0.0** · [Apple 芯片版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-arm64.dmg) · [Intel 版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-x86_64.dmg) · [安装与平台差异](desktop/mac/README.md)
 
 Mac 版使用临时签名，尚未通过 Apple 公证。下载后核对校验值，将应用拖入「应用程序」。
 
