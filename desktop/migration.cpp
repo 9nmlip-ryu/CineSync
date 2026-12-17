@@ -96,7 +96,7 @@ void Desktop::deleteLocal(const QVariantMap &row,bool permanent){
         }
     };
     add(path,video);
-    if(permanent)for(const auto &file:relatedFiles(path))add(file,fileStamp(file));
+    for(const auto &file:relatedFiles(path))add(file,fileStamp(file));
     list->setItemsExpandable(false);
     auto selected=[&]{
         QStringList files;

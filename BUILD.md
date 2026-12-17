@@ -1,6 +1,6 @@
 # 桌面端构建指南
 
-Windows 与 macOS 共享界面、媒体匹配、房间同步协议和语音处理代码。v1.1.0 发布 Windows 版本。macOS 安装包仍为 v1.0.0，构建该版请使用 v1.0.0 发行页列出的 Mac 源码提交。
+v1.1.1 仅发布 Windows x64。macOS 暂停维护，历史构建请使用 [Mac v1.0.0 对应的源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)。下方的 macOS 步骤供维护历史版本参考。
 
 ## macOS 15 及以上版本
 
@@ -50,7 +50,7 @@ Qt 6.8.3 的 TLS 插件使用 OpenSSL 3。升级旧构建环境时也要重新�
 
 默认构建正式版。使用 `./tools/build-desktop.ps1 -Deploy -Beta` 另行部署含单人演示和试听功能的测试版。两个版本使用同一构建缓存，请依次运行，并保留各自的独立部署目录。
 
-脚本先构建并执行六项 CTest，包括在下载任务菜单打开时刷新进度和移除列表行的回归测试。随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
+脚本先构建并执行 15 项 CTest，包括在下载任务菜单打开时刷新进度和移除列表行的回归测试。随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
 
 安装目录的 `CineSync.exe` 使用 Windows 原生启动器，客户端和运行库位于 `app`。图标资源已经随源码提供。修改 `assets/CineSync.svg` 后，在已配置 Qt 和 MinGW 的环境中执行 `cmake --build ../Dev/desktop-v1 --target refresh-icons` 重新生成 Windows、Qt 与扩展图标，然后重新构建。
 
@@ -98,7 +98,7 @@ MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机>
 
 发布者用 Node.js 和 PowerShell 7 执行 `node tools/build-feed.mjs 正式版部署目录 空输出目录 版本号 测试版部署目录`，从标准输入传入 Ed25519 发布密钥。只使用已通过打包校验的干净部署目录。不要将密钥放入部署目录、仓库、命令行参数或日志。
 
-v1.1.0 起使用新的更新验签公钥。已用 Windows DPAPI 在当前账户下保护发布密钥的维护者，可以使用 `pwsh -File tools/sign-feed.ps1 -KeyFile <受保护的密钥文件> -Stable <正式版目录> -Beta <测试版目录> -OutputDirectory <空目录> -Version 1.1.0`。受保护的文件仍需与代码和分发包分开存放。公开仓库只包含验签用的公钥。
+v1.1.0 起使用新的更新验签公钥。已用 Windows DPAPI 在当前账户下保护发布密钥的维护者，可以使用 `pwsh -File tools/sign-feed.ps1 -KeyFile <受保护的密钥文件> -Stable <正式版目录> -Beta <测试版目录> -OutputDirectory <空目录> -Version 1.1.1`。受保护的文件仍需与代码和分发包分开存放。公开仓库只包含验签用的公钥。
 
 将生成的四个组件包（正式应用、测试应用、共用运行库和旧版升级兼容入口）、两个渠道的 JSON 清单和两份签名作为同一正式 Release 的独立附件上传。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录，不会切换正在使用的版本。
 
@@ -106,10 +106,10 @@ v1.1.0 起使用新的更新验签公钥。已用 Windows DPAPI 在当前账户�
 
 修改扩展后请递增 `extension/manifest.json` 中的版本号。执行 `node tests/extension-update.mjs` 检查版本比较和重载时机。使用 `node tests/extension-browser.mjs "浏览器可执行文件路径"` 在独立临时配置中验证实际重载。请使用支持从命令行加载本地扩展的 Chromium 浏览器。
 
-执行 `node tests/episodes.mjs` 检查片名、集数、地址参数过滤。安装 server 依赖后，执行 `node tests/episode-browser.mjs "浏览器可执行文件路径"`。该测试在独立临时配置下播放合成视频，验证跨域嵌入、开放式 Shadow DOM、页面内切集、模拟影视库更新以及本机网页房间。执行 `node --test server/test/server.test.js` 检查普通网页同步和房间权限。
+执行 `node tests/extension-panel.mjs "浏览器可执行文件路径"` 检查桌面端与独立房间切换。执行 `node tests/episodes.mjs` 检查片名、集数、地址参数过滤。安装 server 依赖后，执行 `node tests/episode-browser.mjs "浏览器可执行文件路径"`。该测试在独立临时配置下播放合成视频，验证跨域嵌入、开放式 Shadow DOM、页面内切集、模拟影视库更新以及本机网页房间。执行 `node --test server/test/server.test.js` 检查普通网页同步和房间权限。
 
 ## 组成与第三方组件
 
 - `desktop/` 包含 C++ 和 QML 客户端及测试。`core/` 包含片源匹配逻辑。`transfer/` 是独立下载进程。`server/` 是可选网页房间服务。`extension/` 是 Chromium 浏览器扩展。
-- `native/` 包含部署所需的 x64 运行组件、第三方许可与精简版 FFmpeg 8.1.4 的对应源码归档。FFmpeg 仅处理音频，见 [构建配置](native/FFmpeg-BUILD.txt)。Opus、RNNoise、LiveKit、Mumble 和 KEMAR 的说明分别随组件或资源提供。
+- `native/` 包含部署所需的 x64 运行组件、第三方许可与精简版 FFmpeg 8.1.4 的对应源码归档。FFmpeg 用于音频对齐、探测媒体轨道和导出字幕，见 [构建配置](native/FFmpeg-BUILD.txt)。Opus、RNNoise、LiveKit、Mumble 和 KEMAR 的说明分别随组件或资源提供。
 - 客户端动态链接 Qt。Qt、编译器运行库、OpenSSL、libtorrent、Boost 等组件各自适用其随附许可。请保留发行包中及源码树中的第三方声明。仓库公开并不改变各组件的原有授权。

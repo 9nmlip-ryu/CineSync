@@ -177,17 +177,17 @@ Item {
             Behavior on height {NumberAnimation{duration:B.Theme.motion;easing.type:Easing.OutCubic}}
             clip:true
             readonly property string statusText:!roomPage.time.ready?"等待片源":roomPage.info.waiting?"等待缓冲":roomPage.time.playing?"正在播放":"已暂停"
-            readonly property string titleText:webPlayer.enabled?webPlayer.status:roomPage.info.local||(roomPage.info.film?roomPage.info.film+"  "+roomPage.info.ep:"选择本机片源")
+            readonly property string titleText:webPlayer.selected?webPlayer.status:roomPage.info.local||(roomPage.info.film?roomPage.info.film+"  "+roomPage.info.ep:"选择本机片源")
             RowLayout {
                 x:16;y:8;height:32;width:parent.width-32;spacing:roomPage.small?4:8
                 B.Combo {
                     id:sourceChoice;implicitWidth:roomPage.small?108:124;implicitHeight:32
                     objectName:"sourceChoice"
                     model:[(Qt.platform.os==="osx"?"本地播放":"PotPlayer"),"浏览器"]
-                    currentIndex:webPlayer.enabled?1:0
+                    currentIndex:webPlayer.selected?1:0
                     onActivated:index=>{
-                        webPlayer.enable(index===1)
-                        currentIndex=Qt.binding(()=>webPlayer.enabled?1:0)
+                        webPlayer.selectBrowser(index===1)
+                        currentIndex=Qt.binding(()=>webPlayer.selected?1:0)
                     }
                 }
                 B.Btn {

@@ -1,5 +1,6 @@
 #include "titles.h"
 #include "organize.h"
+#include "caption_io.h"
 #include <QFileInfo>
 #include <QDir>
 #include <QRegularExpression>
@@ -76,6 +77,13 @@ QHash<QString,QStringList> companionIndex(const QString &directory){
         if(videoExtensions.contains(ext))owners.insert(entry.completeBaseName().toCaseFolded(),entry.absoluteFilePath());
         else if(extensions.contains(ext))sidecars<<entry;
     }
+    for(const auto &sub:CaptionIO::subdirectories(directory)){
+        if(sub==QDir(directory).absolutePath()||sub==directory)continue;
+        const auto entries=QDir(sub).entryInfoList(QDir::Files|QDir::NoSymLinks);
+        bool localVideo=false;
+        for(const auto &f:entries)if(videoExtensions.contains(f.suffix().toLower()))localVideo=true;
+        if(!localVideo)for(const auto &f:entries)if(CaptionIO::subtitle(f.fileName()))sidecars<<f;
+    }
     QHash<QString,QStringList> result;
     for(const auto &file:sidecars){
         // Longest matching video stem wins. Identical titles with different
@@ -144,9 +152,10 @@ Filing planFiling(const QVariantMap &r,QString root,QString folder,QString name,
         auto companions=r.contains("scannedCompanions")?r["scannedCompanions"].toStringList():relatedFiles(job.source);
         for(const auto &path:companions){
             QFileInfo sidecar(path);
-            if(sidecar.absolutePath()!=fi.absolutePath()||!sidecar.fileName().startsWith(fi.completeBaseName()+".",Qt::CaseInsensitive))
+            if((sidecar.absolutePath()!=fi.absolutePath()&&(!CaptionIO::subtitle(path)||!CaptionIO::subdirectories(fi.absolutePath()).contains(sidecar.absolutePath())))||!sidecar.fileName().startsWith(fi.completeBaseName()+".",Qt::CaseInsensitive))
                 return fail("附件路径异常");
             add(sidecar);
+            if(job.to.indexOf(job.to.last())!=job.to.size()-1)return fail("附件重名，请先核对字幕目录");
         }
     }
     for(const auto &stamp:job.stamps)if(!stamp.links)return fail("文件不可访问或为链接");

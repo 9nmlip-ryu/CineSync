@@ -1,6 +1,7 @@
 #include "titles.h"
 #include "platform_paths.h"
 #include "desktop.h"
+#include "captions.h"
 #include "frozenframe.h"
 #include "vault.h"
 #include <QApplication>
@@ -21,6 +22,7 @@
 #include <QJsonArray>
 #include <QDateTime>
 #include <QCryptographicHash>
+#include <QRegularExpression>
 #include <cmath>
 
 QVariantList Desktop::aliases() const {return Titles::aliases();}
@@ -29,11 +31,13 @@ bool Desktop::matchesTitle(const QString &text,const QString &query,const QStrin
     return Titles::matches(text,query,titles);
 }
 
+QObject *Desktop::captionService() const {return subs;}
 Desktop::Desktop(const QString &base,const QString &worker):
     voice(base+"/voice.ini"),home(base), helper(worker), prefs(base+"/native.ini",QSettings::IniFormat) {
     static const int animationType=qmlRegisterType<FrozenFrame>("CineSync.Frames",1,0,"FrozenFrame");
     Q_UNUSED(animationType);
     QDir().mkpath(home+"/tasks");
+    subs=new Captions(this);
     QSettings index(home+"/titles.ini",QSettings::IniFormat);
     for(const auto &k:index.allKeys())titleRecords[k]=index.value(k).toMap();
     titleRefresh.setSingleShot(true);
@@ -66,6 +70,9 @@ Desktop::Desktop(const QString &base,const QString &worker):
         if(!installed("sync")||room.connected())return "请先退出当前房间";
         if(name.isEmpty())name=prefs.value("nickname").toString().simplified();
         if(name.isEmpty())name="朋友";
+        static const QRegularExpression phone(R"(^\+?(?:[\s().-]*\d){10,15}[\s().-]*$)");
+        if(phone.match(name.normalized(QString::NormalizationForm_KC)).hasMatch())
+            return "房间昵称疑似手机号，请改用其他昵称";
         if(!create&&link.startsWith("cinesync://"))room.join(name,link);
         else{
             const QString builtin="https://cinesync.9nmlip.workers.dev";
@@ -99,6 +106,7 @@ Desktop::Desktop(const QString &base,const QString &worker):
             library=std::move(result.rows);
             indexTitles(library);
             markDownloadSources();
+            subs->index();
             note=filingNote.isEmpty()?"选中作品后，可播放、一起看或整理文件":filingNote;
             classifyWorks();
             // A transfer may have finished after this scan took its snapshot.
@@ -249,7 +257,7 @@ void Desktop::scan() {
     auto roots=prefs.value("roots").toStringList();
     includeDownloadRoots(roots);
     if (roots.isEmpty()) {
-        library.clear();
+        library.clear();subs->index();
         note="添加目录后即可搜索本机影片";
         render();
         return;
@@ -318,7 +326,7 @@ void Desktop::preference(const QString &key,bool value) {
         prefs.setValue(key,value);
         syncExtension();
     }
-    if (QStringList{"disabled/art","disabled/organize","grid","light","downloads","autoMatch","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat"}.contains(key)) prefs.setValue(key,value);
+    if (QStringList{"disabled/search","disabled/art","disabled/organize","grid","light","downloads","autoMatch","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){
@@ -544,12 +552,19 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic) {
         if (exe.isEmpty()) return;
     }
     opening=row;
+    subs->prepare(row);
     announcing=announce;
     auto prior=room.activePlayer();
     if(!prior.window)prior=watching;
     ticket=room.online()?room.beginOpen():0;
     notify(QString("正在等待 %1 确认当前文件…").arg(platform::player));
-    player.setFuture(QtConcurrent::run(launchAndVerify,exe,row,prior));
+    player.setFuture(QtConcurrent::run([exe,row,prior]() mutable {
+        QString warning;
+        row["subtitleFile"]=CaptionIO::materialize(row,row.value("captionTrack").toMap(),row.value("captionShift").toInt(),row.value("captionCache").toString(),warning);
+        auto result=launchAndVerify(exe,row,prior);
+        if(result.window&&!warning.isEmpty())result.message="已播放  ·  "+warning;
+        return result;
+    }));
 }
 bool Desktop::smoke(const QString &path) {
     QDir().mkpath(path+"/partial");

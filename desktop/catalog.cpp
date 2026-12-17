@@ -1,4 +1,5 @@
 #include "titles.h"
+#include "caption_io.h"
 #include "platform_paths.h"
 #include "desktop.h"
 #include "art_selection.h"
@@ -54,13 +55,13 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=
         hash.addData(fp.read(65536));
         previous=pos;
     }
-    QString resolution,duration,tracks;
+    QString resolution,duration,tracks,report;
     const auto ffmpeg=QCoreApplication::applicationDirPath()+platform::ffmpeg;
     if (!quick && QFileInfo::exists(ffmpeg)) {
         QProcess probe;
         probe.start(ffmpeg,{"-nostdin","-hide_banner","-protocol_whitelist","file","-i",fi.absoluteFilePath()});
         if (!probe.waitForFinished(6000)) { probe.kill(); probe.waitForFinished(1000); }
-        const QString text=QString::fromUtf8(probe.readAllStandardError());
+        const QString text=QString::fromUtf8(probe.readAllStandardError());report=text;
         duration=QRegularExpression(R"(Duration: (\d+:\d+:\d+))").match(text).captured(1);
         auto pixels=QRegularExpression(R"(Video:[^\n]*?\b\d{2,5}x(\d{2,5})\b)").match(text);
         if (pixels.hasMatch()) resolution=pixels.captured(1)+"P";
@@ -71,6 +72,7 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=
     QVariantMap row{{"duration",seconds},{"bytes",size},
             {"sample",QString::fromLatin1(hash.result().toHex())},{"tracks",tracks},
             {"fraction",0.0},{"detail",fi.fileName()+"    ·    "+QLocale().formattedDataSize(size)}};
+    if(!quick){CaptionIO::inspect(row,report);row["movieHash"]=CaptionIO::movieHash(fp);row["captionVersion"]=1;}
     labelMovie(row,fi,parse,duration);
     return row;
 }
@@ -138,8 +140,8 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                     row=QJsonDocument::fromJson(q.value(3).toByteArray()).object().toVariantMap();
             }
             q.finish();
-            if (row["labelVersion"].toInt()!=3) {
-                if(!row.contains("quality")){
+            if (row["labelVersion"].toInt()!=3||(!importing&&row["captionVersion"].toInt()!=1)) {
+                if(!row.contains("quality")||(!importing&&row["captionVersion"].toInt()!=1)){
                     row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;
                 }else{

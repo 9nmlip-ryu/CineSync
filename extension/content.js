@@ -80,6 +80,7 @@
       open=show;box.hidden=!open;
       button.setAttribute('aria-expanded',String(open));
       light(roomOnline);
+      if(!open)refresh?.reset();
       if(open){
         if(!refresh)refresh=cinePanel(box,null,document.title);
         else refresh();

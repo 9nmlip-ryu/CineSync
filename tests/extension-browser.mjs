@@ -10,15 +10,16 @@ import {setTimeout as delay} from 'node:timers/promises';
 if(process.argv.length!==3)throw Error('Browser executable required');
 const work=mkdtempSync(join(tmpdir(),'cinesync-mv3-'));
 const live=join(work,'extension'),next=join(work,'next');
+const {key,version:current}=JSON.parse(readFileSync(new URL('../extension/manifest.json',import.meta.url)));
+const previous='2.9.0';
 let seen='';
 const server=createServer((req,res)=>{
-  if(['/2.8.0','/2.9.0'].includes(req.url))seen=req.url.slice(1);
+  if(['/'+previous,'/'+current].includes(req.url))seen=req.url.slice(1);
   res.writeHead(200);res.end('ok');
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');
 const base='http://127.0.0.1:'+server.address().port;
-const {key}=JSON.parse(readFileSync(new URL('../extension/manifest.json',import.meta.url)));
-for(const [dir,version] of [[live,'2.8.0'],[next,'2.9.0']]){
+for(const [dir,version] of [[live,previous],[next,current]]){
   mkdirSync(dir);
   writeFileSync(join(dir,'manifest.json'),JSON.stringify({name:'CineSync local test',version,key,
     manifest_version:3,background:{service_worker:'worker.js'},permissions:['storage'],host_permissions:['http://127.0.0.1/*']}));
@@ -31,11 +32,11 @@ const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run',
   '--disable-sync','--disable-background-networking','--user-data-dir='+join(work,'profile'),
   '--disable-extensions-except='+live,'--load-extension='+live,'about:blank'],{windowsHide:true,stdio:'ignore'});
 try {
-  for(const expected of ['2.8.0','2.9.0']){
+  for(const expected of [previous,current]){
     for(let n=0;n<100&&seen!==expected&&browser.exitCode===null;n++)await delay(150);
     if(seen!==expected)throw Error('Browser did not activate '+expected+' (saw '+(seen||'no extension')+')');
     console.log('Browser activated',seen);
-    if(seen==='2.8.0'){renameSync(live,join(work,'previous'));renameSync(next,live);}
+    if(seen===previous){renameSync(live,join(work,'previous'));renameSync(next,live);}
   }
 }finally{
   server.close();

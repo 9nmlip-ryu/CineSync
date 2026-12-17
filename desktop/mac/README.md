@@ -1,13 +1,16 @@
-# 在 Mac 上使用 CineSync
+# CineSync macOS 历史版本说明
+
+macOS 维护已暂停，DMG 已下架。以下说明仅供已有 v1.0.0 备份或使用[历史源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)构建的用户参考。
 
 支持 macOS 15 及以上版本。打开苹果菜单中的「关于本机」。显示 Apple M 系列芯片的 Mac 选择 `arm64`，Intel 处理器选择 `x86_64`。
 
 ## 安装与更新
 
-1. 从 [GitHub 正式发行页](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.0.0) 选择对应的 DMG。下载后可在终端运行 `shasum -a 256`，在命令后输入空格并拖入 DMG，将输出与发行页的校验值对照。
+1. 选择与本机架构匹配的 DMG。使用备份时，可在终端运行 `shasum -a 256`，在命令后输入空格并拖入 DMG，将输出与备份的校验清单对照。
 2. 双击打开磁盘映像，拖动 CineSync 到 Applications 文件夹，弹出磁盘映像，再从「应用程序」打开。
 3. 此构建使用临时签名，未做 Apple 公证。遇到无法验证开发者的提示时，确认来源和哈希后，在「系统设置 → 隐私与安全性」找到这次打开记录，选择「仍要打开」并确认。若提示文件损坏、含恶意软件或哈希不符，请停止安装。无需关闭系统安全功能。详见 [Apple 打开第三方应用的说明](https://support.apple.com/zh-cn/102445)。
-4. 后续从「设置 → 关于与更新 → 查看发行页」下载新映像，退出应用并替换原来的 CineSync.app。本机设置和索引位于应用包以外。
+
+本机设置和索引位于应用包以外。
 
 ## 一起看
 

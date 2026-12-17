@@ -1,6 +1,7 @@
 import QtQuick
 import "qrc:/ui" as B
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 import "Series.js" as Series
 
 Rectangle {
@@ -18,6 +19,19 @@ Rectangle {
     property string status
     property string summary
     property var provider:null
+    readonly property var captions:provider&&provider.captions?provider.captions:null
+    readonly property int captionVersion:captions?captions.revision:0
+    function subtitleStatus(entry){
+        let rev=captionVersion
+        if(!captions||!entry||!entry.files.length)return ({count:0})
+        let f=entry.files.find(v=>v.ident===selectedId)||entry.files[0]
+        return captions.status(f.ident)
+    }
+    function seasonLabel(s){
+        let count=s.entries.filter(e=>subtitleStatus(e).chinese).length
+        return s.label+"   ·   "+s.entries.length+" 集"+(captions?"   ·   中文 "+count:"")
+    }
+    LibraryCaptions {id:captionPopup;service:page.captions}
     property string chosen:""
     property int seasonId:-1
     property int fileId:0
@@ -319,7 +333,15 @@ Rectangle {
                         Label {visible:!!page.file&&!!page.file.position&&page.detailsWidth>510;text:page.file?page.picked.episode.label+" · "+page.file.badge:"";color:page.dim}
                         Btn {visible:page.syncEnabled&&!(page.file&&page.file.web);label:"一起看";onGo:if(page.file)page.action("together",page.file.ident)}
                         Item {Layout.fillWidth:true}
-                        Btn {label:"封面";visible:page.detailsWidth>350;onGo:page.request("art",page.chosen,page.selectedId)}
+                        Btn {
+                            objectName:"subtitleEntry";label:"字幕"
+                            visible:!!page.captions&&!!page.file&&!page.file.web
+                            onGo:{
+                                let ids=page.work.series?page.picked.season.entries.filter(e=>!e.kind).map(e=>
+                                    e===page.picked.episode?page.selectedId:e.files[0].ident):[]
+                                captionPopup.present(page.selectedId,page.work.title,ids)
+                            }
+                        }
                         Btn {label:page.detailsWidth<428?"管理":"管理作品";onGo:page.manageFile(page.selectedId)}
                     }
                     Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
@@ -331,7 +353,7 @@ Rectangle {
                             model:page.work?page.work.seasons:[]
                             delegate:Btn {
                                 required property var modelData
-                                y:5;label:modelData.label+"   ·   "+modelData.entries.length+" 集"
+                                y:5;label:page.seasonLabel(modelData)
                                 selected:page.picked?page.picked.season.id===modelData.id:false
                                 onGo:{page.seasonId=modelData.id;page.fileId=0;episodes.positionViewAtBeginning()}
                             }
@@ -343,13 +365,23 @@ Rectangle {
                         visible:page.work?page.work.series:false
                         GridView {
                             id:episodes;anchors.fill:parent;anchors.rightMargin:3;clip:true;boundsBehavior:Flickable.StopAtBounds
-                            cellWidth:(width-12)/Math.max(2,Math.min(7,Math.floor((width-12)/61)));cellHeight:45
+                            cellWidth:(width-12)/Math.max(2,Math.min(7,Math.floor((width-12)/78)));cellHeight:45
                             model:page.picked?page.picked.season.entries:[]
                             delegate:Item {
                                 id:ep;required property var modelData;required property int index
                                 objectName:"episode"+index;width:episodes.cellWidth;height:episodes.cellHeight
                                 Btn {
                                     width:ep.width-6;height:ep.height-6
+                                    readonly property var caption:page.subtitleStatus(ep.modelData)
+                                    HoverHandler {id:ccHover}
+                                    Controls.ToolTip.visible:ccHover.hovered&&!!caption.tip
+                                    Controls.ToolTip.text:caption.tip||""
+                                    Controls.ToolTip.delay:400
+                                    Label {
+                                        visible:parent.caption.count>0
+                                        text:"CC";font.pixelSize:9;font.bold:true;color:parent.caption.chinese?page.accent:page.dim
+                                        anchors.bottom:parent.bottom;anchors.right:parent.right;anchors.margins:3
+                                    }
                                     selected:!!page.picked&&page.picked.episode.num===ep.modelData.num&&page.picked.episode.kind===ep.modelData.kind
                                     label:(ep.modelData.kind?ep.modelData.kind+" ":"")+Series.pad(ep.modelData.num)+(ep.modelData.seen?"  √":"")
                                     onGo:page.fileId=ep.modelData.files[0].ident

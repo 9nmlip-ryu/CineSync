@@ -7,14 +7,17 @@ class WebPlayer final: public QObject {
     Q_OBJECT
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
+    Q_PROPERTY(bool selected READ selected NOTIFY changed)
     Q_PROPERTY(QString extensionVersion READ extensionVersion NOTIFY changed)
 public:
     explicit WebPlayer(Room &room);
     ~WebPlayer() override;
     QString status()const{return note;}
     bool enabled()const{return server.isListening();}
+    bool selected()const{return waitingForTab||!bound.isEmpty();}
     QString extensionVersion()const{return browserVersion;}
     Q_INVOKABLE void enable(bool on);
+    Q_INVOKABLE void selectBrowser(bool on);
     Q_INVOKABLE void release();
     quint16 listenPort()const{return server.serverPort();}
     void listen(quint16 port);
@@ -27,6 +30,8 @@ private:
     QPointer<QWebSocket> peer;
     QString browserVersion;
     QString note="浏览器扩展未连接",bound,frame,pendingTab;
+    bool waitingForTab=false;
+    quint64 waitingGeneration=0;
     void bindTab(QString tab);
     void accept();
     void receive(QWebSocket *socket,const QString &data);

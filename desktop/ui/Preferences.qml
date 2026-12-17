@@ -141,6 +141,7 @@ Window {
         readonly property var plugin:dataRow.plugin||null
         readonly property var manager:prefs.shell.signedAddons
         readonly property bool bundled:!!dataRow.key
+        readonly property var libraryFeed:Qt.platform.os==="windows"&&bundled&&key==="library"?desk.libraryUpdate:null
         readonly property bool present:bundled?dataRow.installed:!!plugin?.installed
         readonly property bool running:bundled?dataRow.enabled:!!plugin?.panel
         readonly property string key:dataRow.key||dataRow.id
@@ -160,10 +161,19 @@ Window {
                 Txt {
                     Layout.fillWidth:true;font.pixelSize:12
                     color:row.plugin?.failed?Theme.red:row.running&&row.present&&!row.dataRow.pending&&!row.dataRow.blocked?Theme.accent:Theme.dim
-                    text:row.bundled?row.dataRow.status:row.removed?"重启后移除":row.waiting?"重启后更新":
+                    text:row.bundled?row.dataRow.status+(row.libraryFeed&&row.present?"  ·  v"+row.libraryFeed.version:""):row.removed?"重启后移除":row.waiting?"重启后更新":
                         (row.plugin?.failed?"加载异常":!row.present?"未安装":row.running?"已启用":"已停用")
                         +(row.subscribed?"  ·  已订阅":"")+(row.present&&row.plugin?.version?"  ·  "+row.plugin.version.split(" ")[0]:"")
                 }
+            }
+            Btn {
+                objectName:"libraryUpdateButton"
+                visible:!!row.libraryFeed&&row.present&&row.running&&!row.dataRow.pending
+                enabled:!!row.libraryFeed&&!row.libraryFeed.busy&&!row.libraryFeed.pending
+                kind:row.libraryFeed?.offer?"primary":"normal"
+                text:row.libraryFeed?.pending?"待重启":row.libraryFeed?.busy?"请稍候":row.libraryFeed?.offer?"安装 "+row.libraryFeed.offer:"检查更新"
+                tip:"只检查并更新影视库"
+                onClicked:if(row.libraryFeed.offer)row.libraryFeed.install();else row.libraryFeed.check()
             }
             Btn {
                 visible:!row.bundled&&!row.removed
@@ -179,6 +189,7 @@ Window {
             }
             Btn {
                 objectName:"installLocalAddon"+row.suffix
+                visible:!row.bundled||!!row.dataRow.removable
                 enabled:!row.busy&&!row.removed&&(!row.bundled||row.dataRow.available)
                 kind:row.present?"normal":"outline"
                 text:row.bundled&&row.dataRow.wanted!==row.present?(row.present?"撤销卸载":"撤销安装"):(row.present?"卸载":"安装")
@@ -192,7 +203,7 @@ Window {
         Txt {
             visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:12
             color:row.plugin?.failed?Theme.red:Theme.dim
-            text:row.plugin?(row.plugin.failed?row.plugin.status:(row.plugin.notice||"")):""
+            text:row.libraryFeed?row.libraryFeed.status:row.plugin?(row.plugin.failed?row.plugin.status:(row.plugin.notice||"")):""
         }
         Line {
             visible:row.present&&!!row.plugin&&(row.expanded||!row.plugin.runtimePresent)
@@ -456,8 +467,8 @@ Window {
                 visible:prefs.page===6;title:"播放与同步"
                 Line {
                     label:"来源"
-                    Combo {model:[(Qt.platform.os==="osx"?"本地播放":"PotPlayer"),"浏览器"];currentIndex:webPlayer.enabled?1:0
-                        onActivated:webPlayer.enable(currentIndex===1)}
+                    Combo {model:[(Qt.platform.os==="osx"?"本地播放":"PotPlayer"),"浏览器"];currentIndex:webPlayer.selected?1:0
+                        onActivated:index=>{webPlayer.selectBrowser(index===1);currentIndex=Qt.binding(()=>webPlayer.selected?1:0)}}
                 }
                 Flag {label:"记住播放进度和偏移";key:"skipHistory";inverted:true}
                 Link {label:"本机续播记录";caption:"清空记录";onRun:desk.roomMenu("clearHistory")}
@@ -543,8 +554,8 @@ Window {
             }
             Group {
                 visible:prefs.page===8&&prefs.shell.hasSync;title:"同步服务器与网页播放"
-                Flag {label:"允许扩展直接创建和加入房间";key:"webBridge"}
-                Link {label:"网页播放器";caption:webPlayer.enabled?"解除绑定":"绑定网页";onRun:webPlayer.enable(!webPlayer.enabled)}
+                Flag {label:"启动时自动连接扩展，允许扩展建房和入房";key:"webBridge";fallback:true}
+                Link {label:"网页播放器";caption:webPlayer.selected?"解除绑定":"绑定网页";onRun:webPlayer.selectBrowser(!webPlayer.selected)}
                 Combo {id:servers;Layout.fillWidth:true;model:{let rev=prefs.serial;return desk.syncServers()}
                     currentIndex:Math.max(0,model.indexOf(desk.preferenceText("sync/default")))}
                 RowLayout {
@@ -564,7 +575,7 @@ Window {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.1.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+                visible:prefs.page===10;title:"CineSync v1.1.1  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
                 Link {visible:Qt.platform.os!=="osx";label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
             }
@@ -579,16 +590,18 @@ Window {
                     Item {Layout.fillWidth:true}
                     Btn {
                         objectName:"checkLocalAddon";text:"检查更新";kind:"normal"
-                        tip:moduleGroup.manager?.subscriptions.length?"检查所有已订阅的模组":"随客户端安装的模组通过客户端更新"
+                        tip:"检查影视库和所有已订阅的模组"
                         onClicked:{
+                            let library=Qt.platform.os==="windows"&&desk.installed("library")&&desk.libraryUpdate
+                            if(library)library.check()
                             if(moduleGroup.manager?.subscriptions.length)moduleGroup.manager.refresh("")
-                            else prefs.action("update")
+                            else if(!library)prefs.action("update")
                         }
                     }
                 }
                 Txt {
                     Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:Theme.dim;font.pixelSize:13
-                    text:moduleGroup.manager?.status||"可同时启用多个模组。随客户端安装的模组在重启后应用更改。"
+                    text:moduleGroup.manager?.status||"语音聊天和同步观影可独立停用。影视库包含资源搜索与下载。更改在重启后生效。"
                 }
                 Repeater {
                     model:desk.modules
@@ -610,6 +623,7 @@ Window {
             }
             Group {
                 visible:prefs.page===11&&prefs.shell.hasLibrary;title:"影视库设置"
+                Flag {label:"资源搜索与下载（重启生效）";key:"disabled/search";inverted:true}
                 Flag {label:"在线海报（重启生效）";key:"disabled/art";inverted:true}
                 Flag {label:"整理与迁移（重启生效）";key:"disabled/organize";inverted:true}
                 Link {visible:desk.installed("search");label:"搜索来源 · 管理内置和自定义网站";caption:"管理网站";onRun:desk.editSearchSites()}
@@ -620,6 +634,7 @@ Window {
                 Link {label:"仅显示其他目录的影片，保留原位置";caption:"添加媒体目录";onRun:desk.action("add",0)}
                 Link {visible:desk.installed("organize");label:"下载完成后自动整理、分类与目录模板";caption:"整理设置";onRun:desk.action("organize",0)}
                 Link {visible:desk.installed("organize");label:"查看文件去向、失败原因或撤销上次移动";caption:"整理记录";onRun:desk.action("filingHistory",0)}
+                Link {visible:desk.installed("library")&&desk.libraryUpdate?.version!=="1.1.0";label:"字幕来源与语言偏好";caption:"管理字幕";onRun:desk.captions.settings()}
                 Link {visible:desk.installed("art");label:"在线海报来源";caption:"海报设置";onRun:desk.action("artSettings",0)}
             }
         }

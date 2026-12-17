@@ -2,7 +2,19 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 Menu {
+    id:menu
     padding:5
+    // Basic's default background supplies the menu width. The ListView alone
+    // only measures height, so a custom background must size the rows too.
+    FontMetrics {id:metrics;font:menu.font}
+    implicitWidth:{
+        let preferred=196
+        for(let i=0;i<count;++i){
+            const row=itemAt(i)
+            if(row&&row.text)preferred=Math.max(preferred,Math.ceil(metrics.advanceWidth(row.text))+40)
+        }
+        return Math.min(preferred,Overlay.overlay?Overlay.overlay.width:preferred)
+    }
     background:Rectangle {radius:9;color:Theme.card;border.color:Theme.edge}
     enter:Transition {
         NumberAnimation {property:"opacity";from:0;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}

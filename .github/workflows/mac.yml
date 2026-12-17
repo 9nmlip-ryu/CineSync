@@ -2,7 +2,7 @@ name: macOS
 on:
   workflow_dispatch:
   push:
-    branches: [main, port/macos]
+    branches: [port/macos]
     paths: ['desktop/**', 'assets/**', 'extension/**', 'native/**', 'transfer/**', 'core/**', 'tools/mac*', '.github/workflows/mac.yml']
 permissions:
   contents: read

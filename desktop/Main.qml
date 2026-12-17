@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.1.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.1.1  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -278,7 +278,7 @@ ApplicationWindow {
                     text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
                     rounding:19;implicitHeight:38;implicitWidth:101;tip:"房间与连接";onClicked:win.connection()
                 }
-                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.enabled?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:13;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
+                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:13;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
                 B.Btn {
                     objectName:"scheduleBadge";visible:win.showSchedule
                     symbol:"clock";size:17;rounding:19;implicitHeight:38
@@ -334,6 +334,7 @@ ApplicationWindow {
         width:Math.max(0,parent.width-x);height:parent.height-y
         Page {
             id:lib;page:0;source:desk.modulePage("library")
+            onStatusChanged:if(status===Loader.Error&&desk.libraryUpdate)desk.libraryUpdate.failed()
             onLoaded:{
                 item.closable=false
                 item.savedListWidth=Number(desk.preferenceText("layout/libraryList"))||0
@@ -351,6 +352,7 @@ ApplicationWindow {
                 item.posters=Qt.binding(()=>desk.posters)
                 item.filterName=Qt.binding(()=>desk.filter)
                 item.status=Qt.binding(()=>desk.status)
+                if(desk.libraryUpdate)desk.libraryUpdate.loaded()
             }
             Connections {
                 target:lib.item;ignoreUnknownSignals:true

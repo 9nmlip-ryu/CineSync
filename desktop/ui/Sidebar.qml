@@ -27,8 +27,8 @@ Rectangle {
         if(channelInfo.id!==undefined)voice.action(op,channelInfo.id)
     }
     ActionMenu {
-        id:memberMenu
-        MenuItem {text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
+        id:memberMenu;objectName:"voiceMemberMenu"
+        MenuItem {objectName:"voiceOpenPrivateChat";text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
         MenuItem {text:"成员音量与座位";onTriggered:if(rail.person.id!==undefined)voice.memberVolume(rail.selectedPeer)}
         MenuItem {text:rail.person.muted?"恢复成员音量":"本地静音";onTriggered:rail.peerAction("mute")}
         MenuItem {text:rail.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:rail.peerAction("ignore")}
@@ -37,7 +37,7 @@ Rectangle {
         MenuItem {text:"成员详情与管理…";onTriggered:rail.peerAction("person")}
     }
     ActionMenu {
-        id:channelMenu
+        id:channelMenu;objectName:"voiceChannelMenu"
         MenuItem {text:rail.channelInfo.listening?"停止监听":"监听频道"
             enabled:!!rail.channelInfo.listening||(rail.talk.canListen&&rail.selectedChannel!==rail.talk.channel)
             onTriggered:rail.roomAction("listen")}
@@ -190,6 +190,7 @@ Rectangle {
                 delegate:Rectangle {
                     required property var modelData
                     readonly property var row:modelData
+                    objectName:row.channel?"voiceChannelRow"+row.id:row.person?"voiceMemberRow"+row.id:""
                     width:treeView.width;height:35;radius:7
                     color:mouse.containsMouse?Theme.hover:"transparent"
                     RowLayout {

@@ -31,6 +31,20 @@ void WebPlayer::enable(bool on){
     release();server.close();if(peer)peer->close();
     note="浏览器连接已关闭";emit changed();
 }
+void WebPlayer::selectBrowser(bool on){
+    // Keep the local bridge available when the user chooses a local player.
+    if(!on){
+        if(!frame.isEmpty())send({{"t","cmd"},{"tab",frame},{"op","pause"}});
+        release();
+        return;
+    }
+    enable(true);
+    if(!bound.isEmpty())return;
+    waitingForTab=enabled();
+    waitingGeneration=room.mediaGeneration();
+    if(waitingForTab)note="请在视频页点击「绑定本页」";
+    emit changed();
+}
 void WebPlayer::listen(quint16 port){
     if(server.isListening())return;
     note=server.listen(QHostAddress::LocalHost,port)?"请用扩展绑定当前视频标签页":"无法监听扩展端口，请退出其他版本的 CineSync";
@@ -52,24 +66,30 @@ void WebPlayer::accept(){
     }
 }
 void WebPlayer::release(){
-    pendingTab.clear();bound.clear();frame.clear();
+    waitingForTab=false;pendingTab.clear();bound.clear();frame.clear();
     if(room.webActive())room.useWeb(false);
     send({{"t","bound"},{"tab",QJsonValue::Null}});
     note="扩展未绑定";emit changed();
 }
 void WebPlayer::bindTab(QString tab){
-    pendingTab.clear();
+    waitingForTab=false;pendingTab.clear();
     if(!bound.isEmpty())release();
     room.useWeb(true);bound=tab;frame.clear();
     send({{"t","bound"},{"tab",bound}});
-    note="已绑定标签页 "+bound;emit changed();
+    note="已绑定网页";emit changed();
 }
 void WebPlayer::sync(){
     if(!pendingTab.isEmpty()){
         if(room.online()){bindTab(pendingTab);return;}
         if(!room.connected()){pendingTab.clear();note=room.info()["status"].toString();emit changed();}
     }
-    if(!bound.isEmpty()&&(!room.online()||!room.webActive()))release();
+    if(waitingForTab&&room.mediaGeneration()!=waitingGeneration){
+        waitingForTab=false;emit changed();
+    }
+    if(!bound.isEmpty()&&(!room.online()||!room.webActive())){
+        if(room.online()&&!frame.isEmpty())send({{"t","cmd"},{"tab",frame},{"op","pause"}});
+        release();
+    }
 }
 void WebPlayer::receive(QWebSocket *s,const QString &data){
     if(s!=peer||!enabled())return;
@@ -80,7 +100,7 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
         if(t=="ext_hello"&&QRegularExpression(R"(^\d{1,5}(\.\d{1,5}){2}$)").match(msg["version"].toString()).hasMatch()){
             browserVersion=msg["version"].toString();emit changed();
         }
-        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.1.0"},{"connected",room.online()},
+        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.1.1"},{"connected",room.online()},
               {"nickname",room.info()["nickname"].toString()},{"error",!room.connected()?room.info()["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
               {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});
@@ -109,7 +129,15 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
             if(!room.findChild<QObject*>("speakerLoopback"))feedAudio(&room,QByteArray::fromBase64(msg["pcm"].toString().toLatin1()),msg["pos"].toDouble());
             return;
         }
-        if(t=="page"&&tab==bound+":0"){room.webPage(msg["pageId"].toString(),msg["url"].toString());return;}
+        if(t=="page"&&tab==bound+":0"){
+            // Display the top-level watch title locally. Never forward it as room data.
+            QString title=msg["title"].toString().left(160).simplified();
+            static const QRegularExpression site(R"(\s*(?:[_\-|｜]\s*(?:哔哩哔哩(?:_bilibili)?|bilibili|YouTube))$)",QRegularExpression::CaseInsensitiveOption);
+            title.remove(site);
+            if(title.isEmpty()||title.contains("://")||title==bound)title="已绑定网页";
+            if(note!=title){note=title;emit changed();}
+            room.webPage(msg["pageId"].toString(),msg["url"].toString());return;
+        }
         if(t=="gone"&&frame==tab){frame.clear();room.webHold({});}
         if(t=="state"&&(frame.isEmpty()||frame==tab))room.webHold(msg["ad"].toBool()?"ad":msg["buffering"].toBool()?"buffering":"");
         if(t!="state"||msg["ad"].toBool()||msg["buffering"].toBool()||msg["seeking"].toBool())return;

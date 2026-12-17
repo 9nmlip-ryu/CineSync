@@ -13,3 +13,11 @@ function normalOrigin(text){
 }
 function normalCode(text){return String(text||'').trim().toUpperCase().replace(/[\s_]+/g,'-');}
 function validServer(origin){return origin===DEFAULT_SERVER;}
+
+function roomAlias(value){
+  return String(value||'').replace(/\s+/g,' ').trim().slice(0,20);
+}
+function phoneAlias(value){
+  const digits=String(value||'').normalize('NFKC').replace(/[\s().\-‐‑–—\u200b-\u200f]/g,'');
+  return /^\+?\d{10,15}$/.test(digits);
+}

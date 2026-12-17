@@ -1,29 +1,28 @@
 CineSync 内置的精简 FFmpeg
 ========================
 
-文件：native/ffmpeg.exe（Windows x64，2,437,632 字节）
-SHA-256：43bde694bbfd3ac3a45f70b5b0531c7adad18673f52e818806ccdc2c13eb4fcb
+文件：native/ffmpeg.exe（Windows x64，5,108,736 字节）
+SHA-256：6a9fbf0abe44701fc34075dd35cb5fca7a16b64eb3d33ea0a43e95e2dbff0ea3
 版本：FFmpeg 8.1.4，许可：LGPL 2.1 或更高版本（见 LICENSE-FFmpeg.txt）
-用途：只把本机影片的一段音轨解码成 8 kHz 单声道 PCM，供自动对齐比对；不含网络、视频解码、转码或录屏功能。
+用途：将本机影片音轨解码成 8 kHz 单声道 PCM 供自动对齐，读取媒体轨道并导出本机选中的字幕。支持复制 SRT、ASS、WebVTT、PGS 和把 MOV Text 转成 SRT。未启用网络、视频解码、视频转码或录屏。
 调用方式：程序只按自身目录的绝对路径调用 native\ffmpeg.exe，不从 PATH 或当前目录查找。
 
 对应源码：ffmpeg-8.1.4.tar.xz
   SHA-256：8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
   随本版本的源码发布包一起提供（FFmpeg-8.1.4-source.zip），也可从 https://ffmpeg.org/releases/ 获取。
 
-构建：Linux 上用 Zig 0.13.0 的 Clang 交叉编译到 x86_64-windows-gnu，脚本见 ffmpeg-build/build.sh 与 ffmpeg-build/wincc
-（脚本中的 /workspace/work/... 为原构建机路径，使用时改为本机路径）。主要配置：
+构建：本地字幕版使用 Windows x64、Git Bash、MinGW-w64 GCC 13.1.0、mingw32-make。解开上述 ZIP 和其中的 tar.xz，进入 ffmpeg-8.1.4，执行 bash /path/to/native/ffmpeg-subtitles.sh。压缩包内附的 Zig 脚本仅用于旧音频版。主要配置：
 
   --arch=x86_64 --target-os=mingw32 --enable-cross-compile --disable-pthreads --enable-w32threads
   --disable-debug --disable-doc --disable-x86asm --disable-inline-asm --disable-network --disable-autodetect
   --disable-everything --disable-ffprobe --disable-ffplay --disable-avdevice --disable-swscale --enable-small
-  --enable-static --disable-shared --enable-ffmpeg --enable-protocol=file,pipe --enable-muxer=pcm_s16le
-  --enable-encoder=pcm_s16le
+  --enable-static --disable-shared --enable-ffmpeg --enable-protocol=file,pipe --enable-muxer=pcm_s16le,srt,ass,webvtt,sup
+  --enable-encoder=pcm_s16le,srt
   --enable-demuxer=matroska,mov,mpegts,mpegps,avi,flv,ogg,mp3,wav,flac,aac,ac3,eac3,dts
-  --enable-decoder=aac,aac_latm,ac3,eac3,dca,mlp,truehd,flac,opus,vorbis,alac,mp3,mp2,pcm_s16le,pcm_s24le,
+  --enable-decoder=mov_text,aac,aac_latm,ac3,eac3,dca,mlp,truehd,flac,opus,vorbis,alac,mp3,mp2,pcm_s16le,pcm_s24le,
                    pcm_s32le,pcm_f32le,pcm_s16be,pcm_s24be,pcm_bluray
   --enable-parser=aac,aac_latm,ac3,dca,flac,mpegaudio,opus,vorbis,mlp,h264,hevc,av1,mpegvideo
   --enable-filter=aresample,anull,aformat,atrim
-  --extra-cflags="-ffunction-sections -fdata-sections -Oz" --extra-ldflags="-s"
+  --extra-cflags="-ffunction-sections -fdata-sections -Os" --extra-ldflags="-s -static"
 
 替换：可以用同样配置（或功能更多的 LGPL 版本）自行编译 ffmpeg.exe 覆盖 native\ffmpeg.exe，程序无需修改。

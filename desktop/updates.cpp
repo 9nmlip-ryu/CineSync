@@ -24,7 +24,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.1.0";
+constexpr auto version="1.1.1";
 constexpr auto feed="https://github.com/9nmlip-ryu/CineSync/releases/latest/download/";
 constexpr auto bridge="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/";
 constexpr qint64 maxBytes=400ll*1024*1024;

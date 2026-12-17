@@ -274,7 +274,9 @@ int main(int argc,char **argv){
             d.request("lookup","Sintel",0);
             ENSURE(QTest::qWaitFor([&]{return done;},30000));ENSURE(count>0);return 0;
         }
-        ENSURE(d.modules().size()==4);
+        ENSURE(d.modules().size()==3);
+        ENSURE(!d.modules()[0].toMap()["removable"].toBool()&&!d.modules()[1].toMap()["removable"].toBool());
+        ENSURE(d.modules()[2].toMap()["removable"].toBool()&&d.modules()[2].toMap()["key"]=="library");
         const auto extension=d.extensionPath();
         ENSURE(extension.startsWith(dir)&&d.syncExtension());
         QCoreApplication::instance()->setProperty("extensionSetupTest",true);
@@ -293,14 +295,16 @@ int main(int argc,char **argv){
         ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(R"({"version":"99.0.0"})")>0);
         mf.close();ENSURE(d.syncExtension()&&d.extensionStatus().contains("99.0.0"));
         ENSURE(QFile::remove(mf.fileName())&&d.syncExtension()&&mf.open(QFile::ReadOnly));
-        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="2.9.0");mf.close();
+        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="2.9.1");mf.close();
         ENSURE(QFile::exists(extension+"/watch.js"));
         ENSURE(d.themeColors()["base"]=="#5aa7ff");
         ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));
         ENSURE(d.setThemeColor("#12AB67",true)&&d.themeColors()["base"]=="#12ab67");
         for(auto &m:d.modules())ENSURE(d.installed(m.toMap()["key"].toString()));
         d.setModuleEnabled("voice",false);
-        d.toggleModule("sync");d.toggleModule("search");
+        d.toggleModule("voice");d.toggleModule("sync");d.toggleModule("search");
+        ENSURE(d.modules()[0].toMap()["wanted"].toBool()&&d.modules()[1].toMap()["wanted"].toBool());
+        d.setModuleEnabled("sync",false);d.preference("disabled/search",true);
         ENSURE(d.modules()[0].toMap()["pending"].toBool());
     }
     {
@@ -308,8 +312,8 @@ int main(int argc,char **argv){
         ENSURE(d.themeColors()["custom"]=="#12ab67"&&d.themeColors()["base"]=="#12ab67");
         ENSURE(d.setThemeColor("#5aa7ff",false));
         ENSURE(d.modulePage("voice").isEmpty());ENSURE(!d.installed("search")&&d.installed("library"));
-        ENSURE(d.modules()[0].toMap()["installed"].toBool()&&!d.modules()[1].toMap()["installed"].toBool());
-        d.setModuleEnabled("voice",true);d.toggleModule("sync");d.toggleModule("download");
+        ENSURE(d.modules()[0].toMap()["installed"].toBool()&&d.modules()[1].toMap()["installed"].toBool());
+        d.setModuleEnabled("voice",true);d.setModuleEnabled("sync",true);d.preference("disabled/search",false);
     }
     {
         Desktop restored(dir,"");
@@ -490,12 +494,18 @@ int main(int argc,char **argv){
     desk.room.host("Test","127.0.0.1",0);
     ENSURE(QTest::qWaitFor([&]{return desk.room.online();},3000));
     desk.web.listen(0);
+    ENSURE(desk.setting("webBridge")&&desk.web.enabled()&&!desk.web.selected());
     QWebSocket ext("chrome-extension://kaefmodcghmfdebcmpjefhkbecekhgmc");
     ext.open(QUrl("ws://127.0.0.1:"+QString::number(desk.web.listenPort())));
     ENSURE(QTest::qWaitFor([&]{return ext.state()==QAbstractSocket::ConnectedState;},3000));
     ext.sendTextMessage(R"({"t":"bind","tab":"24","rid":1})");
     ext.sendTextMessage(R"({"t":"state","tab":"24:0","localVolume":62,"pos":123,"dur":450,"playing":false})");
     ENSURE(QTest::qWaitFor([&]{return desk.room.timeline()["position"].toDouble()==123;},2500));
+    ENSURE(desk.web.selected()&&desk.web.status()=="已绑定网页");
+    ext.sendTextMessage(R"({"t":"page","tab":"24:0","pageId":"local","url":"","title":"测试影片 第2集_哔哩哔哩_bilibili"})");
+    ENSURE(QTest::qWaitFor([&]{return desk.web.status()=="测试影片 第2集";},1500));
+    ext.sendTextMessage(R"({"t":"page","tab":"24:5","title":"内嵌广告"})");
+    ext.sendTextMessage(R"({"t":"page","tab":"23:0","title":"其他标签页"})");
     QSignalSpy commands(&ext,&QWebSocket::textMessageReceived);
     ENSURE(desk.room.timeline()["volume"].toInt()==62);
     desk.room.setLocalVolume(31);
@@ -517,6 +527,23 @@ int main(int argc,char **argv){
     },3000);
     if(!seekDelivered)for(auto &row:commands)qWarning()<<row.first().toString();
     ENSURE(seekDelivered);
+    ENSURE(desk.web.status()=="测试影片 第2集");
+    const auto localTicket=desk.room.beginOpen();
+    ENSURE(desk.room.online()&&!desk.room.webActive()&&!desk.web.selected()&&desk.web.enabled());
+    ENSURE(QTest::qWaitFor([&]{
+        for(const auto &row:commands){
+            auto msg=QJsonDocument::fromJson(row.first().toString().toUtf8()).object();
+            if(msg["op"]=="pause"&&msg["tab"]=="24:0")return true;
+        }
+        return false;
+    },1500));
+    desk.room.failed(localTicket,"test");
+    ext.sendTextMessage(R"({"t":"bind","tab":"25","rid":3})");
+    ENSURE(QTest::qWaitFor([&]{return desk.web.selected()&&desk.room.webActive();},1500));
+    desk.web.selectBrowser(false);
+    ENSURE(!desk.web.selected()&&desk.web.enabled()&&desk.room.online());
+    desk.web.selectBrowser(true);ENSURE(desk.web.selected());
+    desk.web.selectBrowser(false);ENSURE(!desk.web.selected());
     Room viewer;viewer.join("Guest",desk.room.invitation());
     ENSURE(QTest::qWaitFor([&]{return viewer.online()&&desk.room.info()["members"].toList().size()>1;},3000));
     desk.roomMenu("disconnect");
@@ -764,6 +791,27 @@ int main(int argc,char **argv){
     QTest::keyClick(win,Qt::Key_Return);
     ENSURE(QTest::qWaitFor([&]{return desk.room.messages().last().toMap()["text"]=="电影消息";},1700));
     click(item("voiceTab"));ENSURE(win->property("mode")==3);
+    // Right-click in the full window. A styled Menu can be open but only as wide as its padding.
+    auto voiceMenu=[&](QString kind,int id,int count){
+        auto row=item("voice"+kind+"Row"+QString::number(id));
+        auto menu=win->findChild<QObject*>("voice"+kind+"Menu");
+        if(!menu||!row->isVisible())return false;
+        QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,row->mapToScene(row->boundingRect().center()).toPoint());
+        if(!QTest::qWaitFor([&]{return menu->property("opened").toBool();},1300))return false;
+        qInfo()<<"Voice menu"<<kind<<menu->property("count")<<menu->property("availableWidth");
+        bool ok=menu->property("count").toInt()>=count&&menu->property("availableWidth").toReal()>=165;
+        if(ok&&kind=="Member"){
+            auto entry=item("voiceOpenPrivateChat");
+            if(!entry->isVisible()||entry->width()<165)return false;
+            click(entry);
+            ok=desk.voice.info()["peer"].toInt()==id;
+            desk.voice.privateChat(-1);
+        }else QTest::keyClick(win,Qt::Key_Escape);
+        return QTest::qWaitFor([&]{return !menu->property("visible").toBool();},1200)&&ok;
+    };
+    ENSURE(win->width()>780);
+    ENSURE(voiceMenu("Channel",0,8));
+    ENSURE(voiceMenu("Member",2,7));
     auto messageInput=item("voiceMessage");click(messageInput);messageInput->setProperty("text","draft");
     desk.voice.privateChat(2);QTest::qWait(80);ENSURE(messageInput->property("text").toString().isEmpty());
     messageInput->setProperty("text","messageInput");QTest::keyClick(win,Qt::Key_Return);QTest::qWait(100);

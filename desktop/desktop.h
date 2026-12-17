@@ -28,8 +28,14 @@ QVariantMap oneMovie(const QString &path);
 struct LaunchResult {QString message; quintptr window=0;};
 LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior);
 
+class Captions;
 class Desktop final : public QObject {
+    friend class Captions;
+    Captions *subs;
     Q_OBJECT
+    QObject *libraryUpdate=nullptr;
+    Q_PROPERTY(QObject *libraryUpdate MEMBER libraryUpdate CONSTANT)
+    Q_PROPERTY(QObject *captions READ captionService CONSTANT)
     Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
     Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
     Q_PROPERTY(int titleRevision READ titleRevision NOTIFY titlesChanged)
@@ -51,6 +57,7 @@ class Desktop final : public QObject {
 public:
     Desktop(const QString &directory, const QString &worker);
     ~Desktop() override;
+    QObject *captionService() const;
     QVariantList movies() const { return visible; }
     QVariantList aliases() const;
     int titleRevision()const{return revision;}
@@ -107,7 +114,7 @@ public:
     Q_INVOKABLE bool switchRoom(QString nick,QString invite,QString address,int port,bool withVoice);
     Q_INVOKABLE void uiValue(const QString &key,int value);
     Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="libraryList"||key=="split"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
-    Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,false).toBool();}
+    Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge").toBool();}
     void listenBookmarks(quint16 port=52522);
     quint16 bookmarkPort=0;
     Room room;

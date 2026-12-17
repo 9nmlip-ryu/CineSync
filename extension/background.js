@@ -89,6 +89,8 @@ function navigate(url,force=false){
 function statusDesktop(r){
   ds=r;
   if(mode==='cloud')return;
+  // A restored worker may still remember a tab from a previous desktop process.
+  if(r.bound_tab===null&&mode==='desktop'){mode=null;bind(null);}
   if(r.bound_tab!=null && (bound!==+r.bound_tab || mode!=='desktop')){
     mode='desktop';bind(+r.bound_tab);
   }
@@ -109,9 +111,11 @@ function connectDesktop(){
   s.onclose=()=>{
     if(s!==desktop)return;
     desktop=null;ds={};
-    if(mode==='desktop'&&bound!=null)tabPost(bound,{t:'cmd',op:'offline'});
+    for(const resolve of requests.values())resolve({ok:false,text:'桌面版已断开，请重新确认建房方式'});
+    requests.clear();
+    if(mode==='desktop'){mode=null;lastError='';bind(null);}
     paint();
-    setTimeout(connectDesktop,4000);
+    // The periodic check below already reconnects, also while the panel is closed.
   };
   s.onmessage=e=>{
     if(s!==desktop||mode==='cloud')return;
@@ -127,6 +131,15 @@ function connectDesktop(){
       else ports.get(m.tab)?.postMessage(m);
     }
   };
+}
+// Discovery must wait for a CineSync reply, not just an open TCP socket.
+async function findDesktop(){
+  if(active||mode==='cloud')return false;
+  if(!desktop)connectDesktop();
+  const socket=desktop;
+  for(let n=0;n<40&&socket===desktop&&!ds.ok;n++)
+    await new Promise(resolve=>setTimeout(resolve,25));
+  return socket===desktop&&online(socket)&&!!ds.ok;
 }
 function invite(link){
   let u;try{u=new URL(link);}catch{}
@@ -229,7 +242,11 @@ function connectCloud(){
   };
 }
 async function beginCloud(msg,id){
-  if(online(desktop))throw Error('已切换到桌面版，请重新点击');
+  function checkRoute(){
+    if(online(desktop)&&msg.route!=='web')throw Error('已切换到桌面版，请重新点击');
+    if(online(desktop)&&(bound!=null||ds.bound_tab!=null))throw Error('请先解除桌面版的网页绑定');
+  }
+  checkRoute();
   if(mode==='cloud')throw Error('请先退出当前房间');
   const name=(msg.name||'').trim().slice(0,20)||'朋友';
   let link=(msg.link||'').trim();
@@ -258,9 +275,11 @@ async function beginCloud(msg,id){
   }
   invite(link);
   await prefs.set({name});
-  if(active||online(desktop))throw Error('当前模式已变化，请重试');
+  if(active)throw Error('当前模式已变化，请重试');
+  checkRoute();
   mode='cloud';lastError='';
   if(desktop){const old=desktop;desktop=null;old.close();}
+  ds={};
   active={link,token,name,tab:id};await session.set({cloud:active});
   bind(id);connectCloud();
 }
@@ -323,7 +342,11 @@ const init=(async()=>{
   if(old.bound!=null){
     try{await chrome.tabs.get(old.bound);bound=old.bound;}catch{await session.clear();}
   }
-  if(old.cloud&&bound===old.cloud.tab){mode='cloud';active=old.cloud;connectCloud();}
+  if(old.cloud&&bound===old.cloud.tab){
+    mode='cloud';active=old.cloud;
+    if(phoneAlias(active.name)){active.name='朋友';await session.set({cloud:active});}
+    connectCloud();
+  }
   else {if(bound!=null)mode='desktop';connectDesktop();}
 })();
 // This is only a local version check. No website or WebSocket peer can
@@ -412,18 +435,26 @@ async function handle(m,sender){
     return {ok:true};
   }
   if(m.op==='status'){
-    if(online(desktop)){const info=await desktopCall({t:'status_req'});if(info.ok)statusDesktop(info);}
+    if(await findDesktop()){
+      const info=await desktopCall({t:'status_req'});
+      if(info.ok)statusDesktop(info);
+    }
     const {name}=await prefs.get(['name']);
+    const alias=roomAlias(name||ds.nickname);
     const unsupported=active&&me===room?.leader&&manualRequested&&Date.now()-manualRequested>5000;
-    return {ok:true,bound,here:id===bound,desktop:online(desktop),connected:ready()&&!unsupported,inRoom:ds.connected,
-      active:!!active,name:name||ds.nickname,cloudDesktop:ds.cloud,localRoom:(room?.page?.id==='local'||ds.localRoom),link:active?.link||ds.room_link||'',
+    return {ok:true,bound,here:id===bound,desktop:online(desktop)&&!!ds.ok,connected:ready()&&!unsupported,inRoom:ds.connected,
+      active:!!active,name:phoneAlias(alias)?'朋友':alias,cloudDesktop:ds.cloud,localRoom:(room?.page?.id==='local'||ds.localRoom),link:active?.link||ds.room_link||'',
       me,leader:room?.leader,host:room?.host,all:room?.all,members:room?.members,waiting:room?.waiting,
       error:unsupported?'此服务器尚不支持普通网页建房，请使用桌面版建房或升级同步服务':lastError||ds.error,
       rtt:mode==='cloud'?rtt:0,video:!!local&&Date.now()-local.rx<4000};
   }
   if(m.op==='create'||m.op==='join'){
-    // 桌面版在线时由桌面版按它自己的可信列表校验
-    if(m.op==='join' && !online(desktop) && !m.link?.startsWith('cinesync://'))invite(m.link);
+    if(active)return {ok:false,text:'请先退出独立网页房间'};
+    m.name=roomAlias(m.name);
+    if(phoneAlias(m.name))return {ok:false,text:'昵称疑似手机号，请改用其他昵称'};
+    const useDesktop=m.route!=='web'&&await findDesktop();
+    if(!useDesktop&&m.route==='desktop')return {ok:false,text:'桌面版已断开，请重新确认建房方式'};
+    if(m.op==='join'&&!useDesktop)invite(m.link);
     if(m.op==='create'){
       const url=sender.tab?sender.url:(await chrome.tabs.get(id)).url;
       if(!/^https?:\/\//i.test(url))return {ok:false,text:'请在普通网页的视频播放页创建房间'};
@@ -432,8 +463,7 @@ async function handle(m,sender){
         if(!video)return {ok:false,text:'未发现网页视频，请播放正片或刷新网页后重试'};
       }
     }
-    if(!online(desktop)&&desktop?.readyState===0)await new Promise(r=>setTimeout(r,220));
-    if(online(desktop)){
+    if(useDesktop){
       if(ds.version&&ds.version.startsWith('2.3.'))throw Error('请同步更新桌面版至 2.5，或退出桌面版使用网页房间');
       lastError='';
       const result=await desktopCall({t:'bind',tab:String(id),title:m.title,
@@ -446,6 +476,8 @@ async function handle(m,sender){
   else if(m.op==='bind'){
     const res=await desktopCall({t:'bind',tab:String(id),title:m.title,link:m.link,force:m.force});
     if(!res.ok)return res;
+  }else if(m.op==='unbind'&&!active){
+    return desktopCall({t:'unbind'});
   }else if(m.op==='stop'){
     if(ds.cloud && online(desktop))return desktopCall({t:'leave_cloud'});
     if(mode==='cloud')leaveCloud();

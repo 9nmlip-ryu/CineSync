@@ -16,7 +16,7 @@ if ($LocalAddon) {
 }
 $transfer = "$root\Dev\transfer"
 if ((Split-Path -Leaf $source) -ne "Source") { $transfer = "$root\Dev\transfer-v1" }
-& $cmake -S "$source\desktop" -B $build -G Ninja "-DCINESYNC_LOCAL_ADDON=$LocalAddon" "-DCINESYNC_BETA=$($Beta.IsPresent)" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=$compiler\gcc.exe" "-DCMAKE_CXX_COMPILER=$compiler\g++.exe"
+& $cmake -S "$source\desktop" -B $build -G Ninja "-DCINESYNC_LOCAL_ADDON=$LocalAddon" "-DCINESYNC_LIBRARY_BASE=" "-DCINESYNC_LIBRARY_FIXTURE=" "-DCINESYNC_BETA=$($Beta.IsPresent)" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=$compiler\gcc.exe" "-DCMAKE_CXX_COMPILER=$compiler\g++.exe"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & $cmake --build $build --parallel 4
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -59,7 +59,7 @@ if ($Deploy) {
     Copy-Item -LiteralPath "$build\libssl-3-x64.dll","$build\libcrypto-3-x64.dll" -Destination $target
     Copy-Item -LiteralPath "$root\Dev\qt-openssl\ucrt64\share\licenses\openssl\LICENSE" -Destination "$docs\LICENSE-Qt-OpenSSL.txt"
     Copy-Item -LiteralPath "$sdk\Tools\mingw1310_64\licenses" -Destination "$docs\mingw-licenses" -Recurse
-    Copy-Item -LiteralPath "$source\assets\KEMAR.txt","$source\LGPL-3.txt","$source\GPL-3.txt","$source\desktop\README.md" -Destination $docs
+    Copy-Item -LiteralPath "$source\assets\KEMAR.txt","$source\LGPL-3.txt","$source\GPL-3.txt","$source\desktop\README.md","$source\desktop\SUBTITLES.md" -Destination $docs
     Copy-Item -LiteralPath "$source\native\LICENSE-FFmpeg.txt","$source\native\FFmpeg-BUILD.txt" -Destination $docs
     Copy-Item -LiteralPath "$source\native\ffmpeg.exe" -Destination $target
     $worker = "$target\worker"
