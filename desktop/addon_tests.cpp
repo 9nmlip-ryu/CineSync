@@ -145,9 +145,16 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     auto toggle=w->findChild<QQuickItem*>("toggleLocalAddon");
     auto other=w->findChild<QQuickItem*>("toggleLocalAddon-bravo");
     CHECK(toggle&&other&&toggle->isVisible()&&other->isVisible());
+    auto settings=w->findChild<QQuickItem*>("addonSettings");
+    auto noSettings=w->findChild<QQuickItem*>("addonSettings-bravo");
+    CHECK(settings&&settings->isVisible()&&noSettings&&!noSettings->isVisible());
+    CHECK(QMetaObject::invokeMethod(settings,"clicked")&&panel(a)->property("openedTab")==1);
+    CHECK(w->property("mode")==5&&panel(a)==first&&panel(b)==second);
+    CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
+    CHECK(!settings->isVisible()&&toggle->isVisible());
     CHECK(w->property("mode")==6&&second->isVisible());
-    CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&panel(a)&&open("addonEntry"));
+    CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&panel(a)&&settings->isVisible()&&open("addonEntry"));
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
     net.requested.clear();
     net.files["alpha.json"]=net.files["bravo.json"];

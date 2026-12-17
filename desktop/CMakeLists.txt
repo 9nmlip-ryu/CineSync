@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CineSyncDesktop VERSION 1.1.1 LANGUAGES C CXX)
+project(CineSyncDesktop VERSION 1.2.0 LANGUAGES C CXX)
 include(voice_deps.cmake)
 option(CINESYNC_BETA "Enable solo lab" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -77,7 +77,7 @@ set(shell_ui
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
     ui/Tile.qml ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/Board.qml ui/ThemePicker.qml
-    ui/Sheet.qml ui/Schedule.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
+    ui/Sheet.qml ui/Schedule.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
 )
 qt_add_resources(cinesyncObjects ui PREFIX "/" FILES ${shell_ui} Main.qml Screening.qml VoicePage.qml ${shared_ui} ../assets/icon.ico ../assets/icon64.png)
 enable_testing()
@@ -96,6 +96,10 @@ add_test(NAME library-metadata COMMAND CineSyncDownloadTests --metadata)
 add_test(NAME library-title-hover COMMAND CineSyncDownloadTests --hover)
 set_tests_properties(library-migration library-duplicates library-titles library-cache-plan library-metadata library-title-hover PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
 set_tests_properties(download-menu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 20)
+add_executable(CineSyncPreferencesTests preferences_tests.cpp)
+target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test)
+add_test(NAME settings-modules COMMAND CineSyncPreferencesTests)
+set_tests_properties(settings-modules PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
 if(APPLE)
   include(mac/bundle.cmake)
   return()

@@ -59,7 +59,7 @@ void WebPlayer::accept(){
         peer=s;s->setParent(this);s->setMaxAllowedIncomingMessageSize(128*1024);
         connect(s,&QWebSocket::textMessageReceived,this,[this,s](const QString &str){receive(s,str);});
         connect(s,&QWebSocket::disconnected,this,[this,s]{
-            if(peer==s){peer.clear();browserVersion.clear();release();note="扩展已断开";emit changed();}
+            if(peer==s){peer.clear();browserVersion.clear();browserName.clear();release();note="扩展已断开";emit changed();}
             s->deleteLater();
         });
         note="扩展已连接，请在视频页点击绑定";emit changed();
@@ -98,9 +98,13 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
     auto rid=msg["rid"];
     if(t=="status_req"||t=="ext_hello"){
         if(t=="ext_hello"&&QRegularExpression(R"(^\d{1,5}(\.\d{1,5}){2}$)").match(msg["version"].toString()).hasMatch()){
+            // Identify the current connection for display only. Never persist the user agent.
+            const auto agent=s->request().rawHeader("User-Agent");
+            browserName=agent.contains("Edg/")?"Edge":
+                agent.contains("Chrome/")&&!agent.contains("OPR/")&&!agent.contains("Vivaldi/")?"Chrome":"";
             browserVersion=msg["version"].toString();emit changed();
         }
-        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.1.1"},{"connected",room.online()},
+        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.2.0"},{"connected",room.online()},
               {"nickname",room.info()["nickname"].toString()},{"error",!room.connected()?room.info()["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
               {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});

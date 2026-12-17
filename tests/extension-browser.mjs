@@ -11,7 +11,7 @@ if(process.argv.length!==3)throw Error('Browser executable required');
 const work=mkdtempSync(join(tmpdir(),'cinesync-mv3-'));
 const live=join(work,'extension'),next=join(work,'next');
 const {key,version:current}=JSON.parse(readFileSync(new URL('../extension/manifest.json',import.meta.url)));
-const previous='2.9.0';
+const previous='1.1.0';
 let seen='';
 const server=createServer((req,res)=>{
   if(['/'+previous,'/'+current].includes(req.url))seen=req.url.slice(1);

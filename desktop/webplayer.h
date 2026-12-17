@@ -8,6 +8,7 @@ class WebPlayer final: public QObject {
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
     Q_PROPERTY(bool selected READ selected NOTIFY changed)
+    Q_PROPERTY(QString extensionBrowser READ extensionBrowser NOTIFY changed)
     Q_PROPERTY(QString extensionVersion READ extensionVersion NOTIFY changed)
 public:
     explicit WebPlayer(Room &room);
@@ -15,6 +16,7 @@ public:
     QString status()const{return note;}
     bool enabled()const{return server.isListening();}
     bool selected()const{return waitingForTab||!bound.isEmpty();}
+    QString extensionBrowser()const{return browserName;}
     QString extensionVersion()const{return browserVersion;}
     Q_INVOKABLE void enable(bool on);
     Q_INVOKABLE void selectBrowser(bool on);
@@ -28,7 +30,7 @@ private:
     Room &room;
     QWebSocketServer server{"CineSync",QWebSocketServer::NonSecureMode};
     QPointer<QWebSocket> peer;
-    QString browserVersion;
+    QString browserVersion,browserName;
     QString note="浏览器扩展未连接",bound,frame,pendingTab;
     bool waitingForTab=false;
     quint64 waitingGeneration=0;

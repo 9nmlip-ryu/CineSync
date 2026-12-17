@@ -1,6 +1,6 @@
 # 桌面端构建指南
 
-v1.1.1 仅发布 Windows x64。macOS 暂停维护，历史构建请使用 [Mac v1.0.0 对应的源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)。下方的 macOS 步骤供维护历史版本参考。
+v1.2.0 仅发布 Windows x64。macOS 暂停维护，历史构建请使用 [Mac v1.0.0 对应的源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)。下方的 macOS 步骤供维护历史版本参考。
 
 ## macOS 15 及以上版本
 
@@ -98,9 +98,9 @@ MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机>
 
 发布者用 Node.js 和 PowerShell 7 执行 `node tools/build-feed.mjs 正式版部署目录 空输出目录 版本号 测试版部署目录`，从标准输入传入 Ed25519 发布密钥。只使用已通过打包校验的干净部署目录。不要将密钥放入部署目录、仓库、命令行参数或日志。
 
-v1.1.0 起使用新的更新验签公钥。已用 Windows DPAPI 在当前账户下保护发布密钥的维护者，可以使用 `pwsh -File tools/sign-feed.ps1 -KeyFile <受保护的密钥文件> -Stable <正式版目录> -Beta <测试版目录> -OutputDirectory <空目录> -Version 1.1.1`。受保护的文件仍需与代码和分发包分开存放。公开仓库只包含验签用的公钥。
+v1.1.0 起使用新的更新验签公钥。已用 Windows DPAPI 在当前账户下保护发布密钥的维护者，可以使用 `pwsh -File tools/sign-feed.ps1 -KeyFile <受保护的密钥文件> -Stable <正式版目录> -Beta <测试版目录> -OutputDirectory <空目录> -Version 1.2.0`。受保护的文件仍需与代码和分发包分开存放。公开仓库只包含验签用的公钥。
 
-将生成的四个组件包（正式应用、测试应用、共用运行库和旧版升级兼容入口）、两个渠道的 JSON 清单和两份签名作为同一正式 Release 的独立附件上传。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录，不会切换正在使用的版本。
+将生成的 win-x64 目录发布到 updates 分支，保留历史组件目录。每个版本包含正式应用、测试应用和共用运行库三个 ZIP。stable.json 和 beta.json 内嵌签名。正式发行页仅上传安装器、便携包和校验文件。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录/win-x64 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录。
 
 ## 浏览器扩展测试
 

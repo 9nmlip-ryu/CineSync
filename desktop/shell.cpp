@@ -290,8 +290,11 @@ void Desktop::threshold(double value){
     if(!std::isfinite(value))return;
     value=qBound(.05,value,3.);prefs.setValue("sync/threshold",value);room.setThreshold(value);
 }
+bool Desktop::shortcutAvailable(int index)const{
+    return index>=0&&index<commands.size()&&installed(index<4?"sync":"voice");
+}
 bool Desktop::setKey(int index,int key,int modifiers){
-    if(index<0||index>=commands.size())return false;
+    if(!shortcutAvailable(index))return false;
     if(key&&!(key>=Qt::Key_F1&&key<=Qt::Key_F24)&&
         !(modifiers&(Qt::AltModifier|Qt::ControlModifier|Qt::ShiftModifier|Qt::MetaModifier)))return false;
     if(key&&!((key>=Qt::Key_0&&key<=Qt::Key_9)||(key>=Qt::Key_A&&key<=Qt::Key_Z)||
@@ -309,7 +312,7 @@ void Desktop::applyKeys(){
     if(!hotkeys)return;
     auto k=static_cast<Keys*>(hotkeys);k->clear();
     for(int i=0;i<commands.size();i++)
-        if(!k->bind(i,QKeySequence(prefs.value("keys/"+QString::number(i)).toString())))emit toast(commands[i]+" 快捷键不可用",false);
+        if(shortcutAvailable(i)&&!k->bind(i,QKeySequence(prefs.value("keys/"+QString::number(i)).toString())))emit toast(commands[i]+" 快捷键不可用",false);
 }
 bool Desktop::hideInTray(){
     if(primary&&(prefs.value("tray").toBool()||primary->property("moduleCloseToTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable()){primary->hide();return true;}

@@ -190,7 +190,7 @@ void Desktop::findResources(const QString &text){
     cancelSearch();
     const auto serial=generation;
     sourceRows.clear();sources.clear();notices.clear();awaiting=chosen.size();
-    if(!awaiting){emit resultsReady({},"请前往设置 → 模组管理 → 搜索来源，启用聚合站点",false);return;}
+    if(!awaiting){emit resultsReady({},"请前往设置 → 影视库 → 管理网站，启用聚合站点",false);return;}
     auto seen=std::make_shared<QMap<QString,QSet<QString>>>();
     auto failures=std::make_shared<QMap<QString,QString>>();
     for(const auto &entry:std::as_const(chosen)){

@@ -256,6 +256,44 @@ int main(int argc,char **argv){
     }
     CHECK(!button("toggleLocalAddon-search")&&!button("toggleLocalAddon-download"));
     if(cmd.contains("--snapshot"))settings->grabWindow().save("module-settings.png");
+    desk.web.listen(0);
+    CHECK(QMetaObject::invokeMethod(settings,"go",Q_ARG(QVariant,QVariant(13))));
+    QTest::qWait(360);
+    auto manager=button("extensionManager");
+    auto more=button("extensionMore");
+    auto repair=button("extensionRepair");
+    CHECK(manager&&manager->isVisible()&&more&&more->isVisible()&&repair&&!repair->isVisible());
+    auto edge=button("extensionStateEdge"),chrome=button("extensionStateChrome");
+    CHECK(edge&&chrome&&edge->isVisible()&&chrome->isVisible());
+    const auto bundled=desk.extensionInfo().value("bundled").toString();
+    CHECK(!bundled.isEmpty()&&desk.extensionInfo().value("local")==bundled);
+    auto simulatedBrowser=[&](QByteArray agent,QQuickItem *row,QString browser){
+        QWebSocket ext("chrome-extension://kaefmodcghmfdebcmpjefhkbecekhgmc");
+        QNetworkRequest request(QUrl("ws://127.0.0.1:"+QString::number(desk.web.listenPort())));
+        request.setRawHeader("User-Agent",agent);
+        ext.open(request);
+        if(!QTest::qWaitFor([&]{return ext.state()==QAbstractSocket::ConnectedState;},2000))return false;
+        ext.sendTextMessage(QString("{\"t\":\"ext_hello\",\"version\":\"%1\"}").arg(bundled));
+        if(!QTest::qWaitFor([&]{return desk.web.extensionBrowser()==browser&&
+            row->property("text").toString().contains("已连接")&&row->property("text").toString().contains(bundled);},1800)){
+            qWarning()<<"Unexpected extension state"<<desk.web.extensionBrowser()<<row->property("text");
+            return false;
+        }
+        QTest::qWait(220);
+        if(cmd.contains("--snapshot"))settings->grabWindow().save("extensions-"+browser+".png");
+        ext.close();
+        return QTest::qWaitFor([&]{return desk.web.extensionVersion().isEmpty()&&
+                !row->property("text").toString().contains("已连接");},1600);
+    };
+    CHECK(simulatedBrowser("Mozilla/5.0 Chrome/150.0 Safari/537.36 Edg/150.0",edge,"Edge"));
+    CHECK(QMetaObject::invokeMethod(more,"clicked"));
+    settings->resize(650,588);QTest::qWait(260);
+    CHECK(repair->isVisible()&&QMetaObject::invokeMethod(repair,"clicked"));
+    CHECK(simulatedBrowser("Mozilla/5.0 Chrome/150.0 Safari/537.36",chrome,"Chrome"));
+    CHECK(QMetaObject::invokeMethod(more,"clicked"));QTest::qWait(240);
+    CHECK(!repair->isVisible());
+    if(cmd.contains("--snapshot"))settings->grabWindow().save("extensions-idle.png");
+    desk.web.enable(false);
     settings->close();
     CHECK(warnings.isEmpty());
     qInfo()<<"Subtitle library passed";

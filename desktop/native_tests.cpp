@@ -295,7 +295,13 @@ int main(int argc,char **argv){
         ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(R"({"version":"99.0.0"})")>0);
         mf.close();ENSURE(d.syncExtension()&&d.extensionStatus().contains("99.0.0"));
         ENSURE(QFile::remove(mf.fileName())&&d.syncExtension()&&mf.open(QFile::ReadOnly));
-        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="2.9.1");mf.close();
+        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="1.2.0");mf.close();
+        ENSURE(mf.open(QFile::ReadOnly));
+        auto legacyManifest=QJsonDocument::fromJson(mf.readAll()).object();mf.close();
+        legacyManifest["version"]="2.9.1";
+        ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(QJsonDocument(legacyManifest).toJson())>0);mf.close();
+        ENSURE(d.syncExtension()&&d.extensionInfo()["local"]=="2.9.1");
+        ENSURE(d.syncExtension(true)&&d.extensionInfo()["local"]=="1.2.0");
         ENSURE(QFile::exists(extension+"/watch.js"));
         ENSURE(d.themeColors()["base"]=="#5aa7ff");
         ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));
@@ -496,8 +502,12 @@ int main(int argc,char **argv){
     desk.web.listen(0);
     ENSURE(desk.setting("webBridge")&&desk.web.enabled()&&!desk.web.selected());
     QWebSocket ext("chrome-extension://kaefmodcghmfdebcmpjefhkbecekhgmc");
-    ext.open(QUrl("ws://127.0.0.1:"+QString::number(desk.web.listenPort())));
+    QNetworkRequest webRequest(QUrl("ws://127.0.0.1:"+QString::number(desk.web.listenPort())));
+    webRequest.setRawHeader("User-Agent","Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0");
+    ext.open(webRequest);
     ENSURE(QTest::qWaitFor([&]{return ext.state()==QAbstractSocket::ConnectedState;},3000));
+    ext.sendTextMessage(R"({"t":"ext_hello","version":"1.2.0"})");
+    ENSURE(QTest::qWaitFor([&]{return desk.web.extensionBrowser()=="Edge"&&desk.web.extensionVersion()=="1.2.0";},1500));
     ext.sendTextMessage(R"({"t":"bind","tab":"24","rid":1})");
     ext.sendTextMessage(R"({"t":"state","tab":"24:0","localVolume":62,"pos":123,"dur":450,"playing":false})");
     ENSURE(QTest::qWaitFor([&]{return desk.room.timeline()["position"].toDouble()==123;},2500));
@@ -555,7 +565,9 @@ int main(int argc,char **argv){
     ENSURE(QTest::qWaitFor([&]{return desk.room.online()&&desk.room.webActive();},3000));
     ext.sendTextMessage(R"({"t":"state","tab":"125:0","pos":43,"dur":200,"playing":false})");
     ENSURE(QTest::qWaitFor([&]{return desk.room.timeline()["position"].toDouble()==43;},3000));
-    ext.close();desk.web.enable(false);desk.roomMenu("leaveBoth");ENSURE(!desk.room.online());host.leave();
+    ext.close();desk.web.enable(false);
+    ENSURE(QTest::qWaitFor([&]{return desk.web.extensionBrowser().isEmpty()&&desk.web.extensionVersion().isEmpty();},1500));
+    desk.roomMenu("leaveBoth");ENSURE(!desk.room.online());host.leave();
     VoiceAudio audio(true);audio.start();audio.receive(2,audio.testTone());ENSURE(audio.decoded()==1);audio.close();
     QString err;
     auto m=parseFeed(R"(<rss><channel><item><title>a &amp; b</title><link>https://mikanani.me/Home/Episode/a</link><torrent><pubDate>2026-12-15</pubDate></torrent><enclosure url="https://mikanani.me/Download/01/example.torrent" length="123456"/></item></channel></rss>)",true,err);
@@ -874,14 +886,23 @@ int main(int argc,char **argv){
         click(item("resetAccent"));ENSURE(desk.themeColors()["brand"]=="#5aa7ff");
         win=mainWindow;
     }
-    for(int i=0;i<12;i++){
-        auto tab=options->contentItem()->findChild<QQuickItem*>("preference"+QString::number(i));
-        if(!tab){
-            auto oldWindow=win;win=options;
-            tab=item("preference"+QString::number(i));win=oldWindow;
+    {
+        auto previous=win;win=options;
+        for(int i:{0,1,2,3,5,6,7,4,12,13,11,8,9,10}){
+#ifdef Q_OS_MACOS
+            if(i==5)continue;
+#endif
+            bool subpage=i==4||i==5||i==9;
+            auto tab=item((subpage?"settingsTab":"preference")+QString::number(i));
+            ENSURE(tab->isVisible()&&tab->isEnabled());
+            click(tab);
+            ENSURE(options->property("page").toInt()==i);
+            if(app.arguments().contains("--snapshot")){
+                QTest::qWait(180);
+                options->grabWindow().save(QString("settings-%1.png").arg(i));
+            }
         }
-        QTest::mouseClick(options,Qt::LeftButton,Qt::NoModifier,tab->mapToScene(tab->boundingRect().center()).toPoint());
-        QTest::qWait(40);ENSURE(options->property("page").toInt()==i);
+        win=previous;
     }
     options->close();QTest::qWait(100);
     QMetaObject::invokeMethod(win,"connection");QTest::qWait(80);

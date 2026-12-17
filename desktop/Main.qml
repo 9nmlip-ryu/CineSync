@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.1.1  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.2.0  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -152,7 +152,7 @@ ApplicationWindow {
     function connection(){if(hasSync)connectionWindow.openRoom()}
     function schedule(){if(room.online)scheduleWindow.setup()}
     function preferences(n){
-        options.page=Number(n)||0
+        options.go(Number(n)||0)
         if(!options.visible){
             options.x=Math.max(screen.virtualX,Math.min(screen.virtualX+screen.width-options.width,x+(width-options.width)/2))
             options.y=Math.max(screen.virtualY,Math.min(screen.virtualY+screen.height-options.height,y+(height-options.height)/2))

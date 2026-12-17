@@ -15,10 +15,10 @@ const fetch=async(url,opts)=>{
 };
 const source=readFileSync(new URL('../extension/local-update.js',import.meta.url),'utf8');
 const check=vm.runInNewContext(source+';localUpdateChecker(isBusy)',{chrome,fetch,isBusy:()=>busy});
-for(const version of [running.version,'2.7.1','1.0.0','x','3.0.65536']){
+for(const version of [running.version,'1.1.0','1.0.0','x','3.0.65536']){
   next={...running,version};await check();assert.equal(reloads,0);
 }
-next={...running,version:'2.10.0',key:'other'};await check();assert.equal(reloads,0);
+next={...running,version:'1.2.1',key:'other'};await check();assert.equal(reloads,0);
 next.key=running.key;busy=true;await check();assert.equal(reloads,0);
 busy=false;delayed=true;await check();assert.equal(reloads,0);
 busy=false;delayed=false;await Promise.all([check(),check()]);assert.equal(reloads,1);

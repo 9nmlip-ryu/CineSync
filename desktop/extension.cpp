@@ -1,6 +1,14 @@
 #include "desktop.h"
 #include <QGuiApplication>
 #include <QClipboard>
+#include <QBuffer>
+#include <QImage>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <QFileIconProvider>
+#endif
 #include <QProcess>
 #include <QDesktopServices>
 #include <QDir>
@@ -48,14 +56,20 @@ bool Desktop::syncExtension(bool manual) {
     const auto marker=QByteArray("CineSync Browser Extension 1\n");
     const auto tag=QStringLiteral("cinesync-managed.txt");
     const auto backup=target+".previous";
+    bool renumber=false;
     if(!live.exists()&&!foreign(QFileInfo(backup))&&read(backup+"/"+tag)==marker)
         QDir().rename(backup,target);
     if(foreign(QFileInfo(target)))return finish("扩展目录是链接，未写入");
     if(live.exists()){
         if(foreign(QFileInfo(live.filePath(tag)))||read(live.filePath(tag))!=marker)
             return finish("固定目录包含非托管文件，已保留，请检查");
-        const auto current=QJsonDocument::fromJson(read(live.filePath("manifest.json"))).object()["version"].toString();
-        if(QVersionNumber::fromString(current)>QVersionNumber::fromString(version))
+        const auto previous=QJsonDocument::fromJson(read(live.filePath("manifest.json"))).object();
+        const auto current=previous["version"].toString();
+        // A reinstall can leave the managed folder behind. Only an explicit
+        // load/repair may reset the known pre-1.2 numbering for this extension.
+        renumber=manual&&version=="1.2.0"&&(current=="2.9.0"||current=="2.9.1")
+            &&!manifest["key"].toString().isEmpty()&&previous["key"]==manifest["key"];
+        if(!renumber&&QVersionNumber::fromString(current)>QVersionNumber::fromString(version))
             return finish("已保留更新的扩展 "+current,true);
         bool same=true;
         for(const auto &f:files){
@@ -90,6 +104,7 @@ bool Desktop::syncExtension(bool manual) {
         return finish("扩展更新失败，已保留旧版");
     }
     stage.setAutoRemove(false);
+    if(renumber)return finish("已准备扩展 "+version+"，请在浏览器中移除旧副本并重新加载固定目录",true);
     return finish(existing?"已更新到 "+version+" · 浏览器空闲后重载":"已准备 "+version+" · 首次使用请加载固定目录",true);
 }
 
@@ -98,31 +113,118 @@ void Desktop::openExtension() {
     QDesktopServices::openUrl(QUrl::fromLocalFile(extensionPath()));
 }
 
-bool Desktop::prepareBrowserExtension(const QString &browser) {
-    if(browser!="Chrome"&&browser!="Edge")return false;
-    if(!syncExtension(true))return false;
-    const bool edge=browser=="Edge";
-    const QString page=edge?"edge://extensions/":"chrome://extensions/";
-    const QString folder=QDir::toNativeSeparators(extensionPath());
-    bool started=false;
-    const bool test=QCoreApplication::instance()->property("extensionSetupTest").toBool()
-        ||QCoreApplication::instance()->property("offlineArtwork").toBool();
-    if(!test){
-        QGuiApplication::clipboard()->setText(folder);
+namespace {
+bool extensionDryRun(){
+    const auto app=QCoreApplication::instance();
+    return app->property("extensionSetupTest").toBool()||app->property("offlineArtwork").toBool();
+}
+
+QString browserFile(const QString &browser){
+    if(browser!="Chrome"&&browser!="Edge")return {};
 #ifdef Q_OS_WIN
-        const QString suffix=edge?"/Microsoft/Edge/Application/msedge.exe":"/Google/Chrome/Application/chrome.exe";
-        for(auto variable:{"ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"}){
-            const auto prefix=qEnvironmentVariable(variable);
-            if(prefix.isEmpty())continue;
-            QFileInfo program(prefix+suffix);
-            if(program.isFile()&&QProcess::startDetached(program.absoluteFilePath(),{page})){started=true;break;}
-        }
-#elif defined(Q_OS_MACOS)
-        started=QProcess::startDetached("/usr/bin/open",{"-a",edge?"Microsoft Edge":"Google Chrome",page});
-#endif
+    const bool edge=browser=="Edge";
+    const QString executable=edge?"msedge.exe":"chrome.exe";
+    const QString suffix=edge?"/Microsoft/Edge/Application/":"/Google/Chrome/Application/";
+    for(auto variable:{"ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"}){
+        const auto prefix=qEnvironmentVariable(variable);
+        if(!prefix.isEmpty()&&QFileInfo(prefix+suffix+executable).isFile())return prefix+suffix+executable;
     }
-    browserStatus=(started?QString("已请求打开 %1，若未跳转请手动打开 ").arg(browser):QString("请手动打开 "))
-        +page+"\n已复制目录路径。启用开发者模式，点击「加载解压缩的扩展」，粘贴路径并选定目录。\n"+folder;
+    for(auto hive:{"HKEY_CURRENT_USER","HKEY_LOCAL_MACHINE"}){
+        const QSettings key(QString(hive)+"\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\"+executable,QSettings::NativeFormat);
+        const QFileInfo file(key.value("Default").toString().remove('"'));
+        if(file.isAbsolute()&&!file.fileName().compare(executable,Qt::CaseInsensitive)&&file.isFile())
+            return file.absoluteFilePath();
+    }
+#elif defined(Q_OS_MACOS)
+    const QString app=browser=="Edge"?"Microsoft Edge.app":"Google Chrome.app";
+    for(const QString &dir:QStringList{"/Applications/",QDir::homePath()+"/Applications/"})
+        if(QFileInfo(dir+app).isDir())return dir+app;
+#endif
+    return {};
+}
+
+QString browserIcon(const QString &file){
+    if(file.isEmpty())return {};
+    static QHash<QString,QString> cache;
+    if(cache.contains(file))return cache.value(file);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+#ifdef Q_OS_WIN
+    HICON handle=nullptr;
+    if(ExtractIconExW(QDir::toNativeSeparators(file).toStdWString().c_str(),0,&handle,nullptr,1)!=1||!handle)
+        return {};
+    const auto image=QImage::fromHICON(handle);
+    DestroyIcon(handle);
+#else
+    const auto image=QFileIconProvider().icon(QFileInfo(file)).pixmap(64,64).toImage();
+#endif
+    if(!image.isNull()&&image.save(&buffer,"PNG"))
+        cache[file]="data:image/png;base64,"+QString::fromLatin1(png.toBase64());
+    return cache.value(file);
+}
+
+QString browserPage(const QString &browser){
+    if(browser=="Edge")return "edge://extensions/";
+    if(browser=="Chrome")return "chrome://extensions/";
+    return {};
+}
+
+bool showBrowser(const QString &browser){
+    if(extensionDryRun())return false;
+    const auto file=browserFile(browser);
+    if(file.isEmpty())return false;
+#ifdef Q_OS_WIN
+    return QProcess::startDetached(file,{browserPage(browser)});
+#elif defined(Q_OS_MACOS)
+    return QProcess::startDetached("/usr/bin/open",{"-a",file,browserPage(browser)});
+#else
+    return false;
+#endif
+}
+}
+
+QVariantMap Desktop::extensionInfo()const{
+    QVariantList list;
+    for(QString name:{"Edge","Chrome"}){
+        const auto file=browserFile(name);
+        QVariantMap row{{"key",name},{"found",!file.isEmpty()},{"icon",browserIcon(file)}};
+        if(!file.isEmpty()&&!list.isEmpty()&&!list.first().toMap()["found"].toBool())list.prepend(row);
+        else list.append(row);
+    }
+    const QString path=extensionPath();
+    auto version=[](const QString &file){
+        const QString v=QJsonDocument::fromJson(read(file)).object()["version"].toString();
+        return QVersionNumber::fromString(v).toString();
+    };
+    const auto manifest=path+"/manifest.json";
+    const bool managed=!foreign(QFileInfo(path))&&!foreign(QFileInfo(path+"/cinesync-managed.txt"))&&
+        read(path+"/cinesync-managed.txt")=="CineSync Browser Extension 1\n"&&!foreign(QFileInfo(manifest));
+    return {{"browsers",list},{"bundled",version(":/browser/manifest.json")},
+            {"local",managed?version(manifest):QString()}};
+}
+
+bool Desktop::copyExtensionPath(){
+    if(!syncExtension(true))return false;
+    if(!extensionDryRun())QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(extensionPath()));
+    return true;
+}
+
+bool Desktop::manageBrowserExtension(const QString &browser){
+    const auto page=browserPage(browser);
+    if(page.isEmpty())return false;
+    const bool started=showBrowser(browser);
+    browserStatus=started?"已请求打开 "+page:"请在浏览器地址栏打开 "+page;
+    emit extensionChanged();
+    return started;
+}
+
+bool Desktop::prepareBrowserExtension(const QString &browser) {
+    const auto page=browserPage(browser);
+    if(page.isEmpty()||!copyExtensionPath())return false;
+    const bool started=showBrowser(browser);
+    browserStatus=(started?QString("已请求打开 "):QString("请在浏览器地址栏打开 "))+page+
+        "。目录路径已复制，在开发者模式下点击「加载已解压的扩展」，粘贴路径即可。";
     emit extensionChanged();
     return true;
 }

@@ -81,7 +81,7 @@ function cinePanel(root,tab,title,toolbar=false){
   $('#desktopMode').onclick=async()=>{
     if(busy)return;
     manualWeb=false;error();await refresh();
-    if(!s.desktop)error('未连接桌面版。请启动 CineSync，在「设置 → 网络与扩展」开启扩展连接。');
+    if(!s.desktop)error('未连接桌面版。请启动 CineSync，启用同步观影，在「设置 → 浏览器扩展」开启扩展连接。');
   };
   $('#webMode').onclick=()=>{
     if(busy)return;

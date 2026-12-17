@@ -74,6 +74,9 @@ public:
     QString extensionPath() const;
     Q_INVOKABLE bool syncExtension(bool manual=false);
     Q_INVOKABLE void openExtension();
+    Q_INVOKABLE QVariantMap extensionInfo()const;
+    Q_INVOKABLE bool copyExtensionPath();
+    Q_INVOKABLE bool manageBrowserExtension(const QString &browser);
     Q_INVOKABLE bool prepareBrowserExtension(const QString &browser);
     QVariantList searchSites()const;
     Q_INVOKABLE void editSearchSites();
@@ -107,6 +110,7 @@ public:
     Q_INVOKABLE bool hideInTray();
     Q_INVOKABLE void shellOptions(QString op);
     Q_INVOKABLE void launchDemo(int guests);
+    Q_INVOKABLE bool shortcutAvailable(int index) const;
     Q_INVOKABLE bool setKey(int index,int key,int modifiers);
     Q_INVOKABLE void threshold(double seconds);
     Q_INVOKABLE QStringList syncServers() const;

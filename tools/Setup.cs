@@ -8,16 +8,16 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Windows.Forms;
 
-[assembly:AssemblyTitle("CineSync v1.1.1")]
-[assembly:AssemblyVersion("1.1.1.0")]
+[assembly:AssemblyTitle("CineSync v1.2.0")]
+[assembly:AssemblyVersion("1.2.0.0")]
 internal sealed class Setup : Form {
     readonly TextBox folder = new TextBox();
     readonly CheckBox shortcut = new CheckBox();
     readonly Button install = new Button();
     readonly Label note = new Label();
-    const string Product = "CineSync v1.1.1";
+    const string Product = "CineSync v1.2.0";
     static string AvailableFolder(string parent) {
-        var original=Path.Combine(parent, "CineSync-v1.1.1");
+        var original=Path.Combine(parent, "CineSync-v1.2.0");
         var candidate=original;
         for(int i=2;Directory.Exists(candidate)||File.Exists(candidate);++i)
             candidate=original+" ("+i+")";
@@ -38,7 +38,7 @@ internal sealed class Setup : Form {
         Controls.Add(folder);
         var browse = new Button {Left = 446, Top = 95, Width = 80, Height = 32, Text = "浏览…"};
         browse.Click += delegate {
-            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 CineSync-v1.1.1 子目录"}) {
+            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 CineSync-v1.2.0 子目录"}) {
                 if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = AvailableFolder(dlg.SelectedPath);
             }
         };
@@ -94,7 +94,7 @@ internal sealed class Setup : Form {
                 throw new IOException("安装包校验失败，请重新下载。");
             stream.Position = 0;
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Read)) {
-                string prefix = "CineSync-v1.1.1/";
+                string prefix = "CineSync-v1.2.0/";
                 Directory.CreateDirectory(temp);
                 try {
                     foreach (var entry in zip.Entries) {

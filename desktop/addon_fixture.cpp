@@ -7,6 +7,15 @@
 #include <QSystemTrayIcon>
 #include <QQmlApplicationEngine>
 
+class TabPanel final : public QQuickItem {
+    Q_OBJECT
+    Q_PROPERTY(QStringList names READ names CONSTANT)
+public:
+    using QQuickItem::QQuickItem;
+    QStringList names() const {return {"概览","设置","日志"};}
+    Q_INVOKABLE void navigate(int index){setProperty("openedTab",index);}
+};
+
 class Fixture final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString label MEMBER label CONSTANT)
@@ -45,7 +54,7 @@ public:
         setEnabled(value);
     }
     Q_INVOKABLE void setEnabled(bool on){
-        if(on&&!panel)panel=new QQuickItem(container);
+        if(on&&!panel)panel=label=="alpha"?new TabPanel(container):new QQuickItem(container);
         if(!on){delete panel;panel=nullptr;}
         prefs.setValue("enabled",on);prefs.sync();
         emit changed();

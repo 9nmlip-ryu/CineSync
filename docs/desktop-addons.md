@@ -1,6 +1,6 @@
 # Windows 模组接口 v1
 
-「设置 → 模组管理」使用同一份列表。语音聊天与同步观影始终随客户端安装，只提供启用和停用。旧版本中已卸载的两项功能会恢复为已安装、已停用。影视库统一包含本地资源、搜索和下载，支持独立更新、卸载和重装。首次合并会重置以前单独停用搜索和下载的状态，保留影视库本身的启用状态。之后仍可在影视库设置中关闭资源搜索与下载。
+「设置 → 模组管理」使用同一份列表。语音聊天与同步观影始终随客户端安装，只提供启用和停用。旧版本中已卸载的两项功能会恢复为已安装、已停用。影视库统一包含本地资源、搜索和下载，支持独立更新、卸载和重装。首次合并会重置以前单独停用搜索和下载的状态，保留影视库本身的启用状态。之后仍可在「设置 → 影视库」关闭资源搜索与下载。
 
 Windows 用户还可选择以下任一方式添加模组。
 
@@ -31,5 +31,7 @@ int cineCheckV1(QObject *provider, QApplication *app);
 工厂需要复制路径参数。返回对象由宿主管理，销毁时停止后台任务并清理本次会话。测试模式使用隔离目录与模拟服务。宿主传入共享托盘，每个模组在 cineAttachV1 调用期间查找 objectName 为 addonContainer 的独立容器并保存指针，返回后宿主将其改名为 addonContainer-<id>。模组须使用互不冲突的资源前缀和托盘动作，通过 openRequested 请求打开本模组，避免硬编码页码。sidebar 指向模组注册的资源 URL，其组件接收 panel 和 selected 属性，通过 requested 信号打开标签。
 
 对象向 QML 暴露带变更通知的 label、version、installed、panel、sidebar、deploying、runtimePresent、runtimeStatus、failed、status、notice、updateReady 和 canRollback 属性，提供 openRequested 信号以及 palette、setEnabled、setInstalled、deployRuntime、checkOnline、applyRelease、openRelease、configureUpdates、rollback 方法。运行时不需要单独部署的模组将 runtimePresent 设为 true。宿主负责包的验签、订阅和加载，模组负责面板内业务及状态持久化。
+
+已启用的面板可选实现无参数的 `panel.openSettings()`。宿主会在「模组管理」的对应行显示「设置」按钮，点击时打开该模组并调用此方法。旧面板可通过 `panel.names` 中的「设置」标签和 `panel.navigate(index)` 跳转。停用、卸载或没有设置页时隐藏此按钮，安装与订阅操作仍在模组管理中。
 
 普通脚本、未签名 DLL 和不同 ABI 的模组无法直接加载。Windows 的 module-coexistence 测试会现场生成临时密钥和两个签名包，通过内存模拟服务验证订阅、面板切换、停用、重装、订阅身份校验、更新失败回退和重试。测试密钥和测试提供程序不进入安装器。

@@ -24,9 +24,9 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.1.1";
-constexpr auto feed="https://github.com/9nmlip-ryu/CineSync/releases/latest/download/";
-constexpr auto bridge="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/";
+constexpr auto version="1.2.0";
+constexpr auto feed="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/win-x64/";
+constexpr auto releasePublicKey="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=";
 constexpr qint64 maxBytes=400ll*1024*1024;
 QString packageRoot(QString dir){
     QDir folder(dir);
@@ -45,13 +45,19 @@ bool safe(QString rel){
     return true;
 }
 void require(bool valid,QString error){if(!valid)throw error;}
-QByteArray download(const QUrl &url,qint64 limit,int redirects=0){
+QByteArray download(const QUrl &url,qint64 limit){
     if(url.isLocalFile()){
         QFile file(url.toLocalFile());require(file.open(QFile::ReadOnly)&&file.size()<=limit,"无法读取更新文件");return file.read(limit);
     }
+    const QUrl origin(feed);
+    require(url.isValid()&&url.scheme()=="https"&&url.host()==origin.host()&&url.port()==-1&&
+        url.userInfo().isEmpty()&&!url.hasQuery()&&!url.hasFragment()&&url.path().startsWith(origin.path()),
+        "更新地址不受信任");
     QNetworkAccessManager network;
     QNetworkRequest request(url);request.setTransferTimeout(20000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::AlwaysNetwork);
+    request.setRawHeader("Cache-Control","no-cache");
     auto reply=network.get(request);reply->setReadBufferSize(1024*1024);
     QEventLoop loop;QByteArray data;
     QObject::connect(reply,&QNetworkReply::readyRead,&loop,[&]{
@@ -59,16 +65,8 @@ QByteArray download(const QUrl &url,qint64 limit,int redirects=0){
     });
     QObject::connect(reply,&QNetworkReply::finished,&loop,&QEventLoop::quit);
     if(!reply->isFinished())loop.exec();
-    const auto redirect=reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
-    if(!redirect.isEmpty()){
-        auto next=url.resolved(redirect);
-        bool project=url.host()=="github.com"&&url.path().startsWith("/9nmlip-ryu/CineSync/releases/");
-        bool asset=next.host()=="release-assets.githubusercontent.com"||next.host()=="objects.githubusercontent.com";
-        bool release=next.host()=="github.com"&&next.path().startsWith("/9nmlip-ryu/CineSync/releases/download/");
-        require(redirects<3&&project&&next.isValid()&&next.scheme()=="https"&&next.userInfo().isEmpty()&&
-                next.port(443)==443&&(release||asset),"更新地址跳转不受信任");
-        return download(next,limit,redirects+1);
-    }
+    // Versioned raw URLs are direct. Never follow a redirect to a different update source.
+    require(!reply->attribute(QNetworkRequest::RedirectionTargetAttribute).isValid(),"更新地址意外跳转");
     require(reply->error()==QNetworkReply::NoError&&reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200&&data.size()<=limit,"更新请求失败或文件过大");
     return data;
 }
@@ -163,14 +161,33 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app)
     // Watch the actual client process for startup acknowledgement and rollback.
     return compact?stage.filePath("app/CineSync.exe"):exe;
 }
+// Keep each channel's payload and signature in a single response. A cache
+// refresh between two GETs must not mix signatures from different releases.
+QJsonObject branchManifest(const QByteArray &envelope,const QString &channel,const QByteArray &key){
+    const auto doc=QJsonDocument::fromJson(envelope).object();
+    const auto data=QByteArray::fromBase64(doc["body"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    require(doc.size()==3&&!data.isEmpty()&&data.size()<=1024*1024,"更新清单格式无效");
+    const auto manifest=validate(data,envelope,channel,key);
+    const auto parts=manifest["components"].toObject();
+    const auto ver=manifest["version"].toString();
+    require(parts.size()==2&&parts.contains("app")&&parts.contains("runtime"),"缺少更新组件");
+    for(const auto &name:parts.keys()){
+        const auto part=parts[name].toObject();
+        const QString file=(channel=="beta"&&name=="app")?"beta-app":name;
+        const QString path="v"+ver+"/CineSync-v"+ver+"-"+file+".zip";
+        require(part["url"]==path&&part["size"].toInteger()>0&&part["size"].toInteger()<=maxBytes,
+                "更新组件路径或大小无效");
+    }
+    return manifest;
+}
 QJsonObject loadRelease(const QUrl &base,const QString &channel){
-    auto data=download(base.resolved(QUrl(channel+".json")),1024*1024);
-    auto sig=download(base.resolved(QUrl(channel+".json.sig")),4096);
-    return validate(data,sig,channel,QByteArray::fromBase64("ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY="));
+    require(channel=="stable"||channel=="beta","更新渠道无效");
+    auto envelope=download(base.resolved(QUrl(channel+".json")),2*1024*1024);
+    return branchManifest(envelope,channel,QByteArray::fromBase64(releasePublicKey));
 }
 }
 bool releaseTest(QUrl base,QString old){
-    if(!base.isLocalFile()&&base!=QUrl(bridge)&&base!=QUrl(feed))return false;
+    if(!base.isLocalFile()&&base!=QUrl(feed))return false;
     if(!base.path().endsWith('/'))base.setPath(base.path()+"/");
     try{
         auto stable=loadRelease(base,"stable"),beta=loadRelease(base,"beta");
@@ -202,11 +219,17 @@ bool updateTest(const QUrl &fixture){
     // The test runner supplies a local, disposable release, signed with a one-off test key.
     if(!fixture.isLocalFile()||!fixture.host().isEmpty())return false;
     try{
-        auto raw=download(fixture.resolved(QUrl("beta.json")),1024*1024);
-        auto sig=download(fixture.resolved(QUrl("beta.json.sig")),4096);
+        auto raw=download(fixture.resolved(QUrl("beta.json")),2*1024*1024);
         auto key=download(fixture.resolved(QUrl("test.pub")),32);
-        auto manifest=validate(raw,sig,"beta",key);
-        try{validate(raw+" ",sig,"beta",key);return false;}catch(const QString &){}
+        auto manifest=branchManifest(raw,"beta",key);
+        try{branchManifest(raw,"stable",key);return false;}catch(const QString &){}
+        auto altered=QJsonDocument::fromJson(raw).object();
+        altered["body"]=altered["body"].toString().replace(0,4,"AAAA");
+        try{branchManifest(QJsonDocument(altered).toJson(),"beta",key);return false;}catch(const QString &){}
+        for(const QString name:{"wrong-path","wrong-size"}){
+            auto malformed=download(fixture.resolved(QUrl(name+".json")),2*1024*1024);
+            try{branchManifest(malformed,"beta",key);return false;}catch(const QString &){}
+        }
         QTemporaryDir local;
         if(!local.isValid())return false;
         auto target=install(fixture,manifest,local.filePath("old"));
@@ -227,7 +250,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         l.addRow(folder);
         auto choice=new QComboBox;choice->addItems({"测试版","正式版"});choice->setCurrentIndex(channel=="beta"?0:1);
         auto autoCheck=new QCheckBox("每天检查一次，只提示");autoCheck->setChecked(prefs.value("updates/auto").toBool());
-        l.addRow("更新来源",new QLabel("GitHub · CineSync Releases"));l.addRow("渠道",choice);l.addRow(autoCheck);
+        l.addRow("更新来源",new QLabel("GitHub · CineSync / updates"));l.addRow("渠道",choice);l.addRow(autoCheck);
         l.addRow(new QLabel(qApp->property("privateEdition").toBool()
             ?"此开发版需单独升级，模组更新请前往模组管理。"
             :"验证发布者签名和文件摘要，在新目录自检，保留旧版供回退。"));

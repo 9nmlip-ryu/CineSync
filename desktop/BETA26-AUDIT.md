@@ -24,7 +24,7 @@
 | --- | --- |
 | 主窗口、侧栏、标签页 · ps_ui、ps_side、ps_tabs、ps_interactions | Main.qml、Sidebar.qml、shell.cpp。无边框拖动、窗口按钮、精简侧栏、仅观影、场景记忆、分割条、托盘、悬浮窗、Ctrl+Tab 正反向切换。测试覆盖精简状态下移动和调高窗口后恢复。完整窗口默认 1180 × 810，旧默认尺寸首次升级会放大，已自定义的尺寸继续保留。 |
 | 过渡与提示 · ps_interactions、ps_ui_widgets | 主标签 205 毫秒、14 像素，窗口内容 210 毫秒，音量浮层 165 毫秒、9 像素。卡片换位 265 毫秒，拖动有预览和落点。成员通知最多叠放三条，进入 250 毫秒、退场 175 毫秒。离屏环境可以验证窗口生成、交互和终态，不能验证 DWM 透明合成与显示器刷新效果。 |
-| 设置和快捷键 · ps_settings、ps_keys、ps_theme | Preferences.qml、HallStyle.qml、shell.cpp。检查 12 个分类，包括模组管理。支持录入和清除组合键、重复检测、播放暂停、前后十秒、重新同步、麦克风和耳机。已修正“重新同步”误触发音频自动对齐。 |
+| 设置和快捷键 · ps_settings、ps_keys、ps_theme | Preferences.qml、HallStyle.qml、shell.cpp。检查四组设置、子页切换与按模组状态显示的入口。支持录入和清除组合键、重复检测、播放暂停、前后十秒、重新同步、麦克风和耳机。已修正“重新同步”误触发音频自动对齐。 |
 | 房间、邀请、通知 · ps_settings、ps_together、ps_routes、ps_cloud、ps_net | RoomConnect.qml、interactions.cpp、room.cpp、room_host.cpp、cloud.cpp。支持房间创建、邀请、切换、退出、联合语音、加密保存建房码、手动信任、断线重试、加入退出提醒。测试覆盖取消换房仍保留连接、损坏邀请、八人演示及本地双客户端。 |
 | 影厅与同步 · ps_ui_widgets、ps_engine、ps_media、ps_align | Screening.qml、Board.qml、Tile.qml、timeline.cpp、alignment.cpp。选座、主控申请与拒绝、全员控制、进度拖动、缓冲等待、定时与约定码、音频对齐、手动校准、偏移开关和微调、卡片编辑及复位。自动测试校验不同权限和已知一秒音频差。 |
 | 播放器与扩展 · ps_players | playback.cpp、webplayer.cpp、schedule.cpp。PotPlayer 实例核验、播放回读、五秒诊断、继续上次进度和偏移、网页绑定、观影邀请。测试覆盖模拟播放器及本机协议，真实网站和播放器需另测。 |

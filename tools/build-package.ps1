@@ -11,9 +11,9 @@ if(Test-Path -LiteralPath "$folder\app\addon"){throw "Only a clean standard desk
 foreach ($entry in 'CineSync.exe','app\CineSync.exe','app\Qt6Core.dll','extension\local-update.js','extension\manifest.json','docs\README.md') {
     if (!(Test-Path -LiteralPath "$folder\$entry" -PathType Leaf)) {throw "Missing deployed file $entry"}
 }
-$zip="$dist\CineSync-v1.1.1-win64.zip"
-$exe="$dist\CineSync-v1.1.1-Setup.exe"
-$hashes="$dist\CineSync-v1.1.1-SHA256SUMS.txt"
+$zip="$dist\CineSync-v1.2.0-win64.zip"
+$exe="$dist\CineSync-v1.2.0-Setup.exe"
+$hashes="$dist\CineSync-v1.2.0-SHA256SUMS.txt"
 foreach($name in $zip,$exe,$hashes){if(Test-Path -LiteralPath $name){throw "Output already exists: $name"}}
 $files=Get-ChildItem -LiteralPath $folder -File -Recurse
 foreach ($file in $files) {
@@ -27,7 +27,7 @@ try {
     foreach($file in $files){
         $rel=[IO.Path]::GetRelativePath($folder,$file.FullName).Replace('\','/')
         if($file.Extension -in '.ini','.pem','.key','.sqlite','.db','.log','.py','.pyd','.torrent','.dmp','.pdb'){throw "Unexpected file $rel"}
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,"CineSync-v1.1.1/$rel",'Optimal')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,"CineSync-v1.2.0/$rel",'Optimal')
     }
 } finally { $archive.Dispose() }
 $digest=(Get-FileHash -LiteralPath $zip).Hash
@@ -42,6 +42,6 @@ foreach($file in $files){
     $p=Join-Path "$work\verified" ([IO.Path]::GetRelativePath($folder,$file.FullName))
     if((Get-FileHash -LiteralPath $p).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Extraction mismatch: $p"}
 }
-@("$digest  CineSync-v1.1.1-win64.zip","$((Get-FileHash -LiteralPath $exe).Hash)  CineSync-v1.1.1-Setup.exe") |Set-Content -LiteralPath $hashes -Encoding ascii
+@("$digest  CineSync-v1.2.0-win64.zip","$((Get-FileHash -LiteralPath $exe).Hash)  CineSync-v1.2.0-Setup.exe") |Set-Content -LiteralPath $hashes -Encoding ascii
 Write-Output "Verified $($files.Count) files under $work\verified"
 Get-Content -LiteralPath $hashes

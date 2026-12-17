@@ -1,12 +1,11 @@
 // Signing is deliberately separate so tests can exercise the same archives
-// with a disposable key, including the two aliases required by older clients.
+// with a disposable key. Both channels share one runtime archive.
 import {createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {lstatSync, readdirSync, readFileSync} from "node:fs";
 import {join, sep} from "node:path";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
-const aliases = {"CineSyncNative.exe":"CineSync.exe", "Qt6Core.dll":"app/Qt6Core.dll"};
 
 function scan(root) {
     const groups = {app:{}, runtime:{}};
@@ -29,7 +28,7 @@ export function componentsFor(source, output, version, previous) {
     const groups = scan(source);
     if (previous && previous.app.files["app/CineSync.exe"]===groups.app["app/CineSync.exe"])
         throw Error("Beta executable must differ from the stable build");
-    function archive(name,files,mapping={}) {
+    function archive(name,files) {
         const paths = Object.keys(files).sort();
         const digest = hash(paths.map(p=>p+"\t"+files[p]).join("\n"));
         if (previous?.[name]?.digest===digest) return previous[name];
@@ -41,15 +40,18 @@ export function componentsFor(source, output, version, previous) {
             "try{foreach($p in (ConvertFrom-Json ([Console]::In.ReadToEnd()))){"+
             "$null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($a,(Join-Path $env:CINE_DIR $p.src),$p.dest,'Optimal')}}finally{$a.Dispose()}"],
             {env:{...process.env,CINE_DIR:source,CINE_ZIP:path},windowsHide:true,
-             input:JSON.stringify(paths.map(dest=>({dest,src:mapping[dest]||dest})))});
+             input:JSON.stringify(paths.map(dest=>({dest,src:dest})))});
         const zip = readFileSync(path);
         console.log(url,paths.length,"files",zip.length,"bytes");
         return {files,digest,url,size:zip.length,sha256:hash(zip)};
     }
     return {
         app:archive("app",groups.app),
-        runtime:archive("runtime",groups.runtime),
-        launcher:archive("launcher",{"CineSyncNative.exe":groups.app["CineSync.exe"],
-            "Qt6Core.dll":groups.runtime["app/Qt6Core.dll"]},aliases)
+        runtime:archive("runtime",groups.runtime)
     };
+}
+
+export function branchComponents(components,version) {
+    return Object.fromEntries(Object.entries(components).map(([name,record])=>
+        [name,{...record,url:"v"+version+"/"+record.url}]));
 }
