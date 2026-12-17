@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "CineSync 网页同步",
-  "version": "2.8.0",
-  "description": "一键收藏当前观看页到 CineSync 影视库，或绑定标签页同步播放。",
+  "version": "2.9.0",
+  "description": "收藏观看页到 CineSync 影视库，自动更新已收藏作品的集数，或绑定网页视频一起看。",
   "background": {
     "service_worker": "background.js"
   },
@@ -14,6 +14,8 @@
       "js": [
         "server.js",
         "video-id.js",
+        "bookmark.js",
+        "watch.js",
         "panel.js",
         "content.js"
       ],

@@ -30,11 +30,14 @@ inline QByteArray frame(int type,const QByteArray &payload){
 struct Packet{
     QMap<int,quint64> n;
     QMap<int,QByteArray> t;
+    QMap<int,QList<quint64>> numbers;
+    QMap<int,QList<QByteArray>> fields;
+    QMap<int,quint32> fixed;
     QList<quint64> repeated;   // unpacked or packed varints of field `list`
     int list=-1;
     QString text(int k)const{return QString::fromUtf8(t.value(k));}
     bool parse(const QByteArray &data,int listField=-1){
-        int i=0;list=listField;repeated.clear();
+        int i=0;n.clear();t.clear();numbers.clear();fields.clear();fixed.clear();list=listField;repeated.clear();
         auto read=[&](const QByteArray &src,int &at,quint64 &v){
             v=0;
             for(int bit=0;bit<64&&at<src.size();bit+=7){
@@ -47,18 +50,18 @@ struct Packet{
             if(j>10000||!read(data,i,k)||k<8||k>0xffffffffu)return false;
             int id=int(k>>3);
             switch(k&7){
-                case 0: if(!read(data,i,v))return false;n[id]=v;if(id==list)repeated<<v;break;
+                case 0: if(!read(data,i,v))return false;n[id]=v;numbers[id]<<v;if(id==list)repeated<<v;break;
                 case 1: if(data.size()-i<8)return false;i+=8;break;
                 case 2:{
                     if(!read(data,i,v)||v>quint64(data.size()-i))return false;
-                    auto field=data.mid(i,int(v));t[id]=field;i+=int(v);
+                    auto field=data.mid(i,int(v));t[id]=field;fields[id]<<field;i+=int(v);
                     if(id==list){
                         int at=0;quint64 item;
                         while(at<field.size()){if(!read(field,at,item))return false;repeated<<item;}
                     }
                     break;
                 }
-                case 5: if(data.size()-i<4)return false;i+=4;break;
+                case 5: if(data.size()-i<4)return false;fixed[id]=qFromLittleEndian<quint32>(data.constData()+i);i+=4;break;
                 default:return false;
             }
         }

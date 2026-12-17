@@ -58,6 +58,14 @@ static int cloudTest(QString origin){
     CHECK(until([&]{return b.timeline()["position"].toDouble()==45;},6500));
     a.seek(98);
     CHECK(until([&]{return b.timeline()["position"].toDouble()==98;}));
+    a.useWeb(true);
+    a.webPage("yt:abcdefghijk","https://www.youtube.com/watch?v=abcdefghijk");
+    a.webState({true,false,24,400});
+    CHECK(until([&]{return b.timeline()["position"].toDouble()==24;}));
+    a.webPage("local","");
+    a.webState({true,false,61,400});
+    CHECK(until([&]{return b.manualWebPage()&&b.timeline()["position"].toDouble()==61;}));
+    CHECK(a.historySource().isEmpty());
     b.requestLead(true);a.give(b.myId());CHECK(until([&]{return b.leading();}));
     std::cout<<"web room OK"<<std::endl;return 0;
 }

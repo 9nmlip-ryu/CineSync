@@ -158,6 +158,31 @@ test('主控分享影片，桌面成员分享资源，网页端不接收本地�
   } finally { await s.stop(); }
 });
 
+test('普通网页仅同步播放，地址留在本机，网页成员不接收桌面资源', async () => {
+  const s=await boot({REQUIRE_CODE:'false'});
+  try{
+    const {body:{link},token}=await create(s.base);
+    const a=connect(s.base,link,token,'pc=0'),b=connect(s.base,link,hex(),'pc=0'),pc=connect(s.base,link);
+    await until(()=>[a,b,pc].every(w=>w.inbox.some(m=>m.t==='welcome')));
+    const url='https://example.org/watch/episode/9?token=private';
+    a.send(JSON.stringify({t:'page',local:true,url}));
+    await until(()=>b.inbox.some(m=>m.page?.id==='local'));
+    const room=b.inbox.find(m=>m.page?.id==='local');
+    assert.deepEqual(room.page,{id:'local',url:''});
+    a.send(JSON.stringify({t:'hb',rev:room.revision,seq:room.seq,pageId:'local',pos:12,rate:1.5,playing:true}));
+    await until(()=>b.inbox.some(m=>m.t==='hb'&&m.state.rate===1.5));
+    b.send(JSON.stringify({t:'state',rev:room.revision,pageId:'local',pos:37,rate:1,playing:false}));
+    await until(()=>a.inbox.some(m=>m.t==='state'&&m.state.pos===37&&!m.state.playing));
+    pc.send(JSON.stringify({t:'resource',data:'desktop only'}));
+    await until(()=>pc.inbox.some(m=>m.t==='resource'));
+    for(const w of [a,b]){
+      assert.ok(!w.inbox.some(m=>m.t==='resource'||JSON.stringify(m).includes('private')));
+      w.close();
+    }
+    pc.close();
+  }finally{await s.stop();}
+});
+
 test('聊天只转发不保存；状态文件不含昵称和聊天，重启后房间可继续', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cs-state-'));
   const stateFile = join(dir, 'rooms.json');

@@ -20,9 +20,6 @@ build() {
   cmake --build "$src/build" --parallel 4
   cmake --install "$src/build" > "$src/install.log"
 }
-fetch https://codeload.github.com/xiph/opus/tar.gz/refs/tags/v1.6.1 opus.tgz bf0b97ec7a65890b8db90ef94c4d6c18de12584c3085031953a10986f5917745
-tar xf opus.tgz
-build opus-1.6.1 -DOPUS_BUILD_SHARED_LIBRARY=ON
 fetch https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0 json.tgz 4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187
 tar xf json.tgz
 build json-3.12.0 -DJSON_BuildTests=OFF

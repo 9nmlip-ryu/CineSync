@@ -3,6 +3,8 @@
 #include <QPermission>
 #endif
 #include "voice.h"
+#include <opus.h>
+#include <QUrl>
 #include <QSysInfo>
 #include <QCryptographicHash>
 #include <QTextDocumentFragment>
@@ -40,6 +42,21 @@ bool take(const QByteArray &b,int &i,quint64 &n){
 }
 Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,QSettings::IniFormat),simulated(simulation) {
     elapsed.start();loadSettings();
+    cacheTimer.setSingleShot(true);cacheTimer.setInterval(180);
+    connect(&cacheTimer,&QTimer::timeout,this,&Voice::cacheChannels);
+    connect(&sound,&VoiceAudio::audible,this,[this](int id,quint64 serial){
+        auto it=users.constFind(id);
+        if(!online()||dataOnly||deaf||it==users.cend()||it->serial!=serial||it->muted||!it->percent||id==session)return;
+        auto now=elapsed.elapsed();
+        if(!activity.contains(id)||now-activity[id]>260)utterance[id]=now;
+        activity[id]=now;
+        if(now-utterance[id]>=80)hearing=now;
+    },Qt::QueuedConnection);
+    connect(&sound,&VoiceAudio::quality,this,[this](int rate,int ms,int delay,int fec,int plc,int dropped){
+        if(!online()||dataOnly)return;
+        qualitySummary=QString("Opus %1 kb/s · %2 ms/包 · 起播缓冲 %3 ms · 冗余恢复 %4 · 丢帧补偿 %5 · 丢弃 %6")
+            .arg(rate/1000).arg(ms).arg(delay).arg(fec).arg(plc).arg(dropped);
+    },Qt::QueuedConnection);
     duckPreview.setInterval(150);
     connect(&duckPreview,&QTimer::timeout,this,[this]{
         if(elapsed.elapsed()>=duckUntil)duckPreview.stop();
@@ -62,7 +79,14 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     });
     host=config.value("server").toString();port=config.value("port",64738).toInt();nick=config.value("name","观众").toString();
     connect(&sound,&VoiceAudio::encoded,this,[this](const QByteArray &b,quint64 stamp){
-        if(mic&&stamp==ticket&&!blocked()){talking=elapsed.elapsed();transmit(b);}
+        if(mic&&stamp==ticket&&!blocked()){talking=b.isEmpty()?-3000:elapsed.elapsed();transmit(b,b.isEmpty());}
+    },Qt::QueuedConnection);
+    connect(&sound,&VoiceAudio::routeChanged,this,[this]{
+        if(!online()||dataOnly||previewing)return;
+        setMic(false);stopMonitor();restoreMic=false;
+        QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);
+        refreshVolumes();updateNetwork();
+        notice="系统音频设备已变化，已刷新设备并闭麦";emit changed();
     },Qt::QueuedConnection);
     connect(&sound,&VoiceAudio::warning,this,[this](const QString &s){
         if(online()){setMic(false);notice=s;emit changed();}
@@ -94,22 +118,47 @@ bool Voice::blocked()const{
 QVariantMap Voice::info()const{
     QVariantList people,rooms,all;
     int badge=0;for(int count:unread)badge+=count;
-    for(auto it=channels.cbegin();it!=channels.cend();++it)
-        rooms<<QVariantMap{{"id",it.key()},{"name",it.value()},{"parent",parents.value(it.key(),-1)}};
+    QMap<int,QVariantList> listeners;
+    QMap<int,int> counts;
+    for(auto it=users.cbegin();it!=users.cend();++it){
+        ++counts[it->channel];
+        for(int room:it->listening)listeners[room]<<QVariantMap{{"id",it.key()},{"name",it->name}};
+    }
+    const auto me=users.value(session);
+    for(auto it=channels.cbegin();it!=channels.cend();++it){
+        int id=it.key();
+        const auto c=metadata.value(id);
+        rooms<<QVariantMap{{"id",id},{"name",it.value()},{"parent",parents.value(id,-1)},{"order",c.order},{"max",c.capacity},
+            {"count",counts.value(id)},{"temporary",c.temporary},{"restricted",c.restricted},{"allowed",c.allowed},
+            {"pinned",c.pinned},{"linked",!c.links.isEmpty()},{"listeners",listeners.value(id)},{"listening",me.listening.contains(id)},
+            {"factor",qRound(100*me.factors.value(id,1))},{"permissions",permissions.value(id)}};
+    }
+    std::stable_sort(rooms.begin(),rooms.end(),[](const QVariant &a,const QVariant &b){
+        auto x=a.toMap(),y=b.toMap();
+        if(x["pinned"]!=y["pinned"])return x["pinned"].toBool();
+        if(x["order"]!=y["order"])return x["order"].toInt()<y["order"].toInt();
+        return x["name"].toString().localeAwareCompare(y["name"].toString())<0;
+    });
     for(auto it=users.cbegin();it!=users.cend();++it){
         QVariantMap person{{"id",it.key()},{"badge",unread.value(it.key())},{"name",it->name},{"mute",it->selfMute||it->mute||it->suppressed},
             {"channel",it->channel},{"talking",speaking.contains(it.key())},{"deaf",it->deaf||it->selfDeaf}};
+        person["serial"]=it->serial;person["muted"]=it->muted;person["ignored"]=it->ignored;
+        person["friendMark"]=it->friendMark;person["note"]=it->note;person["avatar"]=it->avatar;
+        person["priority"]=it->priority;person["recording"]=it->recording;person["registered"]=it->registration>=0;
+        person["directed"]=speaking.contains(it.key())&&elapsed.elapsed()-it->directed<600;
         all<<person;
         if(it->channel==current())people<<person;
     }
     const auto title=config.value("profiles/"+endpoint+"/title").toString();
-    return {{"unread",badge},{"channelBadge",unread.value(-1)},{"html",html},{"trial",bool(trial)},
+    return {{"focus",focus},{"monitoring",monitoring},{"offlineBadge",unread.value(-2)},
+            {"offlineDM",std::any_of(chat.cbegin(),chat.cend(),[](auto &m){return m.toMap().value("peer").toInt()==-2;})},{"destination",destination()},{"moving",pendingChannel>=0},{"canListen",serverVersion>=0x010400||!listeners.isEmpty()},
+            {"listenCount",me.listening.size()},{"listeners",listeners.value(current())},{"unread",badge},{"channelBadge",unread.value(-1)},{"html",html},{"trial",bool(trial)},
             {"tcpOnly",!settings.value("udp",true).toBool()||config.value("profiles/"+endpoint+"/tcp").toBool()},
             {"online",online()&&!dataOnly},{"connected",online()},{"syncOnly",dataOnly},
             {"demo",previewing},{"title",title.isEmpty()?host:title},{"all",all},{"passwordNeeded",passwordNeeded},{"identityRejected",identityRejected},{"retrying",retry.isActive()},{"busy",bool(socket)||retry.isActive()},{"host",host},{"port",port},{"nick",nick},
             {"guard",guard},{"udp",udp.active},{"rtt",udp.active?udp.udpPing:udp.tcpPing},
             {"gain",settings.value("gain",100)},{"volume",settings.value("volume",100)},{"peer",peerId},{"session",session},
-            {"recipient",peerId<0?"频道 · "+channels.value(current()):"私信 · "+users.value(peerId).name},
+            {"recipient",peerId==-2?"离线私信 · 只读":peerId<0?"频道 · "+channels.value(current()):"私信 · "+users.value(peerId).name},
             {"pending",pending},{"notice",notice},{"mic",mic},{"deaf",deaf},{"blocked",blocked()},
             {"channel",current()},{"members",people},{"channels",rooms},{"room",channels.value(current())}};
 }
@@ -117,6 +166,8 @@ void Voice::preview(){
     if(socket||online()||retry.isActive())return;
     previewing=true;session=1;host="CineSync 演示";nick="我";mic=true;html=true;
     channels[0]="大厅";users[1].name=nick;users[2].name="小林";users[3].name="阿哲";speaking.insert(2);
+    serverVersion=0x010500;
+    for(auto &u:users)u.serial=++nextSerial;
     emit changed();
 }
 void Voice::speakerReference(QByteArray pcm){
@@ -135,7 +186,14 @@ void Voice::retryNow(){
 void Voice::enter(const QString &server,int p,const QString &name,const QString &password){
     dataOnly=false;
     joint.clear();target=-1;targetName.clear();failures=0;fromRetry=false;restoreMic=false;
-    dial(server,p,name,password);
+    if(server.trimmed().startsWith("mumble://",Qt::CaseInsensitive)){
+        QUrl url(server.trimmed(),QUrl::StrictMode);
+        if(!url.isValid()||url.host().isEmpty()||!url.password().isEmpty()||url.hasQuery()||url.hasFragment()){
+            notice="请使用不含密码和参数的 mumble:// 频道链接";emit changed();return;
+        }
+        dial(url.host(),url.port(64738),name,password);
+        if(socket)invitePath=url.path(QUrl::FullyEncoded);
+    }else dial(server,p,name,password);
 }
 void Voice::enterSync(const QString &server,int p,const QString &name,const QString &password){
     if(online()||socket||retry.isActive())return;
@@ -191,6 +249,11 @@ void Voice::authorize(){
     pass.clear();notice="验证中…";emit changed();read();
 }
 void Voice::stop(const QString &s){
+    if(cacheTimer.isActive()){cacheTimer.stop();cacheChannels();}
+    serverVersion=maxBandwidth=maxUsers=0;pendingChannel=-1;permissions.clear();metadata.clear();
+    monitoring=false;stoppedListening.clear();utterance.clear();
+    release.clear();welcome.clear();suggested.clear();qualitySummary.clear();invitePath.clear();resetFocus();
+    readAloud({});
     if(attenuation.state()!=QProcess::NotRunning){attenuation.closeWriteChannel();attenuation.waitForFinished(1300);}
     if(trial)testInput(false);
     duckPreview.stop();duckUntil=0;unread.clear();samples.clear();sent=sentUdp=upLate=0;lastNetwork=-2000;
@@ -206,7 +269,7 @@ void Voice::stop(const QString &s){
 }
 void Voice::lost(QString why){
     bool again=!dataOnly&&(online()||fromRetry)&&settings.value("reconnect",true).toBool()&&failures<6;
-    if(online())restoreMic=mic&&!deaf&&!guard;
+    if(online())restoreMic=mic&&!deaf&&!guard&&!voiceTarget;
     stop(why);
     if(again){
         int ms=qMin(30000,1000<<++failures);
@@ -223,7 +286,7 @@ void Voice::send(int type,const QByteArray &data){
 void Voice::sampleNetwork(){
     auto now=elapsed.elapsed();
     if(now-lastNetwork<1000)return;
-    lastNetwork=now;
+    lastNetwork=now;updateNetwork();
     if(!samples.isEmpty()){
         const auto prior=samples.last().toMap();
         if(udp.active!=prior["udp"].toBool())emit event(udp.active?"语音改用 UDP":"语音改用 TLS");
@@ -236,6 +299,14 @@ void Voice::sampleNetwork(){
         {"switches",udp.switches}});
     while(!samples.isEmpty()&&now-samples.first().toMap()["time"].toLongLong()>60000)samples.removeFirst();
 }
+void Voice::updateNetwork(){
+    if(!audioThread.isRunning()||dataOnly)return;
+    auto recent=samples.value(qMax(0,int(samples.size())-12)).toMap();
+    auto good=qMax<qint64>(0,qint64(udp.upGood)-recent["upGood"].toLongLong());
+    auto lost=qMax<qint64>(0,qint64(udp.upLost)-recent["upLost"].toLongLong());
+    int loss=(good+lost>=10)?int(100.*lost/(good+lost)):0;
+    QMetaObject::invokeMethod(&sound,[this,limit=maxBandwidth,loss,tcp=!udp.active]{sound.network(limit,loss,tcp);},Qt::QueuedConnection);
+}
 QString Voice::summary()const{
     const auto first=samples.value(0).toMap(),last=samples.value(samples.size()-1).toMap();
     auto count=[&](QString key){return qMax<qint64>(0,last.value(key).toLongLong()-first.value(key).toLongLong());};
@@ -244,9 +315,9 @@ QString Voice::summary()const{
         return QString("%1（%2 包，迟到 %3）").arg(total?QString::number(100.*lost/total,'f',1)+"%":"—").arg(total).arg(count(prefix+"Late"));
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
-    return QString("CineSync v1.0.0 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v1.1.0 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),udp.active?"UDP":"TCP",ms(udp.tcpPing),ms(udp.udpPing),line("up"),line("down"))
-        .arg(sentUdp).arg(sent-sentUdp).arg(udp.udpCount).arg(udp.tcpCount).arg(udp.switches).arg(networkEvents().mid(0,20).join("\n"));
+        .arg(sentUdp).arg(sent-sentUdp).arg(udp.udpCount).arg(udp.tcpCount).arg(udp.switches).arg(networkEvents().mid(0,20).join("\n"))+"\n"+qualitySummary;
 }
 void Voice::read(){
     if(!authenticated||!socket)return;
@@ -264,7 +335,7 @@ void Voice::read(){
 void Voice::startAudio(){
     if(!audioThread.isRunning()){sound.moveToThread(&audioThread);audioThread.start();}
     QMetaObject::invokeMethod(&sound,&VoiceAudio::start,Qt::QueuedConnection);
-    for(auto it=users.cbegin();it!=users.cend();++it)userConfig(it.key());
+    refreshVolumes();updateNetwork();
 }
 void Voice::setAudioEnabled(bool enabled){
     if(!online()||previewing||enabled!=dataOnly)return;
@@ -279,7 +350,7 @@ void Voice::setAudioEnabled(bool enabled){
         }
         notice="已加入语音，当前闭麦";
     }else{
-        setMic(false);restoreMic=false;deaf=true;dataOnly=true;
+        setMic(false);stopMonitor();readAloud({});resetFocus();restoreMic=false;deaf=true;dataOnly=true;
         ++ticket;
         auto sessionCipher=udp.cipher;
         udp.reset();udp.cipher=std::move(sessionCipher);
@@ -295,15 +366,15 @@ void Voice::selfUpdate(){
     emit changed();
 }
 void Voice::setMic(bool on){
-    if(dataOnly||!online()||mic==on||(on&&blocked()))return;
+    if(dataOnly||!online()||mic==on||(on&&(blocked()||pendingChannel>=0)))return;
     if(previewing){mic=on;emit changed();return;}
 #ifdef Q_OS_MACOS
-    if(on){
+    if(on&&!simulated){
         QMicrophonePermission permission;
         const auto state=qApp->checkPermission(permission);
         if(state==Qt::PermissionStatus::Undetermined){
-            qApp->requestPermission(permission,this,[this,now=generation](const QPermission &granted){
-                if(now!=generation)return;
+            qApp->requestPermission(permission,this,[this,now=generation,stamp=ticket,room=current(),recipient=focus](const QPermission &granted){
+                if(now!=generation||stamp!=ticket||room!=current()||recipient!=focus||guard)return;
                 if(granted.status()==Qt::PermissionStatus::Granted)setMic(true);
                 else{notice="未授权麦克风，已保持闭麦";emit changed();}
             });
@@ -314,7 +385,8 @@ void Voice::setMic(bool on){
         }
     }
 #endif
-    if(on&&guard){target=current();targetName=channels.value(target);guard=false;}
+    if(on)readAloud({});
+    if(on&&guard){target=current();targetName=channels.value(target);guard=false;restoreMic=false;}
     ++ticket;bool ok=false;
     QMetaObject::invokeMethod(&sound,[&]{ok=sound.microphone(on,ticket);},Qt::BlockingQueuedConnection);
     if(!on){level=0;emit meter();transmit({},true);}
@@ -322,31 +394,41 @@ void Voice::setMic(bool on){
 }
 void Voice::setDeaf(bool on){
     if(!online()||dataOnly)return;
-    if(on)setMic(false);
+    if(on){setMic(false);stopMonitor();readAloud({});activity.clear();utterance.clear();hearing=-3000;}
     if(previewing){deaf=on;emit changed();return;}
     deaf=on;QMetaObject::invokeMethod(&sound,[this,on]{sound.silence(on);},Qt::QueuedConnection);
     selfUpdate();
 }
-void Voice::changeChannel(int id){
+void Voice::changeChannel(int id){changeChannelWithToken(id,{});}
+void Voice::changeChannelWithToken(int id,QString token){
     if(!online()||!channels.contains(id)||id==current())return;
-    if(!guard)restoreMic=mic;setMic(false);target=id;targetName=channels.value(id);guard=true;
-    send(9,num(1,session)+num(5,id));
+    if(pendingChannel>=0)return;
+    if(!guard)restoreMic=mic&&voiceTarget==0;
+    setMic(false);resetFocus();target=id;pendingChannel=id;targetName=channels.value(id);guard=true;
+    send(9,num(1,session)+num(5,id)+(token.isEmpty()?QByteArray():str(20,token)));
+    notice="正在切换频道，已闭麦";emit changed();
+    QTimer::singleShot(7000,this,[this,id,g=generation]{
+        if(g==generation&&pendingChannel==id){
+            pendingChannel=-1;restoreMic=false;notice="未收到切换确认，请核对当前频道";emit changed();
+        }
+    });
 }
 void Voice::transmit(const QByteArray &payload,bool end){
-    auto frame=QByteArray(1,char(128))+vint(sequence)+vint(payload.size()|(end?8192:0))+payload;
+    if(payload.isEmpty()&&!end)return;
+    auto frame=QByteArray(1,char(128|voiceTarget))+vint(sequence)+vint(payload.size()|(end?8192:0))+payload;
     if(!udp.deliver(frame))send(1,frame);else ++sentUdp;
     ++sent;
-    sequence+=2;
+    sequence+=end?1:qMax(1,opus_packet_get_nb_samples(reinterpret_cast<const unsigned char*>(payload.constData()),payload.size(),48000)/480);
 }
 void Voice::sendTestAudio(){if(simulated&&online()&&mic)transmit(VoiceAudio::testTone());}
-QString Voice::destination()const{return QString("%1/%2/%3").arg(generation).arg(current()).arg(peerId);}
+QString Voice::destination()const{return QString("%1/%2/%3/%4").arg(generation).arg(peerId<0?current():-1).arg(peerId).arg(users.value(peerId).serial);}
 QVariantList Voice::messages()const{
     QVariantList out;
     for(auto &v:chat)if(v.toMap()["peer"].toInt()==peerId)out<<v;
     return out;
 }
 void Voice::privateChat(int id){
-    if(id!=-1&&(!users.contains(id)||id==session))return;
+    if(id!=-1&&id!=-2&&(!users.contains(id)||id==session))return;
     peerId=id;if(chatVisible)unread.remove(id);
     emit textChanged();emit changed();
 }
@@ -365,11 +447,11 @@ void Voice::post(const QString &name,const QString &text,int peer,QString image,
     emit textChanged();
 }
 bool Voice::submit(QString text){
-    if(dataOnly)return false;
+    if(dataOnly||peerId==-2)return false;
     text=text.trimmed();
     if(text.isEmpty()||!online()||(peerId>=0&&!users.contains(peerId)))return false;
     if(guard&&peerId<0){notice="频道已变化，请先确认频道";emit changed();return false;}
-    if(text.size()>1000||(html?text.toHtmlEscaped():text).toUtf8().size()>messageBytes){
+    if(text.size()>1000||(html?text.toHtmlEscaped().replace("\n","<br/>"):text).toUtf8().size()>messageBytes){
         notice="消息超过服务器限制";emit changed();return false;
     }
     transmitText(text);return true;
@@ -377,10 +459,10 @@ bool Voice::submit(QString text){
 void Voice::say(const QString &text){submit(text);}
 void Voice::sendImage(QString image){transmitText({},image);}
 void Voice::transmitText(QString msg,QString image){
-    if(dataOnly)return;
+    if(dataOnly||peerId==-2)return;
     if(!online()||(msg.isEmpty()&&image.isEmpty())||(peerId>=0&&!users.contains(peerId)))return;
     if(guard&&peerId<0){notice="频道已变化，请先确认频道";emit changed();return;}
-    auto raw=image.isEmpty()?(html?msg.toHtmlEscaped():msg):"<img src=\"data:image/jpeg;base64,"+image+"\" />";
+    auto raw=image.isEmpty()?(html?msg.toHtmlEscaped().replace("\n","<br/>"):msg):"<img src=\"data:image/jpeg;base64,"+image+"\" />";
     if(raw.toUtf8().size()>(image.isEmpty()?messageBytes:imageLimit())){notice="消息超过服务器限制";emit changed();return;}
     send(11,(peerId>=0?num(2,peerId):num(3,current()))+str(5,raw));post(nick,msg,peerId,image,true);
 }
@@ -390,15 +472,36 @@ void Voice::dispatch(int type,const QByteArray &data){
         if(!online()||deaf||data.isEmpty()||(uchar(data[0])>>5)!=4)return;
         quint64 from,seq,size;int i=1;
         if(!take(data,i,from)||!take(data,i,seq)||!take(data,i,size))return;
-        size&=8191;
-        if(!size||size>1275||i+size>quint64(data.size())||!users.contains(int(from)))return;
-        auto frame=data.mid(i,size);hearing=elapsed.elapsed();activity[int(from)]=hearing;
-        QMetaObject::invokeMethod(&sound,[this,from,frame]{sound.receive(from,frame);},Qt::QueuedConnection);return;
+        bool end=size&8192;size&=8191;
+        if((!size&&!end)||size>1275||i+size>quint64(data.size())||from>INT_MAX||!users.contains(int(from)))return;
+        auto &u=users[int(from)];
+        if(u.muted||!u.percent||(session==int(from)&&voiceTarget!=31))return;
+        const int context=uchar(data[0])&31;
+        if(context!=1&&context!=2&&u.channel!=current()&&stoppedListening.contains(u.channel)&&!metadata.value(current()).links.contains(u.channel))return;
+        if((uchar(data[0])&31)==1||(uchar(data[0])&31)==2)u.directed=elapsed.elapsed();
+        auto frame=data.mid(i,size);
+        QMetaObject::invokeMethod(&sound,[this,from,seq,frame,end,serial=u.serial]{sound.packet(from,seq,frame,end,serial);},Qt::QueuedConnection);return;
     }
-    if(type==10||type<3||(type>12&&type!=15&&type!=24&&type!=mumble::pluginDataType))return;
+    if(type<0||type>26||type==2)return;
     Packet p;if(!p.parse(data))return;
     int id=int(p.n.value(1));
     switch(type){
+        case 10:case 13:case 18:
+            if(online()&&!dataOnly)emit administrativeReply(type,data);
+            return;
+        case 0:
+            serverVersion=int(p.n.value(1));release=p.text(2).left(100);break;
+        case 20:
+            if(p.n.value(3))permissions.clear();
+            if(p.n.contains(2))permissions[id]=p.n[2];
+            break;
+        case 22:
+            if(users.contains(id))users[id].stats=QString("在线 %1 秒 · UDP %2 包 · TCP %3 包 · 带宽 %4 B/s")
+                .arg(p.n[16]).arg(p.n[6]).arg(p.n[7]).arg(p.n[15]);
+            break;
+        case 25:
+            suggested=(p.n.value(2)?QString("空间音效  "):QString())+(p.n.value(3)?QString("按键说话"):QString());
+            break;
         case 3:
             udp.tcpPing=int(elapsed.elapsed()-p.n.value(1)/1000);upLate=p.n.value(3);udp.upGood=p.n.value(2);udp.upLost=p.n.value(4);emit changed();return;
         case 15:
@@ -423,8 +526,12 @@ void Voice::dispatch(int type,const QByteArray &data){
         }
         case 24:
             html=p.n.value(3,html);
-            imageBytes=qBound(0,int(p.n.value(5,imageBytes)),524000);messageBytes=qBound(0,int(p.n.value(4,messageBytes)),12000);
-            return;
+            if(p.n.contains(1)){maxBandwidth=int(p.n[1]);updateNetwork();}
+            if(p.t.contains(2))welcome=p.text(2).left(2048);
+            maxUsers=int(p.n.value(6,maxUsers));
+            if(p.n.contains(5))imageBytes=int(qMin<quint64>(524000,p.n[5]?p.n[5]:524000));
+            if(p.n.contains(4))messageBytes=int(qMin<quint64>(12000,p.n[4]?p.n[4]:12000));
+            break;
         case 4:
             protectedPass.clear();
             if(id==3||id==4){
@@ -434,65 +541,60 @@ void Voice::dispatch(int type,const QByteArray &data){
             return;
         case 5:{
             if(!p.n.contains(1)||online())return;
+            if(p.n.contains(2))maxBandwidth=int(p.n[2]);
+            if(p.t.contains(3))welcome=p.text(3).left(2048);
+            if(p.n.contains(4))permissions[0]=p.n[4];
             session=id;notice.clear();emit event(dataOnly?"Mumble 同步连接成功":fromRetry?"语音已重新连接":"语音认证成功");
             config.setValue("server",host);config.setValue("port",port);config.setValue("name",nick);
             if(dataOnly){mic=false;deaf=true;restoreMic=false;}
             else startAudio();
             failures=0;
-            QVariantList cached;
-            for(auto it=channels.cbegin();it!=channels.cend()&&cached.size()<256;++it)
-                cached<<QVariantMap{{"id",it.key()},{"name",it.value()}};
-            config.setValue("profiles/"+endpoint+"/channels",cached);
+            cacheChannels();
+            if(!dataOnly)send(20,num(1,current()));
             config.setValue("profiles/"+endpoint+"/server",host);config.setValue("profiles/"+endpoint+"/port",port);config.setValue("profiles/"+endpoint+"/name",nick);emit profilesChanged();
             if(!fromRetry&&!dataOnly){
                 auto policy=settings.value("startup",0).toInt();
                 restoreMic=policy==1||(policy==2&&config.value("lastMic",false).toBool());
             }
             fromRetry=false;
+            if(!invitePath.isEmpty()){
+                target=-1;restoreMic=false;
+                for(int room:channels.keys())if(channelPath(room)==invitePath){target=room;break;}
+                invitePath.clear();
+                if(target<0){guard=true;notice="链接中的频道不存在，请确认当前频道";selfUpdate();publishSync();return;}
+            }
             if(target<0)target=current();
             arrival();selfUpdate();publishSync();return;
         }
-        case 6:channels.remove(id);parents.remove(id);if(id==target){guard=true;restoreMic=false;setMic(false);notice="原频道已删除，请确认当前频道";}break;
-        case 7:
-            if(p.t.contains(3)&&channels.size()<4096)channels[id]=p.text(3).left(100);
-            if(p.n.contains(2)&&channels.contains(id))parents[id]=int(p.n.value(2));
-            break;
-        case 8:if(id==session){stop("已离开服务器 "+p.text(3));return;}users.remove(id);activity.remove(id);unread.remove(id);
+        case 6:channels.remove(id);parents.remove(id);metadata.remove(id);permissions.remove(id);
+            for(auto &u:users){u.listening.remove(id);u.factors.remove(id);}
+            for(auto &c:metadata)c.links.remove(id);
+            stoppedListening.remove(id);
+            if(whisperChannel==id){setMic(false);resetFocus();}
+            if(online()){cacheTimer.start();refreshVolumes();}
+            if(id==target){pendingChannel=-1;guard=true;restoreMic=false;setMic(false);notice="原频道已删除，请确认当前频道";}break;
+        case 7:channelUpdate(id,p);break;
+        case 8:if(whisperPeer==id){setMic(false);resetFocus();notice="密语对象已离开，已闭麦";}
+            if(id==session){stop("已离开服务器 "+p.text(3));return;}users.remove(id);utterance.remove(id);activity.remove(id);unread.remove(id);
             if(audioThread.isRunning())QMetaObject::invokeMethod(&sound,[this,id]{sound.forgetUser(id);},Qt::QueuedConnection);
             if(id==peerId)privateChat(-1);
             chat.removeIf([id](auto v){return v.toMap()["peer"].toInt()==id;});break;
         case 9:{
             if(!p.n.contains(1)||users.size()>16384)return;
+            userUpdate(id,p);
             auto &u=users[id];
-            if(p.t.contains(15))u.hash=p.text(15).left(128);
-            if(p.t.contains(3)){
-                u.name=p.text(3).left(100);
-                if(online())userConfig(id);
-            }
             if(p.n.contains(5)&&u.channel!=int(p.n[5])){
-                if(id==session){setMic(false);unread.remove(-1);chat.removeIf([](auto v){return v.toMap()["peer"].toInt()<0;});privateChat(-1);}
-                u.channel=int(p.n[5]);
-                if(id==session){if(u.channel!=target){guard=true;restoreMic=false;notice="频道已变，重新开麦即确认当前频道";}else arrival();}
+                if(id==session){setMic(false);resetFocus();pendingChannel=-1;unread.remove(-1);chat.removeIf([](auto v){return v.toMap()["peer"].toInt()==-1;});privateChat(-1);}
+                u.channel=int(p.n[5]);if(online()&&id!=session)userConfig(id);
+                if(id==session){refreshVolumes();if(!dataOnly)send(20,num(1,current()));if(u.channel!=target){guard=true;restoreMic=false;notice="频道已变化，请先确认当前频道";}else arrival();}
             }
             u.mute=p.n.value(6,u.mute);u.deaf=p.n.value(7,u.deaf);u.suppressed=p.n.value(8,u.suppressed);
             u.selfMute=p.n.value(9,u.selfMute);u.selfDeaf=p.n.value(10,u.selfDeaf);
             if(id==session&&blocked()){restoreMic=false;setMic(false);}
             break;
         }
-        case 11:{
-            if(!online()||data.size()>524800)return;
-            auto body=p.text(5);QString image;
-            if(html&&body.contains("data:image/",Qt::CaseInsensitive)){
-                static QRegularExpression src(R"(data:image/(?:png|jpe?g|bmp|gif|webp);base64,([A-Za-z0-9+/=]+))",QRegularExpression::CaseInsensitiveOption);
-                auto m=src.match(body);
-                if(m.hasMatch())image=checkedImage(m.captured(1));
-                body=image.isEmpty()?"[图片不可用]":"";
-            }
-            if(html)body=QTextDocumentFragment::fromHtml(body.left(12000)).toPlainText();
-            int peer=p.n.contains(2)&&!p.n.contains(3)&&users.contains(id)?id:-1;
-            post(users.value(id).name,body,peer,image);return;
-        }
-        case 12:notice=p.text(4).left(200);break;
+        case 11:if(online()&&data.size()<=524800)receiveText(id,p);return;
+        case 12:denied(p);break;
     }
     if(type>=6&&type<=9)publishSync();
     if(online())emit changed();

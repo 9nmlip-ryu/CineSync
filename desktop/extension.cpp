@@ -1,4 +1,7 @@
 #include "desktop.h"
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QProcess>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -93,4 +96,33 @@ bool Desktop::syncExtension(bool manual) {
 void Desktop::openExtension() {
     if(!QDir(extensionPath()).exists()&&!syncExtension(true))return;
     QDesktopServices::openUrl(QUrl::fromLocalFile(extensionPath()));
+}
+
+bool Desktop::prepareBrowserExtension(const QString &browser) {
+    if(browser!="Chrome"&&browser!="Edge")return false;
+    if(!syncExtension(true))return false;
+    const bool edge=browser=="Edge";
+    const QString page=edge?"edge://extensions/":"chrome://extensions/";
+    const QString folder=QDir::toNativeSeparators(extensionPath());
+    bool started=false;
+    const bool test=QCoreApplication::instance()->property("extensionSetupTest").toBool()
+        ||QCoreApplication::instance()->property("offlineArtwork").toBool();
+    if(!test){
+        QGuiApplication::clipboard()->setText(folder);
+#ifdef Q_OS_WIN
+        const QString suffix=edge?"/Microsoft/Edge/Application/msedge.exe":"/Google/Chrome/Application/chrome.exe";
+        for(auto variable:{"ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"}){
+            const auto prefix=qEnvironmentVariable(variable);
+            if(prefix.isEmpty())continue;
+            QFileInfo program(prefix+suffix);
+            if(program.isFile()&&QProcess::startDetached(program.absoluteFilePath(),{page})){started=true;break;}
+        }
+#elif defined(Q_OS_MACOS)
+        started=QProcess::startDetached("/usr/bin/open",{"-a",edge?"Microsoft Edge":"Google Chrome",page});
+#endif
+    }
+    browserStatus=(started?QString("已请求打开 %1，若未跳转请手动打开 ").arg(browser):QString("请手动打开 "))
+        +page+"\n已复制目录路径。启用开发者模式，点击「加载解压缩的扩展」，粘贴路径并选定目录。\n"+folder;
+    emit extensionChanged();
+    return true;
 }

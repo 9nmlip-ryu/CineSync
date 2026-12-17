@@ -1,0 +1,133 @@
+#include "voice.h"
+#include "mumble_wire.h"
+#include "voice_quality.h"
+#include <QApplication>
+#include <QDialog>
+#include <QListWidget>
+#include <QBuffer>
+#include <QImage>
+#include <QTemporaryDir>
+#include <QTest>
+#include <bit>
+using namespace mumble;
+#define CHECK(expr) do{if(!(expr)){qCritical()<<"check failed"<<__LINE__<<#expr;return 1;}}while(false)
+struct VoiceChecks {
+    static int run(){
+        using namespace cinema;
+        auto tone=VoiceAudio::testTone();
+        Profile profile;
+        CHECK(profile.bitrate(40000,false)<40000);
+        CHECK(profile.bitrate(0,true)==40000);
+        CHECK(Profile::select({{"quality",2}}).frameMs==10);
+        Gate gate;CHECK(!gate.open(3000,.1,150,true,20));
+        CHECK(gate.open(500,.95,150,true,20));
+        for(int i=0;i<19;i++)CHECK(gate.open(0,0,150,true,20));
+        CHECK(!gate.open(0,0,150,true,20));
+        Stream stream;
+        std::array<short,5760> out{};
+        CHECK(stream.put(0,tone,false,0,profile));CHECK(stream.put(4,tone,false,5,profile));
+        CHECK(stream.put(2,tone,false,10,profile));CHECK(!stream.put(4,tone,false,11,profile));
+        CHECK(!stream.take(12,out.data()));CHECK(stream.put(8,tone,true,14,profile));
+        for(int i=0;i<5;++i)CHECK(stream.take(20+i*20,out.data())==960);
+        CHECK(stream.stats.decoded==4&&stream.stats.discarded==1&&stream.stats.concealed==1);
+        CHECK(!stream.put(2,tone,false,110,profile));CHECK(!stream.take(120,out.data()));
+        CHECK(stream.put(200,tone,false,1600,profile));
+        CHECK(stream.take(1710,out.data())==960);
+        CHECK(stream.take(1730,out.data())==960);CHECK(stream.take(1750,out.data())==960);
+        CHECK(!stream.take(1770,out.data()));
+        CHECK(stream.stats.concealed==3);
+        Stream steady;
+        for(int i=0;i<500;++i){
+            CHECK(steady.put(2*i,tone,i==499,i*20,profile));
+            if(i>0)CHECK(steady.take(i*20,out.data())>0);
+        }
+        auto finalSamples=steady.take(10000,out.data());
+        qInfo()<<"Steady playout"<<steady.stats.decoded<<"real frames"<<steady.stats.concealed<<"concealed"<<steady.stats.discarded<<"discarded";
+        CHECK(finalSamples==960);
+        CHECK(steady.stats.decoded==500&&steady.stats.concealed==0);
+        CHECK(steady.take(10020,out.data())==0&&!steady.put(998,tone,true,10021,profile));
+        QTemporaryDir tmp;CHECK(tmp.isValid());
+        Voice v(tmp.filePath("voice.ini"),true);
+        v.endpoint="test";v.host="127.0.0.1";v.nick="Test";
+        v.dispatch(0,num(1,0x010500));
+        v.dispatch(7,num(1,0)+str(3,"Root"));
+        v.dispatch(7,num(1,3)+num(2,0)+str(3,"Room 3")+num(8,1)+num(11,4));
+        v.dispatch(7,num(1,4)+num(2,3)+str(3,"星/月"));
+        CHECK(v.channelPath(4)=="/Room%203/%E6%98%9F%2F%E6%9C%88");
+        v.dispatch(9,num(1,1)+str(3,"Test")+num(5,0));
+        v.dispatch(9,num(1,2)+str(3,"Guest")+num(5,3)+str(15,"hash2")+num(21,0)+num(21,4)+num(18,1));
+        v.dispatch(5,num(1,1)+num(2,64000)+num(4,0x100));
+        CHECK(v.online()&&!v.mic);
+        CHECK(v.info()["listeners"].toList().size()==1&&v.info()["members"].toList().size()==1);
+        CHECK(v.users[2].listening.size()==2&&v.users[2].priority);
+        v.action("listen",3);CHECK(!v.users[1].listening.contains(3)&&v.current()==0);
+        QByteArray factor(4,0);qToLittleEndian(std::bit_cast<quint32>(.5f),factor.data());
+        v.dispatch(9,num(1,1)+num(21,3)+bytes(23,num(1,3)+varint(21)+factor));
+        CHECK(v.current()==0&&v.users[2].percent==50);
+        v.dispatch(9,num(1,1)+num(22,3));
+        CHECK(v.users[1].listening.isEmpty()&&v.users[2].percent==100);
+        v.dispatch(12,num(5,12));CHECK(v.notice.contains("听众"));
+        v.changeChannel(3);v.dispatch(12,num(5,9));CHECK(v.guard&&!v.mic&&v.pendingChannel==-1&&v.notice.contains("满"));
+        v.action("confirm");CHECK(!v.guard&&!v.mic);
+        v.dispatch(24,num(3,1)+num(4,0)+num(5,0));
+        CHECK(v.imageLimit()>0&&v.submit("第一行\n第二行"));
+        int base=v.messages().size();v.dispatch(11,num(1,99)+num(2,1)+str(5,"private"));
+        CHECK(v.messages().size()==base);
+        v.privateChat(-2);CHECK(v.messages().size()==1&&!v.submit("should not send"));
+        v.privateChat(-1);
+        QImage img(8,8,QImage::Format_RGB32);img.fill(Qt::red);QByteArray raw;
+        QBuffer buf(&raw);buf.open(QIODevice::WriteOnly);CHECK(img.save(&buf,"PNG"));
+        QString tag="<img src=\"data:image/png;base64,"+QString::fromLatin1(raw.toBase64())+"\" />";
+        v.dispatch(11,num(1,2)+num(3,3)+str(5,"before"+tag+"middle<br/>end"+tag+"after"));
+        CHECK(v.messages().size()==base+5);
+        CHECK(v.messages()[base].toMap()["name"].toString().contains("Room 3"));
+        CHECK(v.messages()[base+2].toMap()["body"].toString()=="middle\nend");
+        CHECK(!v.messages()[base+3].toMap()["image"].toString().isEmpty());
+        v.action("ignore",2);v.dispatch(11,num(1,2)+num(2,1)+str(5,"ignore"));CHECK(!v.unread.contains(2));
+        v.action("ignore",2);v.dispatch(11,num(1,2)+num(2,1)+str(5,"dm"));CHECK(v.unread.value(2)==1);
+        v.privateChat(2);const auto first=v.destination();CHECK(v.messages().size()==1);
+        const auto key=v.userKey(2);v.action("mute",2);
+        v.dispatch(9,num(1,2)+str(3,"Renamed"));CHECK(v.userKey(2)==key&&v.users[2].muted);
+        QByteArray packet=QByteArray::fromHex("800200");
+        if(tone.size()>127)packet+=char(128|(tone.size()>>8));
+        packet+=char(tone.size());packet+=tone;
+        v.dispatch(1,packet);QTest::qWait(50);CHECK(v.hearing<0&&v.decoded()==0);
+        v.action("mute",2);v.dispatch(1,packet);
+        QTest::qWait(50);CHECK(v.hearing<0&&v.decoded()==0); // Late delivery after stop
+        v.dispatch(9,num(1,1)+num(21,3));
+        v.action("mute",2);v.dispatch(1,packet);
+        QTest::qWait(50);CHECK(v.hearing<0&&v.decoded()==0);
+        v.action("mute",2);v.dispatch(1,packet);
+        CHECK(QTest::qWaitFor([&]{return v.decoded()==1&&v.activity.contains(2);},1000));
+        CHECK(v.hearing<0);
+        QTest::qWait(115);packet[2]=char(2);v.dispatch(1,packet);
+        CHECK(QTest::qWaitFor([&]{return v.hearing>=0&&v.decoded()==2;},1000));
+        v.action("mute",2);CHECK(v.hearing<0);v.action("mute",2);
+        v.action("whisper",2);v.setMic(true);CHECK(v.voiceTarget==1&&v.mic);
+        v.dispatch(8,num(1,2));CHECK(!v.voiceTarget&&!v.mic&&v.peerId<0&&!v.unread.contains(2));
+        v.dispatch(9,num(1,2)+str(3,"Guest")+str(15,"hash3"));v.privateChat(2);
+        CHECK(v.destination()!=first&&v.messages().isEmpty()&&v.userKey(2)!=key);
+        v.action("loop");CHECK(v.voiceTarget==31);v.action("normal");CHECK(!v.voiceTarget&&!v.mic);
+        v.dispatch(7,num(1,5)+str(3,"Latest"));QTest::qWait(300);
+        CHECK(v.config.value("profiles/test/channels").toList().size()==4);
+        v.dispatch(20,num(1,0)+num(2,0xf0001));
+        for(int kind:{13,18,10}){
+            int rows=0;
+            QTimer::singleShot(20,&v,[&]{
+                if(kind==13)v.dispatch(13,num(1,0)+bytes(3,str(1,"admin"))+bytes(4,str(5,"all")+num(3,0)+num(6,4)));
+                if(kind==18)v.dispatch(18,bytes(1,num(1,22)+str(2,"local")));
+                if(kind==10)v.dispatch(10,bytes(1,bytes(1,QByteArray(16,0))+num(2,128)+str(3,"blocked")));
+                if(auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())){
+                    if(auto list=dialog->findChild<QListWidget*>())rows=list->count();
+                    dialog->reject();
+                }
+            });
+            if(kind==13)v.accessEditor(0);else v.registry(kind);
+            CHECK(rows==(kind==13?2:1));
+        }
+        v.setAudioEnabled(false);v.action("whisper",2);v.action("listen",3);v.setMic(true);CHECK(!v.voiceTarget&&!v.mic);
+        v.leave();CHECK(v.users.isEmpty()&&v.metadata.isEmpty()&&v.permissions.isEmpty());
+        qInfo()<<"Voice protocol, privacy and playout checks passed";return 0;
+    }
+};
+int main(int argc,char **argv){QApplication app(argc,argv);return VoiceChecks::run();}

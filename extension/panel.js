@@ -4,7 +4,7 @@ function cinePanel(root,tab,title,toolbar=false){
     '*{box-sizing:border-box}section{font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif;width:322px;background:#191b22;color:#f1f1f4;padding:17px;border-radius:15px;max-height:min(88vh,565px);overflow:auto;scrollbar-width:thin;color-scheme:dark}'+
     'header,.row{display:flex;align-items:center;gap:9px}header{font-weight:650;font-size:18px;letter-spacing:.2px}img{width:29px}small{font-size:12px;color:#a9aebc}span{flex:1;overflow-wrap:anywhere}p{margin:9px 0;color:#b7bdcc;font-size:13px}input,button{border:0;font:inherit;border-radius:8px;color:#f7f7fb;padding:8px 12px;background:#30333f}button{cursor:pointer;font-weight:550}button:hover{filter:brightness(1.2)}button:disabled{opacity:.6}input,select{width:100%;background:#101218;margin:4px 0;outline-color:#73b6ff}select{border:0;font:inherit;border-radius:8px;color:#f7f7fb;padding:8px 10px}summary{cursor:pointer}details{margin:15px 0 3px}.row{margin:7px 0}.row button{padding:4px 9px;font-size:13px}.primary{background:#5aa7ff;color:#07192e}.full{width:100%;margin-top:8px}.danger,#error{color:#ff9987}#error:empty{display:none}#online{color:#86e2b4}#members{margin-top:11px;max-height:215px;overflow:auto;scrollbar-width:thin}hr{border:0;border-top:1px solid #323542;margin:13px 0}'+
     '#tabs{background:#101218;border-radius:10px;padding:3px;gap:3px}#tabs button{padding:7px 4px;background:transparent;color:#b9c1cf}#tabs button.selected{background:#30333e;color:#fff}'+
-    '</style><section><header><img alt="">CineSync<span></span><small>2.7</small></header><p id="status">连接中…</p><hr>'+
+    '</style><section><header><img alt="">CineSync<span></span><small>'+chrome.runtime.getManifest().version+'</small></header><p id="status">连接中…</p><p id="manual" hidden>各自打开同一集，再绑定本页。普通网站仅同步播放，不分享网址。</p><hr>'+
     '<div id="start" hidden><input id="name" autocomplete="off" maxlength="20" placeholder="你的昵称"><div class="row" id="tabs"><button id="makeTab" style="flex:1">创建房间</button><button id="joinTab" style="flex:1">加入房间</button></div><select id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建房间</button><input id="link" autocomplete="off" placeholder="粘贴房间邀请链接"><button class="primary full" id="join">加入网页房间</button></div>'+
     '<div id="live" hidden><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">退出房间</button></div><p id="error" role="status"></p>'+
     '<details id="manage" hidden><summary>同步服务器</summary><div id="slist"></div><input id="sorigin" autocomplete="off" placeholder="服主提供的地址，如 sync.example.com">'+
@@ -104,6 +104,7 @@ function cinePanel(root,tab,title,toolbar=false){
     const live=s.active||s.desktop&&(s.inRoom||s.cloudDesktop);
     const lead=s.me&&s.me===s.leader;
     $('#start').hidden=live;$('#live').hidden=!live;
+    $('#manual').hidden=!live||!s.localRoom;
     $('#join').textContent='加入房间';
     $('#create').disabled=busy;
     await loadServers();

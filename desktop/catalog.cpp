@@ -1,3 +1,4 @@
+#include "titles.h"
 #include "platform_paths.h"
 #include "desktop.h"
 #include "art_selection.h"
@@ -37,10 +38,10 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     for(const auto &s : {y.captured(1),episode,resolution,duration})if(!s.isEmpty())sub<<s;
     row["title"]=title;row["year"]=y.captured(1);row["ep"]=episode;
     row["quality"]=resolution;row["badge"]=episode.isEmpty()?"电影":"电视剧";
-    row["sub"]=sub.join("  ·  ");row["labelVersion"]=2;
+    row["sub"]=sub.join("  ·  ");row["labelVersion"]=3;
 }
 
-static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse) {
+static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=false) {
     QFile fp(fi.absoluteFilePath());
     if (!fp.open(QIODevice::ReadOnly)) return {};
     const qint64 size=fi.size();
@@ -55,7 +56,7 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse) {
     }
     QString resolution,duration,tracks;
     const auto ffmpeg=QCoreApplication::applicationDirPath()+platform::ffmpeg;
-    if (QFileInfo::exists(ffmpeg)) {
+    if (!quick && QFileInfo::exists(ffmpeg)) {
         QProcess probe;
         probe.start(ffmpeg,{"-nostdin","-hide_banner","-protocol_whitelist","file","-i",fi.absoluteFilePath()});
         if (!probe.waitForFinished(6000)) { probe.kill(); probe.waitForFinished(1000); }
@@ -87,7 +88,7 @@ QVariantMap oneMovie(const QString &path){
     return item;
 }
 static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
-                                    const std::shared_ptr<std::atomic_bool> &stop) {
+                                    const std::shared_ptr<std::atomic_bool> &stop,bool importing=false,bool recursive=true) {
     QJSEngine engine;
     QFile script(":/Series.js");
     if (!script.open(QIODevice::ReadOnly)) return {{},"无法加载命名规则"};
@@ -99,17 +100,19 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                 "bytes INTEGER, modified INTEGER, record TEXT)")) return {{},q.lastError().text()};
     QSet<QString> seen;
     QVariantList rows;
-    const QSet<QString> video={"mkv","mp4","webm","m4v","ts","m2ts","mov","avi","flv","mpg","mpeg","wmv","ogm","vob"};
+
     for (const auto &root : roots) {
         const QFileInfo base(root);
         if (!base.isDir() || base.canonicalFilePath().compare(root,Qt::CaseInsensitive)!=0) continue;
-        QDirIterator it(root,QDir::Files|QDir::NoSymLinks|QDir::Readable,QDirIterator::Subdirectories);
+        QDirIterator it(root,QDir::Files|QDir::NoSymLinks|QDir::Readable,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
         while (it.hasNext()) {
             if (stop->load()) return {};
             const auto path=it.next();
             auto fi=it.fileInfo();
-            if (!video.contains(fi.suffix().toLower()) || fi.size()<=0 || seen.contains(path)) continue;
+            if (!videoExtensions.contains(fi.suffix().toLower()) || fi.size()<=0 || seen.contains(path)) continue;
             if (fi.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0) continue;
+            if(importing && (path.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive)
+                 ||QFileInfo::exists(path+".aria2")||QFileInfo::exists(path+".xltd")||QFileInfo::exists(path+".!qB")))continue;
             bool pending=false;
             auto parent=fi.dir();
             do {
@@ -135,9 +138,9 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                     row=QJsonDocument::fromJson(q.value(3).toByteArray()).object().toVariantMap();
             }
             q.finish();
-            if (row["labelVersion"].toInt()!=2) {
+            if (row["labelVersion"].toInt()!=3) {
                 if(!row.contains("quality")){
-                    row=inspect(fi,parse);
+                    row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;
                 }else{
                     // Refresh cached labels without reopening videos or changing media IDs.
@@ -153,6 +156,9 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                 if (!q.exec()) return {{},q.lastError().text()};
                 if (!id) id=q.lastInsertId().toInt();
             }
+            // Keep the selected file's identity in the scan snapshot only.
+            const auto identity=fileStamp(path);
+            row["scanVolume"]=identity.volume;row["scanInode"]=identity.inode;
             row["ident"]=id;
             row["modified"]=mtime;
             row["path"]=path;
@@ -163,7 +169,7 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
         return a.toMap()["ident"].toInt()>b.toMap()["ident"].toInt();
     });
     classifyFiles(rows);
-    selectLocalArt(rows,roots);
+    if(!importing)selectLocalArt(rows,roots);
     return {rows,{}};
 }
 
@@ -174,6 +180,29 @@ ScanResult indexMovies(const QString &database,const QStringList &roots,const st
     auto result=indexOnConnection(db,roots,stop);
     db.close();
     db=QSqlDatabase();
+    QSqlDatabase::removeDatabase(name);
+    return result;
+}
+ScanResult scanForImport(const QString &source,bool recursive,const std::shared_ptr<std::atomic_bool> &stop){
+    const auto name=QUuid::createUuid().toString();
+    ScanResult result;
+    {
+        auto db=QSqlDatabase::addDatabase("QSQLITE",name);
+        db.setDatabaseName(":memory:");
+        result=indexOnConnection(db,{source},stop,true,recursive);
+        QSet<QString> visited;
+        QHash<QString,QStringList> companions;
+        for(auto &value:result.rows){
+            if(stop->load())break;
+            auto row=value.toMap();auto path=row["path"].toString();
+            auto dir=QFileInfo(path).absolutePath();
+            if(!visited.contains(dir)){
+                visited.insert(dir);companions.insert(companionIndex(dir));
+            }
+            row["scannedCompanions"]=companions.take(path);value=row;
+        }
+        db.close();
+    }
     QSqlDatabase::removeDatabase(name);
     return result;
 }

@@ -31,6 +31,7 @@ function parse(raw) {
     var end=t.length
     for(var marker of [num,range,year,season,tech])if(marker&&marker.index>0)end=Math.min(end,marker.index)
     var title=t.slice(0,end).replace(/^\[?\d{1,2}月(?:新番|番)?\]?\s*/,"").replace(/\.(?:mkv|mp4|avi)$/i,"").replace(/[.]+/g," ")
+    var primary=title.replace(/^\s*\[/,"").split(/[\[\]]/)[0].trim().replace(/^[\s(（\-]+|[\s(（\-]+$/g,"")
     var names=title.split(/[\[\]\/／|]/).map(function(x){return x.replace(/^[\s(（\-]+|[\s(（\-]+$/g,"").trim()}).filter(function(x){return x&&!/^\d+月/.test(x)})
     title=names.filter(function(s){return /[\u3400-\u9fff]/.test(s)})[0]||names[0]||t
     var category=/纪录片|紀錄片|documentary/i.test(t)?"纪录片":raw.category||""
@@ -38,25 +39,37 @@ function parse(raw) {
     var isSeries=!!(ep||bulk||season||category==="电视剧")
     if(!category)category=isSeries?"电视剧":"电影"
     if(category==="电影"&&ep){category="电视剧"}
-    return {title:title,names:names,season:Math.max(1,sn),episode:ep,pack:!!bulk,series:isSeries,
+    return {title:title,primary:primary||title,names:names,season:Math.max(1,sn),episode:ep,pack:!!bulk,series:isSeries,
         span:range?range[1]+"–"+range[2]+" 集":"",year:year?year[1]:"",category:category,
         sub:sub,quality:q,codec:codec,version:ver,team:team||"其他发布",raw:raw}
 }
-function group(rows,aliases) {
-    var map={},byId={},results=[]
-    var extras=[["星际牛仔","Cowboy Bebop","カウボーイビバップ"],["星际穿越","Interstellar"],["星际探索","Ad Astra"],["星之梦","Planetarian"]]
-    for(var group of aliases.concat(extras)){
-        var localized=group.filter(function(s){return /[\u3400-\u9fff]/.test(s)&&!/[ぁ-ヿ]/.test(s)})[0]||group[0]
-        for(var alias of group)map["#"+key(alias)]=localized
-    }
-    var years={}
-    var parsed=rows.map(function(r){
-        var row=parse(r);row.original=row.title
-        for(var name of row.names)if(map["#"+key(name)]){row.title=map["#"+key(name)];break}
-        row.key="#"+key(row.title)+(row.series?"/s":"/m")
+function group(rows,aliases,provider,query) {
+    var byId={},results=[],years={}
+    var parsed=rows.map(parse)
+    var matches=provider&&provider.resolveTitles?provider.resolveTitles(parsed.map(function(r){
+        return {title:r.primary,series:r.series,year:r.year}
+    })):[]
+    var known={}
+    if(!matches.length)for(var set of aliases)for(var name of set)known["#"+key(name)]=set
+    for(var i=0;i<parsed.length;i++){
+        var row=parsed[i],match=matches[i]
+        row.original=row.title
+        if(match&&match.display){
+            row.title=match.display
+            row.providerId=match.providerId
+            row.aliases=match.names
+            row.lookup=match.lookup
+            if(match.animated&&row.category==="电视剧")row.category="动画"
+        }else for(var alias of row.names){
+            var family=known["#"+key(alias)]
+            if(!family)continue
+            row.title=family.find(s=>/[\u3400-\u9fff]/.test(s)&&!/[ぁ-ヿ]/.test(s))||family[0]
+            row.lookup=family[0]
+            break
+        }
+        row.key="#"+(row.providerId?"@"+row.providerId:key(row.title))+(row.series?"/s":"/m")
         if(row.year)years[row.key]=years[row.key]&&years[row.key]!==row.year?"?":row.year
-        return row
-    })
+    }
     for(var r of parsed){
         var year=r.year||(years[r.key]==="?"?"":years[r.key])||""
         var id=r.key+(r.series?"":"/"+year)
@@ -67,11 +80,22 @@ function group(rows,aliases) {
             results.push(byId[id])
         }
         var w=byId[id]
+        // A Chinese release title often carries its original title after a slash.
+        // Use that title for matching, keeping the localized title on screen.
+        if(!w.lookup)w.lookup=r.lookup||r.names.find(s=>/^[A-Za-z0-9]/.test(s)&&/[a-zA-Z]{3}/.test(s)&&!/^(?:v\d|vost|uncensored|unrated|multi|raw|web|bdrip|sub|hdtv|chs|cht|gb|big5|hevc|avc|1080|2160|720)/i.test(s))
         if(w.seasons.indexOf(r.season)<0)w.seasons.push(r.season)
         w.rows.push(r)
     }
-    for(var item of results)item.seasons.sort(function(a,b){return a-b})
-    return results.sort(function(a,b){return b.rows.length-a.rows.length||a.title.localeCompare(b.title)})
+    for(var item of results){
+        item.seasons.sort(function(a,b){return a-b})
+        item.relevant=0
+        if(query&&provider&&provider.matchesTitle){
+            var labels=item.rows[0].aliases||[item.title,item.original]
+            if(provider.matchesTitle(item.title+" "+item.year,query,labels))item.relevant=2
+            else if(provider.matchesTitle(item.rows.map(r=>r.raw.title).join(" "),query,labels))item.relevant=1
+        }
+    }
+    return results.sort(function(a,b){return b.relevant-a.relevant||b.rows.length-a.rows.length||a.title.localeCompare(b.title)})
 }
 function groups(rows,field,q,sub){
     var table={},out=[]

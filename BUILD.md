@@ -1,6 +1,6 @@
 # 桌面端构建指南
 
-Windows 与 macOS 共享界面、媒体匹配、房间同步协议和语音处理代码。Windows 首发源码保留在 `v1.0.0` 标签，Mac 版后续加入同一发行页，构建时请使用该发行页列出的 Mac 源码提交。
+Windows 与 macOS 共享界面、媒体匹配、房间同步协议和语音处理代码。v1.1.0 的 Windows 和 macOS 构建使用同一份源码，对应 Git 标签 `v1.1.0`。
 
 ## macOS 15 及以上版本
 
@@ -50,7 +50,7 @@ Qt 6.8.3 的 TLS 插件使用 OpenSSL 3。升级旧构建环境时也要重新�
 
 默认构建正式版。使用 `./tools/build-desktop.ps1 -Deploy -Beta` 另行部署含单人演示和试听功能的测试版。两个版本使用同一构建缓存，请依次运行，并保留各自的独立部署目录。
 
-脚本先构建并执行五项 CTest，随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
+脚本先构建并执行六项 CTest，包括在下载任务菜单打开时刷新进度和移除列表行的回归测试。随后构建下载进程、部署 Qt 和依赖并隔离开发环境进行启动测试。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。
 
 安装目录的 `CineSync.exe` 使用 Windows 原生启动器，客户端和运行库位于 `app`。图标资源已经随源码提供。修改 `assets/CineSync.svg` 后，在已配置 Qt 和 MinGW 的环境中执行 `cmake --build ../Dev/desktop-v1 --target refresh-icons` 重新生成 Windows、Qt 与扩展图标，然后重新构建。
 
@@ -77,7 +77,9 @@ node tests/native-cloud.mjs "$dev/desktop-v1/CineSyncRoomTests.exe"
 node tests/native-upgrade.mjs $deployment.FullName "$dev/desktop-v1/CineSyncDesktopTests.exe"
 ```
 
-本机语音测试生成临时证书并发送合成音频。
+本机语音测试生成临时证书并发送合成音频。TLS 模拟端仅监听 127.0.0.1。CTest 中的 voice-quality 使用临时设置与合成音频，覆盖持续通话、乱序、丢包、重复帧、监听、会话隔离和权限数据展示。
+
+语音编解码使用 C 和 C++ 工具链。Windows 与 macOS 均从 native 目录校验并解压 Opus 1.6.1 与 SpeexDSP 1.2.1 源码，分别静态链接 Opus 和 SpeexDSP 抖动缓冲组件。校验值及编译选项见 [voice_deps.cmake](desktop/voice_deps.cmake)。运行时无需另装 Opus 动态库。
 
 ### Mumble 插件数据同步（可在 macOS/Linux 上运行）
 
@@ -101,6 +103,8 @@ MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机>
 ## 浏览器扩展测试
 
 修改扩展后请递增 `extension/manifest.json` 中的版本号。执行 `node tests/extension-update.mjs` 检查版本比较和重载时机。使用 `node tests/extension-browser.mjs "浏览器可执行文件路径"` 在独立临时配置中验证实际重载。请使用支持从命令行加载本地扩展的 Chromium 浏览器。
+
+执行 `node tests/episodes.mjs` 检查片名、集数、地址参数过滤。安装 server 依赖后，执行 `node tests/episode-browser.mjs "浏览器可执行文件路径"`。该测试在独立临时配置下播放合成视频，验证跨域嵌入、开放式 Shadow DOM、页面内切集、模拟影视库更新以及本机网页房间。执行 `node --test server/test/server.test.js` 检查普通网页同步和房间权限。
 
 ## 组成与第三方组件
 

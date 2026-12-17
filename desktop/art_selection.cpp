@@ -15,22 +15,40 @@ bool hasChinese(const QString &title){
     static const QRegularExpression han(R"(\p{Han})"),kana(R"([\x{3040}-\x{30ff}\x{ac00}-\x{d7a3}])");
     return title.size()<=140&&han.match(title).hasMatch()&&!kana.match(title).hasMatch();
 }
-QString nfoName(const QFileInfo &file,bool series){
+QVariantMap nfoMetadata(const QFileInfo &file,bool series){
     if(!file.isFile()||file.isSymLink()||file.size()>1048576)return {};
     QFile input(file.absoluteFilePath());
     if(!input.open(QIODevice::ReadOnly))return {};
-    QXmlStreamReader xml(input.read(1048576));QString root;
+    QXmlStreamReader xml(input.read(1048576));QString root,display;
+    QStringList names;
+    QMap<QString,QString> ids;
+    static const QRegularExpression digits("^[1-9][0-9]{0,11}$"),imdb("^tt[0-9]{6,12}$");
     while(!xml.atEnd()){
         if(xml.readNext()==QXmlStreamReader::DTD)return {};
         if(!xml.isStartElement())continue;
         auto tag=xml.name().toString().toLower();
         if(root.isEmpty())root=tag;
-        if((tag=="title"&&root==(series?"tvshow":"movie"))||(series&&tag=="showtitle")){
-            auto name=chineseTitle(xml.readElementText());
-            if(!name.isEmpty())return name;
+        const bool work=root==(series?"tvshow":"movie");
+        if((work&&QStringList{"title","originaltitle","localtitle"}.contains(tag))||(series&&tag=="showtitle")){
+            auto name=xml.readElementText().simplified();
+            if(!name.isEmpty()&&name.size()<=140){
+                names<<name;
+                if(display.isEmpty())display=chineseTitle(name);
+            }
+        }else if(work&&(tag=="uniqueid"||tag=="tmdbid"||tag=="tvdbid"||tag=="imdbid")){
+            auto type=tag=="uniqueid"?xml.attributes().value("type").toString().toLower():tag.chopped(2);
+            const auto id=xml.readElementText().trimmed();
+            if((type=="imdb"&&imdb.match(id).hasMatch())||
+               (QStringList{"tmdb","tvdb","anilist","bangumi"}.contains(type)&&digits.match(id).hasMatch()))
+                ids[type]=type+":"+id;
         }
     }
-    return {};
+    if(xml.hasError())return {};
+    QVariantMap out{{"metaNames",names},{"nfoName",display}};
+    for(QString type:{"tmdb","tvdb","imdb","anilist","bangumi"})if(ids.contains(type)){
+        out["providerId"]=ids[type];break;
+    }
+    return out;
 }
 // Compare the fraction of the source retained after a center crop. A landscape
 // episode still cannot replace a portrait poster, even if it is named poster.jpg.
@@ -117,7 +135,7 @@ QString preferredImage(const QJsonArray &candidates,const QString &kind){
 void selectLocalArt(QVariantList &movies,const QStringList &roots){
     QHash<QString,Folder> cache;
     QHash<QString,QSet<QString>> titles;
-    QHash<QString,QString> nfoCache;
+    QHash<QString,QVariantMap> nfoCache;
     QSet<QString> bases;
     for(auto root:roots)bases.insert(QDir(root).absolutePath().toCaseFolded());
     for(auto v:movies){
@@ -141,11 +159,14 @@ void selectLocalArt(QVariantList &movies,const QStringList &roots){
             bool exclusive=titles.value(path).size()==1;
             const bool up=path!=file.absolutePath();
             auto meta=[&](QString name){
-                if(!r["nfoName"].toString().isEmpty())return;
+                if(!r["providerId"].toString().isEmpty())return;
                 auto f=dir.meta.value(workKey(name,true));if(f.filePath().isEmpty())return;
                 auto key=f.filePath()+(series?"/tv":"/film");
-                if(!nfoCache.contains(key))nfoCache.insert(key,nfoName(f,series));
-                r["nfoName"]=nfoCache.value(key);
+                if(!nfoCache.contains(key))nfoCache.insert(key,nfoMetadata(f,series));
+                const auto meta=nfoCache.value(key);
+                if(r["nfoName"].toString().isEmpty())r["nfoName"]=meta["nfoName"];
+                r["metaNames"]=r["metaNames"].toStringList()+meta["metaNames"].toStringList();
+                if(meta.contains("providerId"))r["providerId"]=meta["providerId"];
             };
             if(!up)meta(file.completeBaseName());
             if(exclusive)meta(series?"tvshow":"movie");

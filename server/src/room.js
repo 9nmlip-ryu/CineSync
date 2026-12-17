@@ -205,7 +205,9 @@ export class Room {
       case 'control': if (!lead) return; r.all = !!m.all; break;
       case 'page': {
         if (!lead) return;
-        const page = a.pc && m.local === true ? {id: 'local', url: ''} : globalThis.movie(m.url);
+        // Browser hosts may also synchronize independently opened videos. This
+        // grants no desktop privileges and never relays an arbitrary watch URL.
+        const page = m.local === true ? {id: 'local', url: ''} : globalThis.movie(m.url);
         if (!page || page.id === r.page?.id) return;
         r.page = page; r.state = null; r.revision++; r.seq++; r.resume = false;
         for (const p of this.peers()) this.member(p).hold = null;

@@ -89,7 +89,11 @@ void Room::toCloud(QJsonObject o){
         o["rate"]=1;
     }else if(t=="control")o["all"]=o["mode"]=="all";
     else if(t=="hold")o["rev"]=snapshot["revision"];
-    else if(t=="page")o["url"]=o["page"].toObject()["url"];
+    else if(t=="page"){
+        const auto next=o["page"].toObject();
+        if(next["id"]=="local")o={{"t","page"},{"local",true}};
+        else o["url"]=next["url"];
+    }
     else if(t.startsWith("leader_"))o["t"]=t.mid(7);
     ws->sendTextMessage(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)));
 }
@@ -114,7 +118,7 @@ void Room::fromCloud(QJsonObject o){
         process(o);
         if(!online()||leading())return;
         auto p=o["page"].toObject();
-        if(!p["url"].toString().isEmpty())onPage(p);
+        if(!p.isEmpty())onPage(p);
         if(previous["seq"]==o["seq"]&&previous["leader"]==o["leader"])return;
         auto st=o["state"].toObject();
         if(st.isEmpty())return;

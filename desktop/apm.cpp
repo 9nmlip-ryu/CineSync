@@ -80,6 +80,9 @@ bool AudioProcessor::open(bool echo,bool agc,bool noise){
     if(echo&&!api().call(Delay,field(1,handle)+field(2,50))){clear();return false;}
     return true;
 }
+void AudioProcessor::delay(int ms){
+    if(handle)api().call(Delay,field(1,handle)+field(2,qBound(0,ms,300)));
+}
 bool AudioProcessor::apply(short *samples,bool reverse){
     if(!handle)return false;
     static_assert(sizeof(short)==2);

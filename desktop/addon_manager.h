@@ -1,0 +1,65 @@
+#pragma once
+#include <QApplication>
+#include <QNetworkAccessManager>
+#include <QPointer>
+#include <QQmlApplicationEngine>
+#include <QSettings>
+#include <QSystemTrayIcon>
+#include <QTemporaryFile>
+#include <memory>
+
+class AddonManager final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList providers READ providers NOTIFY providersChanged)
+    Q_PROPERTY(QVariantList available READ available NOTIFY changed)
+    Q_PROPERTY(QString status READ status NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QStringList subscriptions READ subscriptions NOTIFY changed)
+    Q_PROPERTY(QStringList removed READ removed NOTIFY changed)
+    Q_PROPERTY(QStringList pending READ pending NOTIFY changed)
+    QString profile,base,notice;
+    QSettings settings;
+    QQmlApplicationEngine &engine;
+    bool isolated,working=false;
+    QPointer<QWindow> window;
+    QPointer<QSystemTrayIcon> tray;
+    using Check=int(*)(QObject *,QApplication *);
+    struct Loaded {
+        QString id,digest;
+        QObject *plugin;
+        Check verify;
+    };
+    QList<Loaded> live;
+    QStringList forgotten,updates,queue,summary;
+    bool background=false;
+    QMap<QString,QUrl> sources;
+    QNetworkAccessManager *network;
+    void say(QString message,bool running=false);
+    void request(QUrl url,QByteArray expected={},bool silent=false,QString requiredId={});
+    void next();
+    void restore();
+    bool mount(QString id,QString name);
+    bool importFile(QString path,QByteArray expected={});
+    QObject *find(const QString &id)const;
+public:
+    AddonManager(QString dir,QQmlApplicationEngine &qml,bool test,QNetworkAccessManager *transport=nullptr);
+    ~AddonManager() override;
+    void attach(QWindow *,QSystemTrayIcon *);
+    int check(QApplication &,const QString &path);
+    static void releaseTestImage();
+    QVariantList providers()const;
+    QVariantList available()const;
+    QString status()const{return notice;}
+    bool busy()const{return working;}
+    QStringList subscriptions()const{return sources.keys();}
+    QStringList removed()const{return forgotten;}
+    QStringList pending()const{return updates;}
+    Q_INVOKABLE void openFile();
+    Q_INVOKABLE void subscribe();
+    Q_INVOKABLE void refresh(QString id);
+    Q_INVOKABLE void forget(QString id);
+    Q_INVOKABLE void unsubscribe(QString id);
+signals:
+    void changed();
+    void providersChanged();
+};

@@ -22,6 +22,7 @@ struct ScanResult {
 };
 ScanResult indexMovies(const QString &database, const QStringList &roots,
                        const std::shared_ptr<std::atomic_bool> &stop);
+ScanResult scanForImport(const QString &source,bool recursive,const std::shared_ptr<std::atomic_bool> &stop);
 QString locatePlayer(const QString &configured);
 QVariantMap oneMovie(const QString &path);
 struct LaunchResult {QString message; quintptr window=0;};
@@ -31,6 +32,7 @@ class Desktop final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
     Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
+    Q_PROPERTY(int titleRevision READ titleRevision NOTIFY titlesChanged)
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY downloadsChanged)
     Q_PROPERTY(double continueAt READ continueAt NOTIFY playbackChanged)
     Q_PROPERTY(QString clockReport MEMBER clockReport NOTIFY playbackChanged)
@@ -51,6 +53,9 @@ public:
     ~Desktop() override;
     QVariantList movies() const { return visible; }
     QVariantList aliases() const;
+    int titleRevision()const{return revision;}
+    Q_INVOKABLE QVariantList resolveTitles(const QVariantList &titles) const;
+    Q_INVOKABLE bool matchesTitle(const QString &text,const QString &query,const QStringList &titles) const;
     QVariantList jobs() const;
     double continueAt() const {return lastPosition;}
     QString diagnosis() const {return playerReading;}
@@ -62,6 +67,7 @@ public:
     QString extensionPath() const;
     Q_INVOKABLE bool syncExtension(bool manual=false);
     Q_INVOKABLE void openExtension();
+    Q_INVOKABLE bool prepareBrowserExtension(const QString &browser);
     QVariantList searchSites()const;
     Q_INVOKABLE void editSearchSites();
     QVariantList modules() const;
@@ -69,6 +75,7 @@ public:
     Q_INVOKABLE bool installed(const QString &key) const {return active.contains(key);}
     Q_INVOKABLE QUrl modulePage(const QString &key) const;
     Q_INVOKABLE void toggleModule(const QString &key);
+    Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;
     bool light() const { return prefs.value("light",false).toBool(); }
     QVariantMap themeColors() const;
@@ -116,6 +123,7 @@ signals:
     void memberAlert(bool joined,QString name,QString scope);
 
     void artChanged();
+    void titlesChanged();
     void searchSitesChanged();
     void resultsReady(QVariantList rows,QString message,bool waiting);
     void openDownloads();
@@ -154,9 +162,16 @@ private:
     int failures=0;
     void trackPosition();
     QVariantMap pictures;
+    QVariantMap titleRecords;
+    int revision=0;
+    QTimer titleRefresh;
+    void rememberTitle(QVariantMap metadata);
+    void indexTitles(QVariantList &rows)const;
+    void editAliases(const QVariantMap &row);
     QString apiToken;
     QSet<QString> lookedUp;
     QMap<QString,QVariantMap> artQueue;
+    QString focusedArt;
     QTimer artTimer;
     bool autoArtwork()const;
     void queueArtwork(QString key,QString title,QString year,bool animation,bool series);
@@ -171,6 +186,16 @@ private:
     void classifyWorks();
     QVariantMap decorate(QVariantMap row) const;
     void organizeSettings();
+    void migrationWizard();
+    void filingHistory();
+    void deleteLocal(const QVariantMap &row,bool permanent);
+    void cacheCleanup();
+    void recordCacheLinks(const Filing &j);
+    QString pairedCache(const QString &target,bool *unverified=nullptr) const;
+    int seedingJob(const QString &path) const;
+    bool fileInUse(const QString &path,bool allowSeed=false) const;
+    QString planBlock(const Filing &job) const;
+    void rememberFiling(const Filing &job,const QVariantMap &row);
     void fileMenu(const QVariantMap &row);
     void filePlans(QList<Filing> plans,bool ask=true);
     void nextFiling();
@@ -191,8 +216,8 @@ private:
     bool filingActive=false,paused=false;
     std::shared_ptr<std::atomic_bool> abortFile=std::make_shared<std::atomic_bool>(false);
     QTimer monitor;
-    QSet<QString> stable;
-    QStringList active;
+    QSet<QString> stable, filingAttempts;
+    QStringList present,active;
     void prepareModules();
     const QString home, helper;
     QString browserStatus;
@@ -206,19 +231,36 @@ private:
     bool announcing=false;
     std::shared_ptr<std::atomic_bool> stop=std::make_shared<std::atomic_bool>(false);
     bool refresh=false, quitting=false;
-    QMap<int,QJsonObject> tasks;
+    QMap<int,QJsonObject> tasks,retainedDownloads;
+    void includeDownloadRoots(QStringList &roots) const;
+    void markDownloadSources();
+    void localVideoDeleted(const QString &path);
+    bool downloadInUse(const QString &path) const;
     QMap<int,QProcess*> workers;
+    QMap<int,bool> removals;
+    QMap<int,QFutureWatcher<QString>*> cleaning;
+    void removeJob(int id,bool clean);
+    void finishRemoval(int id);
+    void retired(int id,QString error);
+    QString cleanupBlock(int id) const;
+    bool attachTorrent(int id,const QByteArray &data);
+    void stopWorker(int id,bool restart=false);
     void render();
     void filmMenu(int id);
     void play(QVariantMap item,bool announce=false,bool automatic=false);
     void publishCatalogue();
     void loadJobs();
-    void addJob(bool magnet,QString source={});
+    void addJob(bool magnet,QString source={},QString title={});
+    bool setMediaRoot(const QString &path, const QString &watch);
+    QString requireMediaRoot();
+    static class QLineEdit *folderField(class QFormLayout &form,QString label,QString value);
     QNetworkAccessManager network;
     int generation=0, awaiting=0;
     QString lastSearch;
     void searchArtwork(const QString &value);
     QHash<QString,int> sourceRows;
+    QSet<QString> fetchingTorrents;
+    void tryTorrent(QStringList urls,QString source,QString title);
     QVariantList sources;
     QStringList notices;
     void cancelSearch();
@@ -232,7 +274,7 @@ private:
     void downloadSettings(int id=0);
     void completeDownload(int id);
     void stopJob(int id);
-    void chooseFiles(int id,QVariantList files);
+    void chooseFiles(int id,QVariantList files,QProcess *owner);
     void saveRoot(const QString &path);
     void notify(const QString &s) { note=s; emit updated(); }
 };

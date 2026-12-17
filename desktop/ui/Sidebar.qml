@@ -11,17 +11,67 @@ Rectangle {
     readonly property int available:sections.height-(both?16:0)
     property bool serverFold:false
     property var hiddenChannels:({})
+    property var filtered:({})
+    property bool revealFiltered:false
+    function filterKey(id){return talk.host+"/"+talk.port+"/"+id}
     property string profile:""
     property int selectedPeer:-1
     property int selectedChannel:-1
+    property var memberStamp
+    readonly property var person:talk.all.find(u=>u.id===selectedPeer&&u.serial===memberStamp)||({})
+    readonly property var channelInfo:talk.channels.find(c=>c.id===selectedChannel)||({})
+    function peerAction(op){
+        if(person.id!==undefined)voice.action(op,person.id)
+    }
+    function roomAction(op){
+        if(channelInfo.id!==undefined)voice.action(op,channelInfo.id)
+    }
     ActionMenu {
         id:memberMenu
-        MenuItem {text:"发送私信";onTriggered:{voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
-        MenuItem {text:"成员音量与座位";onTriggered:voice.memberVolume(rail.selectedPeer)}
+        MenuItem {text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
+        MenuItem {text:"成员音量与座位";onTriggered:if(rail.person.id!==undefined)voice.memberVolume(rail.selectedPeer)}
+        MenuItem {text:rail.person.muted?"恢复成员音量":"本地静音";onTriggered:rail.peerAction("mute")}
+        MenuItem {text:rail.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:rail.peerAction("ignore")}
+        MenuItem {text:"切换到密语";enabled:!rail.talk.guard;onTriggered:{rail.peerAction("whisper");rail.shell.openPage(3)}}
+        MenuItem {text:"跟随加入频道";enabled:rail.person.channel!==rail.talk.channel;onTriggered:rail.peerAction("follow")}
+        MenuItem {text:"成员详情与管理…";onTriggered:rail.peerAction("person")}
     }
     ActionMenu {
         id:channelMenu
+        MenuItem {text:rail.channelInfo.listening?"停止监听":"监听频道"
+            enabled:!!rail.channelInfo.listening||(rail.talk.canListen&&rail.selectedChannel!==rail.talk.channel)
+            onTriggered:rail.roomAction("listen")}
+        MenuItem {text:"监听音量…";enabled:!!rail.channelInfo.listening;onTriggered:levelPopup.open()}
+        MenuItem {text:"频道详情与管理…";onTriggered:rail.roomAction("channel")}
+        MenuItem {text:"复制频道链接";onTriggered:rail.roomAction("link")}
+        MenuItem {text:rail.channelInfo.pinned?"取消置顶":"同级置顶";onTriggered:rail.roomAction("pin")}
+        MenuItem {
+            text:rail.filtered[rail.filterKey(rail.selectedChannel)]?"取消隐藏":"隐藏频道"
+            enabled:rail.selectedChannel!==rail.talk.channel&&!rail.channelInfo.listening
+            onTriggered:{
+                const updated=Object.assign({},rail.filtered),key=rail.filterKey(rail.selectedChannel)
+                if(updated[key])delete updated[key];else updated[key]=true
+                rail.filtered=updated
+            }
+        }
+        MenuItem {text:"切换到频道喊话";enabled:!rail.talk.guard;onTriggered:{rail.roomAction("shout");rail.shell.openPage(3)}}
         MenuItem {text:"加入频道";onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
+    }
+    Popup {
+        id:levelPopup
+        parent:Overlay.overlay;anchors.centerIn:parent
+        modal:true;width:320;padding:18
+        background:Rectangle {color:Theme.card;radius:12;border.color:Theme.edge}
+        onOpened:listenBar.value=rail.channelInfo.factor||0
+        contentItem:ColumnLayout {
+            Txt {text:"监听音量 · "+(rail.channelInfo.name||"");Layout.fillWidth:true}
+            RowLayout {
+                RangeBar {id:listenBar;Layout.fillWidth:true;from:0;to:200;stepSize:1}
+                Txt {text:Math.round(listenBar.value)+"%"}
+            }
+            Btn {Layout.fillWidth:true;text:"完成";kind:"primary"
+                onClicked:{voice.action("factor",rail.selectedChannel,String(Math.round(listenBar.value)));levelPopup.close()}}
+        }
     }
     color:Theme.side
     function fold(chat){
@@ -67,22 +117,34 @@ Rectangle {
         let list=[],seen={},people={},children={}
         for(let u of talk.all){if(!people[u.channel])people[u.channel]=[];people[u.channel].push(u)}
         const channels=talk.channels
+        const query=search.text.trim().toLowerCase()
+        const matched=new Set()
+        if(query)for(let c of channels){
+            if(!c.name.toLowerCase().includes(query)&&!(people[c.id]||[]).some(u=>(u.name+u.note).toLowerCase().includes(query)))continue
+            let node=c
+            while(node&&!matched.has(node.id)){matched.add(node.id);node=channels.find(p=>p.id===node.parent)}
+        }
         const ids=new Set(channels.map(c=>c.id))
         for(let c of channels){
             if(!children[c.parent])children[c.parent]=[]
             children[c.parent].push(c)
         }
         function branch(c,level){
-            if(seen[c.id]||level>48)return
+            if(seen[c.id]||level>48||(query&&!matched.has(c.id)))return
             seen[c.id]=true
-            list.push({channel:true,id:c.id,name:c.name,level:level,badge:c.id===talk.channel?talk.channelBadge:0})
-            if(hiddenChannels[c.id])return
-            for(let u of people[c.id]||[])list.push(Object.assign({level:level+1,person:true},u))
+            if(!query&&!revealFiltered&&filtered[filterKey(c.id)]&&c.id!==talk.channel&&!c.listening){
+                for(let sub of children[c.id]||[])branch(sub,level)
+                return
+            }
+            list.push({channel:true,id:c.id,listening:c.listening,name:(c.pinned?"★ ":"")+(c.listening?"监听中 · ":"")+c.name+(c.temporary?" · 临时":"")+(c.linked?" · 关联":"")+(c.allowed?"":" · 受限")+(c.max?"  "+c.count+"/"+c.max:""),level:level,badge:c.id===talk.channel?talk.channelBadge:0})
+            if(!query&&hiddenChannels[c.id])return
+            for(let u of people[c.id]||[])list.push(Object.assign({},u,{level:level+1,person:true,channel:false}))
+            for(let l of c.listeners)list.push({level:level+1,listener:true,person:true,id:l.id,name:"旁听 · "+l.name})
             for(let sub of children[c.id]||[])branch(sub,level+1)
         }
         if(talk.online){
             list.push({active:true,name:talk.title,level:0})
-            if(!serverFold)for(let c of channels)if(!ids.has(c.parent)||c.parent===c.id)branch(c,1)
+            if(!serverFold||query)for(let c of channels)if(!ids.has(c.parent)||c.parent===c.id)branch(c,1)
         }
         for(let p of voice.profiles){
             if(talk.online&&p.address===talk.host&&p.port===talk.port)continue
@@ -107,9 +169,21 @@ Rectangle {
                    Math.max(84,Math.min(rail.available-84,rail.available*rail.shell.split))
             Behavior on height {enabled:!divider.pressed;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
             Section {id:voiceHeading;width:parent.width;chat:true}
+            Field {
+                id:search;anchors.top:voiceHeading.bottom;width:parent.width-(showHidden.visible?45:0)
+                visible:rail.talk.online&&!rail.shell.voiceFold&&voices.height>136
+                height:visible?32:0;placeholderText:"查找频道或成员"
+                onVisibleChanged:if(!visible)clear()
+            }
+            Btn {
+                id:showHidden;anchors.right:parent.right;anchors.top:search.top;width:44;height:32
+                visible:search.visible&&Object.keys(rail.filtered).length>0
+                text:rail.revealFiltered?"收起":"全部";pixels:12
+                onClicked:rail.revealFiltered=!rail.revealFiltered
+            }
             ListView {
                 id:treeView
-                anchors {top:voiceHeading.bottom;topMargin:7;bottom:parent.bottom;left:parent.left;right:parent.right}
+                anchors {top:search.bottom;topMargin:7;bottom:parent.bottom;left:parent.left;right:parent.right}
                 visible:!rail.shell.voiceFold;clip:true
                 model:rail.tree()
                 ScrollBar.vertical:ScrollBar{interactive:true}
@@ -132,8 +206,10 @@ Rectangle {
                             visible:!!row.person;width:24;height:24;radius:12
                             color:row.id===rail.talk.session?Theme.deep:["#396a68","#695386","#466089","#665986"][Number(row.id||0)%4]
                             Txt {anchors.centerIn:parent;text:row.name.slice(0,1);color:"#eef2f6";font.pixelSize:12}
+                            Image {anchors.fill:parent;visible:!!row.avatar;source:row.avatar?"data:image/jpeg;base64,"+row.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:48;sourceSize.height:48}
                         }
-                        Txt {text:row.name+(row.badge?"  ("+row.badge+")":"");Layout.fillWidth:true;color:row.active||row.talking?Theme.green:row.profile?Theme.dim:Theme.ink}
+                        Txt {text:(row.recording?"录音 · ":"")+(row.directed?"定向 · ":"")+(row.priority?"优先 · ":"")+(row.friendMark?"★ ":"")+(row.muted?"静音 · ":"")+(row.note||row.name)+(row.badge?"  ("+row.badge+")":"");Layout.fillWidth:true;color:row.active||row.talking?Theme.green:row.profile?Theme.dim:Theme.ink}
+                        Icon {visible:!!row.channel&&row.id!==rail.talk.channel&&rail.talk.canListen;name:"head";size:18;tint:row.listening?Theme.green:Theme.dim}
                         Icon {visible:!!row.person&&(!!row.deaf||!!row.mute||!!row.talking);size:row.talking?22:16
                             name:row.deaf?"deaf":row.mute?"mute":"talk";tint:row.talking?Theme.green:Theme.dim}
                     }
@@ -143,11 +219,12 @@ Rectangle {
                         onClicked:m=>{
                             if(m.button===Qt.RightButton){
                                 if(row.person&&row.id===rail.talk.session)rail.shell.preferences(3)
-                                else if(row.person){rail.selectedPeer=row.id;memberMenu.popup()}
-                                else if(row.channel){rail.selectedChannel=row.id;channelMenu.popup()}
+                                else if(row.person){rail.selectedPeer=row.id;rail.memberStamp=(rail.talk.all.find(u=>u.id===row.id)||{}).serial;memberMenu.popup()}
+                                else if(row.channel){rail.selectedChannel=row.id;voice.action("permissions",row.id);channelMenu.popup()}
                                 else if(row.profile){rail.profile=row.profile;serverMenu.popup()}
                                 else voice.options("servers")
-                            }else if(row.active)rail.serverFold=!rail.serverFold
+                            }else if(row.channel&&row.id!==rail.talk.channel&&rail.talk.canListen&&m.x>width-35)voice.action("listen",row.id)
+                            else if(row.active)rail.serverFold=!rail.serverFold
                             else if(row.channel&&m.x<row.level*15+20){
                                 let next=Object.assign({},rail.hiddenChannels)
                                 next[row.id]=!next[row.id];rail.hiddenChannels=next
@@ -158,7 +235,7 @@ Rectangle {
                             if(row.active)rail.shell.openPage(3)
                             else if(row.profile)voice.server("join",row.profile)
                             else if(row.person){voice.privateChat(row.id===rail.talk.session?-1:row.id);rail.shell.openPage(3)}
-                            else if(row.channel){voice.changeChannel(row.id);voice.privateChat(-1);rail.shell.openPage(3)}
+                            else if(row.channel&&(!rail.talk.canListen||m.x<=width-35)){voice.changeChannel(row.id);voice.privateChat(-1);rail.shell.openPage(3)}
                         }
                     }
                 }
@@ -195,9 +272,45 @@ Rectangle {
     }
     Btn {
         id:library;objectName:"libraryEntry";visible:rail.shell.hasLibrary
-        x:12;width:parent.width-24;height:visible?32:0;anchors.bottom:foot.top;anchors.bottomMargin:visible?7:0
+        x:12;width:parent.width-24;height:visible?32:0;anchors.bottom:providerList.top;anchors.bottomMargin:visible?7:0
         symbol:"library";text:"影视库";pixels:16;alignLeft:true;checked:rail.shell.mode===0
         onClicked:rail.shell.openPage(0)
+    }
+    Flickable {
+        id:providerList
+        x:12;width:parent.width-24;anchors.bottom:foot.top
+        height:Math.min(contentHeight,Math.floor(rail.height*.36))
+        contentHeight:providerRows.implicitHeight;clip:true
+        boundsBehavior:Flickable.StopAtBounds
+        ScrollBar.vertical:ScrollBar {policy:ScrollBar.AsNeeded}
+        Column {
+            id:providerRows;width:parent.width
+            Component.onCompleted:rail.shell.appendProviders(providerRows,entryFactory)
+            Connections {
+                target:rail.shell
+                function onProvidersChanged(){rail.shell.appendProviders(providerRows,entryFactory)}
+            }
+            Component {
+                id:entryFactory
+                Item {
+                    id:cell
+                    required property var dataRow
+                    width:providerRows.width;height:entry.active?44:0
+                    readonly property var plugin:dataRow.plugin
+                    Loader {
+                        id:entry
+                        objectName:cell.dataRow.page===5?"addonEntry":"addonEntry-"+cell.dataRow.id
+                        width:parent.width;height:active?37:0
+                        active:!!cell.plugin?.panel
+                        Component.onCompleted:setSource(cell.plugin.sidebar,{
+                            panel:Qt.binding(()=>cell.plugin?.panel||null),
+                            selected:Qt.binding(()=>rail.shell.mode===cell.dataRow.page)
+                        })
+                        Connections {target:entry.item;function onRequested(){rail.shell.openPage(cell.dataRow.page)}}
+                    }
+                }
+            }
+        }
     }
     component Gain:Btn {
         id:gain

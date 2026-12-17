@@ -107,6 +107,9 @@ public:
         if(code==3)room.resync(false);
         if(code==4)voice.setMic(!voice.info()["mic"].toBool());
         if(code==5)voice.setDeaf(!voice.info()["deaf"].toBool());
+        if(code==6)voice.action("normal");
+        if(code==7)voice.volume(false,voice.audioPreferences().value("volume",100).toInt()-5);
+        if(code==8)voice.volume(false,voice.audioPreferences().value("volume",100).toInt()+5);
         return true;
     }
 private:
@@ -136,12 +139,15 @@ public:
             if(code==3)room.resync(false);
             if(code==4)voice.setMic(!voice.info()["mic"].toBool());
             if(code==5)voice.setDeaf(!voice.info()["deaf"].toBool());
+            if(code==6)voice.action("normal");
+            if(code==7)voice.volume(false,voice.audioPreferences().value("volume",100).toInt()-5);
+            if(code==8)voice.volume(false,voice.audioPreferences().value("volume",100).toInt()+5);
         });
         return true;
     }
 };
 #endif
-const QStringList commands{"播放与暂停","快退十秒","快进十秒","重新同步","切换麦克风","切换耳机静音"};
+const QStringList commands{"播放与暂停","快退十秒","快进十秒","重新同步","切换麦克风","切换耳机静音","停止定向并闭麦","耳机音量降低","耳机音量提高"};
 void accept(QDialog &box,QFormLayout &form){
     auto b=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);form.addRow(b);
     QObject::connect(b,&QDialogButtonBox::accepted,&box,&QDialog::accept);QObject::connect(b,&QDialogButtonBox::rejected,&box,&QDialog::reject);
@@ -239,7 +245,7 @@ void Desktop::shell(QWindow *window){
     });
     connect(tray,&QSystemTrayIcon::activated,this,[show](auto r){if(r==QSystemTrayIcon::Trigger||r==QSystemTrayIcon::DoubleClick)show();});
     tray->setContextMenu(menu);
-    auto apply=[this,tray]{tray->setVisible(prefs.value("tray",false).toBool()&&QSystemTrayIcon::isSystemTrayAvailable());};
+    auto apply=[this,tray]{tray->setVisible((prefs.value("tray",false).toBool()||tray->property("moduleTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable());};
     apply();connect(this,&Desktop::updated,tray,apply);
     connect(&voice,&Voice::changed,this,[this]{alerts(true,voice.info());});
     connect(&room,&Room::changed,this,[this]{alerts(false,room.info());});
@@ -306,7 +312,7 @@ void Desktop::applyKeys(){
         if(!k->bind(i,QKeySequence(prefs.value("keys/"+QString::number(i)).toString())))emit toast(commands[i]+" 快捷键不可用",false);
 }
 bool Desktop::hideInTray(){
-    if(primary&&prefs.value("tray").toBool()&&QSystemTrayIcon::isSystemTrayAvailable()){primary->hide();return true;}
+    if(primary&&(prefs.value("tray").toBool()||primary->property("moduleCloseToTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable()){primary->hide();return true;}
     return false;
 }
 void Desktop::shellOptions(QString op){

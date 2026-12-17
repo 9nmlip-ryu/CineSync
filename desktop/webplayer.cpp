@@ -80,10 +80,10 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
         if(t=="ext_hello"&&QRegularExpression(R"(^\d{1,5}(\.\d{1,5}){2}$)").match(msg["version"].toString()).hasMatch()){
             browserVersion=msg["version"].toString();emit changed();
         }
-        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.0.0"},{"connected",room.online()},
+        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.1.0"},{"connected",room.online()},
               {"nickname",room.info()["nickname"].toString()},{"error",!room.connected()?room.info()["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
-              {"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});
+              {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});
     }else if(t=="leave_cloud"&&room.info()["cloud"].toBool()){
         room.leave();send({{"t","leave_cloud_result"},{"rid",rid},{"ok",true}});
     }else if(t=="unbind"){

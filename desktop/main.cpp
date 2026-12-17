@@ -1,3 +1,4 @@
+#include "titles.h"
 #include "platform_paths.h"
 #include "desktop.h"
 #include "frozenframe.h"
@@ -22,10 +23,10 @@
 #include <QCryptographicHash>
 #include <cmath>
 
-QVariantList Desktop::aliases() const {
-    QFile file(":/series-aliases.json");
-    if (!file.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(file.readAll()).array().toVariantList();
+QVariantList Desktop::aliases() const {return Titles::aliases();}
+QVariantList Desktop::resolveTitles(const QVariantList &titles)const{return Titles::resolve(titles,titleRecords.values());}
+bool Desktop::matchesTitle(const QString &text,const QString &query,const QStringList &titles)const{
+    return Titles::matches(text,query,titles);
 }
 
 Desktop::Desktop(const QString &base,const QString &worker):
@@ -33,6 +34,14 @@ Desktop::Desktop(const QString &base,const QString &worker):
     static const int animationType=qmlRegisterType<FrozenFrame>("CineSync.Frames",1,0,"FrozenFrame");
     Q_UNUSED(animationType);
     QDir().mkpath(home+"/tasks");
+    QSettings index(home+"/titles.ini",QSettings::IniFormat);
+    for(const auto &k:index.allKeys())titleRecords[k]=index.value(k).toMap();
+    titleRefresh.setSingleShot(true);
+    connect(&titleRefresh,&QTimer::timeout,this,[this]{
+        if(quitting)return;
+        if(filingActive||watcher.isRunning()){titleRefresh.start(800);return;}
+        indexTitles(library);render();refreshPictures();++revision;emit titlesChanged();
+    });
     prepareModules();
     syncExtension();
     readBookmarks();
@@ -88,9 +97,12 @@ Desktop::Desktop(const QString &base,const QString &worker):
         if (!result.error.isEmpty()) notify("未能更新目录  ·  "+result.error);
         else {
             library=std::move(result.rows);
+            indexTitles(library);
+            markDownloadSources();
             note=filingNote.isEmpty()?"选中作品后，可播放、一起看或整理文件":filingNote;
             classifyWorks();
-            automaticFiling();
+            // A transfer may have finished after this scan took its snapshot.
+            if (!refresh) automaticFiling();
             refreshPictures();
             render();
         }
@@ -151,6 +163,11 @@ Desktop::~Desktop() {
     for (auto id:workers.keys()) stopJob(id);
     for (auto p:workers.values()) {
         if (!p->waitForFinished(4800)) { p->kill(); p->waitForFinished(1200); }
+    }
+    // File cleanup may still be checking a large multi-file torrent.
+    for(auto id:cleaning.keys()){
+        auto cleanup=cleaning.take(id);
+        cleanup->waitForFinished();retired(id,cleanup->result());
     }
     watcher.waitForFinished();
     ++*playbackEpoch;
@@ -230,6 +247,7 @@ void Desktop::scan() {
     if (!installed("library")) return;
     if (watcher.isRunning()||filingActive) { refresh=true; return; }
     auto roots=prefs.value("roots").toStringList();
+    includeDownloadRoots(roots);
     if (roots.isEmpty()) {
         library.clear();
         note="添加目录后即可搜索本机影片";
@@ -242,7 +260,6 @@ void Desktop::scan() {
 void Desktop::render() {
     classifyWorks();
     visible.clear();
-    auto words=query.simplified().split(' ',Qt::SkipEmptyParts);
     for (const auto &entry:library) {
         auto row=decorate(entry.toMap());
         auto id=row["ident"].toString();
@@ -257,11 +274,12 @@ void Desktop::render() {
         if (category=="想看" && !prefs.value(key+"later").toBool()) continue;
         auto title=prefs.value(key+"name",row["title"]).toString();
         auto info=title+" "+row["displayTitle"].toString()+" "+row["detail"].toString()+" "+row["sub"].toString()+" "+row["badge"].toString();
-        if (std::any_of(words.begin(),words.end(),[&](const QString &s){return !info.contains(s,Qt::CaseInsensitive);})) continue;
+        if(!Titles::matches(info,query,row["aliases"].toStringList()+QStringList{title,row["displayTitle"].toString()}))continue;
         QFileInfo fi(row["path"].toString());
         row["title"]=title;
         row["filename"]=fi.fileName();
         row["folder"]=fi.dir().dirName();
+        row["location"]=QDir::toNativeSeparators(fi.absolutePath());
         row["ancestor"]=QFileInfo(fi.dir().absolutePath()).dir().dirName();
         row["size"]=QLocale().formattedDataSize(row["bytes"].toLongLong());
         row["customTitle"]=prefs.contains(key+"name");
@@ -300,7 +318,7 @@ void Desktop::preference(const QString &key,bool value) {
         prefs.setValue(key,value);
         syncExtension();
     }
-    if (QStringList{"grid","light","downloads","autoMatch","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat"}.contains(key)) prefs.setValue(key,value);
+    if (QStringList{"disabled/art","disabled/organize","grid","light","downloads","autoMatch","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){
@@ -324,6 +342,9 @@ void Desktop::action(const QString &key,int id) {
     }
     else if(key=="artSettings"&&installed("art"))imageSettings();
     else if(key=="organize"&&installed("organize"))organizeSettings();
+    else if(key=="filingHistory"&&installed("organize"))filingHistory();
+    else if(key=="bt-cache"&&installed("library"))cacheCleanup();
+    else if(key=="migrate"&&installed("organize")&&installed("library"))migrationWizard();
     else if(key=="folder"){
         for(const auto &v:library)if(v.toMap()["ident"].toInt()==id)
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(v.toMap()["path"].toString()).absolutePath()));
@@ -381,10 +402,10 @@ void Desktop::action(const QString &key,int id) {
         auto a=menu.exec(QCursor::pos());
         if(a==add)action("add");
         else if(a==old)importRoots();
-        else if(a==refreshNow)scan();
+        else if(a==refreshNow){filingAttempts.clear();scan();}
         else if(a==sort)organizeSettings();
         else if(a==undo)undoMove();
-        else if(a==logs)QDesktopServices::openUrl(QUrl::fromLocalFile(home+"/filing.log"));
+        else if(a==logs)filingHistory();
         else if(a==pause){paused=!paused;if(!paused)nextFiling();else notify("完成当前文件后暂停整理");}
         else if (a && views->actions().contains(a)) {
             category=a->text();if(category=="重复文件")verifyDuplicates();else render();
@@ -398,7 +419,40 @@ void Desktop::action(const QString &key,int id) {
             scan();
         }
     } else if (key=="bt-magnet" || key=="bt-add") addJob(key=="bt-magnet");
-    else if (key=="bt-item") jobMenu(id);
+    else if (key=="bt-open"||key=="bt-forget") {
+        QTimer::singleShot(0,this,[this,key,id]{
+            if(quitting||!tasks.contains(id)||removals.contains(id))return;
+            const auto j=tasks.value(id);
+            if(!j["complete"].toBool())return;
+            const auto files=j["videoPaths"].toObject();
+            if(key=="bt-forget"){
+                if(!files.isEmpty()&&j["missingCount"].toInt()>=files.size()&&!workers.contains(id))removeJob(id,false);
+                else if(workers.contains(id))jobMenu(id);
+                return;
+            }
+            QStringList names;
+            QHash<QString,QVariantMap> choices;
+            for(auto it=files.constBegin();it!=files.constEnd();++it){
+                const auto path=it.value().toString().isEmpty()?it.key():it.value().toString();
+                for(auto entry:library){
+                    auto movie=entry.toMap();
+                    if(movie["path"]!=path||!QFileInfo(path).isFile())continue;
+                    auto label=QDir::toNativeSeparators(path);
+                    names<<label;choices.insert(label,movie);break;
+                }
+            }
+            if(names.isEmpty()){emit toast("没有可播放的本地文件，请核对保存目录",false);return;}
+            auto title=names.size()==1?names.first():QInputDialog::getItem(nullptr,"选择文件","播放本地文件",names,0,false);
+            if(!title.isEmpty()&&!quitting&&choices.contains(title))play(choices.value(title),false);
+        });
+    }
+    else if (key=="bt-item") {
+        // Let the delegate's click handler return before the menu starts its event loop.
+        // A worker report or a search can remove that delegate while the menu is open.
+        QTimer::singleShot(0, this, [this, id] {
+            if (!quitting) jobMenu(id);
+        });
+    }
     else if(key=="limits"&&enabled())downloadSettings();
 }
 void Desktop::filmMenu(int id) {
@@ -419,6 +473,7 @@ void Desktop::filmMenu(int id) {
         auto recycle=menu.addAction("将选中文件移至回收站…");
         auto rename=menu.addAction("修正片名…");
         auto group=menu.addAction("归入作品…");
+        auto aliasesAction=menu.addAction("编辑作品别名…");
         menu.addSeparator();
         QMap<QAction*,QString> flags;
         for (auto pair : {std::pair{"favorite","收藏"},std::pair{"seen","已看"},std::pair{"later","想看"}}) {
@@ -428,8 +483,10 @@ void Desktop::filmMenu(int id) {
         menu.addSeparator();
         auto folder=menu.addAction("打开所在文件夹");
         auto hide=menu.addAction("仅从影视库移除");
+        auto erase=menu.addAction("彻底删除选中文件…");
         auto a=menu.exec(QCursor::pos());
         if (!a) return;
+        if(a==erase||a==recycle){deleteLocal(r,a==erase);return;}
         if(types->actions().contains(a)){
             prefs.setValue("work/"+pathKey(row["groupId"].toString())+"/category",a->text());render();return;
         }
@@ -442,28 +499,17 @@ void Desktop::filmMenu(int id) {
         }
         else if(a==art){artMenu(decorate(r)["groupId"].toString(),id);return;}
         else if(a==organize){fileMenu(decorate(r));return;}
-        else if(a==recycle){
-            auto path=r["path"].toString();
-            bool protectedPath=path==playingPath||filingActive||watcher.isRunning();
-            for(const auto &job:tasks)if(path.startsWith(job["path"].toString()+"/",Qt::CaseInsensitive))protectedPath=true;
-            if(protectedPath){notify("正在播放、扫描、整理或关联下载任务，暂不能回收");return;}
-            QMessageBox box(QMessageBox::Question,"回收选中的版本","",QMessageBox::Yes|QMessageBox::No);
-            box.setDefaultButton(QMessageBox::No);box.setTextFormat(Qt::PlainText);box.setText("只回收这个视频，保留字幕和其他版本？\n"+path);
-            if(box.exec()==QMessageBox::Yes){
-                QFileInfo f(path);
-                if(f.isSymLink()||f.size()!=r["bytes"].toLongLong()||f.lastModified().toMSecsSinceEpoch()!=r["modified"].toLongLong()||
-                   f.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0){notify("文件已改变，请重新扫描");return;}
-                if(QFile::moveToTrash(path))scan();else notify("无法移至回收站，原文件保留");
-            }
-            return;
-        }
         else if (a==folder) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(r["path"].toString()).absolutePath()));
         else if (a==hide) prefs.setValue(key+"hidden",true);
+        else if(a==aliasesAction){editAliases(row);return;}
         else if (a==group) {
             bool ok=false;
             auto title=QInputDialog::getText(nullptr,"归入作品","同名剧集合并，留空自动识别",QLineEdit::Normal,
                 prefs.value(key+"seriesName").toString(),&ok);
-            if (ok) prefs.setValue(key+"seriesName",title.trimmed());
+            if(ok){
+                prefs.setValue(key+"seriesName",title.trimmed());
+                prefs.setValue(key+"groupPinned",!title.trimmed().isEmpty());
+            }
         }
         else if (flags.contains(a)) prefs.setValue(key+flags[a],!prefs.value(key+flags[a]).toBool());
         else if (a==rename) {

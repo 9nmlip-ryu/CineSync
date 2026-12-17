@@ -2,9 +2,9 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-**v1.0.0** · [Windows x64 安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-win64.zip) · [发行页和校验文件](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.0.0) · [Windows 使用说明](desktop/README.md) · [构建指南](BUILD.md)
+**v1.1.0** · [Windows x64 安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-win64.zip) · [发行页和校验文件](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.1.0) · [Windows 使用说明](desktop/README.md) · [构建指南](BUILD.md)
 
-**macOS 15+** · [Apple 芯片版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-arm64.dmg) · [Intel 版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-x86_64.dmg) · [安装与平台差异](desktop/mac/README.md)
+**macOS 15+** · [Apple 芯片版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-macOS-arm64.dmg) · [Intel 版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.1.0/CineSync-v1.1.0-macOS-x86_64.dmg) · [安装与平台差异](desktop/mac/README.md)
 
 Mac 版使用临时签名，尚未通过 Apple 公证。下载后核对校验值，将应用拖入「应用程序」。
 
@@ -20,7 +20,7 @@ Mac 版使用临时签名，尚未通过 Apple 公证。下载后核对校验值
 ## 影视库
 
 - **本地资源**按作品、季和集归组，双击集号播放。也能把网页收藏为观看入口，下次从同一部作品回到保存的网址。
-- **搜索资源**先选作品，再按字幕组、集数、版本或画质挑选。在「设置 → 功能模块 → 影视库 → 管理网站」中管理来源。
+- **搜索资源**先选作品，再按字幕组、集数、版本或画质挑选。在「设置 → 模组管理 → 影视库设置 → 管理网站」中管理来源。
 - **下载管理**支持种子和磁力链接。自动整理可指定目标目录，默认保留下载源。请只获取和分享已获授权的资源。
 
 ![按作品归类的本地影视库](docs/library.png)
@@ -31,10 +31,14 @@ Mac 版使用临时签名，尚未通过 Apple 公证。下载后核对校验值
 
 已从旧安装包加载扩展的用户需要停用旧副本，重新加载上述固定目录一次。之后客户端启动时会将内置扩展更新到这个位置，浏览器扩展空闲时自行重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
 
+首次追剧时点击工具栏的「收藏当前页」，确认片名和分类。保持桌面影视库运行，在同一站点播放后面的集数，扩展会更新观看入口和集号。回看旧集不自动回退。可在扩展弹窗里单独关闭某部作品的自动追集。自动追集不记录播放秒数。
+
+普通网站一起看时，请各自打开同一集，在房间中选择「浏览器」并点击「绑定本页」。普通网页不会向房间分享地址，换集也需要各自操作。独立扩展建房需使用支持普通网页的同步服务，旧服务可以通过桌面端建房。
+
 ## 设置和数据
 
-点击齿轮图标打开设置。主题默认使用蓝色，也可以自定义。语音、同步、影视库和下载等模块可分别管理。系统自检可帮助定位连接和组件问题。
+点击齿轮图标打开设置。主题默认使用蓝色，也可以自定义。「设置 → 模组管理」统一列出语音聊天、同步观影、影视库、资源搜索与下载，支持同时启用。Windows 还支持加载本地签名包和订阅模组，详见[模组说明](docs/desktop-addons.md)。系统自检可帮助定位连接和组件问题。
 
-设置、观看进度和媒体索引保存在本机。语音不录音。系统声音回环默认关闭，开启后可能处理其他应用的播放声音。缺少海报时默认按片名向在线服务检索，可在「功能模块 → 海报设置」关闭。搜索和下载会访问对应第三方服务。邀请链接含入房密钥，请勿公开。
+设置、观看进度和媒体索引保存在本机。语音不录音。系统声音回环默认关闭，开启后可能处理其他应用的播放声音。缺少海报时默认按片名向在线服务检索，可在「模组管理 → 影视库设置 → 海报设置」关闭。搜索和下载会访问对应第三方服务。邀请链接含入房密钥，请勿公开。
 
 客户端采用 C++20、Qt 6 和 QML，下载进程使用 libtorrent。第三方组件及授权说明见[构建指南](BUILD.md)。

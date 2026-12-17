@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.0.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.1.0  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -25,12 +25,52 @@ ApplicationWindow {
     property real wallTime: Date.now()/1000
     readonly property real roomTime: wallTime+(room.clockOffset||0)
     readonly property bool showSchedule: room.online&&room.utc>0&&room.utc>=roomTime-2
-    readonly property bool shortHeader: width<(theaterOnly?820:985)
+    readonly property bool shortHeader: width<(theaterOnly?820:985+Math.max(0,addonPages.length-1)*125)
     Timer {interval:250;repeat:true;running:win.room.online&&win.room.utc>0;triggeredOnStart:true;onTriggered:win.wallTime=Date.now()/1000}
     readonly property var talk: voice.info
     readonly property bool hasVoice:desk.installed("voice")
     readonly property bool hasSync:desk.installed("sync")
     readonly property bool hasLibrary:desk.installed("library")
+    readonly property var signedAddons:typeof addonManager==="undefined"?null:addonManager
+    readonly property var legacyPlugin:typeof localAddon==="undefined"?null:localAddon
+    readonly property var providers:signedAddons?signedAddons.providers:
+        legacyPlugin?[{id:"legacy",page:5,plugin:legacyPlugin}]:[]
+    property var addonPages:[]
+    // Providers stay mounted for this session. Append only the newly loaded
+    // controls so existing focus, expanded details and sidebar items survive.
+    function appendProviders(parentItem,factory){
+        for(const p of providers){
+            if(!parentItem.children.some(c=>c.dataRow?.id===p.id))
+                factory.createObject(parentItem,{dataRow:p})
+        }
+    }
+    function createAddonSlot(page,plugin){
+        return slotFactory.createObject(addonHost,{page:page,plugin:plugin})
+    }
+    Component {
+        id:slotFactory
+        Item {
+            id:slot
+            required property int page
+            required property var plugin
+            readonly property bool running:!!plugin?.panel
+            objectName:"addonContainer"
+            anchors.fill:parent
+            visible:win.mode===page
+            enabled:visible
+            readonly property var themeTokens:addonHost.themeTokens
+            onThemeTokensChanged:if(running)plugin.palette(themeTokens)
+            onRunningChanged:if(!running)win.closeAddon(page)
+            Connections {
+                target:slot.plugin
+                function onOpenRequested(){if(slot.running)win.openPage(slot.page)}
+            }
+        }
+    }
+    function closeAddon(page){
+        addonPages=addonPages.filter(n=>n!==page)
+        if(mode===page)mode=addonPages.length?addonPages[addonPages.length-1]:libraryOpen?0:roomOpen?2:voiceOpen?3:4
+    }
     readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
     readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554))
     readonly property string scene:"view-"+(voiceSession?1:0)+(movieSession?1:0)
@@ -78,7 +118,7 @@ ApplicationWindow {
         if(talk.online&&!voiceOpen){voiceOpen=true;if(!room.online)mode=3}
         if(!voiceSession){voiceOpen=false;if(mode===3)mode=room.online?2:4}
         if(!movieSession){roomOpen=false;theater=false;if(mode===2)mode=talk.online?3:4}
-        if(mode===0&&!compact)return
+        if((mode===0||mode>=5)&&!compact)return
         let narrow=preference===""?scene==="view-00":preference==="1"
         if(narrow!==compact)resizeKeepingPosition(false)
         theater=preference==="2"&&room.online
@@ -99,12 +139,14 @@ ApplicationWindow {
     onCompactChanged:if(initialized&&visible)resizeFade.restart()
     function maximize(){if(maxed)showNormal();else showMaximized()}
     function openPage(n){
+        if(n>=5&&!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
         if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()
         if(n!==2)theater=false
         if(compact)resizePanel()
         if(n===1){if(lib.item)lib.item.switchPage(2);n=0}
         if(n===2)roomOpen=true
         if(n===3)voiceOpen=true
+        if(n>=5&&!addonPages.includes(n))addonPages=addonPages.concat(n)
         mode=n
     }
     function connection(){if(hasSync)connectionWindow.openRoom()}
@@ -127,7 +169,7 @@ ApplicationWindow {
         if(screeningView.item)screeningView.item.resetLayout()
     }
     function cycle(step){
-        const options=[voiceOpen?3:-1,roomOpen?2:-1,hasLibrary?0:-1].filter(n=>n>=0)
+        const options=[voiceOpen?3:-1,roomOpen?2:-1,hasLibrary?0:-1].filter(n=>n>=0).concat(providers.filter(p=>!!p.plugin?.panel).map(p=>p.page))
         if(options.length)openPage(options[(options.indexOf(mode)+step+options.length)%options.length])
     }
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
@@ -196,7 +238,7 @@ ApplicationWindow {
     }
     Rectangle {
         id:header
-        readonly property int tabCount:(win.libraryOpen?1:0)+(win.theaterOnly?0:Number(win.voiceOpen||win.mode===3)+Number(win.roomOpen||win.mode===2))
+        readonly property int tabCount:(win.libraryOpen?1:0)+(win.theaterOnly?0:Number(win.voiceOpen||win.mode===3)+Number(win.roomOpen||win.mode===2)+win.addonPages.length)
         // Budget for the window buttons and schedule first. On narrower
         // windows the member and player shortcuts can be reached in the page.
         readonly property int freeSpace:win.width-(win.theaterOnly?310:win.leftSize+30)
@@ -221,6 +263,16 @@ ApplicationWindow {
                 Tab {page:3;objectName:"voiceTab";symbol:win.shortHeader?"":"chat";text:"语音聊天";visible:!win.theaterOnly&&(win.voiceOpen||win.mode===3);Layout.alignment:Qt.AlignBottom}
                 Tab {page:2;objectName:"movieTab";symbol:win.shortHeader?"":"film";text:"同步观影";visible:!win.theaterOnly&&(win.roomOpen||win.mode===2);Layout.alignment:Qt.AlignBottom}
                 Tab {page:0;objectName:"libraryTab";symbol:win.shortHeader?"":"library";text:"影视库";visible:win.libraryOpen;Layout.alignment:Qt.AlignBottom}
+                Repeater {
+                    model:win.providers
+                    Tab {
+                        required property var modelData
+                        page:modelData.page;objectName:"addonTab-"+modelData.id
+                        text:modelData.plugin?.label||"";tip:text
+                        visible:win.addonPages.includes(page)&&!win.theaterOnly
+                        Layout.alignment:Qt.AlignBottom
+                    }
+                }
                 B.Btn {
                     visible:win.room.online&&header.freeSpace>=115&&win.mode!==0
                     text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
@@ -292,6 +344,7 @@ ApplicationWindow {
                 item.searchEnabled=desk.installed("search")
                 item.canOrganize=desk.installed("organize")
                 item.aliases=desk.aliases
+                if("provider" in item)item.provider=desk
                 item.artwork=Qt.binding(()=>desk.artwork)
                 item.rows=Qt.binding(()=>desk.movies)
                 item.summary=Qt.binding(()=>item.rows.length+" 项资源")
@@ -313,7 +366,12 @@ ApplicationWindow {
             onLoaded:{
                 item.downloads=true;item.closable=false;item.day=Qt.binding(()=>desk.light);item.rows=Qt.binding(()=>desk.jobs)
                 item.summary=Qt.binding(()=>item.rows.length+" 项")
+                item.setGroup(item.activeCount===0&&item.completedCount>0)
                 item.status="点击任务查看选项。仅下载有权获取和分享的内容。"
+            }
+            Connections {
+                target:desk
+                function onOpenDownloads(){if(tasks.item)tasks.item.setGroup(!tasks.item.activeCount&&tasks.item.completedCount>0)}
             }
             Connections {
                 target:tasks.item;ignoreUnknownSignals:true
@@ -336,6 +394,12 @@ ApplicationWindow {
             }
         }
         Page {page:3;source:desk.modulePage("voice")}
+        Item {
+            id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
+            Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)
+            readonly property var themeTokens:({theme:B.Theme.day?"light":"dark",accent:B.Theme.accent,
+                surface:B.Theme.card,text:B.Theme.ink,muted:B.Theme.dim,border:B.Theme.stroke})
+        }
         Item {
             anchors.fill:parent;visible:win.mode===4
             Image {

@@ -13,6 +13,7 @@ public:
     AudioProcessor& operator=(const AudioProcessor&)=delete;
     ~AudioProcessor(){clear();}
     bool open(bool echo,bool agc,bool noise);
+    void delay(int ms);
     void clear();
     bool active() const {return handle!=0;}
     bool render(const std::array<short,1920> &stereo);

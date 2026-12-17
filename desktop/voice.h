@@ -27,17 +27,23 @@ public:
     static QStringList devices(bool capture);
     void configure(QVariantMap settings);
     void seating(Seats angles);
-    void userVolume(int user,int percent,int reduction=-1);
+    void userVolume(int user,int percent,int reduction=-1,bool priority=false);
     void forgetUser(int id);
     static bool noiseAvailable();
     void close();
     bool microphone(bool on,quint64 ticket=0);
     void silence(bool on);
     void receive(quint32 session,const QByteArray &opus);
+    void packet(quint32 id,quint64 seq,const QByteArray &payload,bool end,quint64 serial);
+    void sidetone(bool enabled);
+    void network(int bandwidth,int loss,bool tunnel);
     int decoded() const;
     bool codecReady() const;
     static QByteArray testTone();
 signals:
+    void routeChanged();
+    void audible(int id,quint64 serial);
+    void quality(int rate,int frame,int buffer,int repaired,int lost,int discarded);
     void level(int value);
     void encoded(const QByteArray &frame,quint64 ticket);
     void warning(const QString &message);
@@ -45,8 +51,10 @@ private:
     struct Data;
     std::unique_ptr<Data> data;
     QTimer timer;
+    bool decode(quint32 id,qint64 now);
     void poll();
 };
+namespace mumble {struct Packet;}
 class Voice final:public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap info READ info NOTIFY changed)
@@ -68,6 +76,7 @@ public:
     Q_INVOKABLE bool canDenoise()const{return VoiceAudio::noiseAvailable();}
     Q_INVOKABLE bool canLocate()const{return Spatializer::available();}
     Q_INVOKABLE void options(QString op);
+    Q_INVOKABLE void action(QString op,int id=-1,QString value={});
     Q_INVOKABLE void memberVolume(int id);
     Q_INVOKABLE void saveDuck(bool movie);
     Q_INVOKABLE void previewDuck(bool on);
@@ -115,17 +124,59 @@ public:
     MumbleBus &syncBus(){return pluginBus;}
 signals:
     void changed();
+    void administrativeReply(int type,QByteArray data);
     void textChanged();
     void audioChanged();
     void profilesChanged();
     void event(QString message);
     void meter();
 private:
+    friend struct VoiceChecks;
     struct User {
+        quint64 serial=0;
+        QSet<int> listening;
+        QMap<int,double> factors;
+        int registration=-1;
+        bool priority=false,recording=false,ignored=false,muted=false,friendMark=false;
+        bool hasAvatar=false,hasComment=false;
+        QString avatar,comment,note,stats;
+        qint64 directed=-3000;
+        int percent=100;
         QString name,hash;
         int channel=0;
         bool mute=false,deaf=false,selfMute=false,selfDeaf=false,suppressed=false;
     };
+    struct Channel {
+        int order=0,capacity=0;
+        bool temporary=false,restricted=false,allowed=true,pinned=false,hasDescription=false;
+        QString description;
+        QSet<int> links;
+    };
+    QMap<int,Channel> metadata;
+    QMap<int,quint64> permissions;
+    quint64 nextSerial=0;
+    int pendingChannel=-1,serverVersion=0,maxBandwidth=0,maxUsers=0;
+    QString release,welcome,suggested,qualitySummary,invitePath;
+    int voiceTarget=0,whisperPeer=-1,whisperChannel=-1;
+    QString focus;
+    QTimer cacheTimer;
+    QString userKey(int id)const;
+    QString channelPath(int id)const;
+    void cacheChannels();
+    void changeChannelWithToken(int id,QString token);
+    void channelUpdate(int id,const mumble::Packet &p);
+    void userUpdate(int id,const mumble::Packet &p);
+    void receiveText(int id,const mumble::Packet &p);
+    void denied(const mumble::Packet &p);
+    void updateNetwork();
+    void resetFocus();
+    void targetVoice(int peer,int room,QString group={});
+    void refreshVolumes();
+    void detail(QString op,int id);
+    void admin(QString op,int id);
+    void accessEditor(int room);
+    void registry(int type);
+    void readAloud(QString message);
     int level=0;
     QMap<int,User> users;
     std::unique_ptr<VoiceAudio> trial;
@@ -135,6 +186,7 @@ private:
     QTimer duckPreview;
     bool chatVisible=false;
     QMap<int,int> unread;
+    QMap<int,qint64> utterance;
     void sampleNetwork();
     void userConfig(int id);
     QMap<int,QString> channels;
@@ -142,7 +194,9 @@ private:
     QHash<int,qint64> activity;
     QSet<int> speaking;
     bool previewing=false;
-    bool dataOnly=false;
+    bool dataOnly=false,monitoring=false;
+    QSet<int> stoppedListening;
+    void stopMonitor();
     void startAudio();
     QPointer<QSslSocket> socket;
     QThread audioThread;

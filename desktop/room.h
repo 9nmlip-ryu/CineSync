@@ -174,6 +174,7 @@ public:
     Q_INVOKABLE QString interfaceAddress(bool tailscale)const;
     void webState(Transport st);
     bool webActive()const{return browser;}
+    bool manualWebPage()const{return page["id"]=="local";}
     QString historySource() const {
         return !online()||simulated||!ready?QString():browser?page["url"].toString():target.path;
     }

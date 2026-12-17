@@ -2,6 +2,7 @@ singleton Theme 1.0 Theme.qml
 ThemePicker 1.0 ThemePicker.qml
 Icon 1.0 Icon.qml
 Txt 1.0 Txt.qml
+Marquee 1.0 Marquee.qml
 Btn 1.0 Btn.qml
 Field 1.0 Field.qml
 SwitchBar 1.0 SwitchBar.qml

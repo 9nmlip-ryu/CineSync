@@ -4,6 +4,7 @@
 #include <QRegularExpression>
 
 static bool allowedPage(const QJsonObject &p){
+    if(p["id"]=="local")return p["url"].isString()&&p["url"].toString().isEmpty();
     QUrl u(p["url"].toString(),QUrl::StrictMode);
     auto host=u.host();
     if(u.scheme()!="https"||!u.userInfo().isEmpty()||u.port(443)!=443||u.toEncoded().size()>2048)return false;
@@ -16,7 +17,7 @@ void Room::webPage(QString id,QString url){
     QJsonObject next{{"id",id},{"url",url}};
     if(!allowedPage(next))return;
     if(!leading()){
-        if(!page.isEmpty()&&page["id"]!=id)emit navigate(page["url"].toString());
+        if(!page["url"].toString().isEmpty()&&page["id"]!=id)emit navigate(page["url"].toString());
         return;
     }
     if(page["id"]==id)return;
@@ -26,7 +27,12 @@ void Room::webPage(QString id,QString url){
 void Room::onPage(QJsonObject next){
     if(!allowedPage(next)||next["id"]==page["id"])return;
     page=next;
-    if(browser){stopLoopback(this);alignFile.clear();runId.clear();rememberedOffset=adjust=0;remote={};pending={};state={};ready=false;emit navigate(page["url"].toString());emit timeChanged();}
+    if(browser){
+        stopLoopback(this);alignFile.clear();runId.clear();rememberedOffset=adjust=0;
+        remote={};pending={};state={};ready=false;
+        if(page["id"]!="local")emit navigate(page["url"].toString());
+        emit timeChanged();
+    }
 }
 void Room::webHold(QString reason){
     if(!bufferWait)reason.clear();

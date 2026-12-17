@@ -9,7 +9,7 @@ import {WebSocketServer} from 'ws';
 import {Room} from './room.js';
 import {CodeBook} from './codes.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 const EXTENSION_ID = 'kaefmodcghmfdebcmpjefhkbecekhgmc';
 const valid = s => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s);
 const random = () => randomUUID().replaceAll('-', '');

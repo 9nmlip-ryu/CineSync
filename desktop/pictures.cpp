@@ -50,11 +50,15 @@ void Desktop::storeImage(QString key,QString kind,QByteArray data,bool manual){
     }
 }
 void Desktop::searchArtwork(const QString &value){
-    if(!autoArtwork())return;
+    if(!installed("art"))return;
     auto item=QJsonDocument::fromJson(value.toUtf8()).object();
     auto id=item["id"].toString();
     if(id.isEmpty()||id.size()>160)return;
     QString key="search/"+id;
+    if(item["priority"].toBool()){
+        focusedArt=key;
+        artQueue.removeIf([](auto it){return it.key().startsWith("search/");});
+    }
     if(!pictures.contains(key)){
         QVariantMap entry;
         for(QString part:{"poster","banner"}){
@@ -106,11 +110,14 @@ void Desktop::refreshPictures(){
     for(auto it=representatives.cbegin();it!=representatives.cend();++it){
         auto key=it.key();const auto &r=it.value();
         auto folder=home+"/art/"+pathKey(key)+"/";QVariantMap entry;
+        const auto prior=home+"/art/"+pathKey(r["legacyGroup"].toString())+"/";
         for(QString kind:{"poster","banner","logo","thumb"}){
             QString url=cached(folder+kind+"-user.png");
+            if(url.isEmpty()&&prior!=folder)url=cached(prior+kind+"-user.png");
             if(kind=="logo"&&!url.isEmpty())entry["userLogo"]=true;
             if(url.isEmpty())url=local[key][kind].toString();
             if(url.isEmpty())url=cached(folder+autoFile(kind));
+            if(url.isEmpty()&&prior!=folder)url=cached(prior+autoFile(kind));
             if(!url.isEmpty())entry[kind]=url;
         }
         pictures[key]=entry;
@@ -184,7 +191,7 @@ void Desktop::onlinePictures(QString key,QString title,bool interactive,bool bgm
     QFile f(modulePage("art").toLocalFile());if(!f.open(QFile::ReadOnly))return;
     auto endpoints=QJsonDocument::fromJson(f.readAll()).object();
     auto tm=endpoints["tmdb"].toString(),cdn=endpoints["cdn"].toString();
-    QString kind=key.startsWith("series/")?"tv":"movie";
+    QString kind=key.startsWith("series/")||(key.startsWith("search/")&&key.endsWith("/s"))?"tv":"movie";
     if(key.startsWith("web/")){
         auto item=links.value(-key.section('/',-1).toInt());
         if(item["category"]=="电视剧"||item["category"]=="动画")kind="tv";
@@ -223,6 +230,13 @@ void Desktop::onlinePictures(QString key,QString title,bool interactive,bool bgm
             i=labels.indexOf(choice);if(i<0)return;
         }else if(options.size()!=1)return;
         auto result=options[i];
+        if(!key.startsWith("web/")&&result["id"].toInt()>0){
+            const auto a=result[bgm?"name_cn":kind=="tv"?"name":"title"].toString();
+            const auto b=result[bgm?"name":kind=="tv"?"original_name":"original_title"].toString();
+            const auto year=kind=="movie"?result[bgm?"date":"release_date"].toString().left(4):QString();
+            rememberTitle({{"providerId",(bgm?"bangumi:":"tmdb:")+QString::number(result["id"].toInt())},
+                           {"names",QStringList{a,b}},{"series",kind=="tv"},{"year",year}});
+        }
         auto translated=chineseTitle(result[bgm?"name_cn":kind=="tv"?"name":"title"].toString());
         if(!translated.isEmpty())prefs.setValue("work/"+pathKey(key)+"/zh",translated);
         if(interactive){

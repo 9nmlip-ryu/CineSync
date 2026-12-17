@@ -24,7 +24,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.0.0";
+constexpr auto version="1.1.0";
 constexpr auto feed="https://github.com/9nmlip-ryu/CineSync/releases/latest/download/";
 constexpr auto bridge="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/";
 constexpr qint64 maxBytes=400ll*1024*1024;
@@ -228,7 +228,9 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         auto choice=new QComboBox;choice->addItems({"测试版","正式版"});choice->setCurrentIndex(channel=="beta"?0:1);
         auto autoCheck=new QCheckBox("每天检查一次，只提示");autoCheck->setChecked(prefs.value("updates/auto").toBool());
         l.addRow("更新来源",new QLabel("GitHub · CineSync Releases"));l.addRow("渠道",choice);l.addRow(autoCheck);
-        l.addRow(new QLabel("验证发布者签名和文件摘要，在新目录自检，保留旧版供回退。"));
+        l.addRow(new QLabel(qApp->property("privateEdition").toBool()
+            ?"此开发版需单独升级，模组更新请前往模组管理。"
+            :"验证发布者签名和文件摘要，在新目录自检，保留旧版供回退。"));
         auto btn=new QDialogButtonBox(QDialogButtonBox::Cancel);
         auto save=btn->addButton("保存",QDialogButtonBox::ActionRole);btn->addButton("检查更新",QDialogButtonBox::AcceptRole)->setObjectName("brand");
         QObject::connect(save,&QPushButton::clicked,&d,[&]{d.done(2);});
@@ -247,6 +249,10 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
             if(!automatic)QMessageBox::information(nullptr,"关于与更新",m["error"].toString("已是最新版本"));return;
         }
         if(automatic){emit desk->toast("发现新版，请打开关于与更新",true);return;}
+        if(qApp->property("privateEdition").toBool()){
+            QMessageBox::information(nullptr,"公开版更新",QString("公开版 %1 已发布。此开发版需从相同渠道更新。").arg(m["version"].toString()));
+            return;
+        }
         if(QMessageBox::question(nullptr,"发现新版",QString("下载并校验 %1 的变更组件？").arg(m["version"].toString()))!=QMessageBox::Yes)return;
         desk->setProperty("checking",true);
         auto job=new QFutureWatcher<QStringList>(desk);

@@ -95,3 +95,14 @@ void updates(Desktop *,QSettings &,bool automatic){
     const auto url=QUrl("https://github.com/9nmlip-ryu/CineSync/releases/latest");
     QDesktopServices::openUrl(url);
 }
+#include "../voice.h"
+void Voice::readAloud(QString message){
+    static AVSpeechSynthesizer *engine=nil;
+    if(message.isEmpty()){
+        [engine stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];return;
+    }
+    if(!engine)engine=[[AVSpeechSynthesizer alloc] init];
+    if(engine.speaking)[engine stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    AVSpeechUtterance *line=[AVSpeechUtterance speechUtteranceWithString:message.toNSString()];
+    [engine speakUtterance:line];
+}

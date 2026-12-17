@@ -11,11 +11,9 @@ mkdir -p "$lib" "$res/Licenses" CineSync.iconset
 cp ffmpeg "$mac/ffmpeg"
 cp "$root"/native/LICENSE-{Opus,libtorrent,FFmpeg}.txt "$root/LICENSE-Mumble.txt" "$res/Licenses/"
 if [[ "$(uname -m)" == x86_64 ]]; then
-  cp -L "$HOME/cine-intel/lib/libopus.0.dylib" "$lib/"
   cp "$HOME/cine-intel/LICENSE_1_0.txt" "$res/Licenses/Boost.txt"
-else
-  cp -L "$(brew --prefix opus)/lib/libopus.0.dylib" "$lib/"
 fi
+cp "$root/native/LICENSE-SpeexDSP.txt" "$res/Licenses/"
 curl --fail --retry 3 -sS -o rnnoise.tgz https://codeload.github.com/xiph/rnnoise/tar.gz/refs/tags/v0.1.1
 echo '1641712c9ae31f3b364e8b2f2e0ec3ce24330e76055c151f695941b0ea5d3987  rnnoise.tgz' | shasum -a 256 -c -
 tar xf rnnoise.tgz
@@ -42,7 +40,7 @@ codesign --verify --strict --deep --verbose=2 "$app"
 mkdir -p image
 ditto "$app" image/CineSync.app
 ln -s /Applications image/Applications
-disk="$PWD/CineSync-v1.0.0-macOS-$(uname -m).dmg"
+disk="$PWD/CineSync-v1.1.0-macOS-$(uname -m).dmg"
 hdiutil create -quiet -srcfolder image -volname CineSync -fs HFS+ -format UDZO "$disk"
 hdiutil verify "$disk"
 mount="$PWD/mounted"

@@ -1,5 +1,8 @@
 /* One task per child. UTF-8 JSON on inherited pipes, no shell or listening RPC port. */
 #include <libtorrent/session.hpp>
+#include <libtorrent/session_stats.hpp>
+#include "discovery.h"
+#include "dht_cache.h"
 #include <libtorrent/posix_disk_io.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/load_torrent.hpp>
@@ -14,6 +17,7 @@
 #include <poll.h>
 #include <unistd.h>
 #endif
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -70,8 +74,8 @@ static std::string read(const fs::path &file) {
     if (!stream || fs::file_size(file)>32*1024*1024) throw std::runtime_error("无法读取种子或任务状态");
     return {std::istreambuf_iterator<char>(stream),{}};
 }
-static void store(const fs::path &file,const char *bytes,std::size_t length) {
-    auto temp=file;
+static void store(const fs::path &file,const char *bytes,std::size_t length,fs::path temp={}) {
+    if(temp.empty())temp=file;
     temp+=".tmp";
     {
         std::ofstream out(temp,std::ios::binary|std::ios::trunc);
@@ -140,14 +144,31 @@ static bool run(json job) {
         auto raw=read(resume);
         lt::error_code ec;
         auto old=lt::read_resume_data(lt::span<const char>(raw.data(),raw.size()),ec);
-        if (!ec && old.info_hashes==params.info_hashes) params=std::move(old);
+        // A previous metadata-only attempt may have no info dictionary yet.
+        // Never replace a newly supplied .torrent or its trackers with that state.
+        if (!ec && old.info_hashes==params.info_hashes && (!params.ti||old.ti)) {
+            if(params.ti)old.ti=params.ti;
+            for(const auto &tracker:params.trackers)
+                if(std::find(old.trackers.begin(),old.trackers.end(),tracker)==old.trackers.end())old.trackers.push_back(tracker);
+            params=std::move(old);
+        }
     }
     params.save_path=path;
     params.renamed_files.clear();
     params.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused | lt::torrent_flags::seed_mode);
-    if (params.ti) fileList(*params.ti);
+    auto inventory=[&](const lt::torrent_info &ti){
+        auto list=fileList(ti);
+        auto encoded=list.dump();
+        store(config/"payload.json",encoded.data(),encoded.size());
+        return list;
+    };
+    if (params.ti) inventory(*params.ti);
     std::set<int> selected=job.value("selected",std::set<int>());
     bool waiting=!params.ti || selected.empty(),asked=false;
+    const bool offline=job.value("offline",false);
+    const bool publicDht=!offline && !(params.ti&&params.ti->priv()) && !(params.flags & lt::torrent_flags::disable_dht);
+    const auto routingPath=config.parent_path()/"dht-nodes-v1.json";
+    const int trackers=int(params.trackers.size());
     if (waiting) params.flags|=lt::torrent_flags::upload_mode;
     else {
         params.flags&=~lt::torrent_flags::upload_mode;
@@ -159,27 +180,65 @@ static bool run(json job) {
     settings.set_bool(S::enable_natpmp,false);
     settings.set_bool(S::enable_lsd,false);
     settings.set_int(S::connections_limit,64);
-    if (job.value("offline",false)) {
-        settings.set_str(S::listen_interfaces,"127.0.0.1:0");
-        settings.set_bool(S::enable_dht,false);
-        settings.set_str(S::dht_bootstrap_nodes,"");
-    } else settings.set_str(S::listen_interfaces,"0.0.0.0:0,[::]:0");
+    // In upload_mode a newly discovered seed looks like an upload-to-upload
+    // connection. Keep it while the user chooses files, then restore the policy.
+    if(waiting)settings.set_bool(S::close_redundant_connections,false);
+    settings.set_str(S::listen_interfaces,offline?"127.0.0.1:0":"0.0.0.0:0,[::]:0");
+    settings.set_bool(S::enable_dht,publicDht);
+    settings.set_str(S::dht_bootstrap_nodes,publicDht?
+        "dht.libtorrent.org:25401,dht.transmissionbt.com:6881,router.bittorrent.com:6881":"");
+    settings.set_int(S::alert_mask,int(std::uint32_t(lt::alert_category::error|lt::alert_category::tracker|lt::alert_category::dht)));
     // Isolate the Windows storage handles to one disk thread. In particular
     // no mapped views are needed while a verified file is handed to the library.
     lt::session_params setup(settings);
     setup.disk_io_constructor=lt::posix_disk_io_constructor;
+    if(publicDht) {
+        std::error_code ec;
+        if(fs::file_size(routingPath,ec)<=8192&&!ec){
+            try {setup.dht_state=routing::decode(read(routingPath));}
+            catch(const std::exception &){} // Optional cache may be replaced by a sibling.
+        }
+    }
     lt::session session(std::move(setup));
     bool held=job.value("hold",false);
     if(held)session.pause();
     auto handle=session.add_torrent(std::move(params));
     if (job.value("offline",false) && job.contains("loopback_port"))
         handle.connect_peer({lt::make_address("127.0.0.1"),job.at("loopback_port").get<unsigned short>()});
-    auto update=Clock::now(),checkpoint=update+30s;
+    auto update=Clock::now(),checkpoint=update+30s,last=update;
+    auto metadataWait=Clock::duration::zero(),idle=metadataWait;
+    Discovery discovery;
+    int routes=0,trackerReplies=0,trackerErrors=0,metadataErrors=0;
+    auto statsDue=update,cacheDue=update+15s;
+    const int routeCounter=lt::find_metric_idx("dht.dht_nodes");
+    auto saveRoutes=[&]{
+        if(!publicDht||routes<5)return;
+        try {
+            auto cached=routing::encode(session.session_state(lt::session_handle::save_dht_state).dht_state);
+            if(cached.at("nodes").size()<5)return;
+            auto data=cached.dump();
+            // Each worker stages its own file, then atomically replaces the shared cache.
+            store(routingPath,data.data(),data.size(),config/"dht-nodes-v1.json");
+        }catch(const std::exception &){} // Missing/locked cache cannot fail a download.
+    };
+    std::int64_t previous=-1,payload=-1;
+    auto deadline=[](const json &settings){
+        return std::chrono::seconds(60*std::clamp(settings.value("metadataMinutes",30),0,1440));
+    };
+    auto timeout=offline?std::chrono::seconds(std::clamp(job.value("testTimeout",120),1,120)):deadline(job);
     auto drain=[&]{
         std::vector<lt::alert*> alerts;
         session.pop_alerts(&alerts);
         bool saved=false;
         for (auto a:alerts) {
+            if(auto stats=lt::alert_cast<lt::session_stats_alert>(a)){
+                auto counts=stats->counters();
+                if(routeCounter>=0&&routeCounter<counts.size())routes=int(counts[routeCounter]);
+            }
+            if(lt::alert_cast<lt::tracker_reply_alert>(a))++trackerReplies;
+            if(lt::alert_cast<lt::tracker_error_alert>(a))++trackerErrors;
+            if(lt::alert_cast<lt::metadata_failed_alert>(a))++metadataErrors;
+            if (lt::alert_cast<lt::save_resume_data_failed_alert>(a)) saved=true;
             if (auto data=lt::alert_cast<lt::save_resume_data_alert>(a)) {
                 auto buf=lt::write_resume_data_buf(data->params);
                 store(resume,buf.data(),buf.size());
@@ -192,23 +251,58 @@ static bool run(json job) {
         handle.save_resume_data(lt::torrent_handle::save_info_dict | lt::torrent_handle::flush_disk_cache);
     };
     bool finished=false;
+    bool announcePort=offline&&job.value("report_port",false);
     while (true) {
         drain();
         auto now=Clock::now();
         if (now>=checkpoint) { save(); checkpoint=now+30s; }
         if (now>=update) {
             update=now+500ms;
+            if(announcePort&&session.listen_port()){
+                report({{"port",session.listen_port()}});announcePort=false;
+            }
             auto st=handle.status();
             if (st.errc) throw std::runtime_error(st.errc.message());
+            const auto delta=now-last;last=now;
+            if(publicDht&&!held&&now>=statsDue){
+                session.post_session_stats();
+                statsDue=now+(!st.has_metadata?1s:10s);
+            }
+            if(now>=cacheDue){saveRoutes();cacheDue=now+300s;}
+            auto lookup=[&](Clock::duration age){
+                if(offline)return;
+                auto action=discovery.poll(std::chrono::duration_cast<std::chrono::seconds>(age),routes,st.num_peers);
+                if(action!=Discovery::None&&publicDht)handle.force_dht_announce();
+                if(action==Discovery::All)handle.force_reannounce();
+            };
+            if(!held&&!st.has_metadata){
+                metadataWait+=delta;
+                if(timeout>0s&&metadataWait>=timeout)
+                    throw std::runtime_error("获取元数据超时，未找到可用来源。请重试或补充相同资源的种子文件");
+                lookup(metadataWait);
+            }
             if (waiting && st.has_metadata && !asked) {
-                report({{"files",fileList(*handle.torrent_file())}});
+                report({{"files",inventory(*handle.torrent_file())}});
                 asked=true;
             }
             bool done=!waiting && st.is_finished && st.total_wanted>0 && st.total_wanted_done>=st.total_wanted;
             const bool checking=st.state==lt::torrent_status::checking_files || st.state==lt::torrent_status::checking_resume_data;
-            auto state=held?"联机暂停":!st.has_metadata?"获取元数据":waiting?"等待选择":checking?"校验中":done?"做种中":"下载中";
+            if(!held&&!waiting&&!checking&&!done&&previous==st.total_wanted_done&&
+               payload==st.total_payload_download)idle+=delta;
+            else {
+                idle=Clock::duration::zero();
+                if(st.has_metadata)discovery={};
+            }
+            if(idle>=5s)lookup(idle);
+            payload=st.total_payload_download;
+            previous=st.total_wanted_done;
+            auto state=held?"联机暂停":!st.has_metadata?"获取元数据":waiting?"等待选择":checking?"校验中":done?"做种中":idle>=60s?"等待可用分块":"下载中";
             report({{"name",st.name},{"state",state},{"size",st.total_wanted},{"received",st.total_wanted_done},
-                    {"speed",st.download_rate},{"upload",st.upload_rate},{"peers",st.num_peers}});
+                    {"speed",st.download_rate},{"upload",st.upload_rate},{"peers",st.num_peers},{"seeds",st.num_seeds},{"trackers",trackers},
+                    {"idleSeconds",std::chrono::duration_cast<std::chrono::seconds>(idle).count()},
+                    {"routes",routes},{"candidates",st.list_peers},{"trackerReplies",trackerReplies},
+                    {"trackerErrors",trackerErrors},{"metadataErrors",metadataErrors},
+                    {"metadataWait",std::chrono::duration_cast<std::chrono::seconds>(metadataWait).count()},{"retries",discovery.attempts}});
             if (done && !checking && !finished && !held) {
                 json skip=json::array();
                 auto list=fileList(*handle.torrent_file());
@@ -222,6 +316,12 @@ static bool run(json job) {
         }
         if (auto cmd=input()) {
             if (cmd->value("stop",false)) break;
+            if (!offline && cmd->value("announce",false)) {
+                handle.force_reannounce();
+                if(publicDht)handle.force_dht_announce();
+                metadataWait=idle=Clock::duration::zero();discovery={};update=now;
+            }
+            if(!offline&&cmd->contains("metadataMinutes"))timeout=deadline(*cmd);
             if (cmd->contains("down")) session.apply_settings(limits(*cmd));
             if (cmd->contains("hold") && held!=cmd->value("hold",false)) {
                 held=cmd->value("hold",false);
@@ -232,11 +332,15 @@ static bool run(json job) {
                 selected=cmd->at("selected").get<std::set<int>>();
                 handle.prioritize_files(priorities(*handle.torrent_file(),selected));
                 handle.unset_flags(lt::torrent_flags::upload_mode);
+                lt::settings_pack normal;
+                normal.set_bool(S::close_redundant_connections,true);
+                session.apply_settings(normal);
                 waiting=false;
                 update=now+500ms;
             }
         } else std::this_thread::sleep_for(90ms);
     }
+    saveRoutes();
     handle.pause();
     save();
     auto end=Clock::now()+3s;
@@ -249,6 +353,20 @@ int main() {
     try {
         for (;;) {
             if (auto job=input()) {
+                if(job->contains("inspect")){
+                    auto cfg=utf8Path(job->at("inspect").get<std::string>());
+                    lt::add_torrent_params p;
+                    if(fs::exists(cfg/"meta.torrent")){
+                        auto data=read(cfg/"meta.torrent");
+                        p=lt::load_torrent_buffer(lt::span<char const>(data.data(),data.size()));
+                    }else if(fs::exists(cfg/"resume.bin")){
+                        auto data=read(cfg/"resume.bin");
+                        p=lt::read_resume_data(lt::span<char const>(data.data(),data.size()));
+                        if(p.info_hashes!=lt::parse_magnet_uri(read(cfg/"magnet.txt")).info_hashes)return 3;
+                    }
+                    report(p.ti?fileList(*p.ti):json::array());
+                    return 0;
+                }
                 if(job->contains("share")){
                     auto data=read(utf8Path(job->at("share").get<std::string>()));
                     if(data.size()>1024000)return 3;

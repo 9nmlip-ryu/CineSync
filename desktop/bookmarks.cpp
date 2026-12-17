@@ -1,3 +1,4 @@
+#include "titles.h"
 #include "desktop.h"
 #include "art_selection.h"
 #include <QWebSocketCorsAuthenticator>
@@ -14,6 +15,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QRegularExpression>
+#include <QCheckBox>
 #include "vault.h"
 
 namespace {
@@ -22,6 +24,31 @@ bool safePage(const QString &text){
     return text.size()<=8192&&u.isValid()&&(u.scheme()=="https"||u.scheme()=="http")&&!u.host().isEmpty()&&u.userInfo().isEmpty()&&!text.contains(QRegularExpression("[\\x00-\\x1f]"));
 }
 QString normalize(QString name){return name.simplified().normalized(QString::NormalizationForm_KC).toCaseFolded();}
+// Explicit seasons sort before episode numbers. Unknown labels are never
+// replaced automatically, so a special or a manual note stays intact.
+int episodeOrder(QString label){
+    label=label.normalized(QString::NormalizationForm_KC).simplified().toUpper();
+    if(label.isEmpty())return 0;
+    static const QRegularExpression code(R"(^(?:S(\d{1,2})[ ._-]*)?(?:E(?:P(?:ISODE)?)?[ ._-]*)?(\d{1,4})$)");
+    auto match=code.match(label);
+    if(match.hasMatch())return qMax(1,match.captured(1).toInt())*10000+match.captured(2).toInt();
+    static const QRegularExpression domestic(R"(^第\s*([0-9零〇一二两三四五六七八九十百千]{1,7})\s*[话話集回期]$)");
+    match=domestic.match(label);
+    if(!match.hasMatch())return -1;
+    QString n=match.captured(1);
+    n.replace("〇","零").replace("两","二");
+    int sum=0,value=0;
+    for(auto c:n){
+        const int digit=c.isDigit()?c.digitValue():QString("零一二三四五六七八九").indexOf(c);
+        if(digit>=0)value=value*10+digit;
+        else{
+            const int unit=c==u'十'?10:c==u'百'?100:1000;
+            sum+=qMax(value,1)*unit;value=0;
+        }
+        if(sum+value>9999)return -1;
+    }
+    return 10000+sum+value;
+}
 }
 void Desktop::listenBookmarks(quint16 port){
     if(!installed("library"))return;
@@ -57,21 +84,43 @@ void Desktop::readBookmarks(){
 QJsonObject Desktop::bookmark(QJsonObject request){
     auto key=request["key"].toString();
     if(!key.isEmpty()&&!QRegularExpression("^[a-f0-9]{64}$").match(key).hasMatch())return {};
-    if(request["op"]=="lookup"){
+    const auto op=request["op"].toString();
+    if(op=="track"||op=="tracking"){
+        const int id=request["id"].toInt();
+        auto item=links.value(id);
+        if(id>=0||key.isEmpty()||item["key"]!=key)return {};
+        if(op=="tracking"){
+            if(!request["tracking"].isBool())return {};
+            item["tracking"]=request["tracking"];
+        }else{
+            const auto url=request["url"].toString(),episode=request["episode"].toString().simplified();
+            const QUrl before(item["url"].toString()),after(url);
+            if(!item["tracking"].toBool(true)||!safePage(url)||before.scheme()!=after.scheme()||
+               before.authority()!=after.authority()||episode.size()>36||episodeOrder(episode)<=0)return {};
+            const int previous=episodeOrder(item["episode"].toString());
+            if(previous<0||episodeOrder(episode)<=previous)return {{"ok",true},{"updated",false}};
+            for(auto it=links.cbegin();it!=links.cend();++it)
+                if(it.key()!=id&&it->value("url")==url)return {};
+            item["episode"]=episode;
+            item["url"]=url;
+            item["played"]=QDateTime::currentSecsSinceEpoch();
+        }
+        const auto encoded=vault(QJsonDocument(item).toJson(QJsonDocument::Compact));
+        if(encoded.isEmpty())return {};
+        prefs.setValue("webItems/"+QString::number(id),encoded);prefs.sync();
+        if(prefs.status()!=QSettings::NoError)return {};
+        links[id]=item;
+        if(op=="track")render();
+        return {{"ok",true},{"updated",true}};
+    }
+    if(op=="lookup"){
         for(auto it=links.cbegin();it!=links.cend();++it)if(!key.isEmpty()&&it->value("key")==key)
-            return {{"id",it.key()},{"title",it->value("title")},{"category",it->value("category")}};
+            return {{"id",it.key()},{"title",it->value("title")},{"category",it->value("category")},
+                    {"episode",it->value("episode")},{"tracking",it->value("tracking").toBool(true)}};
         auto title=request["title"].toString().simplified();
         if(!title.isEmpty()&&title.size()<=160){
-            auto key=workKey(title,true);
-            bool animation=false;
-            for(const auto &set:aliases()){
-                const auto names=set.toStringList();
-                for(const auto &alias:names)if(workKey(alias,true)==key){
-                    key=workKey(names.front(),true);
-                    animation=true;break;
-                }
-                if(animation)break;
-            }
+            const auto key=workKey(Titles::names(title).value(0,title),true);
+            const bool animation=Titles::animated(title);
             QSet<QString> matches;
             auto movie=workKey(key.mid(7),false);
             for(auto i=inferred.cbegin();i!=inferred.cend();++i){
@@ -94,7 +143,8 @@ QJsonObject Desktop::bookmark(QJsonObject request){
             return {{"conflict",it.key()},{"error","已有此入口，请确认要更新的作品"}};
     }
     if(!id)id=qMin(-1,prefs.value("nextLink",-1).toInt());
-    QJsonObject item{{"title",title},{"url",url},{"category",category},{"key",key},
+    const bool tracking=request["tracking"].toBool(links.value(id).value("tracking").toBool(true));
+    QJsonObject item{{"title",title},{"url",url},{"category",category},{"key",key},{"tracking",tracking},
                      {"episode",request["episode"].toString().simplified().left(40)},{"played",QDateTime::currentSecsSinceEpoch()}};
     auto encoded=vault(QJsonDocument(item).toJson(QJsonDocument::Compact));
     if(encoded.isEmpty())return {{"error","当前账户加密失败"}};
@@ -117,7 +167,9 @@ void Desktop::addWebRows(){
         static const auto names=aliases();
         auto display=prefs.value(wk+"displayName").toString();
         if(display.isEmpty())display=prefs.value(wk+"zh",localizedName(title,names)).toString();
-        visible<<QVariantMap{{"ident",i.key()},{"displayTitle",display.isEmpty()?title:display},{"title",title},{"seriesName",title},{"groupId",key},{"customEpisode",true},
+        const auto aliases=Titles::names(title);
+        if(!Titles::matches(title+" "+site+" "+display+" "+label,query,aliases+QStringList{title,display}))continue;
+        visible<<QVariantMap{{"aliases",aliases},{"ident",i.key()},{"displayTitle",display.isEmpty()?title:display},{"title",title},{"seriesName",title},{"groupId",key},{"customEpisode",true},
             {"customTitle",true},{"web",true},{"ep",""},{"category",kind},{"favorite",true},{"played",r["played"].toInteger()},
             {"filename",label.isEmpty()?title:label},{"folder",site},{"size","在线"},{"sub",site+" "+label},{"quality",label}};
     }
@@ -162,11 +214,16 @@ void Desktop::linkAction(int id,QString op){
         });
     }
     form.addRow("网页地址",address);form.addRow("作品名称",title);form.addRow("当前集（可选）",episode);form.addRow("分类",cat);
+    auto tracking=new QCheckBox("自动更新已观看集数和观看入口",&box);
+    tracking->setChecked(entry["tracking"].toBool(true));
+    if(!entry["key"].toString().isEmpty())form.addRow(tracking);
+    else tracking->hide();
     auto btn=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);form.addRow(btn);
     connect(btn,&QDialogButtonBox::accepted,&box,&QDialog::accept);connect(btn,&QDialogButtonBox::rejected,&box,&QDialog::reject);
     while(box.exec()){
         if(id&&entry!=links.value(id)){notify("入口已更新，请重新编辑");return;}
         QJsonObject data{{"op","save"},{"id",id},{"key",entry["key"]},{"category",cat->currentText()},{"url",address->text()},{"title",title->text()},{"episode",episode->text()}};
+        if(!entry["key"].toString().isEmpty())data["tracking"]=tracking->isChecked();
         auto result=bookmark(data);
         if(result.contains("conflict")&&!id&&QMessageBox::question(nullptr,"更新观看入口","已收藏同名作品或相同地址，更新已有记录？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
             data["id"]=result["conflict"].toInt();data["key"]=links.value(data["id"].toInt())["key"];result=bookmark(data);

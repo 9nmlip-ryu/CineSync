@@ -1,3 +1,4 @@
+#include "titles.h"
 #include "desktop.h"
 #include "art_selection.h"
 #include <QCoreApplication>
@@ -10,8 +11,8 @@
 // Match the localized or original title, never simply the first search hit.
 namespace {
 QString normalizedTitle(QString title){
-    static const QRegularExpression punctuation(R"([^\p{L}\p{N}])");
-    return title.normalized(QString::NormalizationForm_KC).toCaseFolded().remove(punctuation);
+    const auto family=Titles::names(title);
+    return Titles::key(family.value(0,title));
 }
 bool complete(const QVariantMap &entry){
     return entry.contains("poster")&&entry.contains("banner");
@@ -23,11 +24,12 @@ bool allowed(const QUrl &url,bool anime){
 }
 }
 
-QVariantMap matchArtwork(QJsonArray items,QString title,QString year,bool anime,bool series){
+QVariantMap matchArtwork(QJsonArray items,QString title,QString year,bool anime,bool series,QVariantMap *metadata){
+    if(metadata)metadata->clear();
     const auto query=normalizedTitle(title);
     if(query.isEmpty())return {};
     const auto type=series?"series":"movie";
-    QMap<QString,QVariantMap> matches;
+    QMap<QString,QVariantMap> matches,records;
     for(auto v:items){
         auto item=v.toObject();
         QStringList aliases;
@@ -58,7 +60,10 @@ QVariantMap matchArtwork(QJsonArray items,QString title,QString year,bool anime,
         if(std::none_of(aliases.cbegin(),aliases.cend(),[&](const QString &alias){return normalizedTitle(alias)==query;}))continue;
         for(auto key:urls.keys())if(!allowed(urls[key].toUrl(),anime))urls.remove(key);
         matches.insert(id,urls);
+        records[id]={{"providerId",(anime?"anilist:":"imdb:")+id},{"names",aliases},{"series",series},{"year",year}};
+
     }
+    if(metadata&&matches.size()==1)*metadata=records.first();
     return matches.size()==1?matches.first():QVariantMap{};
 }
 
@@ -79,7 +84,14 @@ void Desktop::queueArtwork(QString key,QString title,QString year,bool animation
 void Desktop::nextArtwork(){
     if(!autoArtwork()){artQueue.clear();return;}
     while(!artQueue.isEmpty()){
-        auto key=artQueue.firstKey();
+        // A large local library shouldn't make visible search results wait for
+        // every background lookup. Keep the same rate limit for all sources.
+        auto next=artQueue.find(focusedArt);
+        if(next==artQueue.end()){
+            next=artQueue.lowerBound("search/");
+            if(next==artQueue.end()||!next.key().startsWith("search/"))next=artQueue.begin();
+        }
+        auto key=next.key();
         auto query=artQueue.take(key);
         if(!pictures.contains(key)||complete(pictures[key].toMap()))continue;
         lookedUp.insert("online/"+key);
@@ -118,7 +130,9 @@ void Desktop::retrieveArtwork(const QString &key,QVariantMap query,bool anime){
         auto root=QJsonDocument::fromJson(data).object();
         if(!error.isEmpty()||root.isEmpty()||root.contains("errors"))retry();
         auto items=anime?root["data"].toObject()["Page"].toObject()["media"].toArray():root["metas"].toArray();
-        auto found=matchArtwork(items,title,query["year"].toString(),anime,series);
+        QVariantMap metadata;
+        auto found=matchArtwork(items,title,query["year"].toString(),anime,series,&metadata);
+        if(!key.startsWith("web/")&&!metadata.isEmpty())rememberTitle(metadata);
         if(found.isEmpty()){
             if(anime==query["anime"].toBool()&&(anime||series))retrieveArtwork(key,query,!anime);
             else if(query["anime"].toBool()&&!pictures[key].toMap().contains("poster"))

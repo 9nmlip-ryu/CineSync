@@ -1,5 +1,6 @@
 #include "voice.h"
 #include <QApplication>
+#include <QRandomGenerator>
 #include <cmath>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -34,7 +35,7 @@ void Voice::arrival(){
         else restoreMic=false;
         return;
     }
-    guard=false;targetName=channels.value(target);
+    pendingChannel=-1;guard=false;targetName=channels.value(target);
     if(joint.value("server").toString()==endpoint&&joint.value("channel",-1).toInt()==-1)
         config.setValue("joint",joint);
     else if(joint.value("server").toString()==endpoint&&joint.value("channel").toInt()==target&&joint.value("title")==targetName)
@@ -42,8 +43,8 @@ void Voice::arrival(){
     joint.clear();
     if(restoreMic){
         restoreMic=false;
-        auto now=generation;
-        QTimer::singleShot(240,this,[this,now]{if(generation==now&&!guard&&current()==target)setMic(true);});
+        auto now=generation,stamp=ticket;
+        QTimer::singleShot(240,this,[this,now,stamp]{if(generation==now&&ticket==stamp&&!voiceTarget&&!guard&&current()==target)setMic(true);});
     }
 }
 void Voice::connectionDialog(QString address,int p,int channel,QString name){
@@ -141,7 +142,7 @@ void Voice::seats(QVariantList members,QString self){
         if(it.key()==session)continue;
         for(auto v:members){
             auto m=v.toMap();
-            auto mapped=config.value("seatMap/"+endpoint+"/"+profileKey(it->name,0)).toString();
+            auto mapped=config.value("seatMap/"+userKey(it.key())).toString();
             if(mapped.isEmpty()?m["name"].toString().compare(it->name,Qt::CaseInsensitive)==0:m["seat"].toString()==mapped){
                 auto delta=coords(m["seat"].toString())-center;
                 angles[it.key()]={std::atan2(-delta.x(),delta.y()),qMin(1.,.7/qMax(.35,std::hypot(delta.x(),delta.y())))};
@@ -151,21 +152,51 @@ void Voice::seats(QVariantList members,QString self){
     }
     QMetaObject::invokeMethod(&sound,[this,angles]{sound.seating(angles);},Qt::QueuedConnection);
 }
+QString Voice::userKey(int id)const{
+    const auto u=users.value(id);
+    const auto stable=u.registration>=0?"uid-"+QString::number(u.registration):u.hash;
+    return endpoint+"/"+profileKey(stable.isEmpty()?u.name:stable,0);
+}
+void Voice::refreshVolumes(){
+    for(auto it=users.cbegin();it!=users.cend();++it)userConfig(it.key());
+}
 void Voice::userConfig(int id){
-    if(!users.contains(id)||!audioThread.isRunning())return;
-    const auto suffix=endpoint+"/"+profileKey(users[id].name,0);
-    if(!users[id].hash.isEmpty()){
-        const auto prior=endpoint+"/"+profileKey(users[id].hash,0);
-        for(QString k:{"people/","reduce/","seatMap/"})
-            if(!config.contains(k+suffix)&&config.contains(k+prior))config.setValue(k+suffix,config.value(k+prior));
+    if(!users.contains(id))return;
+    auto &user=users[id];
+    const auto suffix=userKey(id);
+    if(!user.hash.isEmpty()||user.registration>=0){
+        const auto oldName=endpoint+"/"+profileKey(user.name,0);
+        const auto oldCert=endpoint+"/"+profileKey(user.hash,0);
+        bool migrate=!config.contains("claimed/"+oldName)&&!user.name.isEmpty();
+        for(QString k:{"people/","reduce/","seatMap/","mute/","ignore/","friend/","note/"}){
+            if(config.contains(k+suffix))continue;
+            if(!user.hash.isEmpty()&&config.contains(k+oldCert))config.setValue(k+suffix,config.value(k+oldCert));
+            else if(migrate&&config.contains(k+oldName))config.setValue(k+suffix,config.value(k+oldName));
+        }
+        if(migrate)config.setValue("claimed/"+oldName,true);
     }
-    int volume=config.value("people/"+suffix,100).toInt();
+    user.muted=config.value("mute/"+suffix).toBool();
+    user.ignored=config.value("ignore/"+suffix).toBool();
+    user.friendMark=config.value("friend/"+suffix).toBool();
+    user.note=config.value("note/"+suffix).toString();
+    int volume=user.muted?0:config.value("people/"+suffix,100).toInt();
+    const auto me=users.value(session);
+    if(user.channel!=current()&&me.listening.contains(user.channel))
+        volume=qRound(volume*me.factors.value(user.channel,1));
+    user.percent=volume;
+    if(!volume){
+        utterance.remove(id);
+        activity.remove(id);speaking.remove(id);hearing=-3000;
+        for(auto v:activity)hearing=qMax(v,hearing);
+    }
+    if(!audioThread.isRunning())return;
     int reduction=config.value("reduce/"+suffix,-1).toInt();
-    QMetaObject::invokeMethod(&sound,[this,id,volume,reduction]{sound.userVolume(id,volume,reduction);},Qt::QueuedConnection);
+    QMetaObject::invokeMethod(&sound,[this,id,volume,reduction,prio=user.priority]{sound.userVolume(id,volume,reduction,prio);},Qt::QueuedConnection);
 }
 void Voice::memberVolume(int id){
     if(id==session||!users.contains(id))return;
-    const auto name=users[id].name,suffix=endpoint+"/"+profileKey(name,0);
+    const auto name=users[id].name,suffix=userKey(id);
+    const auto serial=users[id].serial;
     const auto stamp=generation;
     QDialog box;box.setMinimumWidth(340);box.setWindowTitle("成员语音");QVBoxLayout layout(&box);
     layout.setContentsMargins(18,18,18,18);layout.setSpacing(10);
@@ -184,7 +215,7 @@ void Voice::memberVolume(int id){
     seat->setCurrentIndex(qMax(0,seat->findData(config.value("seatMap/"+suffix).toString())));
     layout.addWidget(new QLabel("关联影厅座位"));layout.addWidget(seat);
     auto done=new QPushButton("完成");done->setObjectName("brand");layout.addWidget(done);
-    auto valid=[&]{return generation==stamp&&online()&&users.contains(id)&&users[id].name==name;};
+    auto valid=[&]{return generation==stamp&&online()&&users.contains(id)&&users[id].name==name&&users[id].serial==serial&&userKey(id)==suffix;};
     connect(this,&Voice::changed,&box,[&]{if(!valid())box.reject();});
     connect(bar,&QSlider::valueChanged,&box,[&](int v){
         if(!valid())return;
@@ -205,6 +236,17 @@ bool Voice::testInput(bool enabled){
     auto probe=std::make_unique<VoiceAudio>(false);
     probe->configure(settings);
     connect(probe.get(),&VoiceAudio::level,this,[this](int v){level=v;emit meter();});
+    if(settings.value("monitor").toBool()){
+        auto audio=probe.get();
+        auto next=std::make_shared<quint64>(0);
+        int delay=settings.value("testDelay").toInt(),loss=settings.value("testLoss").toInt();
+        connect(audio,&VoiceAudio::encoded,audio,[audio,next,delay,loss,shortFrame=settings.value("quality")==2||(settings.value("quality")==5&&settings.value("shortFrames").toBool())](const QByteArray &frame,quint64){
+            auto seq=*next;*next+=shortFrame?1:2;
+            if(!frame.isEmpty()&&loss&&QRandomGenerator::global()->bounded(100)<loss)return;
+            QTimer::singleShot(delay,audio,[audio,frame,seq]{audio->packet(1,seq,frame,frame.isEmpty(),1);});
+        });
+    }
+    connect(probe.get(),&VoiceAudio::routeChanged,this,[this]{testInput(false);},Qt::QueuedConnection);
     probe->start();
     if(!probe->microphone(true)){probe->close();return false;}
     trial=std::move(probe);emit changed();return true;
@@ -422,21 +464,25 @@ QStringList Voice::devices(bool input){
 void Voice::option(QString k,QVariant v){
     const bool device=k=="input"||k=="output";
     static const QMap<QString,int> upper{{"gain",200},{"volume",200},{"wet",100},{"level",100},{"startup",2},
-        {"target",2},{"receiveFilter",2},{"down",5000},{"wait",5000},{"up",5000},{"gateDb",-10},{"pttKey",255}};
-    static const QStringList flags{"udp","reconnect","noise","echo","agc","gate","ptt","spatial","hrtf","reverb","duck","self","others","autoDuck"};
+        {"target",2},{"receiveFilter",2},{"down",5000},{"wait",5000},{"up",5000},{"gateDb",-10},{"pttKey",255},{"quality",5},{"kbps",96},{"bufferMs",100},{"release",1000},{"testDelay",500},{"testLoss",40}};
+    static const QStringList flags{"speakersPanel","speakText","adaptive","deepPLC","balance","shortFrames","fec","monitor","holdMute","udp","reconnect","noise","echo","agc","gate","ptt","spatial","hrtf","reverb","duck","self","others","autoDuck"};
     if(device||k=="apps")v=v.toString().left(512);
-    else if(upper.contains(k))v=qBound(k=="gateDb"?-80:0,v.toInt(),upper.value(k));
+    else if(upper.contains(k))v=qBound(k=="gateDb"?-80:k=="kbps"?12:k=="bufferMs"?10:k=="release"?100:0,v.toInt(),upper.value(k));
     else if(flags.contains(k))v=v.toBool();
     else return;
     if(k=="reverb"&&v.toBool())option("spatial",true);
     if(k=="spatial"&&!v.toBool())option("reverb",false);
     if(settings.value(k)==v)return;
     settings[k]=v;config.setValue("audio/"+k,v);
-    if(device&&trial)testInput(false);
+    if(trial)testInput(false);
     bool restart=device&&online()&&!previewing&&!dataOnly;
-    if(restart)setMic(false);
+    if(restart){setMic(false);stopMonitor();}
     applyAudio();
-    if(restart)QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);
+    if(restart){
+        QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);
+        refreshVolumes();updateNetwork();
+    }
     if(k=="duck")duck();
+    if(k=="speakText"&&!v.toBool())readAloud({});
     emit audioChanged();emit changed();
 }

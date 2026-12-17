@@ -212,8 +212,25 @@ int main(int argc,char **argv){
         ENSURE(QTest::qWaitFor([&]{return probe.online();},5000));
         ENSURE(!probe.info()["mic"].toBool());
         ENSURE(probe.summary().contains("60 秒")&&!probe.summary().contains("127.0.0.1")&&!probe.summary().contains("Native"));
+        probe.action("listen",3);
+        ENSURE(QTest::qWaitFor([&]{return probe.info()["listenCount"]==1;},1500));
+        ENSURE(probe.info()["channel"]==0&&!probe.info()["mic"].toBool());
+        probe.action("factor",3,"50");
+        ENSURE(QTest::qWaitFor([&]{
+            for(const auto &room:probe.info()["channels"].toList())if(room.toMap()["id"]==3)return room.toMap()["factor"]==50;
+            return false;
+        },1500));
+        probe.action("listen",3);
+        ENSURE(QTest::qWaitFor([&]{return probe.info()["listenCount"]==0;},1500));
+        probe.changeChannel(3);
+        ENSURE(QTest::qWaitFor([&]{return probe.info()["notice"].toString().contains("已满");},1500));
+        probe.action("confirm");
+        ENSURE(!probe.info()["mic"].toBool()&&!probe.info()["guard"].toBool());
+        probe.action("loop");probe.setMic(true);probe.sendTestAudio();
+        ENSURE(QTest::qWaitFor([&]{return probe.decoded()==1;},1500));
+        probe.action("normal");
         probe.setMic(true);probe.sendTestAudio();probe.say("test message");
-        ENSURE(QTest::qWaitFor([&]{return probe.decoded()>0&&probe.messages().size()>=2;},4000));
+        ENSURE(QTest::qWaitFor([&]{return probe.decoded()>1&&probe.messages().size()>=2;},4000));
         ENSURE(probe.info()["unread"].toInt()>0);
         probe.reading(true);ENSURE(probe.info()["channelBadge"]==0);
         probe.privateChat(2);probe.say("private");
@@ -257,9 +274,14 @@ int main(int argc,char **argv){
             d.request("lookup","Sintel",0);
             ENSURE(QTest::qWaitFor([&]{return done;},30000));ENSURE(count>0);return 0;
         }
-        ENSURE(d.modules().size()==7);
+        ENSURE(d.modules().size()==4);
         const auto extension=d.extensionPath();
         ENSURE(extension.startsWith(dir)&&d.syncExtension());
+        QCoreApplication::instance()->setProperty("extensionSetupTest",true);
+        ENSURE(!d.prepareBrowserExtension("unknown"));
+        ENSURE(d.prepareBrowserExtension("Chrome")&&d.extensionStatus().contains("chrome://extensions/"));
+        ENSURE(d.prepareBrowserExtension("Edge")&&d.extensionStatus().contains("edge://extensions/"));
+        QCoreApplication::instance()->setProperty("extensionSetupTest",false);
         const auto script=extension+"/local-update.js";
         QFile delivered(script);ENSURE(delivered.open(QFile::ReadOnly));
         const auto original=delivered.readAll();delivered.close();ENSURE(!original.isEmpty());
@@ -271,18 +293,27 @@ int main(int argc,char **argv){
         ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(R"({"version":"99.0.0"})")>0);
         mf.close();ENSURE(d.syncExtension()&&d.extensionStatus().contains("99.0.0"));
         ENSURE(QFile::remove(mf.fileName())&&d.syncExtension()&&mf.open(QFile::ReadOnly));
-        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="2.8.0");mf.close();
+        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="2.9.0");mf.close();
+        ENSURE(QFile::exists(extension+"/watch.js"));
         ENSURE(d.themeColors()["base"]=="#5aa7ff");
         ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));
         ENSURE(d.setThemeColor("#12AB67",true)&&d.themeColors()["base"]=="#12ab67");
         for(auto &m:d.modules())ENSURE(d.installed(m.toMap()["key"].toString()));
-        for(auto k:{"sync","voice","library"})d.toggleModule(QString(k)=="library"?"download":k);
+        d.setModuleEnabled("voice",false);
+        d.toggleModule("sync");d.toggleModule("search");
+        ENSURE(d.modules()[0].toMap()["pending"].toBool());
     }
     {
         Desktop d(dir,"");ENSURE(!d.installed("sync")&&!d.installed("voice")&&!d.enabled());
         ENSURE(d.themeColors()["custom"]=="#12ab67"&&d.themeColors()["base"]=="#12ab67");
         ENSURE(d.setThemeColor("#5aa7ff",false));
-        ENSURE(d.modulePage("voice").isEmpty());for(auto k:{"voice","sync","download"})d.toggleModule(k);
+        ENSURE(d.modulePage("voice").isEmpty());ENSURE(!d.installed("search")&&d.installed("library"));
+        ENSURE(d.modules()[0].toMap()["installed"].toBool()&&!d.modules()[1].toMap()["installed"].toBool());
+        d.setModuleEnabled("voice",true);d.toggleModule("sync");d.toggleModule("download");
+    }
+    {
+        Desktop restored(dir,"");
+        ENSURE(restored.installed("voice")&&restored.installed("sync")&&restored.installed("search")&&restored.enabled());
     }
     {
         auto art=dir+"/art-test/Show";auto season=art+"/Season 01";
@@ -394,6 +425,23 @@ int main(int argc,char **argv){
         item["url"]="https://example.org/watch/06";item["episode"]="第 06 集";
         ENSURE(call(item)["conflict"]==old["id"]);item["id"]=old["id"].toInt();
         ENSURE(call(item)["ok"].toBool());
+        QJsonObject track{{"op","track"},{"key",key},{"id",saved["id"]},{"episode","第七话"},
+            {"url","https://example.org/watch/07"},{"title","Wrong"},{"category","电影"},{"pos",765}};
+        auto change=track;
+        change["url"]="https://other.example.org/watch/07";ENSURE(!call(change)["ok"].toBool());
+        change=track;change["key"]=QString(64,'d');ENSURE(!call(change)["ok"].toBool());
+        change=track;change["id"]=-123;ENSURE(!call(change)["ok"].toBool());
+        change=track;change["episode"]="全集";ENSURE(!call(change)["ok"].toBool());
+        QJsonObject toggle{{"op","tracking"},{"id",saved["id"]},{"key",key},{"tracking",false}};
+        ENSURE(call(toggle)["ok"].toBool()&&!call(track)["ok"].toBool());
+        toggle["tracking"]=true;ENSURE(call(toggle)["ok"].toBool());
+        ENSURE(call(track)["updated"].toBool()&&!call(track)["updated"].toBool());
+        track["episode"]="第 05 集";ENSURE(!call(track)["updated"].toBool());
+        auto tracked=call({{"op","lookup"},{"key",key}});
+        ENSURE(tracked["episode"]=="第七话"&&tracked["title"]=="GNOSIA"&&tracked["category"]=="动画");
+        track["episode"]="第十二集";ENSURE(call(track)["updated"].toBool());
+        track["episode"]="S02E01";ENSURE(call(track)["updated"].toBool());
+        track["episode"]="S01E20";ENSURE(!call(track)["updated"].toBool());
         for(auto bad:{"file:///c:/test","javascript:alert(1)","https://user:pass@example.org/"}){
             item["url"]=bad;ENSURE(!call(item)["ok"].toBool());
         }
@@ -401,7 +449,7 @@ int main(int argc,char **argv){
     }
     {
         Desktop web(dir+"/online","");web.scan();
-        ENSURE(web.movies().size()==1&&web.movies().first().toMap()["quality"]=="第 06 集");
+        ENSURE(web.movies().size()==1&&web.movies().first().toMap()["quality"]=="S02E01");
     }
     {
         auto path=dir+"/old.json";
@@ -494,6 +542,12 @@ int main(int argc,char **argv){
     auto sites=desk.searchSites();ENSURE(sites.size()>=9);
     auto nyaa=parseSearch(R"(<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel><item><title>Test</title><link>https://nyaa.si/download/7.torrent</link><guid>https://nyaa.si/view/7</guid><nyaa:infoHash>0011223344556677889900112233445566778899</nyaa:infoHash><nyaa:seeders>23</nyaa:seeders></item></channel></rss>)",sites[2].toMap(),err);
     ENSURE(nyaa.size()==1&&nyaa[0].toMap()["seeds"]==23&&nyaa[0].toMap()["source"].toString().startsWith("magnet:"));
+    ENSURE(nyaa[0].toMap()["attachments"].toStringList()==QStringList{"https://nyaa.si/download/7.torrent"});
+    auto mixed=parseSearch(R"(<rss><channel><item><title>Mixed</title><magnet>magnet:?xt=urn:btih:0011223344556677889900112233445566778899&amp;tr=https%3A%2F%2Fexample.org%2Fannounce</magnet><infoHash>0011223344556677889900112233445566778899</infoHash><enclosure url="https://example.org/file.torrent"/></item></channel></rss>)",{{"url","https://example.org/rss?q={q}"},{"kind","rss"}},err);
+    ENSURE(mixed.size()==1&&mixed.first().toMap()["source"].toString().contains("&tr="));
+    ENSURE(mixed.first().toMap()["attachments"].toStringList()==QStringList{"https://example.org/file.torrent"});
+    auto trackers=parseFeed(R"(<rss><channel><item><title>tracker test</title><link>https://share.dmhy.org/topics/view/a</link><enclosure url="magnet:?xt=urn:btih:AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J&amp;tr=udp%3A%2F%2Fexample.org%3A80"/></item></channel></rss>)",false,err);
+    ENSURE(trackers.size()==1&&trackers.first().toMap()["source"].toString()=="magnet:?xt=urn:btih:0123456789012345678901234567890123456789&tr=udp%3A%2F%2Fexample.org%3A80");
     auto yts=parseSearch(R"({"status":"ok","data":{"movies":[{"title":"Sintel","year":2010,"url":"https://yts.pw/movies/sintel","torrents":[{"quality":"1080p","hash":"0011223344556677889900112233445566778899"}]}]}})",sites[4].toMap(),err);
     ENSURE(yts.size()==1&&yts[0].toMap()["category"]=="电影");
     auto bay=parseSearch(R"([{"id":"24","category":"201","info_hash":"0011223344556677889900112233445566778899","name":"Sintel"}])",sites[5].toMap(),err);

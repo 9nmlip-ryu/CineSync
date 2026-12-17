@@ -1,6 +1,15 @@
+#include "titles.h"
 #include "platform_paths.h"
 #include "desktop.h"
+#include "download_source.h"
+#include <QUuid>
+#include <QDateTime>
 #include <QFileDialog>
+#include <QLineEdit>
+#include <QUrlQuery>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QJsonDocument>
@@ -27,6 +36,10 @@ QByteArray line(const QJsonObject &obj) {
 QString taskPath(const QString &base,int id) {
     return base+"/tasks/"+QString::number(id);
 }
+bool storeBytes(const QString &file,const QByteArray &data){
+    QSaveFile out(file);
+    return out.open(QIODevice::WriteOnly)&&out.write(data)==data.size()&&out.commit();
+}
 QString formatted(qint64 n) { return QLocale().formattedDataSize(n); }
 }
 
@@ -35,12 +48,27 @@ void Desktop::loadJobs() {
     for (auto dir:root.entryList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks)) {
         auto id=dir.toInt();
         if (id<=0 || QString::number(id)!=dir) continue;
-        QFile fp(root.filePath(dir+"/job.json"));
-        if (!fp.open(QIODevice::ReadOnly)) continue;
+        const bool removed=!QFileInfo::exists(root.filePath(dir+"/job.json"));
+        QFile fp(root.filePath(dir+(removed?"/removed.json":"/job.json")));
+        if(QFileInfo(fp).isSymLink()||!fp.open(QIODevice::ReadOnly)||fp.size()>32*1024*1024)continue;
         auto job=QJsonDocument::fromJson(fp.readAll()).object();
         if (job["id"].toInt()!=id || !QDir::isAbsolutePath(job["path"].toString())) continue;
+        if(removed){
+            if(job["complete"].toBool()&&job["staged"].toBool())retainedDownloads.insert(id,job);
+            continue;
+        }
+        if(job["complete"].toBool()&&!job["completedAt"].toInteger()){
+            const auto marker=QFileInfo(job["path"].toString()+"/.cinesync-skip");
+            if(marker.isFile())job["completedAt"]=marker.lastModified().toMSecsSinceEpoch();
+        }
         job["state"]=job["complete"].toBool()?"已完成":"已暂停";
         job["speed"]=job["upload"]=0;
+        if(job["identity"].toString().isEmpty()){
+            const auto config=root.filePath(dir);
+            auto identity=download::identity(QString::fromUtf8(download::readFile(config+"/magnet.txt",8192)));
+            if(identity.isEmpty())identity=download::torrentId(download::readFile(config+"/meta.torrent"));
+            job["identity"]=identity;
+        }
         tasks[id]=job;
     }
 }
@@ -63,17 +91,72 @@ bool Desktop::smokeTransfer() {
 }
 QVariantList Desktop::jobs() const {
     QVariantList rows;
+    QHash<QString,int> counts;
+    for(const auto &job:tasks)++counts[job["identity"].toString()];
     for (auto id:tasks.keys()) {
         auto j=tasks.value(id);
         QString name=j["name"].toString();
-        if (!name.contains(taskQuery,Qt::CaseInsensitive)) continue;
+        const bool complete=j["complete"].toBool();
+        const auto media=j["videoPaths"].toObject();
+        const auto fileName=complete&&media.size()==1?QFileInfo(media.constBegin().key()).fileName():QString();
+        if(!taskQuery.trimmed().isEmpty()){
+            QStringList candidates{name};
+            for(auto it=media.constBegin();it!=media.constEnd();++it)candidates<<QFileInfo(it.key()).fileName();
+            auto selected=candidates.join(" ");
+            const auto normalized=Titles::key(selected);
+            for(const auto &family:Titles::aliases()){
+                const auto group=family.toStringList();
+                if(std::any_of(group.cbegin(),group.cend(),[&](const auto &alias){return normalized.contains(Titles::key(alias));}))
+                    candidates.append(group);
+            }
+            if(!Titles::matches(selected,taskQuery,candidates))continue;
+        }
+        if(!fileName.isEmpty())name=fileName;
         const qint64 size=j["size"].toInteger(),received=j["received"].toInteger();
+        const bool metadata=j["state"].toString()=="获取元数据";
         double fraction=size?qBound(0.,double(received)/size,1.):0.;
         QString sub=j["state"].toString()+"   ·   "+QString::number(fraction*100,'f',1)+"%   ·   "+formatted(received)+" / "+formatted(size);
         QString rates="↓ "+formatted(j["speed"].toInteger())+"/s     ↑ "+formatted(j["upload"].toInteger())+"/s";
+        if(metadata){
+            const int seconds=j["metadataWait"].toInt();
+            const auto elapsed=seconds<60?QString("%1 秒").arg(seconds):QString("%1 分 %2 秒").arg(seconds/60).arg(seconds%60);
+            sub=QString("获取元数据 · 已等待 %1 · 已重试 %2 次").arg(elapsed).arg(j["retries"].toInt());
+            const int peers=j["peers"].toInt(),routes=j["routes"].toInt(),known=j["candidates"].toInt();
+            QString reason;
+            if(j["metadataErrors"].toInt())reason="收到无效元数据，正在重试";
+            else if(peers)reason="已连接，等待对方发送元数据";
+            else if(known)reason="已找到来源，正在尝试连接";
+            else if(!routes)reason=seconds<10?"正在寻找网络节点":"尚未连上 DHT，可补充种子文件";
+            else reason="尚未找到提供此资源的用户";
+            const QString tracker=!j["trackers"].toInt()?"无 Tracker":
+                j["trackerReplies"].toInt()?"Tracker 已响应":j["trackerErrors"].toInt()?"Tracker 请求失败":"等待 Tracker";
+            rates=QString("%1 · DHT %2 · %3 · 已连接 %4 / %5").arg(reason).arg(routes).arg(tracker).arg(peers).arg(qMax(known,peers));
+        }else if(workers.contains(id)&&!removals.contains(id)&&j["state"]!="正在暂停"){
+            rates+=QString("     节点 %1 · 做种 %2").arg(j["peers"].toInt()).arg(j["seeds"].toInt());
+            if(j["idleSeconds"].toInt()>=30)
+                rates+=QString(" · 已有 %1 秒未收到分块 · 重试 %2 次").arg(j["idleSeconds"].toInt()).arg(j["retries"].toInt());
+        }
+        if(!workers.contains(id)&&!size)sub=j["state"].toString();
+        const auto stamp=j["completedAt"].toInteger();
+        const int missing=j["missingCount"].toInt();
+        const bool deleted=complete&&missing>0&&missing>=media.size();
+        if(complete){
+            const auto time=stamp?QDateTime::fromMSecsSinceEpoch(stamp).toString("yyyy-MM-dd HH:mm"):QString("已完成");
+            sub=time+"    "+formatted(size);
+            rates=deleted?QString("本地文件已删除"):missing?QString("部分文件已删除（%1/%2）").arg(missing).arg(media.size()):QString();
+            if(missing&&!j["sourceMissing"].toBool())rates+=" · 下载原件仍保留";
+            if(workers.contains(id))rates+=(rates.isEmpty()?"":" · ")+j["state"].toString()+" ↑ "+formatted(j["upload"].toInteger())+"/s";
+        }
+        if(!j["identity"].toString().isEmpty()&&counts.value(j["identity"].toString())>1)rates+=(rates.isEmpty()?"重复任务":"    · 重复任务");
         rows<<QVariantMap{{"ident",id},{"title",name},{"sub",sub},{"detail",rates},
-                          {"fraction",fraction},{"badge","BT"},{"poster",""}};
+                          {"fraction",fraction},{"completed",complete},{"deleted",deleted},{"partial",missing>0&&!deleted},
+                          {"completedAt",stamp},{"badge","BT"},{"poster",""}};
     }
+    std::stable_sort(rows.begin(),rows.end(),[](const QVariant &a,const QVariant &b){
+        const auto x=a.toMap(),y=b.toMap();
+        if(x["completed"].toBool()!=y["completed"].toBool())return !x["completed"].toBool();
+        return x["completed"].toBool()&&x["completedAt"].toLongLong()>y["completedAt"].toLongLong();
+    });
     return rows;
 }
 void Desktop::saveJob(int id) {
@@ -82,12 +165,27 @@ void Desktop::saveJob(int id) {
     if (!fp.open(QIODevice::WriteOnly) || fp.write(bytes)!=bytes.size() || !fp.commit())
         notify("未能保存任务状态，请检查磁盘空间");
 }
-void Desktop::addJob(bool magnet,QString source) {
+bool Desktop::attachTorrent(int id,const QByteArray &data){
+    auto key=download::torrentId(data);
+    if(key.isEmpty()||!tasks.contains(id)||removals.contains(id)||tasks[id]["identity"]!=key){
+        emit toast("种子文件无效或与当前下载不匹配，原任务未更改",false);return false;
+    }
+    if(!storeBytes(taskPath(home,id)+"/meta.torrent",data)){
+        emit toast("无法保存种子文件，请检查磁盘权限",false);return false;
+    }
+    if(workers.contains(id))stopWorker(id,true);
+    else startJob(id);
+    return true;
+}
+void Desktop::addJob(bool magnet,QString source,QString title) {
     if (!enabled()) return;
+    QByteArray meta;
+    QString key;
     if (magnet) {
         if(source.isEmpty())source=QInputDialog::getText(nullptr,"添加磁力链接","magnet:?xt=urn:…").trimmed();
         if (source.isEmpty()) return;
-        if (!source.startsWith("magnet:?",Qt::CaseInsensitive) || !source.contains("xt=urn:bt") || source.size()>8192) {
+        key=download::identity(source);
+        if (!source.startsWith("magnet:?",Qt::CaseInsensitive) || key.isEmpty() || source.size()>8192) {
             QMessageBox::warning(nullptr,"下载管理","磁力链接无效");
             return;
         }
@@ -98,37 +196,77 @@ void Desktop::addJob(bool magnet,QString source) {
             QMessageBox::warning(nullptr,"下载管理","请选择小于 16 MiB 的种子");
             return;
         }
+        meta=download::readFile(source);
+        key=download::torrentId(meta);
+        if(key.isEmpty()){emit toast("无法读取有效的种子文件",false);return;}
     }
-    auto parent=QFileDialog::getExistingDirectory(nullptr,"选择下载位置，将创建独立文件夹",prefs.value("saveDir").toString());
-    if (parent.isEmpty()) return;
-    QString custom;
-    if(installed("organize")){
-        auto answer=QMessageBox::question(nullptr,"完成后整理","为本次任务单独指定入库目录？选择“否”沿用作品、分类和全局规则。",QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel,QMessageBox::No);
-        if(answer==QMessageBox::Cancel)return;
-        if(answer==QMessageBox::Yes){
-            custom=QFileDialog::getExistingDirectory(nullptr,"选择本次任务的入库目录");
-            if(custom.isEmpty())return;
+    // The same BTIH may arrive as base32, hexadecimal, or a .torrent.
+    auto duplicate=[&]{
+        for(int id:tasks.keys()){
+            const auto job=tasks.value(id);
+            if(job["identity"]!=key)continue;
+            if(removals.contains(id)){emit toast("相同任务正在移除，请稍后再试",false);return true;}
+            const auto cfg=taskPath(home,id);
+            const bool waiting=!job["complete"].toBool()&&!job["size"].toInteger()&&!QFileInfo::exists(cfg+"/meta.torrent");
+            if(waiting&&!magnet){
+                if(attachTorrent(id,meta))emit toast("已为已有任务补充种子文件",true);
+            }else if(waiting&&magnet){
+                auto old=QString::fromUtf8(download::readFile(cfg+"/magnet.txt",8192));
+                auto merged=download::magnet(old,source);
+                if(merged.count("&tr=")>old.count("&tr=")&&key.size()==40&&storeBytes(cfg+"/magnet.txt",merged.toUtf8())){
+                    if(workers.contains(id))stopWorker(id,true);else startJob(id);
+                    emit toast("已为原任务补充 Tracker",true);
+                }else emit toast("已在下载列表中，未重复添加",false);
+            }else emit toast("已在下载列表中，未重复添加",false);
+            emit openDownloads();return true;
         }
+        return false;
+    };
+    if(duplicate())return;
+    const auto root=requireMediaRoot();
+    if(root.isEmpty()||quitting||duplicate())return;
+    if(title.isEmpty())title=magnet?QUrlQuery(QUrl(source)).queryItemValue("dn",QUrl::FullyDecoded):QFileInfo(source).completeBaseName();
+    if(title.trimmed().isEmpty())title="磁力任务";
+    const bool staged=installed("organize")&&prefs.value("sort/auto",true).toBool()&&prefs.value("sort/mode")!="index";
+    const auto parent=QDir(root).filePath(staged?".CineSync-Downloads":"待整理");
+    const bool create=!QFileInfo::exists(parent);
+    if((create&&!QDir().mkdir(parent))||QFileInfo(parent).canonicalFilePath().compare(parent,Qt::CaseInsensitive)!=0){
+        QMessageBox::warning(nullptr,"下载管理","无法在媒体库目录中创建下载缓存，请检查权限或更改目录。");
+        return;
     }
-    prefs.setValue("saveDir",parent);
+#ifdef Q_OS_WIN
+    if(staged&&create){
+        auto path=QDir::toNativeSeparators(parent).toStdWString();
+        SetFileAttributesW(path.c_str(),FILE_ATTRIBUTE_HIDDEN);
+    }
+#endif
+    // Separate payloads prevent overlapping torrent filenames. The public library
+    // contains the organized media, while the stable originals support resume and seeding.
+    auto stem=cleanName(title.left(64));
+    if(stem.isEmpty())stem="下载";
+    auto target=QDir(parent).filePath(stem);
+    for(int i=2;QFileInfo::exists(target)&&i<=10000;++i)
+        target=QDir(parent).filePath(stem+QString(" (%1)").arg(i));
     int id=QRandomGenerator::global()->bounded(1,2000000000);
     const auto config=taskPath(home,id);
-    const auto target=QFileInfo(parent).canonicalFilePath()+"/CineSync-"+QString::number(id);
-    if (!QDir().mkdir(config) || !QDir().mkdir(target) ||
-            !QFile(target+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::NewOnly)) {
-        QMessageBox::warning(nullptr,"下载管理","无法创建独立的下载目录");
+    if (!QDir().mkdir(config)) {
+        QMessageBox::warning(nullptr,"下载管理","无法创建任务记录");return;
+    }
+    if (!QDir().mkdir(target) || !QFile(target+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::NewOnly)) {
+        QDir().rmdir(config);
+        QMessageBox::warning(nullptr,"下载管理","无法创建下载目录");
         return;
     }
-    if (magnet) {
-        QFile dest(config+"/magnet.txt");
-        if (!dest.open(QIODevice::WriteOnly|QIODevice::NewOnly) || dest.write(source.toUtf8())<0) return;
-    } else if (!QFile::copy(source,config+"/meta.torrent")) {
-        QMessageBox::warning(nullptr,"下载管理","读取种子失败");
-        return;
+    auto owner=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    if(!storeBytes(target+"/.cinesync-owner",owner.toUtf8())||
+       !storeBytes(config+(magnet?"/magnet.txt":"/meta.torrent"),magnet?source.toUtf8():meta)){
+        // Roll back only the marker files created in our brand-new folder.
+        QFile::remove(target+"/.cinesync-incomplete");QFile::remove(target+"/.cinesync-owner");
+        QDir().rmdir(target);QDir().rmdir(config);
+        emit toast("无法写入任务文件，未开始下载",false);return;
     }
-    tasks[id]={{"name",magnet?QString("磁力任务"):QFileInfo(source).completeBaseName()},
-               {"path",target},{"state","已暂停"},{"id",id},{"seed",false},{"complete",false}};
-    tasks[id]["target"]=custom;
+    tasks[id]={{"identity",key},{"root",root},{"owner",owner},{"name",title},{"path",target},{"staged",staged},{"state","已暂停"},
+               {"id",id},{"seed",false},{"complete",false}};
     saveJob(id);
     startJob(id);
     emit openDownloads();
@@ -137,6 +275,7 @@ QJsonObject transferLimits(QSettings &prefs,QJsonObject job,int count,bool busy)
     QJsonObject out;
     int policy=busy?prefs.value("bt/policy",0).toInt():0;
     out["hold"]=policy==2;
+    out["metadataMinutes"]=qBound(0,prefs.value("bt/metadataMinutes",30).toInt(),1440);
     auto smaller=[](int x,int y){return x&&y?qMin(x,y):qMax(x,y);};
     for(QString k:{"down","up"}){
         int global=qBound(0,prefs.value(k,0).toInt(),1000000);
@@ -152,16 +291,25 @@ void Desktop::applyLimits(){
 }
 void Desktop::downloadSettings(int id){
     if(id&&!tasks.contains(id))return;
-    QDialog d;d.setWindowTitle(id?"任务限速":"下载限速与联机策略");d.setMinimumWidth(390);
+    QDialog d;d.setWindowTitle(id?"任务限速":"下载设置");d.setMinimumWidth(390);
     QFormLayout form(&d);
+    auto root=id?nullptr:folderField(form,"媒体库目录",prefs.value("sort/default").toString());
+    if(root){
+        root->setPlaceholderText("首次下载时选择");
+        form.addRow(new QLabel("下载完成后按作品整理。已有资源迁移也使用此目录。"));
+    }
     form.addRow(new QLabel(id?"0 表示只遵守全局限速。":"0 表示不限速。全局带宽由活动任务均分。"));
     auto number=[&](QString label,int value,int min=0){
         auto field=new QSpinBox;field->setRange(min,1000000);field->setValue(value);field->setSuffix(" KiB/s");form.addRow(label,field);return field;
     };
     auto down=number("下载",id?tasks[id]["downCap"].toInt():prefs.value("down").toInt());
     auto up=number("上传",id?tasks[id]["upCap"].toInt():prefs.value("up").toInt());
-    QComboBox *policy=nullptr;QSpinBox *quietDown=nullptr,*quietUp=nullptr;
+    QComboBox *policy=nullptr;QSpinBox *quietDown=nullptr,*quietUp=nullptr,*metadataMinutes=nullptr;
     if(!id){
+        metadataMinutes=new QSpinBox;metadataMinutes->setRange(0,1440);metadataMinutes->setSuffix(" 分钟");
+        metadataMinutes->setSpecialValueText("一直等待");
+        metadataMinutes->setValue(prefs.value("bt/metadataMinutes",30).toInt());
+        form.addRow("元数据等待上限",metadataMinutes);
         policy=new QComboBox;policy->addItems({"照常下载","限制带宽","暂停传输"});
         policy->setCurrentIndex(prefs.value("bt/policy",0).toInt());form.addRow("通话或观影时",policy);
         quietDown=number("联机下载上限",prefs.value("bt/down",1024).toInt(),1);
@@ -174,7 +322,9 @@ void Desktop::downloadSettings(int id){
     form.addRow(buttons);connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     if(!d.exec())return;
     if(!id){
+        if(!setMediaRoot(root->text(),prefs.value("sort/watch").toString()))return;
         prefs.setValue("down",down->value());prefs.setValue("up",up->value());
+        prefs.setValue("bt/metadataMinutes",metadataMinutes->value());
         prefs.setValue("bt/policy",policy->currentIndex());
         prefs.setValue("bt/down",quietDown->value());prefs.setValue("bt/up",quietUp->value());
     }else if(tasks.contains(id)){
@@ -184,17 +334,27 @@ void Desktop::downloadSettings(int id){
 }
 void Desktop::completeDownload(int id){
     auto &j=tasks[id];auto path=j["path"].toString();
+    if(!j["completedAt"].toInteger()||j["sourceMissing"].toBool())j["completedAt"]=QDateTime::currentMSecsSinceEpoch();
+    j.remove("sourceMissing");
     auto marker=path+"/.cinesync-incomplete";
     if(QFileInfo::exists(marker)&&!QFile::remove(marker)){j["state"]="无法解除未完成标记";return;}
     if(quitting)return;
     if(!j["organized"].toBool()&&installed("organize")){
         pendingRoots<<path;pendingRoots.removeDuplicates();prefs.setValue("sort/pending",pendingRoots);
     }
-    saveRoot(path);
+    if(j["staged"].toBool())scan();
+    else saveRoot(path);
 }
-void Desktop::chooseFiles(int id,QVariantList files) {
-    if (quitting || !workers.contains(id)) return;
+void Desktop::chooseFiles(int id,QVariantList files,QProcess *owner) {
+    if(quitting||workers.value(id)!=owner||!owner||owner->property("stopping").toBool())return;
     QPointer<QProcess> process=workers[id];
+    if(files.size()==1&&files.first().toList().size()==3){
+        QJsonArray selected{files.first().toList().first().toInt()};
+        tasks[id]["selected"]=selected;
+        saveJob(id);
+        process->write(line({{"selected",selected}}));
+        return;
+    }
     QDialog dlg;
     dlg.setWindowTitle("选择下载文件");
     dlg.resize(560,420);
@@ -213,11 +373,12 @@ void Desktop::chooseFiles(int id,QVariantList files) {
     connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
     QJsonArray selected;
+    connect(process,&QProcess::finished,&dlg,&QDialog::reject);
     if (dlg.exec()==QDialog::Accepted) {
         for (int i=0;i<list->count();++i)
             if (list->item(i)->checkState()==Qt::Checked) selected.append(list->item(i)->data(Qt::UserRole).toInt());
     }
-    if (!process || workers.value(id)!=process) return;
+    if (!process || workers.value(id)!=process || process->property("stopping").toBool()) return;
     if (selected.isEmpty()) { stopJob(id); return; }
     tasks[id]["selected"]=selected;
     saveJob(id);
@@ -227,29 +388,51 @@ void Desktop::readJob(int id) {
     auto p=workers.value(id);
     while (p && p->canReadLine()) {
         auto m=QJsonDocument::fromJson(p->readLine()).object();
+        if(!tasks.contains(id)||workers.value(id)!=p||m.isEmpty())continue;
+        p->setProperty("beat",QDateTime::currentMSecsSinceEpoch());
         auto &j=tasks[id];
+        if(p->property("stopping").toBool()&&!m.contains("stopped"))continue;
         if (m.contains("files")) {
             auto data=m["files"].toArray().toVariantList();
-            QTimer::singleShot(0,this,[this,id,data]{chooseFiles(id,data);});
+            QTimer::singleShot(0,p,[this,id,data,p]{chooseFiles(id,data,p);});
         } else if (m.contains("error")) j["state"]="错误 · "+m["error"].toString();
         else if(m["verified"].toBool()){j["complete"]=true;j["verify"]=false;completeDownload(id);saveJob(id);}
         else if (m.contains("stopped")) j["complete"]=m["complete"];
-        else for (QString key:{"state","speed","upload","received","size","name"})
-            if (m.contains(key)) j[key]=m[key];
+        else for (QString key:{"state","speed","upload","received","size","name","peers","seeds","trackers","metadataWait","retries",
+                               "idleSeconds","routes","candidates","trackerErrors","trackerReplies","metadataErrors"})
+            if (m.contains(key) && (QLatin1String("name")!=key || !m[key].toString().trimmed().isEmpty())) j[key]=m[key];
     }
     emit downloadsChanged();
 }
-void Desktop::stopJob(int id) {
-    if (auto p=workers.value(id)) p->write(line({{"stop",true}}));
+void Desktop::stopJob(int id){stopWorker(id);}
+void Desktop::stopWorker(int id,bool restart){
+    auto p=workers.value(id);
+    if(!p||!tasks.contains(id))return;
+    const bool removing=removals.contains(id);
+    p->setProperty("restart",restart&&!removing);
+    tasks[id]["state"]=removing?"正在移除":restart?"正在重新连接":"正在暂停";
+    if(!p->property("stopping").toBool()){
+        p->setProperty("stopping",true);
+        p->write(line({{"stop",true}}));
+    }
+    // Wait for the worker's disk and resume-data barrier. A non-responsive
+    // child cannot block the UI or permanently lock a download slot.
+    QTimer::singleShot(removing&&removals.value(id)?1800:4800,p,[this,id,p]{
+        if(workers.value(id)==p&&p->state()!=QProcess::NotRunning)p->kill();
+    });
+    if(!quitting)emit downloadsChanged();
 }
 void Desktop::startJob(int id) {
-    if (workers.contains(id) || !tasks.contains(id) || quitting) return;
+    if (workers.contains(id) || !tasks.contains(id) || removals.contains(id) || quitting) return;
     if (workers.size()>=3) {
         QMessageBox::information(nullptr,"下载管理","已有 3 个活动任务。暂停其中一个即可继续。");
         return;
     }
     auto &j=tasks[id];
     const auto path=j["path"].toString();
+    if (!j["owner"].toString().isEmpty()&&download::readFile(path+"/.cinesync-owner",128)!=j["owner"].toString().toUtf8()){
+        j["state"]="下载目录已更换，请核对原保存位置";emit downloadsChanged();return;
+    }
     if (!QFileInfo(path).isDir() || QFileInfo(path).canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0 ||
         !QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append)) {
         j["state"]="目录不可用";
@@ -257,26 +440,45 @@ void Desktop::startJob(int id) {
         return;
     }
     j["state"]="启动中";
+    for(const auto key:{"metadataWait","retries","peers","seeds","trackers","idleSeconds","routes","candidates","trackerReplies","trackerErrors","metadataErrors"})
+        j[key]=0;
     j["complete"]=false;
     saveJob(id);
     auto p=new QProcess(this);
     workers[id]=p;
+    p->setProperty("beat",QDateTime::currentMSecsSinceEpoch());
+    auto watchdog=new QTimer(p);
+    connect(watchdog,&QTimer::timeout,p,[this,p,id]{
+        if(workers.value(id)!=p||p->property("stopping").toBool())return;
+        if(QDateTime::currentMSecsSinceEpoch()-p->property("beat").toLongLong()>30000){
+            p->setProperty("unresponsive",true);stopWorker(id);
+        }
+    });
+    watchdog->start(2000);
     connect(p,&QProcess::readyReadStandardOutput,this,[this,id]{readJob(id);});
     auto finish=[this,id,p,path](int code){
         if (workers.value(id)!=p) return;
         readJob(id);
         workers.remove(id);
         p->deleteLater();
+        if(!tasks.contains(id))return;
         auto &j=tasks[id];
-        if (!code && j["complete"].toBool()) {
+        j["speed"]=j["upload"]=0;
+        if(removals.contains(id)){
+            finishRemoval(id);if(!quitting)applyLimits();return;
+        }
+        if(p->property("unresponsive").toBool())j["state"]="下载进程未响应，已暂停，可重试";
+        else if(code&&p->property("stopping").toBool())j["state"]="已停止 · 继续时将校验进度";
+        else if (!code && j["complete"].toBool()) {
             j["state"]="已完成";
             j["verify"]=false;
             if(QFileInfo::exists(path+"/.cinesync-incomplete"))completeDownload(id);
         } else if (!code) j["state"]="已暂停";
         else if (!j["state"].toString().startsWith("错误")) j["state"]="下载进程异常退出，可重试";
-        j["speed"]=0;
-        j["upload"]=0;
         saveJob(id);
+        if(!quitting&&p->property("restart").toBool()&&!j["complete"].toBool()){
+            startJob(id);return;
+        }
         if (!quitting) { applyLimits(); emit downloadsChanged(); }
     };
     connect(p,&QProcess::finished,this,[finish](int code,QProcess::ExitStatus){finish(code);});
@@ -293,37 +495,55 @@ void Desktop::startJob(int id) {
     emit downloadsChanged();
 }
 void Desktop::jobMenu(int id) {
-    if (!tasks.contains(id)) return;
+    if (!tasks.contains(id)||removals.contains(id)) return;
     QMenu menu;
-    const bool active=workers.contains(id);
-    auto resume=menu.addAction(active?"暂停 / 停止做种":tasks[id]["complete"].toBool()?"开始做种":"继续下载");
+    QPointer<QProcess> owner=workers.value(id);
+    const bool active=bool(owner);
+    const bool stopping=active&&owner->property("stopping").toBool();
+    const bool missing=tasks[id]["sourceMissing"].toBool();
+    auto resume=menu.addAction(active?"暂停 / 停止做种":missing?"重新下载缺失文件…":tasks[id]["complete"].toBool()?"开始做种":"继续下载");
+    resume->setEnabled(!stopping);
+    auto retry=active&&!stopping&&!tasks[id]["complete"].toBool()?menu.addAction("重新连接节点"):nullptr;
+    auto attach=!tasks[id]["complete"].toBool()&&!tasks[id]["size"].toInteger()&&!tasks[id]["identity"].toString().isEmpty()&&
+        QFileInfo::exists(taskPath(home,id)+"/magnet.txt")?menu.addAction("补充种子文件…"):nullptr;
     auto cap=menu.addAction("任务下载与上传限速…");
     auto verify=menu.addAction("重新校验");
     auto folder=menu.addAction("打开保存目录");
-    auto target=menu.addAction("指定本次任务的整理目录…");
-    target->setVisible(installed("organize"));
+    menu.addSeparator();
     auto remove=menu.addAction("移除任务，保留文件");
-    verify->setEnabled(!active);
-    remove->setEnabled(!active);
+    auto clean=menu.addAction("移除任务并清理文件…");
+    verify->setEnabled(!active&&!missing);
     auto item=menu.exec(QCursor::pos());
-    if (!item || workers.contains(id)!=active) return;
+    if (!item || quitting || !tasks.contains(id)||removals.contains(id)) return;
+    if(item==remove||item==clean){removeJob(id,item==clean);return;}
+    if(item==attach){
+        const auto file=QFileDialog::getOpenFileName(nullptr,"补充同一资源的种子文件",{},"种子文件 (*.torrent)");
+        if(!file.isEmpty()&&!quitting)attachTorrent(id,download::readFile(file));
+        return;
+    }
+    if(item==retry){
+        if(owner&&workers.value(id)==owner)owner->write(line({{"announce",true}}));
+        else if(!workers.contains(id)&&!tasks[id]["complete"].toBool())startJob(id);
+        return;
+    }
+    if(item!=folder&&item!=cap&&((active&&!owner)||workers.value(id)!=owner))return;
     if(item==cap)downloadSettings(id);
     else if (item==resume && active) stopJob(id);
-    else if (item==target) {
-        auto dest=QFileDialog::getExistingDirectory(nullptr,"整理到");
-        if(dest.isEmpty())return;
-        tasks[id]["target"]=dest;tasks[id]["organized"]=false;saveJob(id);
-        if(tasks[id]["complete"].toBool()){pendingRoots<<tasks[id]["path"].toString();prefs.setValue("sort/pending",pendingRoots);scan();}
+    else if (item==folder) {
+        auto dir=tasks[id]["libraryDir"].toString();
+        if(!QFileInfo(dir).isDir())dir=tasks[id]["path"].toString();
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
     }
-    else if (item==folder) QDesktopServices::openUrl(QUrl::fromLocalFile(tasks[id]["path"].toString()));
-    else if (item==remove) {
-        if (QFile::rename(taskPath(home,id)+"/job.json",taskPath(home,id)+"/removed.json")) {
-            tasks.remove(id);
-            emit downloadsChanged();
+    else if (item==verify || item==resume) {
+        if(missing){
+            if(QMessageBox::question(nullptr,"重新下载","将重新校验任务并下载缺失的文件，继续吗？",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            if(quitting||!tasks.contains(id)||workers.contains(id)||removals.contains(id))return;
         }
-    } else if (item==verify || item==resume) {
+        if(!tasks[id]["complete"].toBool()&&installed("organize")&&prefs.value("sort/auto",true).toBool()
+           &&tasks[id]["target"].toString().isEmpty()&&requireMediaRoot().isEmpty())return;
         auto &j=tasks[id];
-        j["seed"]=item==resume && (j["complete"].toBool() || j["seed"].toBool());
+        j["seed"]=!missing && item==resume && (j["complete"].toBool() || j["seed"].toBool());
         j["verify"]=item==verify || j["complete"].toBool();
         startJob(id);
     }

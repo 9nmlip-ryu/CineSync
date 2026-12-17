@@ -197,7 +197,7 @@ Item {
                     onClicked:roomPage.browse()
                 }
                 Badge {visible:roomPage.folded;label:player.statusText}
-                B.Txt {
+                B.Marquee {
                     Layout.fillWidth:true;Layout.minimumWidth:0
                     text:roomPage.folded&&!roomPage.small?player.titleText:""
                 }
@@ -216,7 +216,7 @@ Item {
                 RowLayout {
                     width:parent.width;y:2;height:29;spacing:10
                     Badge {label:player.statusText;implicitHeight:22}
-                    B.Txt {
+                    B.Marquee {
                         objectName:"playerTitle";Layout.fillWidth:true;Layout.minimumWidth:0
                         text:player.titleText;font.pixelSize:roomPage.small?17:19
                     }

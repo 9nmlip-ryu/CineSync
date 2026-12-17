@@ -22,7 +22,10 @@ const Kemar& model(){static Kemar data;return data;}
 }
 bool Spatializer::available(){return model().ready;}
 void Spatializer::render(QPointF d,bool hrtf,const std::array<float,960>& pcm,StereoBlock &left,StereoBlock &right){
-    double angle=d.x(),gain=d.y();
+    if(!placed){smoothed=d;placed=true;}
+    smoothed.rx()+=.24*std::remainder(d.x()-smoothed.x(),6.283185307179586);
+    smoothed.ry()+=.24*(d.y()-smoothed.y());
+    double angle=smoothed.x(),gain=smoothed.y();
     if(!hrtf||!available()){
         double t=(1-std::sin(angle))*.7853981634;
         auto gl=std::cos(t)*gain,gr=std::sin(t)*gain;

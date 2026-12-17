@@ -1,0 +1,35 @@
+# Windows 模组接口 v1
+
+「设置 → 模组管理」使用同一份列表。语音聊天、同步观影、影视库、资源搜索与下载随客户端安装。海报和整理选项位于影视库设置中。搜索与下载共同依赖影视库，停用影视库时暂停两项能力，重新启用后恢复之前的选择。
+
+Windows 用户还可选择以下任一方式添加模组。
+
+- 点击「加载本地模组」，选中发布者提供的 .csaddon 文件。查看名称和版本序号后确认加载。再次加载同一模组的新版包可更新该模组。
+- 点击「订阅模组」，填入 HTTPS .json 清单地址。地址不能携带凭据、查询参数或片段。客户端用同路径同名的 .csaddon 下载完整包。确认订阅后可暂缓下载，稍后从列表安装。每个模组独立保存一个订阅，可同时订阅多个模组。
+- 已订阅的模组启动时仅检查新版，点「检查更新」依次检查所有订阅。取消订阅保留已安装版本。未设置订阅时，「检查更新」打开客户端更新检查。随客户端安装的模组通过「关于与更新」升级。
+
+首次加载需要用户确认。签名确认来源，原生模组具有当前用户的程序权限。模组使用独立 id、版本序号和 external/<id> 数据目录。不同模组可同时启用，各有独立的侧栏入口、标签页和面板。停用只关闭对应面板，卸载保留个人数据，卸载后可在「更多」移除加载记录。原生组件升级在重启后生效，若新版加载失败则尝试恢复该模组上次运行的签名包。
+
+## 包格式
+
+* .csaddon 文件依次包含 ASCII 的 CSA1、四字节大端无符号签名信封长度、信封，以及清单顺序排列的未压缩文件。信封最多 64 KiB，文件总计最多 1 GiB。
+* 信封是 JSON 对象，body 为 UTF-8 清单字节的 Base64，sig 为该字节序列的 Ed25519 签名 Base64。HTTPS 订阅的同名 .json 文件就是这份信封。下载时校验两个信封完全一致，不跟随重定向。
+* body 包含 format 为 cine-addon/1，platform 为 win-x64，qt 为与当前 Qt 一致的完整版本，abi 为 qt-mingw64-v1。id 使用小写字母开头和小写字母、数字、下划线、连字符，总长不超过 48。label 为界面名称，serial 为递增正整数。files 中每项包含 name、bytes 和小写十六进制 sha256。第一项固定为 provider.dll，其他文件放在 addon/ 内。
+* 应用按签名信封的摘要隔离目录，安装时验证所有文件，每次加载前锁定并核验适配器。模组须在使用任何外部程序或可执行资源前自行复核其签名和摘要。系统目录和个人数据不得放入模组包。
+
+## 原生适配器
+
+使用与宿主相同的 Qt 和 MinGW x64 工具链。下列符号需要通过 C 链接导出。
+
+```cpp
+QObject *cineCreateV1(const QString *profile, const QString *packageRoot,
+                      QQmlApplicationEngine *engine, bool test);
+void cineAttachV1(QObject *provider, QWindow *main, QSystemTrayIcon *tray);
+int cineCheckV1(QObject *provider, QApplication *app);
+```
+
+工厂需要复制路径参数。返回对象由宿主管理，销毁时停止后台任务并清理本次会话。测试模式使用隔离目录与模拟服务。宿主传入共享托盘，每个模组在 cineAttachV1 调用期间查找 objectName 为 addonContainer 的独立容器并保存指针，返回后宿主将其改名为 addonContainer-<id>。模组须使用互不冲突的资源前缀和托盘动作，通过 openRequested 请求打开本模组，避免硬编码页码。sidebar 指向模组注册的资源 URL，其组件接收 panel 和 selected 属性，通过 requested 信号打开标签。
+
+对象向 QML 暴露带变更通知的 label、version、installed、panel、sidebar、deploying、runtimePresent、runtimeStatus、failed、status、notice、updateReady 和 canRollback 属性，提供 openRequested 信号以及 palette、setEnabled、setInstalled、deployRuntime、checkOnline、applyRelease、openRelease、configureUpdates、rollback 方法。运行时不需要单独部署的模组将 runtimePresent 设为 true。宿主负责包的验签、订阅和加载，模组负责面板内业务及状态持久化。
+
+普通脚本、未签名 DLL 和不同 ABI 的模组无法直接加载。Windows 的 module-coexistence 测试会现场生成临时密钥和两个签名包，通过内存模拟服务验证订阅、面板切换、停用、重装、订阅身份校验、更新失败回退和重试。测试密钥和测试提供程序不进入安装器。

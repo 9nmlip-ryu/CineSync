@@ -1,9 +1,12 @@
+#include "titles.h"
 #include "desktop.h"
+#include "download_source.h"
 #include <QXmlStreamReader>
 #include <QNetworkReply>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QFile>
 #include <QMessageBox>
 #include <QRegularExpression>
@@ -17,15 +20,7 @@ static QUrl safeUrl(QString value,QString domain){
     if(u.host()!=domain||u.port()!=-1||!u.userInfo().isEmpty()||!QStringList{"http","https"}.contains(u.scheme()))return {};
     u.setScheme("https");return u;
 }
-static QString btih(QString hash){
-    static const QRegularExpression valid("(?i)^(?:[a-f0-9]{40}|[a-z2-7]{32})$");
-    if(hash.startsWith("magnet:?",Qt::CaseInsensitive)){
-        const auto xt=QUrlQuery(QUrl(hash)).allQueryItemValues("xt",QUrl::FullyDecoded);
-        for(const auto &id:xt)if(id.startsWith("urn:btih:",Qt::CaseInsensitive)){hash=id.mid(9);break;}
-    }
-    return valid.match(hash).hasMatch()&&!hash.contains('\n')&&hash!=QString(40,'0')
-        ?"magnet:?xt=urn:btih:"+(hash.size()==40?hash.toLower():hash.toUpper()):QString();
-}
+static QString btih(const QString &hash){return download::magnet(hash);}
 QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString &error){
     error.clear();
     const QString kind=site["kind"].toString(),name=site["name"].toString();
@@ -75,17 +70,19 @@ QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString 
         if(!xml.isStartElement())continue;
         if(xml.name()==u"rss")rss=true;
         if(xml.name()!=u"item")continue;
-        QString title,page,date,url,author,guid,hash,size;int seeds=-1;qint64 bytes=0;
+        QString title,page,date,url,author,guid,hash,size,magnet;int seeds=-1;qint64 bytes=0;
         while(xml.readNextStartElement()){
             auto key=xml.name().toString().toLower();
             if(key=="enclosure"){
-                url=xml.attributes().value("url").toString();
+                auto value=xml.attributes().value("url").toString().trimmed();
+                if(value.startsWith("magnet:",Qt::CaseInsensitive))magnet=download::magnet(magnet,value);
+                else if(url.isEmpty()||value.endsWith(".torrent",Qt::CaseInsensitive))url=value;
                 bytes=xml.attributes().value("length").toLongLong();xml.skipCurrentElement();
             }else if(key=="title")title=xml.readElementText();
             else if(key=="link")page=xml.readElementText().trimmed();
             else if(key=="guid")guid=xml.readElementText().trimmed();
             else if(key=="infohash")hash=xml.readElementText().trimmed();
-            else if(key=="magneturi"||key=="magnet")hash=xml.readElementText().trimmed();
+            else if(key=="magneturi"||key=="magnet")magnet=download::magnet(magnet,xml.readElementText().trimmed());
             else if(key=="seeders")seeds=xml.readElementText().toInt();
             else if(key=="size")size=xml.readElementText();
             else if(key=="contentlength")bytes=xml.readElementText().toLongLong();
@@ -100,17 +97,26 @@ QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString 
             }else xml.skipCurrentElement();
         }
         if(kind=="nyaa"||page.endsWith(".torrent",Qt::CaseInsensitive)||page.startsWith("magnet:")){
-            if(url.isEmpty())url=page;page=guid;
+            if(page.startsWith("magnet:",Qt::CaseInsensitive))magnet=download::magnet(magnet,page);
+            else if(url.isEmpty())url=page;
+            page=guid;
         }
         auto detail=safeUrl(page,domain);
-        QString source=btih(hash);
-        if(source.isEmpty())source=btih(url);
         auto torrent=safeUrl(url,domain);
-        if(source.isEmpty()&&torrent.path().endsWith(".torrent",Qt::CaseInsensitive)
-           &&(kind!="mikan"||torrent.path().startsWith("/Download/")))source=torrent.toString();
+        const bool attachment=torrent.path().endsWith(".torrent",Qt::CaseInsensitive)
+            &&(kind!="mikan"||torrent.path().startsWith("/Download/"));
+        auto source=download::magnet(hash,magnet);
+        if(source.isEmpty()&&kind=="mikan"&&attachment)source=btih(torrent.fileName().section('.',0,0));
+        if(source.isEmpty()&&attachment)source=torrent.toString();
         if(kind!="rss"&&detail.isEmpty())continue;
         if(bytes>1)size=QLocale().formattedDataSize(bytes);
+        const auto before=items.size();
         add(title,detail.toString(),source,size,seeds,date,author,kind=="rss"?"":"动画");
+        if(attachment&&items.size()!=before){
+            auto row=items.last().toMap();
+            row["attachments"]=QStringList{torrent.toString()};
+            items.last()=row;
+        }
     }
     if(xml.hasError()||!rss){error="未返回有效 RSS";return {};}
     return items;
@@ -152,6 +158,8 @@ QNetworkReply *Desktop::fetch(const QUrl &url,int limit,std::function<void(QByte
 }
 void Desktop::cancelSearch(){
     ++generation;
+    focusedArt.clear();
+    artQueue.removeIf([](auto it){return it.key().startsWith("search/");});
     const auto requests=network.findChildren<QNetworkReply*>();
     for(auto request:requests)
         if(request->property("resourceSearch").toBool()&&request->isRunning())request->abort();
@@ -160,43 +168,68 @@ void Desktop::findResources(const QString &text){
     if(!installed("search")||text.trimmed().isEmpty())return;
     auto all=searchSites();QVariantList chosen;
     lastSearch=text.trimmed().left(80);
-    const auto query=QUrl::toPercentEncoding(text.trimmed().left(80),{},".");
+    QVariantList publicNames;
+    for(const auto &v:titleRecords){
+        auto record=v.toMap();
+        if(!record.contains("custom"))publicNames.append(record.value("names"));
+    }
+    const auto localTerms=Titles::queries(lastSearch,false,publicNames);
+    const auto internationalTerms=Titles::queries(lastSearch,true,publicNames);
     for(int i=0;i<all.size();++i){
         auto site=all[i].toMap();
         if(!site["enabled"].toBool()||site["kind"]=="web")continue;
-        chosen.append(site);
+        const auto kind=site["kind"].toString();
+        // At most one additional spelling per enabled source. Never send
+        // filenames, NFO titles or user corrections from the local library.
+        const auto &terms=kind=="nyaa"||kind=="bay"||kind=="yts"?internationalTerms:localTerms;
+        for(const auto &q:terms){
+            site["term"]=q;
+            chosen.append(site);
+        }
     }
     cancelSearch();
     const auto serial=generation;
     sourceRows.clear();sources.clear();notices.clear();awaiting=chosen.size();
-    if(!awaiting){emit resultsReady({},"请前往设置 → 功能模块 → 搜索来源，启用聚合站点",false);return;}
+    if(!awaiting){emit resultsReady({},"请前往设置 → 模组管理 → 搜索来源，启用聚合站点",false);return;}
+    auto seen=std::make_shared<QMap<QString,QSet<QString>>>();
+    auto failures=std::make_shared<QMap<QString,QString>>();
     for(const auto &entry:std::as_const(chosen)){
         auto site=entry.toMap();
+        const auto query=QUrl::toPercentEncoding(site["term"].toString(),{},".");
         auto url=QUrl::fromEncoded(site["url"].toString().replace("{q}",query).toUtf8(),QUrl::StrictMode);
-        auto request=fetch(url,4*1024*1024,[this,serial,site](QByteArray data,QString error){
+        auto request=fetch(url,4*1024*1024,[this,serial,site,seen,failures](QByteArray data,QString error){
             if(generation!=serial)return;
             auto items=error.isEmpty()?parseSearch(data,site,error):QVariantList{};
-            notices<<site["name"].toString()+" "+(error.isEmpty()?QString::number(items.size()):error);
+            const auto provider=site["name"].toString();
+            auto &seenHere=(*seen)[provider];
+            if(!error.isEmpty())failures->insert(provider,error);
             for(auto &item:items){
                 auto row=item.toMap();
                 auto source=row["source"].toString();
-                if(site["kind"]=="mikan"){
-                    const auto digest=btih(QUrl(source).fileName().section('.',0,0));
-                    if(!digest.isEmpty())source=digest;
-                }
-                if(!source.isEmpty()&&sourceRows.contains(source)){
-                    int n=sourceRows.value(source);
+                const auto hash=download::identity(source);
+                const auto key=hash.isEmpty()?(source.isEmpty()?row.value("detail").toString():source):hash;
+                seenHere.insert(key);
+                if(!key.isEmpty()&&sourceRows.contains(key)){
+                    int n=sourceRows.value(key);
                     auto existing=sources[n].toMap();
                     auto names=existing["provider"].toString().split(" · ");
                     if(!names.contains(row["provider"].toString()))names<<row["provider"].toString();
                     existing["provider"]=names.join(" · ");
-                    if(row["source"].toString().startsWith("magnet:"))existing["source"]=row["source"];
+                    if(!hash.isEmpty())existing["source"]=download::magnet(existing["source"].toString(),source);
+                    auto urls=existing.value("attachments").toStringList()+row.value("attachments").toStringList();
+                    urls.removeDuplicates();
+                    if(!urls.isEmpty())existing["attachments"]=urls.mid(0,3);
                     existing["seeds"]=qMax(existing["seeds"].toInt(),row["seeds"].toInt());
                     sources[n]=existing;continue;
                 }
-                if(!source.isEmpty())sourceRows.insert(source,sources.size());
+                if(!key.isEmpty())sourceRows.insert(key,sources.size());
                 row["index"]=int(sources.size());
                 sources.append(row);
+            }
+            notices.clear();
+            for(auto it=seen->cbegin();it!=seen->cend();++it){
+                const auto error=failures->value(it.key());
+                notices<<it.key()+" "+(it->isEmpty()&&!error.isEmpty()?error:QString::number(it->size()));
             }
             --awaiting;
             emit resultsReady(sources,notices.join("   ·   ")+(awaiting?"    搜索中…":""),awaiting>0);
@@ -210,22 +243,50 @@ void Desktop::request(const QString &op,const QString &value,int index){
     if(!installed("search"))return;
     if(op=="lookup"){findResources(value);return;}
     if(op=="cancel"){cancelSearch();return;}
+    if(op=="searchArt"){searchArtwork(value);return;}
     if(index<0||index>=sources.size())return;
     auto row=sources[index].toMap();
-    if(op=="searchArt"){searchArtwork(value);return;}
     if(op=="detail"){if(!row["detail"].toString().isEmpty())QDesktopServices::openUrl(row["detail"].toUrl());return;}
     auto source=row["source"].toString();
     if(op!="get"||source.isEmpty()||!enabled())return;
-    QMessageBox box(QMessageBox::Question,"添加下载","",QMessageBox::Ok|QMessageBox::Cancel);
-    box.setTextFormat(Qt::PlainText);box.setText(row["title"].toString()+"\n\n确认有权下载并添加到下载管理？");
-    if(box.exec()!=QMessageBox::Ok)return;
-    if(source.startsWith("magnet:?")){addJob(true,source);return;}
-    fetch(QUrl(source),16*1024*1024,[this](QByteArray body,QString error){
+    const auto title=row["title"].toString();
+    auto urls=row.value("attachments").toStringList();
+    if(urls.isEmpty()&&source.startsWith("magnet:?")){
+        // A new provider response can replace the clicked search delegate
+        // while the initial media directory picker is open.
+        QTimer::singleShot(0,this,[this,source,title]{if(!quitting)addJob(true,source,title);});
+        return;
+    }
+    if(urls.isEmpty())urls<<source;
+    auto id=download::identity(source);
+    if(id.isEmpty())id=source;
+    if(fetchingTorrents.contains(id)){emit toast("正在获取种子文件",false);return;}
+    fetchingTorrents.insert(id);
+    emit toast("正在获取种子文件",true);
+    tryTorrent(urls,source,title);
+}
+
+void Desktop::tryTorrent(QStringList urls,QString source,QString title){
+    const auto url=QUrl(urls.takeFirst());
+    auto reply=fetch(url,16*1024*1024,[this,title,source,urls](QByteArray body,QString error){
+        if(quitting)return;
+        const auto expected=download::identity(source);
+        auto actual=download::torrentId(body);
+        if(!urls.isEmpty()&&(!error.isEmpty()||actual.isEmpty()||actual!=expected)){
+            tryTorrent(urls,source,title);return;
+        }
+        fetchingTorrents.remove(expected.isEmpty()?source:expected);
+        if(!expected.isEmpty()&&(!error.isEmpty()||actual!=expected)){
+            emit toast("种子附件不可用或校验不符，已改用原磁力链接",false);
+            addJob(true,source,title);return;
+        }
         QTemporaryDir tmp;QFile file(tmp.filePath("CineSync.torrent"));
-        if(!error.isEmpty()||!body.startsWith('d')||!body.contains("4:info")||!tmp.isValid()||
+        if(!error.isEmpty()||actual.isEmpty()||!tmp.isValid()||
            !file.open(QFile::WriteOnly|QFile::NewOnly)||file.write(body)!=body.size()){
             QMessageBox::warning(nullptr,"下载管理","无法获取有效种子 "+error);return;
         }
-        file.close();addJob(false,file.fileName());
+        file.close();addJob(false,file.fileName(),title);
     });
+    // An unresponsive mirror must not stall the fallback to the next one.
+    QTimer::singleShot(5000,reply,[reply]{if(reply->isRunning())reply->abort();});
 }

@@ -20,9 +20,15 @@
 #include <QDir>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QScopeGuard>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QDateTime>
+#ifdef CINESYNC_LOCAL_ADDON
+#include "local_addon.h"
+#elif defined(CINESYNC_ADDON_MANAGER)
+#include "addon_manager.h"
+#endif
 
 // The portable build omits the full Qt language packs. Keep native dialog
 // actions consistent with the QML buttons even on non-Chinese Windows.
@@ -85,7 +91,7 @@ static int runClient(QApplication &app){
     app.setFont(QFont("Microsoft YaHei UI",10));
 #endif
     bool transfer=app.arguments().contains("--smoke-bt");
-    bool smoke=app.arguments().contains("--smoke") || transfer;
+    bool smoke=app.arguments().contains("--smoke") || app.arguments().contains("--smoke-addon") || transfer;
     std::unique_ptr<QTemporaryDir> temp;
     bool demo=!smoke&&app.arguments().contains("--demo");
     app.setProperty("offlineArtwork",smoke||demo);
@@ -99,8 +105,21 @@ static int runClient(QApplication &app){
         if(!temp)QMessageBox::information(nullptr,"CineSync","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
         return 2;
     }
+#ifdef CINESYNC_ADDON_MANAGER
+    // After test QML objects are destroyed, unlock the temporary DLL before
+    // QTemporaryDir removes the profile. Resident providers stay loaded in production.
+    auto releaseTestImage=qScopeGuard([]{AddonManager::releaseTestImage();});
+#endif
     Desktop desktop(base,app.applicationDirPath()+"/worker");
     QQmlApplicationEngine qml;
+#ifdef CINESYNC_LOCAL_ADDON
+    app.setProperty("privateEdition",true);
+    LocalAddon addon(base,qml,smoke||demo);
+    qml.rootContext()->setContextProperty("localAddon",&addon);
+#elif defined(CINESYNC_ADDON_MANAGER)
+    AddonManager manager(base,qml,smoke||demo);
+    qml.rootContext()->setContextProperty("addonManager",&manager);
+#endif
     qml.rootContext()->setContextProperty("desk",&desktop);
     qml.rootContext()->setContextProperty("screening",&desktop.room);
     qml.rootContext()->setContextProperty("voice",&desktop.voice);
@@ -110,6 +129,18 @@ static int runClient(QApplication &app){
     auto mainWindow=qobject_cast<QWindow*>(qml.rootObjects().first());
     if(!mainWindow)return 3;
     desktop.shell(mainWindow);mainWindow->show();
+#ifdef CINESYNC_LOCAL_ADDON
+    if(!temp || (smoke && app.arguments().contains("--smoke-addon"))){
+        addon.attach(mainWindow,desktop.findChild<QSystemTrayIcon*>());
+        if(smoke)return addon.check(app);
+    }
+#elif defined(CINESYNC_ADDON_MANAGER)
+    manager.attach(mainWindow,desktop.findChild<QSystemTrayIcon*>());
+    if(smoke&&app.arguments().contains("--smoke-addon")){
+        const int index=app.arguments().indexOf("--test-package");
+        return index>0?manager.check(app,app.arguments().value(index+1)):92;
+    }
+#endif
     if (smoke) {
         QTimer::singleShot(18000,&app,[&]{app.exit(8);});
         if (transfer) {

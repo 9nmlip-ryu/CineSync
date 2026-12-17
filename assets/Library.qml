@@ -21,6 +21,7 @@ Rectangle {
     property string chosen:""
     property int seasonId:-1
     property int fileId:0
+    property string managedEpisode:""
     property bool latestFirst:true
     readonly property color ink:day?"#1d2736":"#edf0f5"
     readonly property color dim:day?"#4e5b70":"#a9b0bd"
@@ -37,10 +38,10 @@ Rectangle {
     signal listResized(int value)
     function resetListWidth(){savedListWidth=0;listResized(0)}
     readonly property var works:Series.group(rows,aliases)
-    readonly property var found:Series.filter(works,query.text)
+    readonly property var found:Series.filter(works,query.text,provider)
     readonly property var items:latestFirst?found.slice().sort(function(a,b){return b.latest-a.latest||b.added-a.added}):found
     readonly property var work:chosen?found.filter(function(w){return w.id===chosen})[0]||null:null
-    readonly property var picked:work?Series.pick(work,seasonId,fileId):null
+    readonly property var picked:work?Series.pick(work,seasonId,fileId,managedEpisode):null
     readonly property var file:picked?picked.file:null
     readonly property int workCount:found.length
     readonly property int episodeCount:work?work.episodes:0
@@ -49,7 +50,7 @@ Rectangle {
     signal search(string query)
     color:day?"#dfe3e9":"#101216"
     function choose(id) {
-        chosen=id;seasonId=-1;fileId=work?work.lastId:0
+        managedEpisode="";chosen=id;seasonId=-1;fileId=work?work.lastId:0
         if(work && query.text) {
             let code=/S\d+E\d+/i.exec(query.text)
             if(code) for(let s of work.seasons) for(let e of s.entries)
@@ -65,10 +66,22 @@ Rectangle {
         })
     }
     function activate(w) {home=false;choose(w.id);if(w.web)play()}
+    function manageFile(id) {
+        if(!id || !picked)return
+        managedEpisode=picked.episode.code||""
+        fileId=id
+        const key=chosen
+        Qt.callLater(function(){page.request("manage",key,id)})
+    }
     function play() {if(file) action(file.position?"resume":"play",file.ident)}
     component Label: Text {
         color:page.ink;font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI";font.pixelSize:13
         textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
+    }
+    component FilmTitle:B.Marquee {
+        font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI"
+        font.pixelSize:13
+        renderType:Text.QtRendering
     }
     component Hit:MouseArea {anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor}
     component Btn:Rectangle {
@@ -192,7 +205,7 @@ Rectangle {
                                 Behavior on color {ColorAnimation {duration:105}}
                                 Rectangle {width:3;y:10;height:parent.height-20;visible:entry.modelData.id===page.chosen;color:page.accent}
                                 Art {x:9;y:8;width:entry.roomy?38:33;height:parent.height-16;work:page.currentArt(entry.modelData)}
-                                Label {x:entry.roomy?58:50;y:entry.roomy?13:11;width:parent.width-x-6;font.pixelSize:entry.roomy?14:13;text:(entry.modelData.favorite?"★ ":"")+entry.modelData.title;font.bold:true;color:entry.modelData.id===page.chosen?page.accent:page.ink}
+                                FilmTitle {objectName:"entryTitle"+entry.index;x:entry.roomy?58:50;y:entry.roomy?13:11;width:parent.width-x-6;font.pixelSize:entry.roomy?14:13;text:(entry.modelData.favorite?"★ ":"")+entry.modelData.title;font.bold:true;color:entry.modelData.id===page.chosen?page.accent:page.ink}
                                 Label {x:entry.roomy?58:50;y:entry.roomy?38:33;width:parent.width-x-6;text:entry.modelData.meta;color:page.dim;font.pixelSize:12}
                                 Hit {id:navHit;acceptedButtons:Qt.LeftButton|Qt.RightButton;onClicked:m=>{if(m.button===Qt.RightButton&&entry.modelData.web)page.action("item",entry.modelData.files[0].ident);else page.activate(entry.modelData)}}
                             }
@@ -260,7 +273,8 @@ Rectangle {
                                     x:7;y:7;width:24;height:24;radius:12;color:"#b00e1624"
                                     Label {anchors.centerIn:parent;text:"★";color:"#ffc27e"}
                                 }
-                                Label {
+                                FilmTitle {
+                                    objectName:"tileTitle"+tile.index
                                     x:page.posters?4:63;y:page.posters?cover.height+4:10;width:parent.width-x-4
                                     font.pixelSize:14;font.bold:true;text:tile.modelData.title
                                     color:hover.containsMouse?page.accent:page.ink
@@ -291,10 +305,10 @@ Rectangle {
                         Layout.fillWidth:true;Layout.preferredHeight:Math.max(98,Math.min(220,page.height*.295))
                         work:page.work?page.currentArt(page.work):null;wide:true
                         Column {
-                            x:21;width:parent.width-42;anchors.bottom:parent.bottom;anchors.bottomMargin:16;spacing:6
+                            z:1;x:21;width:parent.width-42;anchors.bottom:parent.bottom;anchors.bottomMargin:16;spacing:6
                             Label {text:page.work?page.work.category:"";font.pixelSize:12;color:"#c4d4e8"}
                             Image {id:logo;visible:status===Image.Ready&&(!page.work||!/[\u3400-\u9fff]/.test(page.work.title)||page.pictures.userLogo);source:page.pictures.logo||"";width:Math.min(parent.width*.64,240);height:Math.min(78,page.height*.1);fillMode:Image.PreserveAspectFit;horizontalAlignment:Image.AlignLeft;asynchronous:true}
-                            Label {visible:!logo.visible;text:page.work?page.work.title:"";width:parent.width;color:"white";font.pixelSize:page.detailsWidth<420?23:32;minimumPixelSize:16;fontSizeMode:Text.HorizontalFit;font.letterSpacing:1;font.bold:true}
+                            FilmTitle {objectName:"detailTitle";visible:!logo.visible;text:page.work?page.work.title:"";width:parent.width;color:"white";font.pixelSize:page.detailsWidth<420?23:32;minimumPixelSize:16;fontSizeMode:Text.HorizontalFit;font.letterSpacing:1;font.bold:true}
                             Label {text:page.work&&page.work.web?page.work.meta+"  ·  "+page.file.folder:page.work?page.work.meta+"   ·   "+page.work.files.length+" 个文件   "+(page.file.quality||""):"";color:"#d4dfeb";width:parent.width}
                         }
                         Hit {acceptedButtons:Qt.RightButton;onClicked:page.request("art",page.chosen,page.selectedId)}
@@ -306,7 +320,7 @@ Rectangle {
                         Btn {visible:page.syncEnabled&&!(page.file&&page.file.web);label:"一起看";onGo:if(page.file)page.action("together",page.file.ident)}
                         Item {Layout.fillWidth:true}
                         Btn {label:"封面";visible:page.detailsWidth>350;onGo:page.request("art",page.chosen,page.selectedId)}
-                        Btn {label:page.detailsWidth<428?"管理":"管理作品";onGo:page.request("manage",page.chosen,page.selectedId)}
+                        Btn {label:page.detailsWidth<428?"管理":"管理作品";onGo:page.manageFile(page.selectedId)}
                     }
                     Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
                     Item {
@@ -363,9 +377,24 @@ Rectangle {
                                 objectName:"version"+index;width:versions.width-14;height:51
                                 readonly property bool selected:!!page.file && page.file.ident===modelData.ident
                                 color:selected?page.active:fileHit.containsMouse?page.line:page.panel
-                                Label {x:10;y:5;width:parent.width-20;text:(version.selected? "√    ":"      ")+version.modelData.filename;color:version.selected?page.accent:page.ink;elide:Text.ElideMiddle}
-                                Label {x:30;y:27;font.pixelSize:12;width:parent.width-42;color:page.dim;text:(version.modelData.size||"")+"   ·   "+version.modelData.folder}
-                                Hit {id:fileHit;onClicked:page.fileId=version.modelData.ident;onDoubleClicked:{page.fileId=version.modelData.ident;page.play()}}
+                                FilmTitle {x:10;y:5;width:parent.width-20;text:(version.selected? "√    ":"      ")+version.modelData.filename;color:version.selected?page.accent:page.ink;elide:Text.ElideMiddle}
+                                Label {
+                                    x:30;y:27;font.pixelSize:12;width:parent.width-42;color:page.dim;elide:Text.ElideMiddle
+                                    text:(version.modelData.size||"")+"   ·   "+
+                                         (version.modelData.retainedDownload?"保留的下载原件   ·   ":version.modelData.downloadSource?"下载原件   ·   ":"")+
+                                         (version.modelData.location||version.modelData.folder)
+                                }
+                                Hit {
+                                    id:fileHit;acceptedButtons:Qt.LeftButton|Qt.RightButton
+                                    property int pressedId:0
+                                    onPressed:pressedId=version.modelData.ident
+                                    onClicked:m=>{
+                                        if(pressedId!==version.modelData.ident)return
+                                        page.fileId=pressedId
+                                        if(m.button===Qt.RightButton)page.manageFile(pressedId)
+                                    }
+                                    onDoubleClicked:m=>{if(m.button===Qt.LeftButton){page.fileId=version.modelData.ident;page.play()}}
+                                }
                             }
                         }
                         DragBar {objectName:"versionBar";view:versions;day:page.day}

@@ -1,0 +1,1008 @@
+#include "titles.h"
+#include "art_selection.h"
+#include <QPlainTextEdit>
+#include "desktop.h"
+#include "download_source.h"
+#include "../transfer/discovery.h"
+#include "platform_paths.h"
+#include <QJsonArray>
+#include <QMessageBox>
+#include <QAbstractButton>
+#include <QApplication>
+#include <QFontDatabase>
+#include <QFile>
+#include <QCryptographicHash>
+#include <QInputDialog>
+#include <QDialogButtonBox>
+#include <QTreeWidget>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QDirIterator>
+#include <QImage>
+#include <QJsonDocument>
+#include <QMenu>
+#include <QPointer>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+
+#define CHECK(expr) do { if (!(expr)) { qCritical()<<"Failed"<<__LINE__<<#expr; return 1; } } while (0)
+
+static bool writeFile(const QString &file, const QByteArray &data) {
+    QFile out(file);
+    return out.open(QFile::WriteOnly | QFile::NewOnly) && out.write(data) == data.size();
+}
+
+static bool showing(QQuickItem *item, const QString &file) {
+    if (!item->isVisible()) return false;
+    if (item->property("source").toUrl().toLocalFile() == file && item->property("status").toInt() == 1)
+        return true; // QML Image.Ready
+    for (auto child : item->childItems()) if (showing(child, file)) return true;
+    return false;
+}
+
+static int titleHoverTest(QQuickWindow *win,QQuickItem *library){
+    auto find=[](QQuickItem *root,const QString &name)->QQuickItem*{
+        QList<QQuickItem*> stack{root};
+        while(!stack.isEmpty()){
+            auto item=stack.takeLast();
+            if(item->objectName()==name)return item;
+            stack+=item->childItems();
+        }
+        return nullptr;
+    };
+    auto row=[](int id,QString title){
+        return QVariantMap{{"ident",id},{"title",title},{"filename",title+".mkv"},{"groupId",QString::number(id)}};
+    };
+    library->setProperty("online",false);library->setProperty("home",true);
+    library->setProperty("chosen","");library->setProperty("posters",true);
+    library->setProperty("rows",QVariantList{row(2,QString("非常长的片名 Long Film Title ").repeated(9)),row(1,"短片")});
+    QTest::qWait(250);
+    auto tile=find(library,"tileTitle0"),other=find(library,"tileTitle1");
+    CHECK(tile&&other&&tile->isVisible()&&tile->property("truncated").toBool()&&!other->property("truncated").toBool());
+    auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
+    auto hover=[&](QQuickItem *item){QTest::mouseMove(win,center(item),20);};
+    auto scrolls=[&](QQuickItem *item){
+        return QTest::qWaitFor([&]{
+            auto text=find(item,"scrollingTitle");
+            return text&&item->clip()&&text->x() < -3;
+        },1600);
+    };
+    hover(tile);QTest::qWait(90);CHECK(!tile->clip());
+    CHECK(scrolls(tile));
+    hover(other);QTest::qWait(460);
+    CHECK(!tile->clip()&&!other->clip()&&!find(tile,"scrollingTitle"));
+    hover(tile);CHECK(scrolls(tile));
+    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(tile));
+    CHECK(QTest::qWaitFor([&]{return library->property("selectedId").toInt()==2;},900));
+    auto detail=find(library,"detailTitle");CHECK(detail&&detail->isVisible());
+    QTest::qWait(220);
+    hover(detail);
+    if(!scrolls(detail)){
+        auto moving=find(detail,"scrollingTitle");
+        qInfo()<<"detail"<<detail->property("truncated")<<detail->property("wanted")<<detail->size()<<center(detail)<<detail->property("text").toString().size();
+        if(moving)qInfo()<<"moving"<<moving->property("contentWidth")<<moving->x();
+        return 1;
+    }
+    qInfo()<<"Long title hover, short title, reset, click-through and fitted detail title passed";
+    return 0;
+}
+
+static int titleTest(Desktop &desk,QQuickItem *library,const QString &root){
+    CHECK(Titles::key("龍與鳳的傳說！")==Titles::key("龙与凤的传说"));
+    CHECK(Titles::key("Ｆｏｏｌ　ＮＩＧＨＴ")==Titles::key("Fool.Night"));
+    CHECK(Titles::queries("腦洞學生會 09",true).contains("Seitokai ni mo Ana wa Aru! 09"));
+    CHECK(Titles::queries("學生會洞",false).contains("脑洞学生会"));
+    CHECK(Titles::queries("龍與鳳的傳說",false).contains("龙与凤的传说"));
+    CHECK(Titles::queries("星际",true).size()<=2);
+    const auto titles=desk.resolveTitles({
+        QVariantMap{{"title","海风信箱 (Sea Mail)"},{"series",true}},
+        QVariantMap{{"title","Sea Mail"},{"series",true}},
+        QVariantMap{{"title","海風信箱"},{"series",false}},
+        QVariantMap{{"title","Another Story"},{"nfoName","山谷的春天"},{"series",true}},
+        QVariantMap{{"title","山谷的春天"},{"series",true}}});
+    CHECK(titles[0]==titles[1]&&titles[0]!=titles[2]&&titles[3]==titles[4]);
+    auto groups=desk.resolveTitles({
+        QVariantMap{{"title","云中银河"},{"series",true},{"providerId","tmdb:71"}},
+        QVariantMap{{"title","Below the Sky"},{"series",true},{"providerId","tmdb:71"}},
+        QVariantMap{{"title","云中银河"},{"series",true},{"providerId","tmdb:72"}},
+        QVariantMap{{"title","云中银河"},{"series",true}}});
+    CHECK(groups[0]==groups[1]&&groups[0]!=groups[2]&&groups[3].toMap()["providerId"].toString().isEmpty());
+    QStringList files{
+        "海風信箱.S01E01.mkv","[甲组][海风信箱 ／ 海边邮局 ／ Sea Mail][02][1080p].mkv",
+        "Sea.Mail.S02E03.mkv","海邊郵局.S01E04.mkv","海边邮局外传.S01E01.mkv",
+        "龍與鳳的傳說.S01E01.mkv","龙与凤的传说.S01E02.mkv",
+        "星際效應.2014.mkv","Interstellar.2014.mkv","星际穿越.1985.mkv",
+        "學生會也有洞！.S01E09.mkv","腦洞學生會.S01E09.mkv",
+        "[Prejudice-Studio] 学生会也有洞！ Seitokai ni mo Ana wa Aru! - 09 [B-Intl WEB-DL 1080P AVC 8Bit AAC MKV][简繁内封].mkv",
+        "[Sakurato] Seitokai ni mo Ana wa Aru！ [10][HEVC-10bit 1080P AAC][CHS&CHT].mkv",
+        "[ANi] 穹廬下的魔女 - 03 [1080P][Baha][WEB-DL][AAC AVC][CHT].mp4",
+        "[Studio GreenTea&LoliHouse] Tenmaku no Jaadugar - 11 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv"
+    };
+    for(int n=4;n<=10;++n)files<<QString("[ANi] 穹廬下的魔女 - %1 [1080P][Baha][WEB-DL][AAC AVC][CHT].mp4").arg(n,2,10,QChar('0'));
+    files<<"[Studio GreenTea&LoliHouse] Tenmaku no Jaadugar - 12 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv";
+    for(const auto &name:files)CHECK(writeFile(root+"/"+name,name.toUtf8()));
+    QSignalSpy scans(&desk,&Desktop::scanned);
+    desk.action("scan");CHECK(QTest::qWaitFor([&]{return !scans.isEmpty();},7000));
+    const auto rows=desk.movies();
+    CHECK(rows.size()==files.size());
+    QMap<QString,int> ids;
+    for(auto r:rows)++ids[r.toMap()["groupId"].toString()];
+    if(ids.size()!=7)qInfo()<<ids;
+    CHECK(ids.size()==7&&ids["series/tenmakunojaadugar"]==10&&ids["series/seitokainimoanawaaru"]==4);
+    CHECK(ids["film/interstellar/2014"]==2&&ids["film/interstellar/1985"]==1);
+    CHECK(ids["series/龙与凤的传说"]==2);
+    QSettings previous(QFileInfo(root).absolutePath()+"/native.ini",QSettings::IniFormat);
+    for(auto v:rows){
+        const auto row=v.toMap();
+        if(row["filename"].toString().contains("Prejudice-Studio"))
+            previous.setValue("items/"+row["ident"].toString()+"/seriesName","学生会也有洞！ Seitokai ni mo Ana wa Aru!");
+    }
+    previous.sync();
+    desk.search("脑洞学生会",false);CHECK(desk.movies().size()==4);
+    for(auto v:desk.movies())CHECK(v.toMap()["groupId"]=="series/seitokainimoanawaaru");
+    desk.search("Sea Mail",false);CHECK(desk.movies().size()==4);desk.search("",false);
+    library->setProperty("online",false);
+    auto field=library->findChild<QQuickItem*>("libraryQuery");CHECK(field);
+    for(QString query:{"海風 信箱","海風箱","Ｓｅａ Ｍａｉｌ S02E03","學生會有洞","学生会也有洞","龙凤传说","穹庐魔女","Tenmaku","穹廬下的魔女"}){
+        field->setProperty("text",query);
+        if(library->property("workCount").toInt()!=1)qInfo()<<query<<library->property("workCount");
+        CHECK(library->property("workCount").toInt()==1);
+    }
+    field->setProperty("text","穹庐下的魔女");
+    CHECK(QTest::qWaitFor([&]{return library->property("episodeCount").toInt()==10;},1500));
+    field->setProperty("text","脑洞学生会");library->setProperty("chosen","series/seitokainimoanawaaru");
+    CHECK(library->property("episodeCount").toInt()==2&&library->property("versionCount").toInt()==3);
+    field->setProperty("text","星际穿越");CHECK(library->property("workCount").toInt()==2);
+    field->setProperty("text","");
+    library->setProperty("online",true);
+    QVariantList results;
+    for(QString title:{"[甲] 海風信箱 - 01 [1080p]","[乙] Sea Mail - 02 [720p]","[丙] 海邊郵局 - 03 [1080p]",
+                       "[甲][海风信箱 / 海边邮局 / Sea Mail][04][简中]","[丙] 海边邮局外传 - 01 [1080p]",
+                       "星際效應.2014.1080p","Interstellar.2014.720p","星际穿越.1985.1080p",
+                       "[甲] 龍與鳳的傳說 - 01 [720p]","[乙] 龙与凤的传说 - 02 [1080p]"})
+        results<<QVariantMap{{"title",title},{"index",results.size()}};
+    auto view=library->findChild<QQuickItem*>("resourceSearch");CHECK(view);
+    for(int pass=0;pass<2;++pass){
+        emit desk.resultsReady(results,"离线测试",false);
+        CHECK(view->property("workCount").toInt()==5);
+        CHECK(view->property("matches").toInt()==4);
+        std::reverse(results.begin(),results.end());
+    }
+    view->setProperty("submittedQuery","龙凤传说");
+    CHECK(view->property("matches").toInt()==2);
+    view->setProperty("submittedQuery","星际穿越 1985");
+    CHECK(view->property("matches").toInt()==1);
+    results.clear();
+    for(QString title:{"[甲] 學生會也有洞！ Seitokai ni mo Ana wa Aru! - 09 [1080p]","[乙] 脑洞学生会 - 09 [720p]",
+                       "[甲] 穹廬下的魔女 - 03 [1080p]","[乙] Tenmaku no Jaadugar - 11 [1080p]"})
+        results<<QVariantMap{{"title",title},{"index",results.size()}};
+    emit desk.resultsReady(results,"离线测试",false);
+    CHECK(view->property("workCount").toInt()==2);
+    qInfo()<<"Library, RSS, fuzzy and alternate title identification passed";
+    return 0;
+}
+
+static int searchArt(Desktop &desk, QQuickItem *library, const QString &home, bool online) {
+    const QString key = "search/#脑洞学生会/s";
+    if (!online) {
+        const auto dir = home + "/art/" + pathKey(key);
+        CHECK(QDir().mkpath(dir));
+        for (auto kind : {"poster", "banner"}) {
+            QImage image(400, QString(kind)=="poster"?600:100, QImage::Format_RGB32);
+            image.fill(Qt::blue);
+            CHECK(image.save(dir + "/" + kind + "-auto.png"));
+        }
+    }
+    library->setProperty("downloading", false);
+    library->setProperty("online", true);
+    QSignalSpy requests(library, SIGNAL(request(QString,QString,int)));
+    QVariantList results;
+    for (auto title : {"[字幕组][脑洞学生会 / 学生会也有洞 / Seitokai ni mo Ana wa Aru][01][1080p]",
+                       "[字幕组] 學生會也有洞！ - 02 [720p]", "[Test] GNOSIA S01E01 [1080p]"}) {
+        results << QVariantMap{{"title", title}, {"category", "动画"}, {"index", int(results.size())}};
+    }
+    emit desk.resultsReady(results, "测试", false);
+    auto view = library->findChild<QQuickItem *>("resourceSearch");
+    CHECK(view && view->property("workCount").toInt() == 2);
+    CHECK(QTest::qWaitFor([&]{ return requests.size() >= 2; }, 3000));
+    auto first = QJsonDocument::fromJson(requests.first().at(1).toString().toUtf8()).object();
+    CHECK(first["priority"].toBool() && first["title"] == "Seitokai ni mo Ana wa Aru!");
+    CHECK(QTest::qWaitFor([&]{
+        auto art = desk.artwork().value(key).toMap();
+        return art.contains("poster") && art.contains("banner");
+    }, online ? 48000 : 1000));
+    auto art = desk.artwork().value(key).toMap();
+    for (auto part : {"poster", "banner"}) {
+        auto file=art.value(part).toUrl().toLocalFile();
+        QImage image(file);
+        CHECK(!image.isNull());
+        CHECK(QTest::qWaitFor([&]{return showing(view,file);}, 3000));
+        qInfo()<<part<<image.size();
+    }
+    return 0;
+}
+
+static int eraseLocal(Desktop &desk,int id,const QString &dest,int steps,int expected=3);
+
+// With a packaged worker, exercise resume, single-file selection, verification
+// and filing end-to-end. The test torrent has no trackers and only uses loopback.
+static int verifiedDownload(const QString &worker,const QString &mode="auto") {
+    const bool recycle=mode=="trash",seeding=mode=="seed",replaced=mode=="replaced";
+    QTemporaryDir home;
+    CHECK(home.isValid());
+    const auto root = home.filePath("媒体库");
+    const auto stage = root + "/.CineSync-Downloads/GNOSIA";
+    const auto config = home.filePath("tasks/19");
+    CHECK(QDir().mkpath(stage) && QDir().mkpath(config));
+    const QByteArray name = "GNOSIA.S01E01.mkv", data = "CineSync";
+    const auto hash = QCryptographicHash::hash(data, QCryptographicHash::Sha1);
+    const auto meta = "d4:infod6:lengthi8e4:name" + QByteArray::number(name.size()) + ":" + name
+                    + "12:piece lengthi16384e6:pieces20:" + hash + "ee";
+    CHECK(download::torrentId(meta)==QString::fromLatin1(QCryptographicHash::hash(meta.mid(7,meta.size()-8),QCryptographicHash::Sha1).toHex()));
+    CHECK(download::torrentId("d4:infod3:bad").isEmpty());
+    CHECK(writeFile(config + "/meta.torrent", meta));
+    CHECK(writeFile(stage + "/" + name, data));
+    CHECK(writeFile(stage + "/GNOSIA.S01E01.sc.ass", "subtitle"));
+    CHECK(writeFile(stage+"/.cinesync-owner","qa-owner"));
+    QJsonObject job{{"id",19},{"root",root},{"owner","qa-owner"},{"seed",seeding},{"path",stage},{"staged",true},{"offline",true},{"name","GNOSIA"}};
+    CHECK(writeFile(config + "/job.json", QJsonDocument(job).toJson()));
+    QSettings prefs(home.filePath("native.ini"), QSettings::IniFormat);
+    prefs.setValue("sort/default", root);
+    prefs.setValue("sort/mode",mode=="copy"||replaced?"copy":mode=="link"?"link":"auto");
+    prefs.setValue("sort/name","不要改名");
+    prefs.setValue("roots", QStringList{root});
+    prefs.sync();
+    Desktop desk(home.path(), worker);
+    QTimer select;
+    QObject::connect(&select, &QTimer::timeout, [&] {
+        auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) return;
+        select.stop();
+        menu->setActiveAction(menu->actions().first());
+        QTest::keyClick(menu, Qt::Key_Return);
+    });
+    select.start(25);
+    desk.action("bt-item",19);
+    const auto folder = root + "/动画/古诺希亚/Season 01";
+    const auto video = folder + "/" + name;
+    bool filed=QTest::qWaitFor([&]{
+        return desk.movies().size() == 1 && desk.movies().first().toMap()["path"] == video;
+    }, 9000);
+    if(!filed){
+        qInfo()<<desk.status()<<desk.jobs()<<QDir(config).entryList();
+        for (auto item:desk.movies())qInfo()<<item.toMap()["path"]<<item.toMap()["displayTitle"]<<item.toMap()["category"];
+        QFile log(home.filePath("filing.log"));if(log.open(QFile::ReadOnly))qInfo().noquote()<<log.readAll();
+    }
+    CHECK(filed);
+    CHECK(QFileInfo::exists(folder + "/GNOSIA.S01E01.sc.ass"));
+    CHECK(QFileInfo::exists(stage + "/" + name) && (seeding||QFileInfo::exists(config + "/resume.bin")));
+    CHECK(!QFileInfo::exists(stage + "/.cinesync-incomplete"));
+    prefs.sync();
+    CHECK(prefs.value("roots").toStringList() == QStringList{root});
+    CHECK(prefs.value("sort/pending").toStringList().isEmpty());
+    QFile state(config + "/job.json");
+    CHECK(state.open(QFile::ReadOnly));
+    auto saved = QJsonDocument::fromJson(state.readAll()).object();
+    CHECK(saved["organized"].toBool() && saved["libraryDir"] == folder);
+    state.close();
+    CHECK(saved["filePairs"].toObject().size()==1);
+    CHECK(saved["filePairs"].toObject().value(stage+"/"+name).toObject()["target"]==video);
+    if(mode=="copy")CHECK(fileStamp(stage+"/"+name).inode!=fileStamp(video).inode);
+    if(mode=="link"){
+        CHECK(fileStamp(stage+"/"+name).inode==fileStamp(video).inode);
+        const auto extra=planFiling(oneMovie(video),root,"独立链接","{原名}","link",false);
+        CHECK(executeFiling(extra,std::make_shared<std::atomic_bool>(false)).isEmpty());
+        CHECK(fileStamp(stage+"/"+name).links==3);
+    }
+    const auto independent=root+"/Independent.S01E01.mkv";
+    CHECK(writeFile(independent,data));
+    if(replaced){
+        CHECK(QFile::rename(stage+"/"+name,stage+"/backup"));
+        CHECK(writeFile(stage+"/"+name,data)); // same content, path and size, new identity
+    }
+    const auto history=desk.jobs().first().toMap();
+    CHECK(history["completed"].toBool()&&history["completedAt"].toLongLong()>0);
+    QSignalSpy scans(&desk,&Desktop::scanned);
+    int ident=desk.movies().first().toMap()["ident"].toInt();
+    if(seeding){
+        CHECK(eraseLocal(desk,ident,video,1,2)==2);
+        CHECK(QFileInfo::exists(video)&&QFileInfo::exists(stage+"/"+name));
+        CHECK(desk.jobs().first().toMap()["detail"].toString().contains("↑"));
+    }
+    CHECK(eraseLocal(desk,ident,video,recycle?-1:2,2)==(recycle?1:2));
+    CHECK(QTest::qWaitFor([&]{return !scans.isEmpty();},7000));
+    CHECK(!QFileInfo::exists(video));
+    CHECK(download::readFile(independent)==data);
+    if(replaced){
+        CHECK(download::readFile(stage+"/"+name)==data&&download::readFile(stage+"/backup")==data);
+        CHECK(desk.jobs().first().toMap()["detail"].toString().contains("下载原件仍保留"));
+        return 0;
+    }
+    CHECK(!QFileInfo::exists(stage+"/"+name));
+    CHECK(QFileInfo::exists(stage+"/GNOSIA.S01E01.sc.ass")); // external subtitle outside torrent
+    CHECK(QFileInfo::exists(folder+"/GNOSIA.S01E01.sc.ass")==recycle);
+    const auto removed=desk.jobs().first().toMap();
+    CHECK(removed["deleted"].toBool()&&removed["detail"]=="本地文件已删除");
+    CHECK(removed["sub"]==history["sub"]&&removed["title"]==history["title"]);
+    CHECK(desk.movies().size()==(mode=="link"?2:1));
+    if(mode=="link")CHECK(download::readFile(root+"/独立链接/"+name)==data);
+    CHECK(state.open(QFile::ReadOnly));
+    const auto persisted=QJsonDocument::fromJson(state.readAll()).object();
+    CHECK(persisted["complete"].toBool()&&persisted["sourceMissing"].toBool()&&!persisted["seed"].toBool());
+    qInfo()<<mode<<"Verified offline transfer, subtitle, exact path removal and persistent completed history";
+    return 0;
+}
+
+// Two real workers on 127.0.0.1. The receiver is given only a BTIH, never
+// the file list, the .torrent or a pre-loaded copy of the payload.
+static int magnetLoopback(const QString &worker){
+    QTemporaryDir temp;CHECK(temp.isValid());
+    const auto src=temp.filePath("seed"),dst=temp.filePath("recv");
+    const auto sc=temp.filePath("configA"),dc=temp.filePath("configB");
+    for(auto &dir:{src,dst,sc,dc})CHECK(QDir().mkpath(dir));
+    const QByteArray content(16384,'x');
+    const auto hash=QCryptographicHash::hash(content,QCryptographicHash::Sha1);
+    QByteArray info="d6:lengthi16384e4:name8:clip.mkv12:piece lengthi16384e6:pieces20:"+hash+"e";
+    const auto digest=QCryptographicHash::hash(info,QCryptographicHash::Sha1).toHex();
+    CHECK(writeFile(src+"/.cinesync-incomplete",{})&&writeFile(dst+"/.cinesync-incomplete",{}));
+    CHECK(writeFile(src+"/clip.mkv",content));
+    CHECK(writeFile(sc+"/meta.torrent","d4:info"+info+"e"));
+    CHECK(writeFile(dc+"/magnet.txt","magnet:?xt=urn:btih:"+digest));
+    QProcess sender,receiver;
+    const auto exe=worker+platform::worker;
+    auto send=[](QProcess &p,const QJsonObject &data){p.write(QJsonDocument(data).toJson(QJsonDocument::Compact)+"\n");};
+    int port=0;bool seeded=false,metadata=false,complete=false,selected=false,premature=false;
+    QJsonObject last;
+    QObject::connect(&sender,&QProcess::readyReadStandardOutput,[&]{
+        while(sender.canReadLine()){
+            auto data=QJsonDocument::fromJson(sender.readLine()).object();
+            if(data["port"].toInt())port=data["port"].toInt();
+            if(data["verified"].toBool())seeded=true;
+            if(data.contains("error"))qWarning()<<data;
+        }
+    });
+    QObject::connect(&receiver,&QProcess::readyReadStandardOutput,[&]{
+        while(receiver.canReadLine()){
+            auto data=QJsonDocument::fromJson(receiver.readLine()).object();
+            last=data;
+            if(data.contains("files")&&data["files"].toArray().first().toArray().at(1)=="clip.mkv"){
+                metadata=true;
+                QTimer::singleShot(1500,&receiver,[&]{
+                    premature|=QFileInfo(dst+"/clip.mkv").size()>0;
+                    selected=true;send(receiver,{{"selected",QJsonArray{0}}});
+                });
+            }
+            if(!selected&&data["received"].toInteger()>0)premature=true;
+            if(data.contains("stopped"))complete=data["complete"].toBool();
+        }
+    });
+    sender.start(exe,QStringList{});
+    send(sender,{{"config",sc},{"path",src},{"offline",true},{"seed",true},{"report_port",true},{"selected",QJsonArray{0}}});
+    CHECK(QTest::qWaitFor([&]{return seeded&&port;},7000));
+    receiver.start(exe,QStringList{});
+    send(receiver,{{"config",dc},{"path",dst},{"offline",true},{"loopback_port",port}});
+    const bool finished=QTest::qWaitFor([&]{return receiver.state()==QProcess::NotRunning;},15000);
+    send(sender,{{"stop",true}});
+    if(!finished){send(receiver,{{"stop",true}});receiver.waitForFinished(4500);}
+    sender.waitForFinished(4500);
+    if(!complete)qCritical()<<"Transfer failed"<<last;
+    CHECK(finished&&metadata&&selected&&!premature&&complete&&download::readFile(dst+"/clip.mkv")==content);
+    CHECK(!QFileInfo::exists(temp.filePath("dht-nodes-v1.json")));
+    qInfo()<<"Loopback magnet retrieved metadata and verified 16384 bytes";return 0;
+}
+
+static bool command(Desktop &desk,int id,const QString &text,bool approve=false){
+    bool picked=false,confirmed=false;
+    QTimer poll;poll.setInterval(15);
+    QObject::connect(&poll,&QTimer::timeout,[&]{
+        if(auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){
+            for(auto button:box->buttons())if(box->buttonRole(button)==(approve?QMessageBox::DestructiveRole:QMessageBox::RejectRole)){
+                confirmed=true;button->click();return;
+            }
+            box->reject();return;
+        }
+        if(auto menu=qobject_cast<QMenu*>(QApplication::activePopupWidget())){
+            for(auto action:menu->actions())if(action->text().startsWith(text)&&action->isEnabled()){
+                menu->setActiveAction(action);picked=true;QTest::keyClick(menu,Qt::Key_Return);return;
+            }
+            menu->close();
+        }
+    });
+    poll.start();desk.action("bt-item",id);
+    QTimer::singleShot(2500,&poll,[]{
+        if(auto w=QApplication::activePopupWidget())w->close();
+        if(auto w=QApplication::activeModalWidget())w->close();
+    });
+    QTest::qWait(80);
+    return picked&&(!text.contains("清理")||confirmed);
+}
+
+// Explicit opt-in integration test. Only newly created disposable directories
+// under this temporary root can reach the platform recycle bin.
+static int removal(const QString &worker){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=home.filePath("媒体库");
+    auto stage=[&](int id){return root+"/.CineSync-Downloads/CineSync-QA-"+QString::number(id);};
+    auto cfg=[&](int id){return home.filePath("tasks/"+QString::number(id));};
+    for(int id:{41,42,43,44,45}){
+        CHECK(QDir().mkpath(cfg(id))&&QDir().mkpath(stage(id)));
+        QJsonObject job{{"id",id},{"name","离线模拟"},{"path",stage(id)},{"staged",true},{"offline",true},{"testTimeout",id==43?1:120}};
+        CHECK(writeFile(cfg(id)+"/job.json",QJsonDocument(job).toJson()));
+        const QByteArray digest=id==42?"AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J":"0123456789012345678901234567890123456789";
+        CHECK(writeFile(cfg(id)+"/magnet.txt","magnet:?xt=urn:btih:"+digest));
+        CHECK(writeFile(stage(id)+"/.cinesync-incomplete",{}));
+    }
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("sort/default",root);prefs.setValue("roots",QStringList{root});prefs.sync();
+    const auto library=root+"/keep.mkv";CHECK(writeFile(library,"kept"));
+    {
+        Desktop desk(home.path(),worker);
+        auto state=[&](int id){
+            for(const auto &row:desk.jobs())if(row.toMap()["ident"]==id)return row.toMap()["sub"].toString();
+            return QString();
+        };
+        CHECK(command(desk,41,"继续下载")&&command(desk,42,"继续下载"));
+        CHECK(QTest::qWaitFor([&]{return state(41).contains("已等待")&&state(42).contains("已等待");},5000));
+        CHECK(command(desk,41,"移除任务，保留"));
+        CHECK(QTest::qWaitFor([&]{return state(41).isEmpty();},7000));
+        CHECK(QFileInfo::exists(stage(41)+"/.cinesync-incomplete"));
+        CHECK(command(desk,42,"移除任务并清理",false));
+        CHECK(state(42).contains("已等待")&&QFileInfo::exists(stage(42)));
+        CHECK(command(desk,42,"移除任务并清理",true));
+        if(!QTest::qWaitFor([&]{return state(42).isEmpty();},8500)){
+            qCritical()<<"Clean failed"<<state(42);return 1;
+        }
+        CHECK(!QFileInfo::exists(stage(42))&&QFileInfo::exists(stage(41)));
+        CHECK(command(desk,43,"继续下载"));
+        CHECK(QTest::qWaitFor([&]{return state(43).contains("超时");},8000));
+        CHECK(command(desk,43,"移除任务，保留"));
+        CHECK(writeFile(stage(44)+"/sidecar.srt","unrelated"));
+        CHECK(command(desk,44,"移除任务并清理",true));
+        CHECK(QTest::qWaitFor([&]{return state(44).contains("清单之外");},3000));
+        CHECK(QFileInfo::exists(stage(44)+"/sidecar.srt")&&QFileInfo::exists(cfg(44)+"/job.json"));
+        CHECK(writeFile(stage(45)+"/episode.mkv","partial"));
+        CHECK(writeFile(cfg(45)+"/payload.json",R"([[0,"episode.mkv",12345]])"));
+        CHECK(command(desk,45,"移除任务并清理",true));
+        CHECK(QTest::qWaitFor([&]{return state(45).isEmpty();},5000));
+        CHECK(!QFileInfo::exists(stage(45))&&QFileInfo::exists(library));
+    }
+    Desktop restored(home.path(),worker);
+    CHECK(restored.jobs().size()==1&&restored.jobs().first().toMap()["ident"]==44);
+    qInfo()<<"Offline active removal, cancellation, timeout, trash, unrelated files and restart passed";
+    return 0;
+}
+
+static int eraseLocal(Desktop &desk,int id,const QString &dest,int steps,int expected){
+        int shown=0;QTimer t;t.setInterval(20);
+        QObject::connect(&t,&QTimer::timeout,[&]{
+            if(auto m=qobject_cast<QMenu*>(QApplication::activePopupWidget())){
+                for(auto a:m->actions())if(a->text().contains(steps==-1?"移至回收站":"彻底删除")){
+                    m->setActiveAction(a);QTest::keyClick(m,Qt::Key_Return);return;
+                }
+                m->close();return;
+            }
+            auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!d)return;
+            if(auto msg=qobject_cast<QMessageBox*>(d)){
+                ++shown;
+                if(steps==-1&&!msg->text().contains("下载缓存  ")){msg->reject();return;}
+                if(steps>=2||steps==-1)for(auto b:msg->buttons())if(msg->buttonRole(b)==QMessageBox::DestructiveRole){
+                    if(steps==3){QFile f(dest);if(f.open(QFile::Append))f.write("changed");}
+                    b->click();return;
+                }
+                msg->reject();return;
+            }
+            if(auto list=d->findChild<QTreeWidget*>()){
+                ++shown;
+                if(steps==0||list->topLevelItemCount()!=expected){d->reject();return;}
+                for(int i=1;i<list->topLevelItemCount();++i)if(list->topLevelItem(i)->text(0).endsWith(".ass"))
+                    list->topLevelItem(i)->setCheckState(0,Qt::Checked);
+                auto b=d->findChild<QDialogButtonBox*>();
+                for(auto button:b->buttons())if(b->buttonRole(button)==QDialogButtonBox::DestructiveRole){button->click();return;}
+            }
+        });
+        t.start();desk.action("item",id);t.stop();
+        return shown;
+}
+
+static int duplicateTest(){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=home.filePath("影视");
+    const auto first=root+"/.CineSync-Downloads/原件",second=first+" (2)";
+    const QString title="/Test.S01E09.mkv";
+    const auto a=first+title,b=second+title;
+    for(const auto &dir:{root,first,second})CHECK(QDir().mkpath(dir));
+    for(const auto &dir:{first,second}){
+        CHECK(writeFile(dir+title,"same episode"));
+        CHECK(writeFile(dir+"/.cinesync-skip","[]"));
+    }
+    CHECK(fileStamp(a).inode!=fileStamp(b).inode);
+    CHECK(writeFile(second+"/Test.S01E10.mkv","sibling"));
+    auto row=oneMovie(a);
+    auto filed=planFiling(row,root,"动画/测试/Season 01","{原名}","copy"); // no recorded identity on legacy copies
+    auto stop=std::make_shared<std::atomic_bool>(false);
+    CHECK(executeFiling(filed,stop).isEmpty());
+    for(int id:{31,32}){
+        auto cfg=home.filePath("tasks/"+QString::number(id));CHECK(QDir().mkpath(cfg));
+        QJsonObject j{{"id",id},{"name","Test S01E09"},{"staged",true},{"complete",true},{"path",id==31?first:second}};
+        if(id==31){j["organized"]=true;j["libraryDir"]=QFileInfo(filed.target).absolutePath();}
+        CHECK(writeFile(cfg+"/job.json",QJsonDocument(j).toJson()));
+    }
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("sort/default",root);prefs.setValue("roots",QStringList{root});
+    prefs.setValue("filed/"+pathKey(a+"|"+row["sample"].toString()),true);prefs.sync();
+    auto idOf=[](Desktop &desk,const QString &path){
+        for(auto v:desk.movies())if(v.toMap()["path"]==path)return v.toMap()["ident"].toInt();
+        return 0;
+    };
+    auto waitForScan=[](QSignalSpy &signalsSeen){
+        return QTest::qWaitFor([&]{return !signalsSeen.isEmpty();},5500);
+    };
+    {
+        Desktop desk(home.path(),home.filePath("no-worker"));
+        QSignalSpy scans(&desk,&Desktop::scanned);desk.action("scan");CHECK(waitForScan(scans));
+        CHECK(!idOf(desk,a)&&idOf(desk,b)&&idOf(desk,filed.target));
+        CHECK(desk.jobs().size()==2&&desk.jobs().first().toMap()["completed"].toBool());
+        // Match the two old "keep files" operations, then remove only the filed path.
+        for(int id:{32,31}){
+            scans.clear();CHECK(command(desk,id,"移除任务，保留"));CHECK(waitForScan(scans));
+        }
+        CHECK(desk.jobs().isEmpty()&&idOf(desk,b)&&!idOf(desk,a));
+        scans.clear();CHECK(eraseLocal(desk,idOf(desk,filed.target),filed.target,2,1)==2);
+        CHECK(waitForScan(scans)&&!QFileInfo::exists(filed.target));
+        CHECK(idOf(desk,a)&&idOf(desk,b)&&download::readFile(a)==download::readFile(b));
+    }
+    {
+        Desktop desk(home.path(),home.filePath("no-worker"));
+        QSignalSpy scans(&desk,&Desktop::scanned);desk.action("scan");CHECK(waitForScan(scans));
+        CHECK(desk.jobs().isEmpty()&&idOf(desk,a)&&idOf(desk,b));
+        scans.clear();CHECK(eraseLocal(desk,idOf(desk,a),a,2,1)==2);CHECK(waitForScan(scans));
+        CHECK(!QFileInfo::exists(a)&&idOf(desk,b)&&download::readFile(b)=="same episode");
+    }
+    // Restore one mock *record* to model an idle completed task with multiple files.
+    CHECK(QFile::rename(home.filePath("tasks/32/removed.json"),home.filePath("tasks/32/job.json")));
+    {
+        Desktop desk(home.path(),home.filePath("no-worker"));
+        QSignalSpy scans(&desk,&Desktop::scanned);desk.action("scan");CHECK(waitForScan(scans));
+        CHECK(idOf(desk,b));scans.clear();
+        CHECK(eraseLocal(desk,idOf(desk,b),b,2,1)==2&&waitForScan(scans));
+        CHECK(desk.jobs().size()==1&&desk.jobs().first().toMap()["completed"].toBool());
+        CHECK(desk.jobs().first().toMap()["partial"].toBool()&&!desk.jobs().first().toMap()["deleted"].toBool());
+        CHECK(desk.jobs().first().toMap()["detail"].toString().contains("部分文件已删除"));
+        CHECK(!QFileInfo::exists(b)&&download::readFile(second+"/Test.S01E10.mkv")=="sibling");
+        auto next=second+"/Test.S01E10.mkv";scans.clear();
+        CHECK(eraseLocal(desk,idOf(desk,next),next,2,1)==2&&waitForScan(scans));
+        CHECK(desk.jobs().first().toMap()["detail"]=="本地文件已删除"&&desk.jobs().first().toMap()["deleted"].toBool());
+    }
+    {
+        Desktop desk(home.path(),home.filePath("no-worker"));
+        CHECK(desk.jobs().size()==1&&desk.jobs().first().toMap()["deleted"].toBool());
+        CHECK(desk.jobs().first().toMap()["completedAt"].toLongLong()>0);
+        desk.action("bt-forget",32);CHECK(QTest::qWaitFor([&]{return desk.jobs().isEmpty();},2000));
+        CHECK(QFileInfo::exists(second+"/.cinesync-skip"));
+    }
+    qInfo()<<"Kept downloads, legacy filing, restart, exact-path deletion, completed history and sibling retention passed";
+    return 0;
+}
+
+static int migrationTest(){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto input=home.filePath("来源"),output=home.filePath("影视");
+    CHECK(QDir().mkpath(input+"/子目录")&&QDir().mkpath(output));
+    const QString stem="[Test] GNOSIA S01E01 [1080p] v2";
+    auto src=input+"/子目录/"+stem;
+    CHECK(writeFile(src+".mkv","video")&&writeFile(src+".zh.ass","sub")&&writeFile(src+".mka","audio"));
+    CHECK(writeFile(input+"/保留.mkv","other"));
+    CHECK(writeFile(input+"/未完成.mkv","some")&&writeFile(input+"/未完成.mkv.aria2","partial"));
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("sort/default",output);prefs.setValue("sort/name","覆盖旧名");
+    prefs.setValue("roots",QStringList{output});prefs.sync();
+    auto stop=std::make_shared<std::atomic_bool>(false);
+    const auto variants=home.filePath("versions");
+    CHECK(QDir().mkpath(variants));
+    for(const auto &name:{"film.mkv","film.mp4","film.zh.srt","film.1080p.mkv","film.1080p.en.ass"})
+        CHECK(writeFile(variants+"/"+name,"sample"));
+    CHECK(relatedFiles(variants+"/film.mkv").isEmpty()&&relatedFiles(variants+"/film.mp4").isEmpty());
+    CHECK(relatedFiles(variants+"/film.1080p.mkv")==QStringList{variants+"/film.1080p.en.ass"});
+    CHECK(scanForImport(input,false,stop).rows.size()==1);
+    auto result=scanForImport(input,true,stop);CHECK(result.rows.size()==2);
+    for(const auto &v:result.rows){
+        const auto r=v.toMap();if(r["path"].toString()!=src+".mkv")continue;
+        auto j=planFiling(r,output,"test","{原名}","copy");
+        CHECK(j.error.isEmpty()&&j.to.size()==3&&j.target.endsWith(stem+".mkv"));
+        CHECK(writeFile(src+".backup","keep"));
+        QFile subtitle(src+".zh.ass");CHECK(subtitle.open(QFile::Append));subtitle.write("change");subtitle.close();
+        CHECK(!executeFiling(j,stop).isEmpty()&&!QFileInfo::exists(j.target));
+        CHECK(planFiling(r,output,"test","{原名}","copy",false).from.size()==1);
+        CHECK(QDir().mkpath(output+"/test")&&writeFile(j.target,"old"));
+        CHECK(!planFiling(r,output,"test","{原名}","move").error.isEmpty());
+        CHECK(download::readFile(j.target)=="old"&&QFile::remove(j.target));
+    }
+    Desktop desk(home.path(),home.filePath("empty-worker"));
+    CHECK(desk.installed("organize")&&desk.installed("library"));
+    auto wizard=[&](bool commit){
+        bool opened=false,preview=false,chosen=false,failed=false;
+        QTimer t;t.setInterval(25);
+        QObject::connect(&t,&QTimer::timeout,[&]{
+            auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!d)return;
+            if(auto msg=qobject_cast<QMessageBox*>(d)){qWarning()<<msg->text();failed=true;msg->reject();return;}
+            if(auto edit=d->findChild<QLineEdit*>("migrationSource")){
+                if(opened||failed){d->reject();return;}
+                opened=true;edit->setText(input);
+                auto b=d->findChild<QDialogButtonBox*>();
+                for(auto button:b->buttons())if(b->buttonRole(button)==QDialogButtonBox::AcceptRole){button->click();return;}
+            }
+            if(auto tree=d->findChild<QTreeWidget*>("migrationPlan")){
+                preview=true;
+                for(int g=0;g<tree->topLevelItemCount();++g){
+                    auto group=tree->topLevelItem(g);
+                    for(int k=0;k<group->childCount();++k){
+                        auto item=group->child(k);bool select=item->text(0)==stem+".mkv";
+                        if(select)chosen=true;
+                        item->setCheckState(0,select?Qt::Checked:Qt::Unchecked);
+                    }
+                }
+                auto button=d->findChild<QPushButton*>("commitMigration");
+                if(commit&&button&&button->isEnabled()&&!failed)button->click();
+                else d->reject();
+            }
+        });
+        t.start();desk.action("migrate");t.stop();
+        return opened&&preview&&chosen&&!failed;
+    };
+    CHECK(wizard(false));CHECK(QFileInfo::exists(src+".mkv")&&desk.movies().isEmpty());
+    CHECK(!prefs.value("roots").toStringList().contains(input));
+    QSignalSpy scans(&desk,&Desktop::scanned);
+    CHECK(wizard(true));
+    CHECK(QTest::qWaitFor([&]{return !scans.isEmpty()&&!desk.movies().isEmpty();},9000));
+    auto row=desk.movies().first().toMap();const int id=row["ident"].toInt();
+    const auto dest=row["path"].toString();
+    CHECK(id>0&&dest.startsWith(output+"/")&&dest.endsWith("/"+stem+".mkv")&&download::readFile(dest)=="video");
+    const auto sub=dest.chopped(4)+".zh.ass",audio=dest.chopped(4)+".mka";
+    CHECK(download::readFile(sub)=="subchange"&&download::readFile(audio)=="audio");
+    CHECK(!QFileInfo::exists(src+".mkv")&&QFileInfo::exists(src+".backup")&&QFileInfo::exists(input+"/保留.mkv"));
+    auto erase=[&](int steps){return eraseLocal(desk,id,dest,steps);};
+    CHECK(erase(0)==1&&QFileInfo::exists(dest));
+    CHECK(erase(1)==2&&QFileInfo::exists(dest)&&QFileInfo::exists(sub));
+    CHECK(erase(3)==2&&download::readFile(dest)=="videochanged"&&QFileInfo::exists(sub));
+    scans.clear();desk.action("scan");CHECK(QTest::qWaitFor([&]{return !scans.isEmpty();},8000));
+    CHECK(erase(2)==2&&!QFileInfo::exists(dest)&&!QFileInfo::exists(sub)&&QFileInfo::exists(audio));
+    qInfo()<<"Verified isolated preview, cancel, selective migration, unchanged names, sidecars, conflict, double confirmation and changed-file refusal";
+    return 0;
+}
+
+
+
+static int titleMetadataTest(){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=home.filePath("媒体库");
+    for(QString name:{"第一组","第二组","第三组"})CHECK(QDir().mkpath(root+"/"+name));
+    CHECK(writeFile(root+"/第一组/Blue.Port.S01E01.mkv","first"));
+    CHECK(writeFile(root+"/第二组/海港来信.S01E02.mkv","second"));
+    CHECK(writeFile(root+"/第三组/海港来信.S01E03.mkv","different"));
+    CHECK(writeFile(root+"/第一组/tvshow.nfo",R"(<tvshow><title>蓝色海港</title><uniqueid type="tmdb">45</uniqueid></tvshow>)"));
+    CHECK(writeFile(root+"/第二组/tvshow.nfo","<tvshow><title>海港来信</title><tmdbid>45</tmdbid></tvshow>"));
+    CHECK(writeFile(root+"/第三组/tvshow.nfo","<tvshow><title>海港来信</title><tmdbid>46</tmdbid></tvshow>"));
+    CHECK(writeFile(root+"/Summer.Post.S01E01.mkv","fourth"));
+    CHECK(writeFile(root+"/夏日便笺.S01E02.mkv","fifth"));
+    CHECK(writeFile(root+"/白色信封.S01E03.mkv","sixth"));
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("sort/default",root);prefs.setValue("roots",QStringList{root});prefs.sync();
+    QJsonObject result{{"id",333},{"format","TV"},{"title",QJsonObject{{"romaji","Summer Post"}}},
+                       {"synonyms",QJsonArray{"夏日便笺"}}};
+    QVariantMap metadata;
+    matchArtwork({result},"Summer Post",{},true,true,&metadata);
+    CHECK(metadata["providerId"]=="anilist:333");
+    result["id"]=444;
+    auto other=result;other["id"]=555;
+    QVariantMap uncertain;
+    matchArtwork({result,other},"Summer Post",{},true,true,&uncertain);CHECK(uncertain.isEmpty());
+    QSettings index(home.filePath("titles.ini"),QSettings::IniFormat);
+    index.setValue("sample",metadata);index.sync();
+    for(int pass=0;pass<2;++pass){
+        Desktop desk(home.path(),home.filePath("no-worker"));
+        QSignalSpy scanned(&desk,&Desktop::scanned);
+        desk.action("scan");CHECK(QTest::qWaitFor([&]{return !scanned.isEmpty();},5000));QTest::qWait(150);
+        QMap<QString,int> groups;
+        int fileId=0;
+        for(const auto &v:desk.movies()){
+            const auto r=v.toMap();++groups[r["groupId"].toString()];
+            if(r["filename"]=="Summer.Post.S01E01.mkv")fileId=r["ident"].toInt();
+        }
+        CHECK(groups["series/@tmdb45"]==2&&groups["series/@tmdb46"]==1);
+        CHECK(groups["series/@anilist333"]==(pass?3:2)&&fileId>0);
+        if(!pass){
+            QTimer click;
+            QObject::connect(&click,&QTimer::timeout,[&]{
+                if(auto m=qobject_cast<QMenu*>(QApplication::activePopupWidget())){
+                    for(auto a:m->actions())if(a->text().contains("编辑作品别名")){
+                        m->setActiveAction(a);QTest::keyClick(m,Qt::Key_Return);return;
+                    }
+                    m->close();return;
+                }
+                if(auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget())){
+                    if(auto edit=d->findChild<QPlainTextEdit*>("titleAliases")){
+                        edit->setPlainText("白色信封");d->accept();
+                    }
+                }
+            });
+            click.start(30);desk.action("item",fileId);click.stop();
+            CHECK(QTest::qWaitFor([&]{return desk.titleRevision()>0;},2000));
+        }
+        desk.search("夏日便箋",false);CHECK(desk.movies().size()==3);
+    }
+    qInfo()<<"Provider metadata, NFO ID collisions, explicit aliases and restart passed";
+    return 0;
+}
+
+static int residualCacheTest(bool recycle=false){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=home.filePath("影视"),cache=root+"/.CineSync-Downloads",dir=cache+"/模拟任务";
+    const auto retired=cache+"/已移除",archive=cache+"/保留原件";
+    const auto missing=dir+"/E09.mkv",live=dir+"/E10.mkv",target=root+"/E09.mkv";
+    const auto cfg=home.filePath("tasks/51");
+    for(auto path:{dir,retired,archive,cfg,home.filePath("tasks/52"),home.filePath("tasks/53")})CHECK(QDir().mkpath(path));
+    for(auto path:{dir,retired,archive})CHECK(writeFile(path+"/.cinesync-skip","[]"));
+    CHECK(writeFile(archive+"/unknown.mkv","keep"));
+    CHECK(writeFile(dir+"/.cinesync-owner","temporary"));
+    CHECK(writeFile(missing,"nine")&&writeFile(live,"ten")&&writeFile(root+"/E10.mkv","ten"));
+    CHECK(writeFile(dir+"/unrelated.ass","keep"));
+    QJsonObject job{{"id",51},{"path",dir},{"root",root},{"staged",true},{"complete",true},{"organized",true},
+                    {"owner","temporary"},{"name","测试"},{"videoPaths",QJsonObject{{missing,target},{live,root+"/E10.mkv"}}}};
+    CHECK(writeFile(cfg+"/job.json",QJsonDocument(job).toJson()));
+    CHECK(writeFile(cfg+"/payload.json",R"([[0,"E09.mkv",4],[1,"E10.mkv",3]])"));
+    for(int id:{52,53}){
+        QJsonObject j{{"id",id},{"path",id==52?retired:archive},{"staged",true},{"complete",true}};
+        CHECK(writeFile(home.filePath("tasks/"+QString::number(id)+"/removed.json"),QJsonDocument(j).toJson()));
+    }
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("sort/default",root);prefs.setValue("roots",QStringList{root});prefs.sync();
+    Desktop desk(home.path(),home.filePath("no-worker"));
+    QSignalSpy scanned(&desk,&Desktop::scanned);
+    desk.action("scan");CHECK(QTest::qWaitFor([&]{return !scanned.isEmpty();},6000));
+    auto plan=[&](int step){
+        QTimer click;int previews=0,confirmations=0,warnings=0;
+        bool good=true;
+        QObject::connect(&click,&QTimer::timeout,[&]{
+            auto d=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!d)return;
+            if(auto msg=qobject_cast<QMessageBox*>(d)){
+                if(msg->windowTitle()=="计划已变化"){++warnings;msg->accept();return;}
+                ++confirmations;
+                if(step==1){msg->reject();return;}
+                if(step==2)good&=writeFile(target,"restored");
+                for(auto b:msg->buttons())if(msg->buttonRole(b)==QMessageBox::DestructiveRole){b->click();return;}
+                msg->reject();return;
+            }
+            auto tree=d->findChild<QTreeWidget*>();if(!tree)return;
+            ++previews;
+            int enabled=0;
+            for(int i=0;i<tree->topLevelItemCount();++i){
+                auto item=tree->topLevelItem(i);
+                if(!(item->flags()&Qt::ItemIsUserCheckable))continue;
+                ++enabled;
+                good&=item->checkState(0)==Qt::Unchecked;
+                good&=item->text(0)=="已移除"||item->text(0)=="E09.mkv";
+                item->setCheckState(0,Qt::Checked);
+            }
+            if(enabled!=2)for(int i=0;i<tree->topLevelItemCount();++i)qInfo()<<tree->topLevelItem(i)->text(0)<<tree->topLevelItem(i)->text(1);
+            good&=enabled==2;
+            if(!step||!good){d->reject();return;}
+            auto buttons=d->findChild<QDialogButtonBox*>();
+            for(auto b:buttons->buttons())if(buttons->buttonRole(b)==(recycle?QDialogButtonBox::ActionRole:QDialogButtonBox::DestructiveRole)){b->click();return;}
+            d->reject();
+        });
+        click.start(25);desk.action("bt-cache",0);click.stop();
+        return good&&previews==1&&confirmations==(step?1:0)&&warnings==(step==2?1:0);
+    };
+    CHECK(plan(0)&&plan(1)&&QFileInfo::exists(missing)&&QFileInfo::exists(retired));
+    CHECK(plan(2)&&QFileInfo::exists(missing)&&QFileInfo::exists(retired));
+    CHECK(QFile::rename(target,root+"/separate-copy.mkv"));
+    scanned.clear();CHECK(plan(3));
+    CHECK(QTest::qWaitFor([&]{return !scanned.isEmpty();},6000));
+    CHECK(!QFileInfo::exists(missing)&&!QFileInfo::exists(retired));
+    CHECK(download::readFile(live)=="ten"&&download::readFile(archive+"/unknown.mkv")=="keep");
+    CHECK(download::readFile(dir+"/unrelated.ass")=="keep"&&download::readFile(root+"/separate-copy.mkv")=="restored");
+    CHECK(desk.jobs().size()==1&&desk.jobs().first().toMap()["partial"].toBool());
+    qInfo()<<"Cache inspection, opt-in only, cancel, restored target veto, retained files, history and marker cleanup passed";
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    const bool online = app.arguments().contains("--online-search");
+#ifdef Q_OS_WIN
+    if(app.arguments().contains("--history-preview")){
+        for(const auto &face:{"msyh.ttc","msyhbd.ttc","segoeui.ttf"}){
+            auto file=qEnvironmentVariable("WINDIR")+"/Fonts/"+face;
+            if(QFileInfo::exists(file))QFontDatabase::addApplicationFont(file);
+        }
+    }
+#endif
+    app.setProperty("offlineArtwork", !online);
+    if(app.arguments().contains("--metadata"))return titleMetadataTest();
+    if(app.arguments().contains("--residual"))return residualCacheTest();
+    if(app.arguments().contains("--migration"))return migrationTest();
+    if(app.arguments().contains("--duplicates"))return duplicateTest();
+    if(argc==3&&app.arguments().at(1)=="--magnet")return magnetLoopback(app.arguments().last());
+    if(argc==3&&app.arguments().at(1)=="--removal"){
+        CHECK(residualCacheTest(true)==0);
+        CHECK(verifiedDownload(app.arguments().last(),"trash")==0);
+        return removal(app.arguments().last());
+    }
+    if(argc==3&&app.arguments().at(1)=="--cache"){
+        for(QString mode:{"link","copy","seed","replaced"})CHECK(verifiedDownload(app.arguments().last(),mode)==0);
+        return 0;
+    }
+    if (argc == 3 && app.arguments().at(1) == "--worker")
+        return verifiedDownload(app.arguments().last());
+    QTemporaryDir home;
+    CHECK(home.isValid());
+    for (int id : {17, 18}) {
+        const auto dir = home.filePath(QString("tasks/%1").arg(id));
+        CHECK(QDir().mkpath(dir));
+        QFile file(dir + "/job.json");
+        CHECK(file.open(QFile::WriteOnly));
+        QJsonObject job{{"id", id}, {"name", QString::number(id)}, {"complete", id==18}, {"size", 100}, {"path", home.path()}};
+        CHECK(file.write(QJsonDocument(job).toJson()) > 0);
+    }
+    const auto root = home.filePath("媒体库");
+    CHECK(QDir().mkpath(root));
+    QSettings prefs(home.filePath("native.ini"), QSettings::IniFormat);
+    prefs.setValue("sort/default",root);
+    prefs.setValue("roots",QStringList{root});
+    prefs.sync();
+    Desktop desk(home.path(), home.filePath("no-worker"));
+    CHECK(desk.jobs().size() == 2);
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("screening", &desk.room);
+    engine.rootContext()->setContextProperty("voice", &desk.voice);
+    engine.rootContext()->setContextProperty("webPlayer", &desk.web);
+    engine.rootContext()->setContextProperty("desk", &desk);
+    engine.load(QUrl("qrc:/Main.qml"));
+    CHECK(!engine.rootObjects().isEmpty());
+    auto win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    CHECK(win);
+    win->setProperty("mode", 0);
+    win->show();
+    auto library = win->findChild<QQuickItem *>("library");
+    CHECK(library);
+    if(app.arguments().contains("--hover"))return titleHoverTest(win,library);
+    if(app.arguments().contains("--titles"))return titleTest(desk,library,root);
+    if (online) return searchArt(desk, library, home.path(), true);
+    library->setProperty("downloading", true);
+    QTest::qWait(250);
+    auto bar = win->findChild<QQuickItem *>("downloadBar");
+    CHECK(bar);
+    auto pane = bar->parentItem();
+    while (pane && !pane->property("downloads").toBool()) pane = pane->parentItem();
+    CHECK(pane);
+    auto grid = bar->property("view").value<QQuickItem *>();
+    CHECK(grid && grid->isVisible());
+    auto rows = desk.jobs();
+    CHECK(pane->property("completedCount").toInt()==1&&pane->property("activeCount").toInt()==1);
+    if(argc==3&&app.arguments().at(1)=="--history-preview"){
+        QVariantList samples;
+        for(int i=0;i<3;++i){
+            auto r=rows.last().toMap();
+            r["title"]=QStringList{"[Test] GNOSIA [09][1080p HEVC][CHS&CHT].mkv",
+                                    "[Test] 星海漫游 [01-12][1080p][CHS]",
+                                    "[Test] 脑洞学生会 [09][1080p HEVC][CHS&CHT].mkv"}.at(i);
+            r["detail"]=QStringList{"","部分文件已删除（1/12）","本地文件已删除"}.at(i);
+            r["deleted"]=i==2;r["partial"]=i==1;r["ident"]=20+i;
+            r["sub"]=QStringList{"2026-12-17 16:22    932.46 MiB","2026-12-17 16:18    5.60 GiB","2026-12-17 16:09    482.23 MiB"}.at(i);
+            samples<<r;
+        }
+        pane->setProperty("rows",samples);pane->setProperty("completedTab",true);
+        QTest::qWait(400);
+        auto shot=win->grabWindow();
+        CHECK(!shot.isNull()&&shot.save(app.arguments().last()));return 0;
+    }
+    for(const auto &tab:{"completedDownloads","activeDownloads"}){
+        auto group=pane->findChild<QQuickItem *>(tab);CHECK(group&&group->isVisible());
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,group->mapToScene({10,10}).toPoint());
+        QTest::qWait(80);
+        auto current=grid->property("currentItem").value<QQuickItem *>();
+        CHECK(current&&grid->property("count").toInt()==1);
+        CHECK(current->property("row").toMap()["ident"].toInt()==(QString(tab)=="completedDownloads"?18:17));
+    }
+    for (auto button : {Qt::LeftButton, Qt::RightButton}) {
+        QPointer<QQuickItem> tile = grid->property("currentItem").value<QQuickItem *>();
+        CHECK(tile);
+        QSignalSpy actions(pane, SIGNAL(action(QString,int)));
+        CHECK(actions.isValid());
+        bool refreshed = false, stable = false, removed = false;
+        QTimer progress;
+        QObject::connect(&progress, &QTimer::timeout, [&] {
+            auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            progress.stop();
+            auto row = rows.first().toMap();
+            row["fraction"] = button == Qt::LeftButton ? .45 : .85;
+            rows.first() = row;
+            // Keep the menu open through a frame after a progress report and a list reset.
+            // Qt defers deleting delegates, so closing the menu immediately hides the bug.
+            pane->setProperty("rows", rows);
+            QTimer::singleShot(100, menu, [&, menu] {
+                stable = tile && tile == grid->property("currentItem").value<QQuickItem *>()
+                      && tile->property("row").toMap().value("fraction") == rows.first().toMap().value("fraction");
+                pane->setProperty("rows", QVariantList{});
+                QTimer::singleShot(100, menu, [&, menu] {
+                    removed = tile.isNull();
+                    refreshed = true;
+                    if(button==Qt::RightButton)for(auto a:menu->actions())if(a->text()=="移除任务，保留文件"){
+                        menu->setActiveAction(a);QTest::keyClick(menu,Qt::Key_Return);return;
+                    }
+                    menu->close();
+                });
+            });
+        });
+        progress.start(25);
+        QTest::mouseClick(win, button, Qt::NoModifier, tile->mapToScene({80, 40}).toPoint());
+        CHECK(QTest::qWaitFor([&]{return refreshed;}, 2000));
+        CHECK(stable);
+        CHECK(removed);
+        CHECK(actions.size() == 1 && actions.first().at(1).toInt() == 17);
+        pane->setProperty("rows", rows);
+        QTest::qWait(60);
+    }
+    CHECK(desk.jobs().size() == 1 && desk.jobs().first().toMap().value("ident").toInt() == 18);
+    CHECK(QFile::exists(home.filePath("tasks/17/removed.json")));
+    CHECK(searchArt(desk, library, home.path(), false) == 0);
+    library->setProperty("online",false);
+    QVariantList versions;
+    for(int i:{1,9,10}){
+        QString ep=i==1?"S01E01":"S01E09";
+        versions<<QVariantMap{{"ident",i},{"filename","Test."+ep+".mkv"},{"folder","Season 01"},
+                             {"title","Test"},{"ep",ep},{"groupId","series/test"},{"seriesName","Test"}};
+    }
+    library->setProperty("rows",versions);library->setProperty("chosen","series/test");library->setProperty("fileId",9);
+    CHECK(library->property("selectedId").toInt()==9);
+    library->setProperty("managedEpisode","S01E09");versions.removeAt(1);library->setProperty("rows",versions);
+    CHECK(library->property("selectedId").toInt()==10);
+
+    // Simulate late DHT readiness without a clock delay or a public lookup.
+    using std::chrono::seconds;
+    Discovery cold;
+    CHECK(cold.poll(seconds(4),0,0)==Discovery::None);
+    CHECK(cold.poll(seconds(7),8,0)==Discovery::Dht);
+    CHECK(cold.poll(seconds(8),12,0)==Discovery::None);
+    CHECK(cold.poll(seconds(30),12,0)==Discovery::All);
+    CHECK(cold.poll(seconds(74),12,0)==Discovery::None);
+    CHECK(cold.poll(seconds(75),12,0)==Discovery::All);
+    CHECK(cold.poll(seconds(254),12,0)==Discovery::None);
+    CHECK(cold.poll(seconds(255),12,0)==Discovery::All);
+    Discovery slow;
+    CHECK(slow.poll(seconds(30),0,0)==Discovery::All);
+    CHECK(slow.poll(seconds(48),3,0)==Discovery::Dht);
+    Discovery connected;
+    CHECK(connected.poll(seconds(5),1,1)==Discovery::None);
+    CHECK(connected.poll(seconds(30),1,1)==Discovery::All);
+
+    // No real worker or network. Base32 and hex for the same hash must share
+    // one task, while distinct content with the same name must stay separate.
+    const QStringList digests{"0123456789012345678901234567890123456789","AERUKZ4JAERUKZ4JAERUKZ4JAERUKZ4J","1123456789012345678901234567890123456789"};
+    CHECK(download::identity(digests[0])==download::identity(digests[1]));
+    CHECK(download::identity(QString(32,'A')).isEmpty());
+    CHECK(download::magnet("magnet:?xt=urn:btih:"+digests[1]+"&tr=udp%3A%2F%2Fexample.org%3A80").contains("&tr="));
+    for(int n=0;n<digests.size();++n){
+        QTimer accept;
+        QObject::connect(&accept,&QTimer::timeout,[&]{
+            if(auto input=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){
+                input->setTextValue("magnet:?xt=urn:btih:"+digests[n]+"&dn=GNOSIA");input->accept();
+            }
+        });
+        accept.start(20);desk.action("bt-magnet");
+        CHECK(desk.jobs().size()==(n<2?2:3));
+    }
+    const auto staged = root + "/.CineSync-Downloads/GNOSIA";
+    CHECK(QFileInfo::exists(staged + "/.cinesync-incomplete"));
+    CHECK(QFileInfo::exists(staged + " (2)/.cinesync-incomplete"));
+    desk.search("古諾西亞",true);CHECK(desk.jobs().size()==2);
+    CHECK(QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+    return 0;
+}

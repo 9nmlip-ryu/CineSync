@@ -1,8 +1,9 @@
-importScripts('video-id.js','server.js','local-update.js');
+importScripts('video-id.js','server.js','bookmark.js','local-update.js');
 let joiningNow=false;
 const ports=new Map(), requests=new Map();
 let mode=null,bound=null,desktop=null,ds={},active=null,ws=null,room=null,me=null,lastError='',rtt=0,delta=0;
 let serial=0,page=null,local=null,lastSend=0,lastNav='',lastNavAt=0,lastHold='',pending=0,lastMsg=0;
+let manualRequested=0;
 const random=()=>crypto.randomUUID().replaceAll('-','');
 // ---- 可信同步服务器与建房码（建房码用不可导出的 AES-GCM 密钥加密后保存）
 let trusted=[],lastUntrusted='',vaultKey=null;
@@ -68,7 +69,7 @@ function bind(id){
       tabPost(bound,{t:'cmd',op:'unbound'});
       chrome.action.setBadgeText({tabId:bound,text:''}).catch(()=>{});
     }
-    bound=id; local=page=null;lastHold='';lastNav='';lastSend=0;
+    bound=id; local=page=null;lastHold='';lastNav='';lastSend=manualRequested=0;
     session.set({bound:id});
   }
   if(id!=null)tabPost(id,{t:'cmd',op:'bound',desktop:mode==='desktop'});
@@ -77,7 +78,9 @@ function bind(id){
 function navigate(url,force=false){
   let u;try{u=new URL(url);}catch{return;}
   if(!['https:','http:'].includes(u.protocol)||u.username||u.password)return;
-  if(mode==='cloud'&&!movie(url))return;
+  const watch=movie(url);
+  if(!watch)return;
+  url=watch.url;
   if(bound==null)return;
   if(!force && lastNav===url&&Date.now()-lastNavAt<5500)return;
   lastNav=url;lastNavAt=Date.now();local=null;
@@ -148,7 +151,14 @@ function pushPage(){
     return;
   }
   if(me===room.leader){
-    if(room.page?.id!==page.id)send(ws,{t:'page',url:page.url});
+    if(room.page?.id===page.id){manualRequested=0;return;}
+    if(page.id==='local'){
+      if(!manualRequested)manualRequested=Date.now();
+      send(ws,{t:'page',local:true});
+    }else{
+      manualRequested=0;
+      send(ws,{t:'page',url:page.url});
+    }
   }else if(room.page&&page.id!==room.page.id)navigate(room.page.url);
 }
 function apply(force=false){
@@ -255,9 +265,14 @@ async function beginCloud(msg,id){
   bind(id);connectCloud();
 }
 function fromPage(p,msg,tab,key){
+  if((msg.t==='watchPulse'||msg.t==='frameVideo')&&key!==tab+':0'){
+    if(msg.t==='watchPulse'&&p.sender.tab.incognito)return;
+    ports.get(tab+':0')?.postMessage({t:msg.t});
+    return;
+  }
   if(tab!==bound)return;
   if(msg.t==='page'&&key===bound+':0'){
-    const next=mode==='cloud'?movie(msg.url):{id:msg.pageId,url:msg.url};
+    const next=movie(msg.url)||{id:'local',url:''};
     if(next?.id!==page?.id){local=null;lastHold='';lastSend=0;lastNav='';}
     page=next;
     if(mode==='cloud'){
@@ -266,8 +281,15 @@ function fromPage(p,msg,tab,key){
     }
   }
   if(msg.t==='state'){
-    if(mode==='cloud'&&msg.pageId!==page?.id)return;
-    if(local&&local.tab!==key&&local.size>msg.size&&Date.now()-local.rx<1600)return;
+    if(!page)return;
+    // Embedded players use their parent watch page for room identity.
+    if(key!==tab+':0')msg={...msg,pageId:page.id,url:page.url};
+    if(msg.pageId!==page.id)return;
+    if(local&&local.tab!==key){
+      if(local.size>=msg.size&&Date.now()-local.rx<1600)return;
+      if(mode==='desktop')send(desktop,{t:'gone',tab:local.tab});
+      local=null;
+    }
     const initial=!local;local={...msg,tab:key,rx:Date.now()};
     if(mode==='cloud'&&room&&room.page&&(page?.id===room.page.id||room.page.id==="local"&&page)){
       const reason=msg.ad?'ad':msg.buffering&&msg.playing?'buffering':'';
@@ -392,20 +414,25 @@ async function handle(m,sender){
   if(m.op==='status'){
     if(online(desktop)){const info=await desktopCall({t:'status_req'});if(info.ok)statusDesktop(info);}
     const {name}=await prefs.get(['name']);
-    return {ok:true,bound,here:id===bound,desktop:online(desktop),connected:ready(),inRoom:ds.connected,
+    const unsupported=active&&me===room?.leader&&manualRequested&&Date.now()-manualRequested>5000;
+    return {ok:true,bound,here:id===bound,desktop:online(desktop),connected:ready()&&!unsupported,inRoom:ds.connected,
       active:!!active,name:name||ds.nickname,cloudDesktop:ds.cloud,localRoom:(room?.page?.id==='local'||ds.localRoom),link:active?.link||ds.room_link||'',
       me,leader:room?.leader,host:room?.host,all:room?.all,members:room?.members,waiting:room?.waiting,
-      error:lastError||ds.error,rtt:mode==='cloud'?rtt:0,video:!!local&&Date.now()-local.rx<4000};
+      error:unsupported?'此服务器尚不支持普通网页建房，请使用桌面版建房或升级同步服务':lastError||ds.error,
+      rtt:mode==='cloud'?rtt:0,video:!!local&&Date.now()-local.rx<4000};
   }
   if(m.op==='create'||m.op==='join'){
     // 桌面版在线时由桌面版按它自己的可信列表校验
     if(m.op==='join' && !online(desktop) && !m.link?.startsWith('cinesync://'))invite(m.link);
-    if(m.op==='create' && sender.tab && !movie(sender.url||sender.tab.url))return {ok:false,text:'请在 B站或 YouTube 的视频页创建房间'};
-    if(!online(desktop)&&desktop?.readyState===0)await new Promise(r=>setTimeout(r,220));
-    if(m.op==='create' && !sender.tab && (m.server||DEFAULT_SERVER).startsWith('https:')){
-      const current=await chrome.tabs.get(id);
-      if(!movie(current.url))return {ok:false,text:'请在 B站或 YouTube 的视频页创建房间'};
+    if(m.op==='create'){
+      const url=sender.tab?sender.url:(await chrome.tabs.get(id)).url;
+      if(!/^https?:\/\//i.test(url))return {ok:false,text:'请在普通网页的视频播放页创建房间'};
+      if(!movie(url)){
+        const video=await chrome.tabs.sendMessage(id,{op:'hasVideo'},{frameId:0}).catch(()=>false);
+        if(!video)return {ok:false,text:'未发现网页视频，请播放正片或刷新网页后重试'};
+      }
     }
+    if(!online(desktop)&&desktop?.readyState===0)await new Promise(r=>setTimeout(r,220));
     if(online(desktop)){
       if(ds.version&&ds.version.startsWith('2.3.'))throw Error('请同步更新桌面版至 2.5，或退出桌面版使用网页房间');
       lastError='';
@@ -428,7 +455,29 @@ async function handle(m,sender){
   else if(['request','control','give','deny'].includes(m.op))send(ws,{t:m.op,on:m.on,all:m.all,to:m.to});
   return {ok:true};
 }
+async function trackEpisode(m,s){
+  if(!s.tab||s.tab.incognito||s.frameId!==0||s.id!==chrome.runtime.id||!m.title||m.title.length>140||
+     !m.episode||m.episode.length>36||!s.url||!s.documentId)return {};
+  // sender.url can still point at the initial document after pushState.
+  const url=episodeAddress(m.href);
+  if(!url)return {done:true};
+  if(new URL(s.url).origin!==new URL(url).origin)return {};
+  const key=await bookmarkKey(new URL(url).host,m.title);
+  // The local client only sees a hash unless this is an existing, followed title.
+  const row=await libraryCall({op:'lookup',key});
+  if(!(row.id<0)||!row.tracking)return {done:true};
+  const tab=await chrome.tabs.get(s.tab.id);
+  if(!tab.active||tab.incognito)return {};
+  const current=await chrome.tabs.sendMessage(tab.id,{op:'watchCheck'},{documentId:s.documentId});
+  if(episodeAddress(current?.href)!==url||current.title!==m.title||current.episode!==m.episode)return {};
+  const result=await libraryCall({op:'track',id:row.id,key,url,episode:m.episode});
+  return {done:!!result.ok};
+}
 chrome.runtime.onMessage.addListener((m,s,cb)=>{
+  if(m.t==='episode'){
+    trackEpisode(m,s).then(cb).catch(()=>cb({}));
+    return true;
+  }
   if(m.t!=='ui')return;
   const joining=m.op==='create'||m.op==='join';
   if(joining && joiningNow){cb({ok:false,text:'正在连接房间'});return;}
