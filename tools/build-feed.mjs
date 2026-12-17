@@ -10,7 +10,7 @@ if(!src||!dst||!betaDir||!/^\d+\.\d+\.\d+$/.test(version||""))throw Error("Expec
 const source=resolve(src),output=resolve(dst);
 const key=createPrivateKey(readFileSync(0));
 const publicKey=createPublicKey(key).export({format:"jwk"});
-if(publicKey.crv!=="Ed25519"||Buffer.from(publicKey.x,"base64url").toString("base64")!=="2falAWI0TI9CjpNAY16kZ20T1uP7/IlDmOWbckxcl6U=")
+if(publicKey.crv!=="Ed25519"||Buffer.from(publicKey.x,"base64url").toString("base64")!=="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=")
     throw Error("Unexpected release key");
 mkdirSync(output,{recursive:true});
 if(output===source||output.startsWith(source+sep)||readdirSync(output).length)throw Error("Use an empty, separate output directory");
@@ -21,5 +21,5 @@ for(const channel of ["stable","beta"]){
     if(data.length>1024*1024)throw Error("Manifest exceeds the client limit");
     const sig=sign(null,data,key).toString("base64");
     writeFileSync(join(output,channel+".json"),data,{flag:"wx"});
-    writeFileSync(join(output,channel+".json.sig"),JSON.stringify({key:"cinesync-2026-12",sig}),{flag:"wx"});
+    writeFileSync(join(output,channel+".json.sig"),JSON.stringify({key:"cinesync-release-20261217",sig}),{flag:"wx"});
 }

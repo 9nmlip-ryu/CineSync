@@ -10,6 +10,9 @@ node_modules/
 *.log
 *.pem
 *.pfx
+*.dpapi
+*.csaddon
+*.csmodule
 *.key
 *.dmp
 *.torrent

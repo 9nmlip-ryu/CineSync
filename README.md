@@ -6,6 +6,8 @@
 
 **macOS 15+ · v1.0.0** · [Apple 芯片版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-arm64.dmg) · [Intel 版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.0.0/CineSync-v1.0.0-macOS-x86_64.dmg) · [安装与平台差异](desktop/mac/README.md)
 
+**Windows 升级提示**　v1.1.0 更换了更新签名公钥。使用 v1.0.0 或旧开发版的用户请从上方下载安装包，退出旧版后手动升级一次。此后可在「设置 → 关于与更新」中检查新版。
+
 Mac 版使用临时签名，尚未通过 Apple 公证。下载后核对校验值，将应用拖入「应用程序」。
 
 ![同步观影房间、座位与播放控制](docs/room.png)

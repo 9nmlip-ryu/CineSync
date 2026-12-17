@@ -75,7 +75,7 @@ QByteArray download(const QUrl &url,qint64 limit,int redirects=0){
 QJsonObject validate(QByteArray data,QByteArray signature,QString channel,QByteArray key){
     auto sig=QJsonDocument::fromJson(signature).object();
     auto bytes=QByteArray::fromBase64(sig["sig"].toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
-    require(sig["key"]=="cinesync-2026-12"&&bytes.size()==64&&key.size()==32,"签名格式不正确");
+    require(sig["key"]=="cinesync-release-20261217"&&bytes.size()==64&&key.size()==32,"签名格式不正确");
     auto pub=EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519,nullptr,reinterpret_cast<const uchar*>(key.constData()),32);
     auto ctx=EVP_MD_CTX_new();
     bool ok=pub&&ctx&&EVP_DigestVerifyInit(ctx,nullptr,nullptr,nullptr,pub)==1&&
@@ -166,7 +166,7 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app)
 QJsonObject loadRelease(const QUrl &base,const QString &channel){
     auto data=download(base.resolved(QUrl(channel+".json")),1024*1024);
     auto sig=download(base.resolved(QUrl(channel+".json.sig")),4096);
-    return validate(data,sig,channel,QByteArray::fromBase64("2falAWI0TI9CjpNAY16kZ20T1uP7/IlDmOWbckxcl6U="));
+    return validate(data,sig,channel,QByteArray::fromBase64("ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY="));
 }
 }
 bool releaseTest(QUrl base,QString old){
@@ -195,7 +195,7 @@ bool updateTest(const QUrl &fixture){
     if(safe("../bin")||safe("sub/C:/app")||safe("x/./file")||safe("/a")||!safe("worker/app.dll"))return false;
     if(versionParts(version)>=versionParts("3.0.0"))return false;
     try{
-        validate("{}",R"({"key":"cinesync-2026-12","sig":"bad"})","stable",{});
+        validate("{}",R"({"key":"cinesync-release-20261217","sig":"bad"})","stable",{});
         return false;
     }catch(const QString &){}
     if(fixture.isEmpty())return true;

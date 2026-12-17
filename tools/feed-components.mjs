@@ -14,7 +14,8 @@ function scan(root) {
         const path = join(root,file), stat = lstatSync(path), rel = file.split(sep).join("/");
         if (stat.isDirectory()) continue;
         if (!stat.isFile() || !/^(CineSync\.exe$|app\/|docs\/|extension\/)/.test(rel) ||
-            /\.(ini|pem|key|sqlite|db|log|py|pyd|torrent|dmp|pdb)$/i.test(rel)) throw Error("Unexpected file "+rel);
+            /^(app\/addon\/)|(?:^|\/)(?:provider\.dll|Bridge\.exe|PersonalRuntime\.exe|private-build\.json|runtime-approval\.json)$/i.test(rel) ||
+            /\.(ini|pem|pfx|key|dpapi|csaddon|csmodule|sys|sqlite|db|log|py|pyd|torrent|dmp|pdb)$/i.test(rel)) throw Error("Unexpected file "+rel);
         const app = rel.startsWith("extension/") || rel==="docs/README.md" || rel==="app/imageformats/qwebp.dll" ||
             (/\.exe$/i.test(rel) && rel!=="app/ffmpeg.exe");
         groups[app?"app":"runtime"][rel] = hash(readFileSync(path));

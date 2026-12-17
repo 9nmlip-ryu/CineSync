@@ -98,6 +98,8 @@ MUMBLE_TEST_PASSWORD=<服务器密码> build-mumble/CineSyncMumbleProbe <主机>
 
 发布者用 Node.js 和 PowerShell 7 执行 `node tools/build-feed.mjs 正式版部署目录 空输出目录 版本号 测试版部署目录`，从标准输入传入 Ed25519 发布密钥。只使用已通过打包校验的干净部署目录。不要将密钥放入部署目录、仓库、命令行参数或日志。
 
+v1.1.0 起使用新的更新验签公钥。已用 Windows DPAPI 在当前账户下保护发布密钥的维护者，可以使用 `pwsh -File tools/sign-feed.ps1 -KeyFile <受保护的密钥文件> -Stable <正式版目录> -Beta <测试版目录> -OutputDirectory <空目录> -Version 1.1.0`。受保护的文件仍需与代码和分发包分开存放。公开仓库只包含验签用的公钥。
+
 将生成的四个组件包（正式应用、测试应用、共用运行库和旧版升级兼容入口）、两个渠道的 JSON 清单和两份签名作为同一正式 Release 的独立附件上传。发布前用 `CineSyncDesktopTests.exe --test-release 更新目录 旧版目录` 验证复用旧文件的升级，再将最后一个参数替换为 `-` 验证全量下载。测试使用临时目录，不会切换正在使用的版本。
 
 ## 浏览器扩展测试

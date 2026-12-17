@@ -17,7 +17,7 @@ try{
   const sig=sign(null,Buffer.from(data),privateKey).toString("base64");
   writeFileSync(join(stage,"test.pub"),Buffer.from(publicKey.export({format:"jwk"}).x,"base64url"));
   writeFileSync(join(stage,"beta.json"),data);
-  writeFileSync(join(stage,"beta.json.sig"),JSON.stringify({key:"cinesync-2026-12",sig}));
+  writeFileSync(join(stage,"beta.json.sig"),JSON.stringify({key:"cinesync-release-20261217",sig}));
   execFileSync(runner,["--test-upgrade",stage],{stdio:"inherit",windowsHide:true,timeout:60000});
 }finally{
   if(resolve(stage).startsWith(resolve(tmpdir())+sep+"cinesync-upgrade-"))
