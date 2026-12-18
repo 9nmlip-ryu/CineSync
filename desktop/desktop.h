@@ -56,6 +56,8 @@ public:
     QVariantMap embedding() const;
     Q_INVOKABLE void embedPlayer(qreal x,qreal y,qreal width,qreal height);
     Q_INVOKABLE void releasePlayer();
+    // Ask the bound PotPlayer to toggle its own fullscreen.
+    Q_INVOKABLE void playerFullscreen();
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;

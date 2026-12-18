@@ -142,3 +142,26 @@ void Desktop::placePlayer() {
     finish();
 #endif
 }
+
+void Desktop::playerFullscreen() {
+#ifdef Q_OS_WIN
+    auto pot=reinterpret_cast<HWND>(room.activePlayer().window);
+    if(!pot||!IsWindow(pot))return;
+    // PotPlayer's own fullscreen keeps its OSD, subtitles, hotkeys and way out.
+    // 10013 is its 全屏 menu command; the key below is the fallback for builds that ignore it.
+    constexpr WPARAM fullscreenCommand=10013,sendKey=0x5010;
+    const bool was=snap.full;
+    SetForegroundWindow(pot);
+    PostMessageW(pot,WM_COMMAND,fullscreenCommand,0);
+    QTimer::singleShot(700,this,[this,pot,was]{
+        if(!IsWindow(pot))return;
+        placePlayer();
+        RECT now{};GetWindowRect(pot,&now);
+        MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
+        GetMonitorInfoW(MonitorFromWindow(pot,MONITOR_DEFAULTTONEAREST),&monitor);
+        const auto &m=monitor.rcMonitor;
+        const bool full=now.left<=m.left&&now.top<=m.top&&now.right>=m.right&&now.bottom>=m.bottom;
+        if(full==was)PostMessageW(pot,WM_USER,sendKey,VK_RETURN);
+    });
+#endif
+}

@@ -350,6 +350,11 @@ Item {
                     onClicked:roomPage.toggle("embedPlayer")
                 }
                 B.Btn {
+                    objectName:"playerFullscreen";visible:roomPage.embedded&&roomPage.embedState.available
+                    symbol:"fullscreen";size:15;pixels:13;text:roomPage.small?"":"全屏";tip:"全屏"
+                    ink:B.Theme.dim;onClicked:desk.playerFullscreen()
+                }
+                B.Btn {
                     text:roomPage.info.leading?"●  主控":roomPage.request?"取消申请":"申请主控";pixels:13
                     ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
                     onClicked:if(roomPage.info.leading)desk.roomMenu("tools");else screening.requestLead(!roomPage.request)
