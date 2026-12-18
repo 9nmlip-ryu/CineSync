@@ -205,6 +205,13 @@ ApplicationWindow {
         theater=preference==="2"&&room.online
     }
     function resizePanel(){resizeKeepingPosition(true)}
+    // 0 full window, 1 side panel only, 2 theatre only (needs an online room).
+    function setView(n){
+        if(n===2&&!room.online)return
+        if(n!==2&&theater){theater=false;if(!compact)desk.layoutValue(scene,0)}
+        if((n===1)!==compact)resizePanel()
+        if(n===2){openPage(2);theater=true;desk.layoutValue(scene,2)}
+    }
     function resizeKeepingPosition(save){
         if(maxed)showNormal()
         let gx=x,gy=y,sw=screen.virtualX+screen.width
@@ -346,7 +353,15 @@ ApplicationWindow {
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
             B.Txt {text:"CineSync";font.pixelSize:22;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
             Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.sideSpace-191,win.width-985));Layout.minimumWidth:0}
-            B.Btn {objectName:"panelButton";visible:!win.theaterOnly;symbol:"sidebar";tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()}
+            // One labelled menu for the three window views and the room layout,
+            // instead of two look-alike icons.
+            B.Btn {
+                id:viewButton;objectName:"panelButton"
+                symbol:"layout";size:17;pixels:13;text:"视图";kind:"normal";implicitHeight:34;rounding:10
+                ink:B.Theme.dim;fill:viewMenu.visible?B.Theme.selected:"transparent"
+                tip:"视图与布局"
+                onClicked:viewMenu.popup(viewButton,0,viewButton.height+4)
+            }
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:18}
@@ -370,7 +385,6 @@ ApplicationWindow {
                     enabled:win.room.canControl;onClicked:win.schedule()
                 }
                 Item {Layout.fillWidth:true}
-                B.Btn {symbol:"layout";objectName:"layoutButton";visible:win.room.online;size:19;tip:"布局与显示";onClicked:{win.openPage(2);screeningView.item.layoutMenu()}}
                 Rectangle {color:B.Theme.edge;implicitWidth:1;implicitHeight:20;Layout.leftMargin:4}
             }
             Item {Layout.fillWidth:win.compact;visible:win.compact}
@@ -387,6 +401,37 @@ ApplicationWindow {
                 }
             }
         }
+    }
+    B.ActionMenu {
+        id:viewMenu;objectName:"viewMenu"
+        readonly property var hall:win.room.online?screeningView.item:null
+        // A checkable MenuItem flips its own checked state and drops the binding;
+        // State rows put it back after acting so they keep following the window.
+        // Plain actions are State rows too, so every label lines up.
+        component State:MenuItem {
+            id:row
+            property var state:()=>false
+            signal act()
+            checkable:true;checked:state()
+            onTriggered:{act();checked=Qt.binding(()=>row.state())}
+        }
+        State {text:"完整窗口";state:()=>!win.compact&&!win.theaterOnly;onAct:win.setView(0)}
+        State {text:"仅显示侧栏";state:()=>win.compact;onAct:win.setView(1)}
+        State {text:"仅显示观影窗口";state:()=>win.theaterOnly;enabled:win.room.online;onAct:win.setView(2)}
+        MenuSeparator {visible:!!viewMenu.hall}
+        State {
+            text:"嵌入 PotPlayer 画面";visible:!!viewMenu.hall&&!!viewMenu.hall.canEmbed
+            state:()=>!!viewMenu.hall&&!!viewMenu.hall.embedded
+            onAct:{win.openPage(2);viewMenu.hall.toggle("embedPlayer")}
+        }
+        State {text:"交换左右布局";visible:!!viewMenu.hall;onAct:{win.openPage(2);viewMenu.hall.toggle("hallFlip")}}
+        State {
+            text:"播放控制";visible:!!viewMenu.hall
+            state:()=>!!viewMenu.hall&&!viewMenu.hall.saved("hallNoPlayer")
+            onAct:{win.openPage(2);viewMenu.hall.toggle("hallNoPlayer")}
+        }
+        MenuSeparator{}
+        State {text:"恢复默认布局";onAct:win.resetLayout()}
     }
     B.NavRail {
         id:nav;objectName:"navRail";z:5
@@ -438,7 +483,7 @@ ApplicationWindow {
         id:pages
         NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.81;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
         clip:true;visible:!win.compact;x:win.theaterOnly?0:win.navSize+win.sideSpace+Math.round(9*win.channelsOpen);y:61
-        width:Math.max(0,parent.width-x);height:parent.height-y
+        width:Math.max(0,parent.width-x);height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         Page {
             id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
             readonly property bool keep:desk.workspace?.runMode==="resident"
@@ -487,6 +532,46 @@ ApplicationWindow {
             id:optionsPage;shell:win;z:2
             anchors.fill:parent;visible:win.settingsShown;enabled:visible
             onDone:win.closePreferences()
+        }
+    }
+    // While the room plays but its page is not shown, a bar under the page
+    // keeps the film in reach: the same information as the mini floating window.
+    Rectangle {
+        id:syncBar;objectName:"syncBar"
+        readonly property bool shown:!win.compact&&!win.theaterOnly&&win.room.online&&(win.mode!==2||win.settingsShown)
+        readonly property var time:screening.timeline
+        readonly property var hall:screeningView.item
+        function stamp(v){return hall&&typeof hall.stamp==="function"?hall.stamp(v):""}
+        visible:shown
+        x:pages.x+8;y:pages.y+pages.height+4
+        width:Math.min(620,pages.width-24);height:56;radius:14
+        color:B.Theme.card;border.color:B.Theme.line
+        RowLayout {
+            anchors.fill:parent;anchors.leftMargin:8;anchors.rightMargin:8;spacing:10
+            B.Btn {
+                objectName:"syncBarPlay";symbol:syncBar.time.playing?"pause":"play";size:17
+                implicitWidth:40;implicitHeight:40;rounding:20;kind:"primary"
+                enabled:!!syncBar.time.ready&&win.room.canControl
+                tip:syncBar.time.playing?"暂停":"播放";onClicked:screening.toggle()
+            }
+            B.Icon {
+                Layout.preferredWidth:18;Layout.preferredHeight:18;size:18
+                name:webPlayer.selected?"browser":"film";tint:B.Theme.dim
+            }
+            ColumnLayout {
+                Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
+                B.Txt {
+                    Layout.fillWidth:true;font.pixelSize:14;font.weight:Font.DemiBold;elide:Text.ElideRight
+                    text:webPlayer.selected?webPlayer.status:win.room.local||(win.room.film?win.room.film+"  "+(win.room.ep||""):"选择本机片源")
+                }
+                B.Txt {
+                    Layout.fillWidth:true;font.pixelSize:12;color:B.Theme.dim;elide:Text.ElideRight
+                    text:(syncBar.time.ready?syncBar.stamp(syncBar.time.position)+" / "+syncBar.stamp(syncBar.time.duration)+"  ·  ":"")
+                        +(webPlayer.selected?"浏览器":Qt.platform.os==="osx"?"本地播放":desk.embedding?.shown?"PotPlayer 已嵌入":"PotPlayer")
+                        +"  ·  "+(!syncBar.time.ready?"等待片源":win.room.waiting?"等待缓冲":syncBar.time.playing?"正在播放":"已暂停")
+                }
+            }
+            B.Btn {objectName:"syncBarOpen";text:"回到同步观影";kind:"normal";onClicked:win.openPage(2)}
         }
     }
     B.RoomConnect {id:connectionWindow;shell:win}
