@@ -3,7 +3,7 @@
 #include <QVariant>
 #include <QTimer>
 #include <QSet>
-#include <QDate>
+#include <QDateTime>
 
 class Library;
 
@@ -24,6 +24,8 @@ public:
     void record(const QVariantMap &row,double position,double duration,bool done);
     void clearLog();
     Q_INVOKABLE QVariantMap month(int year,int month)const;
+    // 继续观看 on the host's home page: one card per work, newest first.
+    Q_INVOKABLE QVariantList recent(int count)const;
     // force=false skips works fetched in the last few hours.
     Q_INVOKABLE void refresh(bool force=true);
     Q_INVOKABLE void rematch(QString key);
@@ -41,6 +43,7 @@ private:
     QSet<QString> failed,unmatched;
     QVariantMap pending;
     int serial=0,running=0;
+    qint64 lastBump=0;
     bool online=false;
     QList<QVariantMap> subjects()const;
     QVariantMap subject(const QString &key)const;
@@ -50,5 +53,5 @@ private:
     void lookup(const QVariantMap &s,QString source);
     void resolve(const QVariantMap &s,QStringList order);
     void finish(const QVariantMap &s,bool ok,bool network);
-    void bump(){++serial;emit changed();}
+    void bump(){++serial;lastBump=QDateTime::currentSecsSinceEpoch();emit changed();}
 };

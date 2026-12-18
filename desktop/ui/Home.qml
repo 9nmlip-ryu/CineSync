@@ -11,6 +11,9 @@ Flickable {
     readonly property var room:shell.room
     readonly property var here:talk.online?talk.all.filter(u=>u.channel===talk.channel):[]
     readonly property int columns:width>=1040?3:width>=660?2:1
+    // 继续观看 comes from the library module's diary when it is installed.
+    readonly property var diary:shell.hasLibrary&&desk.workspace&&desk.workspace.diary?desk.workspace.diary:null
+    readonly property var recent:{diary?diary.revision:0;return diary&&visible?diary.recent(8):[]}
     function clock(value){
         const sec=Math.max(0,Math.floor(value||0))
         return [Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>("0"+n).slice(-2)).join(":")
@@ -213,6 +216,56 @@ Flickable {
                             kind:"normal";symbol:modelData.icon;text:modelData.label
                             onClicked:modelData.run()
                         }
+                    }
+                }
+            }
+        }
+
+        // Continue watching.
+        ColumnLayout {
+            objectName:"homeRecent";visible:home.recent.length>0
+            Layout.fillWidth:true;spacing:12
+            RowLayout {
+                spacing:12
+                Txt {text:"继续观看";font.pixelSize:17;font.bold:true}
+                Txt {text:"打开影视库";color:Theme.accent;font.pixelSize:Theme.textSmall
+                    MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:home.shell.openPage(0)}}
+            }
+            GridLayout {
+                id:recentGrid
+                Layout.fillWidth:true;columnSpacing:14;rowSpacing:14
+                columns:Math.max(2,Math.floor((page.width+14)/(200+14)))
+                readonly property real tileWidth:(page.width-columnSpacing*(columns-1))/columns
+                Repeater {
+                    model:home.recent.slice(0,Math.max(1,recentGrid.columns)*(home.columns>1?1:2))
+                    ColumnLayout {
+                        id:tile
+                        required property var modelData
+                        Layout.preferredWidth:recentGrid.tileWidth;Layout.maximumWidth:recentGrid.tileWidth;spacing:6
+                        Accessible.role:Accessible.Button;Accessible.name:modelData.title+" "+modelData.note
+                        Rectangle {
+                            Layout.fillWidth:true;Layout.preferredHeight:width*10/16;radius:12;clip:true
+                            color:Qt.hsla((modelData.title.charCodeAt(0)%360)/360,.35,Theme.day?.78:.24,1)
+                            Image {
+                                anchors.fill:parent;fillMode:Image.PreserveAspectCrop;asynchronous:true
+                                source:modelData.banner||modelData.poster||"";visible:status===Image.Ready
+                            }
+                            Rectangle {anchors.fill:parent;gradient:Gradient {
+                                GradientStop {position:.45;color:"transparent"}
+                                GradientStop {position:1;color:Qt.rgba(0,0,0,.62)}}}
+                            Txt {x:10;width:parent.width-20;anchors.bottom:parent.bottom;anchors.bottomMargin:8
+                                text:tile.modelData.title;color:"#ffffff";font.pixelSize:17;font.bold:true;elide:Text.ElideRight}
+                            Rectangle {anchors.fill:parent;radius:12;color:"transparent";border.color:hit.containsMouse?Theme.accent:"transparent";border.width:2}
+                            MouseArea {
+                                id:hit;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor
+                                onClicked:desk.workspace.action(tile.modelData.resume?"resume":"play",tile.modelData.ident)
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth:true;implicitHeight:4;radius:2;color:Theme.btn
+                            Rectangle {width:parent.width*(tile.modelData.progress||0);height:4;radius:2;color:Theme.accent}
+                        }
+                        Txt {Layout.fillWidth:true;text:tile.modelData.note;color:Theme.dim;font.pixelSize:Theme.textCaption;elide:Text.ElideRight}
                     }
                 }
             }

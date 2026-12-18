@@ -77,7 +77,8 @@ void Diary::record(const QVariantMap &row,double position,double duration,bool d
             {"pos",int(position)},{"dur",int(duration)},{"done",done},{"at",now.toSecsSinceEpoch()}};
     }
     lib->prefs.setValue(key,list);
-    if(added||flipped)bump();
+    // Progress shown on the home page moves at most once a minute.
+    if(added||flipped||now.toSecsSinceEpoch()-lastBump>=60)bump();
 }
 void Diary::clearLog(){
     lib->prefs.beginGroup("diary/log");
@@ -238,6 +239,48 @@ QVariantMap Diary::month(int year,int month)const{
     QVariantMap byDay;
     for(auto it=days.cbegin();it!=days.cend();++it)byDay[QString::number(it.key())]=it.value();
     return {{"days",byDay},{"follows",follows},{"today",today.year()==year&&today.month()==month?today.day():0}};
+}
+
+QVariantList Diary::recent(int count)const{
+    count=qBound(1,count,24);
+    QHash<int,QVariantMap> files;
+    for(const auto &v:std::as_const(lib->library))files.insert(v.toMap()["ident"].toInt(),v.toMap());
+    const auto index=libraryIndex(lib->prefs,[this](QVariantMap r){return lib->decorate(r);},lib->library);
+    QVariantList out;QSet<QString> works;
+    const auto today=QDate::currentDate();
+    for(int back=0;back<4&&out.size()<count;++back){
+        auto list=lib->prefs.value(logPrefix+today.addMonths(-back).toString("yyyy-MM")).toList();
+        std::sort(list.begin(),list.end(),[](const QVariant &a,const QVariant &b){return a.toMap()["at"].toLongLong()>b.toMap()["at"].toLongLong();});
+        for(const auto &v:list){
+            if(out.size()>=count)break;
+            const auto e=v.toMap();
+            const auto group=e["group"].toString();
+            const int id=e["id"].toInt();
+            if(group.isEmpty()||works.contains(group)||!files.contains(id))continue;
+            works.insert(group);
+            const auto [season,n]=episodeOf(e["ep"].toString());
+            const auto work=e["work"].toString();
+            const int position=lib->prefs.value("items/"+QString::number(id)+"/position").toInt();
+            const int duration=e["dur"].toInt();
+            QVariantMap card{{"title",work},{"group",group}};
+            if(!e["done"].toBool()&&position>0){
+                card["ident"]=id;card["resume"]=true;
+                card["progress"]=duration>0?qBound(0.,double(position)/duration,1.):0.;
+                card["note"]=n>0?episodeName(season,n).trimmed()+" · 看到 "+clock(position)
+                    :duration>position?QString("还剩 %1 分钟").arg(qMax(1,(duration-position+59)/60)):QStringLiteral("看到 ")+clock(position);
+            }else if(n>0){
+                const auto next=index.value(group+"#"+QString::number(season))["eps"].toMap().value(QString::number(n+1)).toMap();
+                if(next.isEmpty()||next["seen"].toBool())continue;
+                card["ident"]=next["ident"];card["resume"]=false;card["progress"]=0.;
+                card["note"]=QStringLiteral("下一集 · ")+episodeName(season,n+1).trimmed();
+            }else continue;
+            const auto art=lib->pictures.value(group).toMap();
+            card["banner"]=art.value("banner",art.value("thumb")).toString();
+            card["poster"]=art.value("poster").toString();
+            out<<card;
+        }
+    }
+    return out;
 }
 
 void Diary::refresh(bool force){
