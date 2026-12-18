@@ -394,12 +394,23 @@ ApplicationWindow {
     // at the rail's edge to bring the column back.
     B.Btn {
         id:channelsEdge;objectName:"channelsEdge";z:11
+        // Round handle centered on the column's right edge. While open it
+        // shows only when the pointer is near the edge; folded it stays.
+        readonly property bool near:railHandle.containsMouse||hovered
+        readonly property bool shown:win.channelsFolded||near||hold.running
         visible:!win.compact&&!win.theaterOnly
-        x:win.navSize+win.sideSpace-width/2;y:61+(win.height-61-height)/2
-        width:16;height:44;rounding:8;kind:"normal";fill:B.Theme.side
-        symbol:win.channelsFolded?"right":"left";size:12;iconColor:B.Theme.dim
+        opacity:shown?1:0
+        Behavior on opacity {NumberAnimation {duration:B.Theme.fast}}
+        // Sits just above the resize grip in the middle of the edge.
+        x:win.navSize+win.sideSpace-width/2;y:61+(win.height-61)/2-(win.channelsFolded?height/2:height+34)
+        width:24;height:24;rounding:12;kind:"normal";fill:B.Theme.card
+        symbol:win.channelsFolded?"right":"left";size:14;iconColor:B.Theme.ink
         tip:win.channelsFolded?"展开频道栏  Ctrl+B":"收起频道栏  Ctrl+B"
         onClicked:win.toggleChannels()
+        // Keep it visible briefly after the pointer leaves the edge.
+        Timer {id:hold;interval:600;running:false}
+        onNearChanged:if(!near)hold.restart()
+        Rectangle {z:-1;x:0;y:2;width:parent.width;height:parent.height;radius:12;color:"#000000";opacity:B.Theme.day?.10:.28}
     }
     component Page:Loader {
         id:view
