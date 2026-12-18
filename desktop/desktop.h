@@ -40,6 +40,8 @@ public:
     QString extensionStatus() const {return browserStatus;}
     QString extensionPath() const;
     Q_INVOKABLE bool syncExtension(bool manual=false);
+    // Number of open player windows; the room menu offers choosing one only when there are several.
+    Q_INVOKABLE int playerWindows()const;
     Q_INVOKABLE void openExtension();
     Q_INVOKABLE QVariantMap extensionInfo()const;
     Q_INVOKABLE bool copyExtensionPath();

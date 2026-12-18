@@ -514,10 +514,8 @@ int main(int argc,char **argv){
             center("playerVolume").x()>play.x()&&qAbs(center("playerVolume").y()-play.y())<=2;
     };
     ENSURE(balancedControls());
-    // 片源 opens the source menu; its first entry opens the library.
     click(item("playerTitle"));ENSURE(!app.activeModalWidget());
-    click(item("sourceButton"));
-    QTest::qWait(150);click(item("playerLibrary"));
+    click(item("playerLibrary"));
     desk.room.setLocalVolume(33);
     ENSURE(desk.room.timeline()["volume"].toInt()==33);ENSURE(win->property("mode")==0&&!lib->property("online").toBool()&&!lib->property("downloading").toBool());
     click(item("movieTab"));

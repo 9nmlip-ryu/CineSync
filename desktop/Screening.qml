@@ -93,13 +93,6 @@ Item {
         }
     }
     B.ActionMenu {
-        id:sourceMenu;objectName:"sourceMenu"
-        MenuItem {objectName:"playerLibrary";text:"影视库…";visible:!!roomPage.shell&&roomPage.shell.hasLibrary;onTriggered:roomPage.browse()}
-        MenuItem {text:"选择本机片源…";onTriggered:desk.action("manual",0)}
-        MenuItem {text:"接管播放器…";onTriggered:desk.roomMenu("bind")}
-        MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
-    }
-    B.ActionMenu {
         id:leadMenu;objectName:"leadMenu"
         MenuItem {
             objectName:"roomControl";text:"全员可控";checkable:true;enabled:roomPage.info.leading
@@ -112,6 +105,12 @@ Item {
     }
     B.ActionMenu {
         id:playOptions
+        // Fallbacks for when automatic detection picks the wrong window or track.
+        property int windows:0
+        onAboutToShow:windows=desk.playerWindows()
+        MenuItem {text:"选择要同步的 PotPlayer 窗口…";visible:playOptions.windows>1;onTriggered:desk.roomMenu("bind")}
+        MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
+        MenuSeparator{}
         MenuItem {text:"继续上次播放   "+roomPage.stamp(desk.continueAt);visible:desk.continueAt>0;enabled:roomPage.allow;onTriggered:desk.roomMenu("resume")}
         MenuItem {text:"重新同步";enabled:roomPage.time.ready;onTriggered:screening.resync(false)}
         MenuSeparator{}
@@ -353,12 +352,13 @@ Item {
                     objectName:"playerTitle";Layout.fillWidth:true;Layout.minimumWidth:0
                     text:player.titleText;font.pixelSize:roomPage.small?15:17
                 }
-                // Source actions (library, local file, take over the player) in one
-                // labelled menu; the title itself stays inert so a stray click does nothing.
+                // The library opens the module, or a file dialog when it is not installed.
                 B.Btn {
-                    id:sourceButton;objectName:"sourceButton"
-                    symbol:"library";size:15;pixels:13;text:roomPage.small?"":"片源  ▾";tip:"片源与播放器"
-                    ink:B.Theme.dim;onClicked:sourceMenu.popup(sourceButton,0,sourceButton.height+4)
+                    objectName:"playerLibrary"
+                    symbol:"library";size:15;pixels:13
+                    text:roomPage.small?"":roomPage.shell&&roomPage.shell.hasLibrary?"影视库":"打开文件"
+                    tip:roomPage.shell&&roomPage.shell.hasLibrary?"从影视库选片":"选择本机视频"
+                    ink:B.Theme.dim;onClicked:roomPage.browse()
                 }
                 // Who controls playback: one button, its menu holds 全员可控 and the handover.
                 B.Btn {

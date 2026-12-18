@@ -380,3 +380,7 @@ void Desktop::roomMenu(QString op){
         }
     }
 }
+int Desktop::playerWindows()const{
+    extern QList<PotTarget> openPlayers();
+    return int(openPlayers().size());
+}
