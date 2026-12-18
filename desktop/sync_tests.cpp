@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QThread>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QUrl>
 #include <cmath>
 #include <QTemporaryDir>
@@ -82,6 +83,35 @@ template<class P> bool until(P test,int timeout) {
 static QVariantMap film(int index,int ep,const QString &path) {
     return {{"ident",index},{"title","春日"},{"ep",QString("S01E0%1").arg(ep)},{"year","2026"},
             {"duration",500},{"bytes",520000},{"sample",QString(64,ep==1?'a':'b')},{"path",path}};
+}
+// Exercise the wire validator independently from the sender's serializer.
+static int protocolCases(){
+    RoomHost room;QTcpSocket a,b;
+    auto id=roomId(),secret=roomId();
+    QUrl url(room.listen(QHostAddress::LocalHost,0,id,secret));
+    auto send=[](QTcpSocket &s,QJsonObject o){s.write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');};
+    for(auto *s:{&a,&b}){
+        s->connectToHost(QHostAddress::LocalHost,url.port());CHECK(s->waitForConnected(1500));
+        send(*s,{{"t","hello"},{"proto",5},{"key",url.fragment()},{"uid",s==&a?id:roomId()},{"token",s==&a?secret:roomId()}});
+        CHECK(until([&]{return s->canReadLine();}));
+    }
+    auto first=QJsonDocument::fromJson(mediaData(roomId(),film(1,1,"sample")).toUtf8()).object();
+    first["work"]=QJsonObject{{"names",QJsonArray{"unsafe/path"}},{"ids",QJsonArray{}}};
+    send(a,{{"t","media"},{"data",QString::fromUtf8(QJsonDocument(first).toJson(QJsonDocument::Compact))}});
+    send(b,{{"t","resource"},{"data","barrier"}});
+    bool movie=false,barrier=false;
+    CHECK(until([&]{
+        for(auto *s:{&a,&b})while(s->canReadLine()){
+            auto m=QJsonDocument::fromJson(s->readLine()).object();
+            if(s==&a&&m["t"]=="resource")barrier=true;
+            if(s==&b&&m["t"]=="media"){
+                auto data=QJsonDocument::fromJson(m["data"].toString().toUtf8()).object();
+                movie=data["movie"]==first["movie"]&&!data.contains("work");
+            }
+        }
+        return movie&&barrier;
+    }));
+    return 0;
 }
 // A browser follower catches up on small drift by playback speed and seeks only
 // for large errors, so streaming sites are not made to rebuffer.
@@ -176,6 +206,7 @@ int main(int argc,char **argv) {
     if(app.arguments().contains("--cloud"))return cloudTest(app.arguments().last());
     if (argc>1) return integration(app.arguments().contains("--host"));
     CHECK(testAlignment()==0);
+    CHECK(protocolCases()==0);
     CHECK(browserDrift()==0);
     CHECK(Room::origin("http://example.org").isEmpty());
     Room a,b,wrong;
@@ -211,7 +242,29 @@ int main(int argc,char **argv) {
     b.useSimulator({true,false,22,500});
     int autoId=0;
     QObject::connect(&b,&Room::openLocal,[&](int id,bool automatic){if (automatic) autoId=id;});
-    b.catalogue({local,other},true);
+    auto foreign=first;
+    foreign["title"]="Inception";foreign["matchIds"]=QStringList{"imdb:tt1375666"};
+    foreign["matchNames"]=QStringList{"inception","盗梦空间","无间道"};
+    auto alt=local;alt["title"]="盗梦空间";alt["sample"]=QString(64,'d');
+    auto idOnly=alt;idOnly["ident"]=15;idOnly["title"]="开端";idOnly["matchIds"]=foreign["matchIds"];
+    auto conflict=idOnly;conflict["matchIds"]=QStringList{"imdb:tt1234567"};conflict["title"]="Inception";
+    auto traditional=alt;traditional["ident"]=16;traditional["title"]="無間道";
+    traditional["matchNames"]=QStringList{"无间道"};traditional["year"]="2025";
+    b.catalogue({alt,idOnly,traditional,conflict,other},true);
+    a.opened(a.beginOpen(),foreign,1,true);
+    CHECK(until([&]{return b.candidates().size()==3;}));
+    CHECK(!autoId&&b.candidates().first().toMap()["ident"]==15);
+    CHECK(b.candidates().last().toMap()["score"]==90);
+    auto huge=foreign;huge["title"]=QString(160,QChar(0x4e00));
+    QStringList words;for(int i=0;i<16;++i)words<<QString::number(i);
+    huge["matchNames"]=words;
+    auto data=mediaData(QString(32,'d'),huge);
+    QJsonObject frame{{"t","media"},{"from",QString(40,'a')},{"data",data}};
+    CHECK(QJsonDocument(frame).toJson(QJsonDocument::Compact).size()<=1000);
+    CHECK(!data.contains("matchNames")&&!validWork(QJsonObject{{"ids",QJsonArray{"bad"}},{"names",QJsonArray{}}}));
+    CHECK(!QJsonDocument::fromJson(mediaData(QString(32,'e'),first).toUtf8()).object().contains("work"));
+    alt["title"]=first["title"];alt["ident"]=23;
+    b.catalogue({local,other,alt},true);
     a.opened(a.beginOpen(),first,1,true);
     CHECK(until([&]{return autoId==12;}));
     b.opened(b.beginOpen(),local,1,false);

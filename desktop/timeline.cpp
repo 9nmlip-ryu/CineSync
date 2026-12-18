@@ -1,4 +1,6 @@
 #include "room.h"
+#include "mumble_wire.h"
+#include <QJsonArray>
 #include "sync_health.h"
 #include <QtConcurrentRun>
 #include <QJsonDocument>
@@ -27,10 +29,59 @@ static QString normalized(QString s) {
     static QRegularExpression noise("[^\\p{L}\\p{N}]");
     return s.normalized(QString::NormalizationForm_KC).toCaseFolded().remove(noise);
 }
+namespace {
+const QRegularExpression idPattern(R"(\A[a-z]{2,10}:[0-9A-Za-z]{1,16}\z)");
+QString nameTag(const QString &name){
+    quint64 h=14695981039346656037ULL;
+    for(QChar c:name){h^=c.unicode();h*=1099511628211ULL;}
+    return QString::number(h,16).rightJustified(16,'0').left(12);
+}
+}
+bool validWork(const QJsonObject &w){
+    static const QRegularExpression tag(R"(\A[0-9a-f]{12}\z)");
+    if(w.size()!=2||!w["ids"].isArray()||!w["names"].isArray())return false;
+    const auto ids=w["ids"].toArray(),names=w["names"].toArray();
+    if(ids.size()>4||names.size()>10)return false;
+    for(auto v:ids)if(!idPattern.match(v.toString()).hasMatch())return false;
+    for(auto v:names)if(!tag.match(v.toString()).hasMatch())return false;
+    return true;
+}
+QString mediaData(const QString &id,const QVariantMap &row){
+    // Keep movie byte-compatible with the six-field v1.2.5 contract.
+    QJsonObject body{{"id",id},{"movie",movieHint(row)}};
+    QJsonArray ids,names;
+    for(const auto &v:row.value("matchIds").toStringList())
+        if(ids.size()<4&&idPattern.match(v).hasMatch()&&!ids.contains(v))ids.append(v);
+    for(const auto &n:row.value("matchNames").toStringList()){
+        if(names.size()==10)break;
+        const auto h=nameTag(n);
+        if(!n.isEmpty()&&!names.contains(h))names.append(h);
+    }
+    while(!names.isEmpty()||!ids.isEmpty()){
+        body["work"]=QJsonObject{{"ids",ids},{"names",names}};
+        auto data=QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
+        QJsonObject frame{{"t","media"},{"from",QString(40,'s')},{"data",data}};
+        if(data.size()<=2048&&QJsonDocument(frame).toJson(QJsonDocument::Compact).size()<=mumble::pluginDataMax)return data;
+        if(!names.isEmpty())names.removeLast();else ids.removeLast();
+    }
+    body.remove("work");
+    return QString::fromUtf8(QJsonDocument(body).toJson(QJsonDocument::Compact));
+}
 void Room::catalogue(const QVariantList &rows,bool autoOpen) {
-    library=rows;
+    // Precompute once per distinct title, not once per file per incoming message.
+    QHash<QString,QString> cached;
+    library.clear();library.reserve(rows.size());
+    for(const auto &entry:rows){
+        auto row=entry.toMap();
+        const auto title=row.value("title").toString();
+        if(!cached.contains(title))cached.insert(title,normalized(title));
+        auto names=row.value("matchNames").toStringList();
+        if(!cached.value(title).isEmpty()&&!names.contains(cached.value(title)))names.append(cached.value(title));
+        row["_keys"]=names;
+        library<<row;
+    }
     automatic=autoOpen;
-    if (!hint.isEmpty()) updateMatches(false);
+    if (!hint.isEmpty()){updateMatches(false);}
     emit changed();
 }
 void Room::updateMatches(bool allowAuto) {
@@ -39,34 +90,57 @@ void Room::updateMatches(bool allowAuto) {
     QVector<unsigned int> evidence;
     QVector<int> scores(library.size());
     const auto name=normalized(hint["title"].toString());
+    const auto remoteIds=work["ids"].toArray(),tags=work["names"].toArray();
     for (const auto &v:library) {
         auto row=v.toMap();
         auto r=movieHint(row);
-        unsigned bits=(!name.isEmpty()&&normalized(r["title"].toString())==name)?1:0;
+        unsigned bits=0;
+        for(const auto &n:row.value("_keys").toStringList())
+            if(!n.isEmpty()&&(n==name||(!tags.isEmpty()&&tags.contains(nameTag(n))))){bits|=1;break;}
+        for(const auto &id:row.value("matchIds").toStringList())for(const auto remoteId:remoteIds){
+            const auto remoteKey=remoteId.toString();
+            if(id==remoteKey)bits|=2048;
+            else if(id.section(':',0,0)==remoteKey.section(':',0,0))bits|=8192;
+        }
         const auto ep=r["ep"].toString(),other=hint["ep"].toString();
         if (!ep.isEmpty()&&!other.isEmpty()) bits|=ep==other?2:4;
         else if (ep!=other) bits|=1024;
-        if (!r["year"].toString().isEmpty()&&!hint["year"].toString().isEmpty()) bits|=r["year"]==hint["year"]?8:16;
+        int year=r["year"].toString().toInt(),otherYear=hint["year"].toString().toInt();
+        if(year&&otherYear){
+            if(year==otherYear)bits|=8;
+            else if(qAbs(year-otherYear)==1&&(bits&(1|2048)))bits|=4096;
+            else if(!(bits&2048))bits|=16;
+        }
         if (hint["sample"]==r["sample"]) bits|=32;
         if (hint["bytes"]==r["bytes"]) bits|=64;
         auto a=r["duration"].toInteger(),b=hint["duration"].toInteger();
         if (a&&b) bits|=qAbs(a-b)<=5?128:qAbs(a-b)>90?256:0;
+        // An identical file is stronger evidence than inconsistent catalogue metadata.
+        if((bits&96)==96)bits&=~(8192u|16u);
         evidence.append(bits);
     }
     int exact=cs_match(evidence.data(),int(library.size()),scores.data());
     QList<int> indices;
-    for (int i=0;i<scores.size();i++) if (scores[i]) indices<<i;
-    std::stable_sort(indices.begin(),indices.end(),[&](int a,int b){return scores[a]>scores[b];});
+    for(int i=0;i<scores.size();i++)if(scores[i]){
+        indices<<i;
+    }
+    std::stable_sort(indices.begin(),indices.end(),[&](int a,int b){if(scores[a]!=scores[b])return scores[a]>scores[b];
+        return (evidence[a]&2048)>(evidence[b]&2048);});
     for (auto index:indices) {
         auto r=library[index].toMap();
         matches<<QVariantMap{{"ident",r["ident"]},{"title",QFileInfo(r["path"].toString()).fileName()},
-                            {"sub",r["sub"]},{"exact",index==exact}};
+                            {"sub",r["sub"]},{"exact",index==exact},{"score",scores[index]},
+                            {"note",scores[index]==100?"文件指纹一致":evidence[index]&256?"时长不同":
+                              evidence[index]&1024?"集数待核对":evidence[index]&2048?"编号一致":evidence[index]&4096?"年份差一年":"片名匹配"}};
         if (matches.size()==40) break;
     }
     if (!ready) notice=matches.isEmpty()?"本机暂无匹配，请添加片源或在影视库中手动选择":
         QString("本机找到 %1 个版本，请确认片源").arg(indices.size());
-    if (allowAuto && automatic && exact>=0 && indices.size()==1 && !(evidence[exact]&1024))
-        emit openLocal(library[exact].toMap()["ident"].toInt(),true);
+    if (allowAuto && automatic && exact>=0 && !(evidence[exact]&1024)){
+        const auto row=library[exact].toMap();
+        const int ident=row["ident"].toInt();
+        if(ident>0)emit openLocal(ident,true);
+    }
 }
 void Room::choose(int id) {
     for (auto &m:matches) if (m.toMap()["ident"].toInt()==id) { emit openLocal(id,false);return; }
@@ -105,7 +179,7 @@ void Room::invalidate() {
     ++*epoch;
     ready=false;
     runId.clear();alignFile.clear();alignTrack=-1;
-    ownId.clear();remoteId.clear();matches.clear();hint={};local.clear();target={};
+    ownId.clear();remoteId.clear();matches.clear();hint={};work={};local.clear();target={};
     state={};pending={};remote={};
     lastSample=lastOwn=commandAt=0;
     rememberedOffset=adjust=0;
@@ -147,8 +221,7 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
     notice="已确认本机片源";
     if (leading() && announce && validMovie(movieHint(record))) {
         ownId=roomId();
-        auto data=QJsonDocument(QJsonObject{{"id",ownId},{"movie",movieHint(record)}});
-        write({{"t","media"},{"data",QString::fromUtf8(data.toJson(QJsonDocument::Compact))}});
+        write({{"t","media"},{"data",mediaData(ownId,record)}});
         notice="已向房间分享当前影片信息";
     }
     if(loopbackEnabled&&!simulated&&!startLoopback(this))notice+=" · 无法读取系统输出";

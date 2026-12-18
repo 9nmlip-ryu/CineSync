@@ -36,7 +36,7 @@ v1.2.2 开发版支持可选的运行模式和视图恢复协议。服务绑定�
 | state | 返回 online、leading、busy、voice、sync、path、window、opening |
 | player.state / room.state | 当前播放器时间线、房间状态 |
 | room.show | 显示同步观影，由用户决定建房或加入 |
-| media.catalogue | rows 和 automatic 提供片源匹配数据 |
+| media.catalogue | rows 和 automatic 提供片源匹配数据。每行以及 media.play 的 record 可提供 matchIds（已验证的来源编号列表）和 matchNames（按优先级排列、已规范化的别名列表）。宿主只比较编号和名称，发送时只传受限编号与名称摘要，不传路径或别名原文。编号和片名只能用于候选排序。 |
 | media.generation / media.play | 先取房间代次，播放时提交 generation、record、announce、automatic，避免过期请求 |
 | media.subtitle | 提交 path、window、file，宿主校验目标后只对本机播放器生效 |
 | player.configure / history.policy | 打开播放器设置，或通过 skip 控制公共播放记录 |

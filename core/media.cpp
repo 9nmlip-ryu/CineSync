@@ -1,21 +1,23 @@
-// Match only local evidence. Titles alone can never trigger automatic opening.
+// Only a unique identical file may open automatically.
+// A shared title, identifier or a score sent by another peer never suffices.
 using uint32_t = unsigned int;
 static_assert(sizeof(uint32_t)==4);
 namespace {
 enum Evidence : uint32_t {
     sameTitle=1, sameEpisode=2, episodeConflict=4, sameYear=8,
     yearConflict=16, sameSample=32, sameSize=64, sameDuration=128,
-    durationConflict=256, confirmed=512, missingEpisode=1024
+    durationConflict=256, confirmed=512, missingEpisode=1024, sameWork=2048, nearYear=4096, idConflict=8192
 };
 int rank(uint32_t bits) noexcept {
-    if (bits & confirmed) return 110;
-    if (bits & (episodeConflict | yearConflict)) return 0;
+    if (bits & (episodeConflict | yearConflict | idConflict)) return 0;
     if ((bits & (sameSample | sameSize)) == (sameSample | sameSize))
         return (bits & durationConflict) ? 65 : 100;
-    if (!(bits & sameTitle)) return 0;
+    if (!(bits & (sameTitle | sameWork))) return 0;
     if (bits & (durationConflict | missingEpisode)) return 35;
-    return 55 + ((bits & sameEpisode) ? 20 : 0) + ((bits & sameYear) ? 10 : 0)
-              + ((bits & sameDuration) ? 10 : 0);
+    const int score=55 + ((bits & sameEpisode) ? 20 : 0) + ((bits & sameYear) ? 10 : 0)
+              + ((bits & sameDuration) ? 10 : 0) + ((bits & sameWork) ? 5 : 0)
+              + ((bits & nearYear) ? 5 : 0);
+    return score>95 ? 95 : score;
 }
 }
 extern "C"

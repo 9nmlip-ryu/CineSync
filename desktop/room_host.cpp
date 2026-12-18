@@ -269,7 +269,11 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
         auto v=QJsonDocument::fromJson(data.toUtf8()).object();
         auto movie=v["movie"];
         if (!opaque(v["id"].toString()) || (!movie.isNull() && !validMovie(movie.toObject()))) return;
-        media=QString::fromUtf8(QJsonDocument(QJsonObject{{"id",v["id"]},{"movie",movie}}).toJson(QJsonDocument::Compact));
+        QJsonObject payload{{"id",v["id"]},{"movie",movie}};
+        if(!movie.isNull()&&validWork(v["work"].toObject()))payload["work"]=v["work"];
+        const auto next=QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
+        if(next.size()>2048)return;
+        media=next;
         sendAll({{"t","media"},{"from",p.uid},{"data",media}},s);
         return;
     }

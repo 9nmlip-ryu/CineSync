@@ -169,7 +169,12 @@ static int election(){
     CHECK(named);
 
     a.useSimulator({true,false,40,600});b.useSimulator({true,false,0,600});
-    a.opened(a.beginOpen(),film(),1,false);
+    auto movie=film();movie["matchIds"]=QStringList{"tmdb:5678"};
+    auto translated=movie;translated["title"]="Spring";translated["sample"]=QString(64,'e');translated["ident"]=9;
+    b.catalogue({translated},false);
+    a.opened(a.beginOpen(),movie,1,true);
+    CHECK(until([&]{return b.candidates().size()==1;}));
+    CHECK(b.candidates().first().toMap()["note"]=="编号一致");
     b.opened(b.beginOpen(),film(),1,false);
     CHECK(until([&]{return near(b,40);}));
     a.seek(150);

@@ -21,6 +21,8 @@ void stopLoopback(Room* room);
 bool startLoopback(Room* room);
 QString roomId();
 QByteArray roomProof(const QString &key,const QString &nonce);
+bool validWork(const QJsonObject &work);
+QString mediaData(const QString &id,const QVariantMap &record);
 bool validMovie(const QJsonObject &movie);
 QJsonObject movieHint(const QVariantMap &entry);
 struct Peer {
@@ -292,7 +294,7 @@ private:
     QStringList routes;
     int port=0,route=0;
     QVariantList members,chat,matches,library;
-    QJsonObject hint;
+    QJsonObject hint,work;
     bool locked=false,automatic=false,simulated=false,ready=false,welcomed=false;
     double adjust=0,rtt=0;
     qint64 lastPing=-5000,lastSeen=0,lastBeat=-1000,lastSample=0,lastSeq=-1;

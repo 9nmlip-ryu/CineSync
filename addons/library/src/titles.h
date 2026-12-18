@@ -2,6 +2,7 @@
 #include <QVariant>
 
 namespace Titles {
+void matchKeys(QVariantMap &record);
 bool validId(const QString &id);
 QString stripIds(QString name,QStringList &ids);
 void reconcile(QVariantList &rows,QVariantList &refs);

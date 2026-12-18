@@ -8,6 +8,19 @@ bool validId(const QString &id){
     static const QRegularExpression re(R"(\A(?:imdb:tt[0-9]{6,12}|(?:tmdb|tvdb|anilist|bangumi):[1-9][0-9]{0,11})\z)");
     return re.match(id).hasMatch();
 }
+void matchKeys(QVariantMap &r){
+    QStringList ids,names;
+    auto addId=[&](const QString &id){if(validId(id)&&!ids.contains(id))ids<<id;};
+    auto addName=[&](const QString &name){
+        const auto n=key(name);
+        if(!n.isEmpty()&&!names.contains(n))names<<n;
+    };
+    for(auto field:{"autoId","providerId","groupRef"})addId(r.value(field).toString());
+    for(const auto &id:r.value("providerIds").toStringList())addId(id);
+    for(auto field:{"work","displayTitle","autoOriginal","title"})addName(r.value(field).toString());
+    for(const auto &name:r.value("aliases").toStringList())addName(name);
+    r["matchIds"]=ids;r["matchNames"]=names;
+}
 QString stripIds(QString name,QStringList &ids){
     static const QRegularExpression tags(R"((?i)[\[{【]\s*(tmdb|imdb|tvdb|bangumi|bgm|anilist)(?:id)?[\s:=_-]+((?:tt)?[0-9]{1,12})\s*[\]}】])");
     auto it=tags.globalMatch(name);

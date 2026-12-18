@@ -340,6 +340,7 @@ void Library::publishCatalogue() {
         auto key="items/"+row["ident"].toString()+"/";
         if (prefs.value(key+"hidden").toBool()||row["omitted"].toBool()||row.contains("extraKind")) continue;
         row["title"]=prefs.value(key+"name",row["title"]);
+        Titles::matchKeys(row);
         rows.append(row);
     }
 
@@ -574,6 +575,7 @@ void Library::play(QVariantMap row,bool announce,bool automatic) {
     const auto key="items/"+row["ident"].toString()+"/";
     if(prefs.value(key+"hidden").toBool())return;
     row["title"]=prefs.value(key+"name",row["title"]);
+    Titles::matchKeys(row);
     opening=row;
     subs->prepare(row);
     const auto request=call("media.generation");
