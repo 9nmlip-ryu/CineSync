@@ -93,16 +93,27 @@ Item {
         }
     }
     B.ActionMenu {
-        id:playOptions
+        id:sourceMenu;objectName:"sourceMenu"
+        MenuItem {objectName:"playerLibrary";text:"影视库…";visible:!!roomPage.shell&&roomPage.shell.hasLibrary;onTriggered:roomPage.browse()}
         MenuItem {text:"选择本机片源…";onTriggered:desk.action("manual",0)}
-        MenuItem {text:"影视库…";visible:!!desk.workspace;onTriggered:roomPage.browse()}
         MenuItem {text:"接管播放器…";onTriggered:desk.roomMenu("bind")}
         MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
-        MenuSeparator{}
+    }
+    B.ActionMenu {
+        id:leadMenu;objectName:"leadMenu"
+        MenuItem {
+            objectName:"roomControl";text:"全员可控";checkable:true;enabled:roomPage.info.leading
+            checked:!roomPage.info.locked
+            onTriggered:{screening.setLocked(!roomPage.info.locked);checked=Qt.binding(()=>!roomPage.info.locked)}
+        }
+        MenuItem {text:roomPage.request?"取消申请主控":"申请主控";visible:!roomPage.info.leading;onTriggered:screening.requestLead(!roomPage.request)}
+        MenuItem {text:"把所有人同步到我这里";enabled:roomPage.allow;onTriggered:screening.resync(true)}
+        MenuItem {text:"移交主控与房间操作…";visible:roomPage.info.leading;onTriggered:desk.roomMenu("tools")}
+    }
+    B.ActionMenu {
+        id:playOptions
         MenuItem {text:"继续上次播放   "+roomPage.stamp(desk.continueAt);visible:desk.continueAt>0;enabled:roomPage.allow;onTriggered:desk.roomMenu("resume")}
         MenuItem {text:"重新同步";enabled:roomPage.time.ready;onTriggered:screening.resync(false)}
-        MenuItem {text:roomPage.info.locked?"允许所有人控制":"仅主控可控制";enabled:roomPage.info.leading;onTriggered:screening.setLocked(!roomPage.info.locked)}
-        MenuItem {text:"把所有人同步到我这里";enabled:roomPage.allow;onTriggered:screening.resync(true)}
         MenuSeparator{}
         MenuItem {text:"房间与连接";onTriggered:roomPage.shell.connection()}
         MenuItem {text:"房间操作与分享…";onTriggered:desk.roomMenu("tools")}
@@ -342,20 +353,21 @@ Item {
                     objectName:"playerTitle";Layout.fillWidth:true;Layout.minimumWidth:0
                     text:player.titleText;font.pixelSize:roomPage.small?15:17
                 }
+                // Source actions (library, local file, take over the player) in one
+                // labelled menu; the title itself stays inert so a stray click does nothing.
                 B.Btn {
-                    objectName:"embedToggle";visible:roomPage.canEmbed
-                    symbol:"film";size:16;pixels:13;text:roomPage.small?"":"嵌入画面"
-                    tip:"嵌入画面";checked:roomPage.embedded
-                    fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
-                    onClicked:roomPage.toggle("embedPlayer")
+                    id:sourceButton;objectName:"sourceButton"
+                    symbol:"library";size:15;pixels:13;text:roomPage.small?"":"片源  ▾";tip:"片源与播放器"
+                    ink:B.Theme.dim;onClicked:sourceMenu.popup(sourceButton,0,sourceButton.height+4)
                 }
+                // Who controls playback: one button, its menu holds 全员可控 and the handover.
                 B.Btn {
-                    text:roomPage.info.leading?"●  主控":roomPage.request?"取消申请":"申请主控";pixels:13
-                    ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
-                    onClicked:if(roomPage.info.leading)desk.roomMenu("tools");else screening.requestLead(!roomPage.request)
+                    id:leadButton;objectName:"leadButton"
+                    text:(roomPage.info.leading?"●  主控":roomPage.request?"取消申请":"申请主控")
+                        +(roomPage.info.leading&&!roomPage.small?(roomPage.info.locked?" · 仅主控":" · 全员可控"):"")+"  ▾"
+                    pixels:13;ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
+                    onClicked:leadMenu.popup(leadButton,0,leadButton.height+4)
                 }
-                B.Txt {visible:!roomPage.small;text:"全员可控";font.pixelSize:13;color:B.Theme.dim}
-                B.SwitchBar {objectName:"roomControl";Accessible.name:"全员可控";checked:!roomPage.info.locked;enabled:roomPage.info.leading;onClicked:screening.setLocked(!checked)}
                 B.Btn {symbol:"more";ink:B.Theme.dim;tip:"播放与房间操作";onClicked:playOptions.popup()}
                 B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:roomPage.toggle("hallPlayerFold")}
             }
@@ -390,13 +402,6 @@ Item {
                             currentIndex=Qt.binding(()=>webPlayer.selected?1:0)
                         }
                     }
-                    B.Btn {
-                        id:libraryShortcut;objectName:"playerLibrary"
-                        anchors.verticalCenter:parent.verticalCenter
-                        visible:roomPage.shell.hasLibrary;symbol:"library";size:17
-                        text:roomPage.small?"":"影视库";tip:"打开本地资源"
-                        onClicked:roomPage.browse()
-                    }
                 }
                 RowLayout {
                     y:38;height:52;anchors.horizontalCenter:parent.horizontalCenter;spacing:roomPage.small?9:16
@@ -405,23 +410,14 @@ Item {
                         implicitWidth:52;implicitHeight:52;rounding:26;size:23;enabled:roomPage.allow;onClicked:screening.toggle()}
                     B.Btn {symbol:"next";size:26;tip:"快进 10 秒";enabled:roomPage.allow;onClicked:screening.seek(roomPage.time.position+10)}
                 }
-                // View controls sit at the bottom right, as in most video players.
+                // 全屏 acts on the picture, so it stays with the player controls.
                 Row {
                     id:viewTools;anchors.right:parent.right;y:38+(52-32)/2;height:32;spacing:roomPage.small?2:4
                     B.Btn {
                         anchors.verticalCenter:parent.verticalCenter
                         objectName:"playerFullscreen";visible:roomPage.embedded&&roomPage.embedState.available
-                        symbol:"fullscreen";size:15;pixels:13;text:roomPage.small||player.width<900?"":"全屏";tip:"全屏"
+                        symbol:"fullscreen";size:15;pixels:13;text:roomPage.small?"":"全屏";tip:"全屏"
                         ink:B.Theme.dim;onClicked:desk.playerFullscreen()
-                    }
-                    B.Btn {
-                        anchors.verticalCenter:parent.verticalCenter
-                        objectName:"theaterToggle";visible:!!roomPage.shell&&!roomPage.shell.compact
-                        symbol:"theater";size:16;pixels:13;text:roomPage.small||player.width<900?"":"影院模式"
-                        tip:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式  Esc":"影院模式"
-                        checked:!!roomPage.shell&&roomPage.shell.theaterOnly
-                        fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
-                        onClicked:roomPage.shell.setView(checked?0:2)
                     }
                 }
                 Row {
