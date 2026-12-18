@@ -29,7 +29,7 @@ Rectangle {
     }
     signal chatRequested()
     objectName:"memberCard"+person.id
-    height:332;radius:18
+    height:308;radius:18
     color:Theme.card;border.width:talking?3:1;border.color:talking?Theme.green:Theme.line
     Behavior on border.color {ColorAnimation {duration:Theme.fast}}
 
@@ -67,12 +67,6 @@ Rectangle {
         Txt {
             Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight
             text:card.person.note||card.person.name||"";font.pixelSize:Theme.textTitle;font.bold:true
-        }
-        Txt {
-            Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;font.pixelSize:Theme.textSmall
-            color:card.talking?Theme.green:card.person.mute||card.person.deaf?Theme.red:Theme.dim
-            text:card.talking?"正在说话":card.person.deaf?"已关闭声音":card.person.mute?"已闭麦"
-                :card.me?(card.speech==="ptt"?"按住说话键发言":card.speech==="gate"?"语音激活":"持续发言"):"在听"
         }
         Row {
             Layout.alignment:Qt.AlignHCenter;Layout.maximumWidth:parent.width;spacing:4;clip:true
