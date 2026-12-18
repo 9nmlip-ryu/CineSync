@@ -30,7 +30,7 @@ Rectangle {
     }
     signal chatRequested()
     objectName:"memberCard"+person.id
-    height:332;radius:18
+    height:322;radius:18
     color:Theme.card;border.width:talking?3:1;border.color:talking?Theme.green:Theme.line
     Behavior on border.color {ColorAnimation {duration:Theme.fast}}
 
@@ -42,7 +42,9 @@ Rectangle {
     Timer {id:fade;interval:220;onTriggered:card.level=0}
     // Background glow follows the voice: brighter when louder, fading out
     // after the member stops.
-    property real glow:card.talking?card.level/100:0
+    // With the system's reduced-motion setting only the green frame remains.
+    readonly property bool still:typeof desk!=="undefined"&&!!desk.reduceMotion&&desk.reduceMotion()
+    property real glow:card.talking&&!card.still?card.level/100:0
     Behavior on glow {NumberAnimation {duration:card.glow>0?120:420;easing.type:Easing.OutCubic}}
     Rectangle {
         objectName:"memberGlow";anchors.fill:parent;anchors.margins:card.border.width;radius:card.radius-card.border.width
@@ -77,22 +79,15 @@ Rectangle {
                 Icon {anchors.centerIn:parent;size:16;name:card.person.deaf?"deaf":"mute";tint:Theme.red}
             }
         }
-        // Live speaking level.
-        Rectangle {
-            Layout.alignment:Qt.AlignHCenter;implicitWidth:96;implicitHeight:4;radius:2;color:Theme.segment
-            Rectangle {
-                height:parent.height;radius:2;color:Theme.green;width:parent.width*card.level/100
-                Behavior on width {NumberAnimation {duration:90}}
-            }
-        }
         Txt {
             Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight
             text:card.person.note||card.person.name||"";font.pixelSize:Theme.textTitle;font.bold:true
         }
         Txt {
             Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;font.pixelSize:Theme.textSmall
-            color:card.talking?Theme.green:card.person.mute||card.person.deaf?Theme.red:Theme.dim
-            text:card.talking?"正在说话":card.person.deaf?"已关闭声音":card.person.mute?"已闭麦"
+            // Speaking shows through the frame and glow; this line only names the resting state.
+            color:card.person.mute||card.person.deaf?Theme.red:Theme.dim
+            text:card.talking?" ":card.person.deaf?"已关闭声音":card.person.mute?"已闭麦"
                 :card.me?(card.speech==="ptt"?"按住说话键发言":card.speech==="gate"?"语音激活":"持续发言"):"在听"
         }
         Row {

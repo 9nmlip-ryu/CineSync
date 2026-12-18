@@ -47,6 +47,8 @@ public:
     QVariantList modules() const;
     Q_INVOKABLE bool installed(const QString &key)const{return active.contains(key);}
     Q_INVOKABLE QUrl modulePage(const QString &key) const;
+    // System "reduce motion" / "show animations" preference.
+    Q_INVOKABLE bool reduceMotion() const;
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;
