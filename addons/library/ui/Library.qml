@@ -8,6 +8,7 @@ Rectangle {
     id: page
     objectName: "library"
     property bool downloadEnabled:true
+    property int downloadCount:0
     property bool closable:true
     property bool day:false
     property bool posters:true
@@ -40,10 +41,10 @@ Rectangle {
     property int fileId:0
     property string managedEpisode:""
     property bool latestFirst:true
-    readonly property color ink:day?"#1d2736":"#edf0f5"
-    readonly property color dim:day?"#4e5b70":"#a9b0bd"
-    readonly property color panel:day?"#eaeef3":"#181b22"
-    readonly property color line:day?"#c6ced9":"#303441"
+    readonly property color ink:day?"#1c2534":"#eef1f6"
+    readonly property color dim:day?"#536073":"#9aa3b2"
+    readonly property color panel:day?"#ffffff":"#161920"
+    readonly property color line:day?"#d8dee6":"#2a2f3a"
     readonly property color active:B.Theme.selected
     readonly property color accent:B.Theme.accent
     readonly property bool narrow:width<665
@@ -65,7 +66,7 @@ Rectangle {
     readonly property int versionCount:picked?picked.episode.files.length:0
     signal action(string key,int ident)
     signal search(string query)
-    color:day?"#dfe3e9":"#101216"
+    color:day?"#f3f5f8":"#0e1014"
     function choose(id) {
         managedEpisode="";chosen=id;seasonId=-1;fileId=work?work.lastId:0
         if(work && query.text) {
@@ -109,7 +110,7 @@ Rectangle {
         signal go()
         signal doubleGo()
         Behavior on color {ColorAnimation{duration:105}}
-        implicitWidth:txt.implicitWidth+(page.narrow?15:22);implicitHeight:32;radius:5
+        implicitWidth:txt.implicitWidth+(page.narrow?15:22);implicitHeight:32;radius:10
         color:primary?(hot.containsMouse?B.Theme.bright:B.Theme.brand):selected?page.active:hot.containsMouse?page.line:page.panel
         border.color:activeFocus?page.accent:primary?color:page.line
         activeFocusOnTab:true
@@ -176,20 +177,19 @@ Rectangle {
     ColumnLayout {
         anchors.fill:parent;spacing:0
         RowLayout {
-            Layout.fillWidth:true;Layout.preferredHeight:52;Layout.maximumHeight:52;Layout.leftMargin:15;Layout.rightMargin:11;spacing:17
+            Layout.fillWidth:true;Layout.preferredHeight:54;Layout.maximumHeight:54;Layout.leftMargin:15;Layout.rightMargin:11;spacing:14
             Label {objectName:"workspaceTitle";text:"影视库";font.pixelSize:18;font.bold:true;visible:page.width>530}
-            Repeater {
-                model:["搜索资源","本地资源","下载管理"]
-                delegate:Item {
-                    id:tab;required property int index;required property string modelData
-                    readonly property bool active:index===(page.downloading?2:page.online?0:1)
-                    visible:index===2?page.downloadEnabled:index===1||page.searchEnabled
-                    objectName:index===2?"openDownloads":index===0?"searchTab":"localTab"
-                    implicitWidth:76;Layout.fillHeight:true
-                    Label {anchors.centerIn:parent;text:tab.modelData;font.pixelSize:14;font.bold:tab.active;color:tab.active?page.accent:overTab.containsMouse?page.accent:page.dim}
-                    Rectangle {height:3;anchors.bottom:parent.bottom;width:parent.width;visible:tab.active;color:B.Theme.brand;radius:2}
-                    Hit {id:overTab;onClicked:page.switchPage(tab.index)}
-                }
+            Switcher {
+                id:pages
+                day:page.day
+                // Order follows use: local first, then search and downloads. Indices map to switchPage().
+                readonly property var entries:[{label:"本地资源",name:"localTab",page:1},
+                    {label:"搜索资源",name:"searchTab",page:0,on:page.searchEnabled},
+                    {label:"下载管理",name:"openDownloads",page:2,on:page.downloadEnabled,count:page.downloadCount}].filter(e=>e.on!==false)
+                model:entries
+                implicitWidth:entries.length*(page.narrow?82:96)+6
+                currentIndex:entries.findIndex(e=>e.page===(page.downloading?2:page.online?0:1))
+                onPicked:index=>{page.switchPage(entries[index].page);currentIndex=Qt.binding(()=>entries.findIndex(e=>e.page===(page.downloading?2:page.online?0:1)))}
             }
             Item {Layout.fillWidth:true}
             Btn {objectName:"trackingManager";visible:!!trackingPopup.service&&page.searchEnabled&&page.downloadEnabled;label:"追更";onGo:trackingPopup.present(0)}
@@ -216,7 +216,7 @@ Rectangle {
                     anchors.fill:parent;anchors.topMargin:12;spacing:6
                     Rectangle {
                         Layout.fillWidth:true;Layout.leftMargin:9;Layout.rightMargin:9
-                        color:page.color;radius:5;implicitHeight:35;border.color:query.activeFocus?page.accent:page.line
+                        color:page.color;radius:10;implicitHeight:35;border.color:query.activeFocus?page.accent:page.line
                         TextInput {
                             id:query;objectName:"libraryQuery";anchors.fill:parent;anchors.leftMargin:9;anchors.rightMargin:24
                             clip:true;font.pixelSize:13;color:page.ink;verticalAlignment:TextInput.AlignVCenter
@@ -243,7 +243,7 @@ Rectangle {
                                 id:entry;required property string rowKey;required property int index
                                 readonly property var modelData:workRows.byKey[rowKey]||{id:"",title:"",hue:0,caption:"",meta:"",favorite:false}
                                 readonly property bool roomy:width>=226
-                                objectName:"entry"+index;x:5;width:nav.width-17;height:roomy?70:61;radius:5
+                                objectName:"entry"+index;x:5;width:nav.width-17;height:roomy?70:61;radius:10
                                 color:modelData.id===page.chosen?page.active:navHit.containsMouse?page.line:"transparent"
                                 Behavior on color {ColorAnimation {duration:105}}
                                 Rectangle {width:3;y:10;height:parent.height-20;visible:entry.modelData.id===page.chosen;color:page.accent}
