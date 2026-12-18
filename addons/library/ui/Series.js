@@ -93,6 +93,7 @@ function group(rows,aliases) {
         if (!item) {
             item={num:desc.number,kind:desc.kind,label:r.extraKind?desc.kind+" "+pad(desc.number):desc.show?(desc.kind?desc.kind+" "+pad(desc.number):"第 "+pad(desc.number)+" 集"):"正片",
                   files:[],seen:false,code:desc.ep}
+            item.key=JSON.stringify([w.id,season.id,episodeKey])
             season.map[episodeKey]=item;season.entries.push(item);if(!r.extraKind)w.episodes++
         }
         item.files.push(r);item.seen=item.seen||!!r.seen

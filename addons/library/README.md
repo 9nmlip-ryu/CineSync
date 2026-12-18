@@ -1,6 +1,8 @@
 # 影视库原生模组
 
-CineSync v1.2.4，Windows x64，模组版本 1.1.0。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
+CineSync v1.2.5，Windows x64，模组版本 1.1.1。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
+
+1.1.1 保留分批搜索、作品和剧集刷新时的浏览位置。构建时将 SDK 的 `StableRows.qml` 编入 provider.dll，运行时无需升级宿主来提供该文件。
 
 1.1.0 提供分季追更、缺集补全、按本地版本推荐和目录增量扫描。详见 [版本说明](RELEASE-1.1.0.md)。
 
@@ -49,13 +51,13 @@ python ./addons/library/tools/prepare-transfer.py --fetch
 
 ## 打包与更新
 
-发布版本在本目录 CMakeLists.txt 的 project 中维护。版本三段各为 0 至 999，serial 按千进制生成，必须严格递增。不要使用已经签过不同内容的版本。1.0.1 用于架构迁移验收，1.0.2 用于下载器更新。1.0.3 用于运行模式与界面回收。1.0.4 用于侧栏任务状态和快捷操作。1.0.5 用于电影搜索、同名版本与附加视频。1.0.6 用于作品识别、手动归类及下载提醒。1.1.0 用于季集识别和追更。下次签名从 1.1.1 起，同步填写 notes/版本号.txt，使用不超过 500 个字符的纯文本。
+发布版本在本目录 CMakeLists.txt 的 project 中维护。版本三段各为 0 至 999，serial 按千进制生成，必须严格递增。不要使用已经签过不同内容的版本。1.0.1 用于架构迁移验收，1.0.2 用于下载器更新。1.0.3 用于运行模式与界面回收。1.0.4 用于侧栏任务状态和快捷操作。1.0.5 用于电影搜索、同名版本与附加视频。1.0.6 用于作品识别、手动归类及下载提醒。1.1.0 用于季集识别和追更。1.1.1 用于列表刷新修复。下次签名从 1.1.2 起，同步填写 notes/版本号.txt，使用不超过 500 个字符的纯文本。
 
 以下示例供下一次发布使用。先将 CMakeLists.txt 更新到未签过的新版本，再使用现有发布者的本地 DPAPI 密钥，输出选空目录。环境变量只传文件路径。不要将私钥文件放在源码、模组包、安装目录或发布目录。
 
 ```powershell
 $dev=(Resolve-Path ../Dev).Path
-$out="$dev/releases/library-1.1.0"
+$out="$dev/releases/library-1.1.2"
 ./addons/library/tools/build.ps1 -DevDir $dev -OutputDirectory $out -KeyFile $env:CINESYNC_LIBRARY_KEYFILE
 node tools/check-bundle.mjs "$out/library.csaddon"
 ```

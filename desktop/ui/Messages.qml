@@ -5,15 +5,24 @@ ListView {
     id:feed
     clip:true;spacing:12
     property string emptyHint:"还没有消息"
+    required property var entries
+    property string conversation:""
+    model:StableRows {id:lines;entries:feed.entries;keyField:"lineId"}
     property bool follow:true
+    function followLatest(){
+        if(follow&&visible&&!moving&&!bar.pressed)positionViewAtEnd()
+    }
+    onConversationChanged:{follow=true;Qt.callLater(followLatest)}
+    onMovementStarted:follow=false
     onMovementEnded:follow=atYEnd
-    onCountChanged:if(follow)Qt.callLater(positionViewAtEnd)
-    onVisibleChanged:if(visible&&follow)Qt.callLater(positionViewAtEnd)
-    ScrollBar.vertical:ScrollBar {interactive:true;onPressedChanged:if(!pressed)feed.follow=feed.atYEnd}
+    onEntriesChanged:if(follow)Qt.callLater(followLatest)
+    onVisibleChanged:if(visible&&follow)Qt.callLater(followLatest)
+    ScrollBar.vertical:ScrollBar {id:bar;interactive:true;onPressedChanged:feed.follow=!pressed&&feed.atYEnd}
     Txt {visible:!feed.count;anchors.centerIn:parent;text:feed.emptyHint;color:Theme.dim}
     delegate:Item {
         id:msg
-        required property var modelData
+        required property string rowKey
+        readonly property var modelData:lines.byKey[rowKey]||{}
         readonly property bool mine:!!modelData.mine
         width:feed.width-10;height:body.height
         Rectangle {

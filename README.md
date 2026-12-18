@@ -2,9 +2,9 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-**CineSync v1.2.4 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.4/CineSync-v1.2.4-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.4/CineSync-v1.2.4-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.4/CineSync-v1.2.4-SHA256SUMS.txt)
+**CineSync v1.2.5 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.5/CineSync-v1.2.5-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.5/CineSync-v1.2.5-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.5/CineSync-v1.2.5-SHA256SUMS.txt)
 
-[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.2.4) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
+[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.2.5) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
 
 当前提供 Windows 10 和 11 的 64 位版本。可在「设置 → 关于与更新」检查新版。macOS 暂停维护。
 
@@ -29,7 +29,7 @@
 
 ## 影视库
 
-随附[影视库 1.1.0](addons/library/README.md)和下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
+随附[影视库 1.1.1](addons/library/README.md)和下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
 
 - **本地资源**按作品、季和集归组，双击集号播放。也能把网页收藏为观看入口，下次从同一部作品回到保存的网址。
 - **补集与追更**可在本地剧集的季列表旁打开。影视库按本地版本推荐资源，支持限定发布组、画质、字幕和编码。自动追更默认关闭，开启后可从顶部「追更」管理。详见[追更说明](addons/library/RELEASE-1.1.0.md)。

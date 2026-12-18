@@ -85,6 +85,23 @@ Rectangle {
             if(!shell.roomFold&&room.online&&!shell.compact)shell.openPage(2)
         }
     }
+    // Construct the animation with the section. A deferred Behavior can otherwise
+    // instantiate its animation for the first time inside the button release.
+    component FoldMotion:NumberAnimation {
+        id:motion
+        required property real goal
+        property real value:goal
+        property bool immediate:false
+        property bool ready:false
+        target:motion;property:"value";easing.type:Easing.OutCubic
+        Component.onCompleted:{value=goal;ready=true}
+        onGoalChanged:{
+            if(!ready)return
+            stop()
+            if(immediate)value=goal
+            else {to=goal;start()}
+        }
+    }
     component Section:RowLayout {
         id:section
         property bool chat:false
@@ -98,9 +115,10 @@ Rectangle {
             checked:!section.closed
             onClicked:rail.fold(section.chat)
             Icon {
+                objectName:section.chat?"voiceFoldArrow":"movieFoldArrow"
                 name:"right";size:17;tint:parent.ink;x:parent.width-24;y:7
-                rotation:section.closed?0:90
-                Behavior on rotation {NumberAnimation{duration:Theme.motion;easing.type:Easing.OutCubic}}
+                rotation:arrow.value
+                FoldMotion {id:arrow;goal:section.closed?0:90;duration:Theme.motion}
             }
         }
         Btn {
@@ -139,7 +157,7 @@ Rectangle {
             list.push({channel:true,id:c.id,listening:c.listening,name:(c.pinned?"★ ":"")+(c.listening?"监听中 · ":"")+c.name+(c.temporary?" · 临时":"")+(c.linked?" · 关联":"")+(c.allowed?"":" · 受限")+(c.max?"  "+c.count+"/"+c.max:""),level:level,badge:c.id===talk.channel?talk.channelBadge:0})
             if(!query&&hiddenChannels[c.id])return
             for(let u of people[c.id]||[])list.push(Object.assign({},u,{level:level+1,person:true,channel:false}))
-            for(let l of c.listeners)list.push({level:level+1,listener:true,person:true,id:l.id,name:"旁听 · "+l.name})
+            for(let l of c.listeners)list.push({level:level+1,listener:true,roomId:c.id,person:true,id:l.id,name:"旁听 · "+l.name})
             for(let sub of children[c.id]||[])branch(sub,level+1)
         }
         if(talk.online){
@@ -149,6 +167,11 @@ Rectangle {
         for(let p of voice.profiles){
             if(talk.online&&p.address===talk.host&&p.port===talk.port)continue
             list.push({profile:p.id,name:p.title,level:0})
+        }
+        for(const row of list){
+            row.key=row.active?"active":row.channel?"channel:"+row.id:
+                row.listener?"listener:"+row.roomId+":"+row.id:
+                row.person?"member:"+row.id+":"+row.serial:"profile:"+row.profile
         }
         return list
     }
@@ -166,12 +189,17 @@ Rectangle {
         Item {
             id:voices
             width:parent.width;visible:rail.shell.hasVoice;clip:true
-            height:!visible?0:rail.shell.voiceFold?32:!rail.both?rail.available:rail.shell.roomFold?rail.available-32:
-                   Math.max(84,Math.min(rail.available-84,rail.available*rail.shell.split))
-            Behavior on height {enabled:!divider.pressed&&!addonRail.resizing;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+            height:sectionSize.value
+            FoldMotion {
+                id:sectionSize
+                goal:!voices.visible?0:rail.shell.voiceFold?32:!rail.both?rail.available:rail.shell.roomFold?rail.available-32:
+                     Math.max(84,Math.min(rail.available-84,rail.available*rail.shell.split))
+                immediate:divider.pressed||addonRail.resizing
+                duration:Theme.layoutMotion
+            }
             Section {id:voiceHeading;width:parent.width;chat:true}
             Field {
-                id:search;anchors.top:voiceHeading.bottom;width:parent.width-(showHidden.visible?45:0)
+                id:search;objectName:"voiceTreeSearch";anchors.top:voiceHeading.bottom;width:parent.width-(showHidden.visible?45:0)
                 visible:rail.talk.online&&!rail.shell.voiceFold&&voices.height>136
                 height:visible?32:0;placeholderText:"查找频道或成员"
                 onVisibleChanged:if(!visible)clear()
@@ -183,14 +211,16 @@ Rectangle {
                 onClicked:rail.revealFiltered=!rail.revealFiltered
             }
             ListView {
-                id:treeView
+                id:treeView;objectName:"voiceTree"
                 anchors {top:search.bottom;topMargin:7;bottom:parent.bottom;left:parent.left;right:parent.right}
                 visible:!rail.shell.voiceFold;clip:true
-                model:rail.tree()
+                // Never replace the ListView model on a ping or a speaking change.
+                // Only structural edits touch the keys, preserving delegates and the viewport.
+                model:StableRows {id:treeKeys;entries:rail.tree();keyField:"key"}
                 ScrollBar.vertical:ScrollBar{interactive:true}
                 delegate:Rectangle {
-                    required property var modelData
-                    readonly property var row:modelData
+                    required property string rowKey
+                    readonly property var row:treeKeys.byKey[rowKey]||{level:0,name:""}
                     objectName:row.channel?"voiceChannelRow"+row.id:row.person?"voiceMemberRow"+row.id:""
                     width:treeView.width;height:35;radius:7
                     color:mouse.containsMouse?Theme.hover:"transparent"
@@ -225,7 +255,10 @@ Rectangle {
                                 levels=[levels[1],levels[2],levels[3],levels[4],Math.min(100,value)]
                                 fade.restart()
                             }
-                            onVisibleChanged:if(!visible){fade.stop();levels=[0,0,0,0,0]}
+                            onVisibleChanged:{
+                                if(!visible){fade.stop();levels=[0,0,0,0,0]}
+                                else if(row.amplitude)sample(row.amplitude)
+                            }
                             Timer {id:fade;interval:155;onTriggered:wave.levels=[0,0,0,0,0]}
                             Connections {
                                 target:wave.visible?voice:null

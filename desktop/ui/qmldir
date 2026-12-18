@@ -13,6 +13,7 @@ Card 1.0 Card.qml
 Combo 1.0 Combo.qml
 ActionMenu 1.0 ActionMenu.qml
 Messages 1.0 Messages.qml
+StableRows 1.0 StableRows.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml
 Tile 1.0 Tile.qml

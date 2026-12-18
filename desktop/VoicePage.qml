@@ -30,8 +30,9 @@ Item {
                     B.Btn {text:"×";onClicked:voice.option("speakersPanel",false)}
                 }
                 Repeater {
-                    model:talkers.activeNames
-                    B.Txt {required property var modelData;Layout.fillWidth:true;color:B.Theme.green
+                    model:B.StableRows {id:activeRows;entries:talkers.activeNames}
+                    B.Txt {required property string rowKey;Layout.fillWidth:true;color:B.Theme.green
+                        readonly property var modelData:activeRows.byKey[rowKey]||{name:""}
                         text:(modelData.directed?"定向 · ":"")+(modelData.note||modelData.name)}
                 }
             }
@@ -46,9 +47,10 @@ Item {
                 B.Combo {
                     id:target;objectName:"chatTarget";visible:page.stateInfo.online
                     Layout.preferredWidth:270;Layout.minimumWidth:110;Layout.maximumWidth:413;Layout.fillWidth:true
-                    model:page.audience;textRole:"name";valueRole:"id"
+                    model:B.StableRows {entries:page.audience;labels:true}
+                    textRole:"label";valueRole:"rowKey"
                     currentIndex:Math.max(0,page.audience.findIndex(m=>m.id===page.stateInfo.peer))
-                    onActivated:voice.privateChat(currentValue)
+                    onActivated:if(currentIndex>=0)voice.privateChat(Number(currentValue))
                 }
                 B.Txt {text:"语音聊天";visible:!page.stateInfo.online;font.pixelSize:20}
                 Item {Layout.fillWidth:true}
@@ -109,7 +111,8 @@ Item {
             Item {Layout.fillHeight:true}
         }
 
-            B.Messages {id:msgs;visible:page.stateInfo.online;Layout.fillWidth:true;Layout.fillHeight:true;model:voice.messages}
+            B.Messages {id:msgs;objectName:"voiceFeed";visible:page.stateInfo.online;Layout.fillWidth:true;Layout.fillHeight:true
+                entries:voice.messages;conversation:page.stateInfo.destination}
             B.Composer {
                 id:compose;visible:page.stateInfo.online&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
                 targetKey:page.stateInfo.online?page.stateInfo.destination:""

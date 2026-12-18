@@ -306,7 +306,8 @@ Item {
                 }
                 B.Messages {
                     id:roomChat;x:17;y:50;width:parent.width-34;height:parent.height-y-60
-                    visible:roomPage.chatMode&&!roomPage.saved("hallMessagesFold");model:screening.messages
+                    visible:roomPage.chatMode&&!roomPage.saved("hallMessagesFold");entries:screening.messages
+                    conversation:roomPage.info.me
                 }
                 Item {
                     id:seats;visible:roomPage.showGrid
@@ -393,10 +394,14 @@ Item {
                             id:people;visible:memberTitle.expanded
                             x:18;y:40;width:parent.width-36
                             Repeater {
-                                model:roomPage.info.members.slice().sort((a,b)=>Number(b.host)-Number(a.host)||Number(b.uid===roomPage.info.leader)-Number(a.uid===roomPage.info.leader))
+                                model:B.StableRows {
+                                    id:roster;keyField:"uid"
+                                    entries:roomPage.info.members.slice().sort((a,b)=>Number(b.host)-Number(a.host)||Number(b.uid===roomPage.info.leader)-Number(a.uid===roomPage.info.leader))
+                                }
                                 delegate:Column {
                                     id:memberView
-                                    required property var modelData
+                                    required property string rowKey
+                                    readonly property var modelData:roster.byKey[rowKey]||{name:"",uid:"",seat:""}
                                     width:people.width
                                     RowLayout {
                                     readonly property var modelData:memberView.modelData
@@ -417,11 +422,13 @@ Item {
                                     Badge {visible:parent.lead;label:"主控"}
                                     B.Txt {visible:people.width>205;text:parent.mine?"本机":parent.modelData.requesting?"申请中":parent.modelData.seat;color:B.Theme.dim;font.pixelSize:13}
                                     B.Btn {
+                                        objectName:"roomMemberActions"
                                         visible:!parent.mine;symbol:"more";ink:B.Theme.dim;tip:roomPage.info.leading?"转交主控":"成员信息"
                                         onClicked:if(roomPage.info.leading)memberActions.popup();else desk.roomMenu("tools")
                                         TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(parent.parent.modelData.requesting&&roomPage.info.leading)memberActions.popup()}
                                         B.ActionMenu {
                                             id:memberActions
+                                            enabled:!!member.uid&&roomPage.info.leading
                                             readonly property var member:parent.parent.modelData
                                             MenuItem {text:memberActions.member.requesting?"同意申请":"转交主控";onTriggered:roomPage.takeSeat(memberActions.member)}
                                             MenuItem {text:"拒绝申请";visible:!!memberActions.member.requesting;onTriggered:screening.deny(memberActions.member.uid)}

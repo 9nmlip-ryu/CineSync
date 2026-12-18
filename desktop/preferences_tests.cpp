@@ -5,6 +5,7 @@
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QPointer>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -17,6 +18,156 @@ static QQuickItem *findVisible(QQuickItem *parent,const QString &name){
     for(auto item:parent->childItems())if(auto found=findVisible(item,name))return found;
     return nullptr;
 }
+
+struct VoiceChecks {
+    static bool sidebar(const QString &path){
+        Desktop desk(path);
+        auto &v=desk.voice;
+        v.preview();
+        for(int id=1;id<=48;++id){
+            v.channels[id]=QString("Room %1").arg(id,2,10,QChar('0'));
+            v.parents[id]=0;
+        }
+        v.users[2].channel=48;
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){
+            for(const auto &e:errors)warnings<<e.toString();
+        });
+        auto ctx=engine.rootContext();
+        ctx->setContextProperty("desk",&desk);
+        ctx->setContextProperty("voice",&v);
+        ctx->setContextProperty("screening",&desk.room);
+        ctx->setContextProperty("webPlayer",&desk.web);
+        engine.load(QUrl("qrc:/Main.qml"));
+        CHECK(!engine.rootObjects().isEmpty());
+        auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        CHECK(win);
+        win->show();
+        QTest::qWait(280);
+        auto get=[&](QString name){return findVisible(win->contentItem(),name);};
+        auto tree=get("voiceTree");
+        CHECK(tree&&tree->property("count").toInt()>48);
+        CHECK(QMetaObject::invokeMethod(tree,"positionViewAtEnd"));
+        QTest::qWait(60);
+        const auto top=tree->property("contentY").toReal();
+        QPointer<QQuickItem> peer=get("voiceMemberRow2");
+        CHECK(top>300&&peer);
+        for(int tick=0;tick<32;++tick){
+            if(tick%2)v.speaking.insert(2);else v.speaking.remove(2);
+            v.unread[2]=tick%3;
+            emit v.changed();
+            emit v.speakerLevel(2,60);
+            QTest::qWait(10);
+        }
+        qInfo()<<"Voice tree scroll before/after"<<top<<tree->property("contentY")<<"same member"<<bool(peer);
+        CHECK(qAbs(tree->property("contentY").toReal()-top)<1);
+        CHECK(peer&&peer==get("voiceMemberRow2")&&get("speakerWave2"));
+        v.speaking.remove(2);
+        emit v.changed();
+        CHECK(!get("speakerWave2"));
+        v.users[2].amplitude=70;
+        v.activity[2]=v.elapsed.elapsed();
+        v.speaking.insert(2);
+        emit v.changed();
+        auto wave=get("speakerWave2");
+        CHECK(wave&&wave->property("levels").value<QJSValue>().property(4).toInt()==70);
+        v.users[3].listening.insert(1);
+        emit v.changed();
+        QTest::qWait(50);
+        CHECK(peer&&peer==get("voiceMemberRow2"));
+        CHECK(qAbs(peer->mapToItem(tree,QPointF(0,peer->height())).y()-tree->height())<1);
+        v.users[3].listening.clear();
+        emit v.changed();
+        QTest::qWait(50);
+        CHECK(peer&&peer==get("voiceMemberRow2"));
+        auto search=get("voiceTreeSearch");
+        CHECK(search);
+        search->setProperty("text","Room 48");
+        QTest::qWait(50);
+        CHECK(tree->property("count").toInt()<10&&get("voiceChannelRow48"));
+        search->setProperty("text","");
+        QTest::qWait(50);
+        CHECK(tree->property("count").toInt()>48);
+        engine.collectGarbage();
+        const auto normalHeight=tree->height();
+        for(int i=0;i<48;i++){
+            const bool chat=i%4<2;
+            auto button=get(chat?"voiceSection":"movieSection");
+            CHECK(button);
+            auto prop=chat?"voiceFold":"roomFold";
+            bool previous=win->property(prop).toBool();
+            const auto at=button->mapToScene({button->width()/2,button->height()/2}).toPoint();
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,at);
+            CHECK(win->property(prop).toBool()!=previous);
+            emit v.changed();
+            QTest::qWait(i<4?280:20);
+            if(i<4){
+                auto arrow=get(chat?"voiceFoldArrow":"movieFoldArrow");
+                CHECK(arrow&&qAbs(arrow->rotation()-(previous?90:0))<1);
+                if(i==2)CHECK(tree->height()>normalHeight);
+            }
+        }
+        QTest::qWait(260);
+        CHECK(get("voiceTree")&&get("movieSection")&&qAbs(tree->height()-normalHeight)<1);
+        CHECK(refresh(desk,win));
+        CHECK(warnings.isEmpty());
+        qInfo()<<"PASS voice tree updates, listener changes, filtering and rapid section clicks";
+        return true;
+    }
+    static bool refresh(Desktop &desk,QQuickWindow *win){
+        auto &v=desk.voice;
+        auto get=[&](QString name){return findVisible(win->contentItem(),name);};
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+        QTest::qWait(250);
+        auto feed=get("voiceFeed");
+        CHECK(feed);
+        for(int i=0;i<70;++i)v.post("Test",QString("Message %1").arg(i),-1,{},false);
+        QTest::qWait(120);
+        feed->setProperty("follow",false);
+        feed->setProperty("contentY",600.);
+        QTest::qWait(80);
+        const auto before=feed->property("contentY").toReal();
+        v.post("Other","DM",2,{},false);
+        QTest::qWait(80);
+        const auto other=feed->property("contentY").toReal();
+        v.post("Test","New", -1,{},false);
+        QTest::qWait(80);
+        const auto after=feed->property("contentY").toReal();
+        qInfo()<<"Chat reading position before, after DM and after channel message"<<before<<other<<after;
+        CHECK(before>0&&qAbs(other-before)<1&&qAbs(after-before)<1);
+        auto target=get("chatTarget");
+        CHECK(target);
+        auto model=target->property("model").value<QObject*>();
+        CHECK(model);
+        v.privateChat(2);
+        QTest::qWait(60);
+        CHECK(target->property("currentValue").toInt()==2);
+        CHECK(feed->property("count").toInt()==1&&feed->property("follow").toBool());
+        for(int i=0;i<12;++i){v.users[2].selfMute=bool(i%2);emit v.changed();}
+        CHECK(target->property("model").value<QObject*>()==model&&target->property("currentValue").toInt()==2);
+        v.privateChat(-1);
+        QTest::qWait(120);
+        CHECK(feed->property("count").toInt()==71&&feed->property("atYEnd").toBool());
+        v.post("Test","New",-1,{},false);
+        QTest::qWait(100);
+        CHECK(feed->property("count").toInt()==72&&feed->property("atYEnd").toBool());
+        desk.room.demo(2);
+        CHECK(QTest::qWaitFor([&]{return desk.room.info()["members"].toList().size()==3;},4000));
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+        QTest::qWait(420);
+        QPointer<QQuickItem> seat=get("seatA1"),button=get("roomMemberActions");
+        CHECK(seat&&button);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,button->mapToScene({button->width()/2,button->height()/2}).toPoint());
+        QTest::qWait(180);
+        bool menu=get("转交主控");
+        for(int i=0;i<8;++i){emit desk.room.changed();QTest::qWait(16);}
+        qInfo()<<"Same seat, member button, menu before/after"<<bool(seat)<<bool(button)<<menu<<bool(get("转交主控"));
+        CHECK(seat&&button&&menu&&get("转交主控"));
+        QTest::keyClick(win,Qt::Key_Escape);
+        return true;
+    }
+};
 
 static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool library,bool snapshot){
     qInfo()<<"Settings profile"<<voice<<sync<<installed<<library;
@@ -104,6 +255,10 @@ int main(int argc,char **argv){
     QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyhbd.ttc");
     app.setFont(QFont("Microsoft YaHei",10));
 #endif
+    if(app.arguments().contains("--sidebar")){
+        QTemporaryDir profile;
+        return profile.isValid()&&VoiceChecks::sidebar(profile.path())?0:1;
+    }
     for(bool voice:{true,false})for(bool sync:{true,false})for(int state:{0}){
         QTemporaryDir profile;
         if(!profile.isValid()||!checkSettings(profile.path(),voice,sync,state!=0,state==2,

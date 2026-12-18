@@ -138,6 +138,21 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
         view->setProperty("submittedQuery",query);
         emit desk.resultsReady(rows,"离线搜索",false);
     };
+    QStringList batches;
+    for(int i=0;i<36;++i)batches<<QString("Cinema.Demo.%1.1080p").arg(1980+i);
+    submit("Cinema Demo",batches);
+    auto list=view->findChild<QQuickItem*>("searchWorks");
+    CHECK(list&&list->property("count").toInt()>20);
+    QTest::qWait(80);
+    list->setProperty("contentY",628.);
+    QTest::qWait(65);
+    const auto offset=list->property("contentY").toReal()-list->property("originY").toReal();
+    batches<<"Cinema.Demo.2020.1080p";
+    submit("Cinema Demo",batches);
+    QTest::qWait(80);
+    const auto nextOffset=list->property("contentY").toReal()-list->property("originY").toReal();
+    qInfo()<<"Search scroll after next batch"<<offset<<nextOffset;
+    CHECK(offset>300&&qAbs(offset-nextOffset)<1);
     QStringList hits{"The.Teahouse.1974.1080p","Cha.Guan.1982.BluRay","茶館 (1982) 720p","Teahouse.1982.1080p","Dexter.S02E04.1080p"};
     for(int n=0;n<2;++n){
         submit("茶馆1982",hits);

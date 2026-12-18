@@ -104,7 +104,7 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
                 agent.contains("Chrome/")&&!agent.contains("OPR/")&&!agent.contains("Vivaldi/")?"Chrome":"";
             browserVersion=msg["version"].toString();emit changed();
         }
-        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.2.4"},{"connected",room.online()},
+        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.2.5"},{"connected",room.online()},
               {"nickname",room.info()["nickname"].toString()},{"error",!room.connected()?room.info()["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
               {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});

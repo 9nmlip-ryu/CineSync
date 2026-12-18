@@ -138,7 +138,7 @@ Rectangle {
     readonly property bool canReleaseView:!waiting
     function saveView(){
         return {tab:downloading?2:online?0:1,query:query.text,home:home,work:chosen,season:seasonId,
-            file:fileId,episode:managedEpisode,y:nav.contentY,results:results,response:response,
+            file:fileId,episode:managedEpisode,y:nav.contentY-nav.originY,results:results,response:response,
             search:resourceSearch.saveSearch()}
     }
     function restoreView(s){
@@ -146,7 +146,7 @@ Rectangle {
         results=s.results;response=s.response
         resourceSearch.restoreSearch(s.search)
         switchPage(s.tab)
-        Qt.callLater(function(){nav.contentY=Math.max(0,Math.min(s.y,nav.contentHeight-nav.height))})
+        Qt.callLater(function(){nav.contentY=nav.originY+Math.max(0,Math.min(s.y,nav.contentHeight-nav.height))})
     }
     property var selected:work?picked:null
     readonly property var pictures:work?(artwork[work.id]||{}):({})
@@ -169,7 +169,8 @@ Rectangle {
         }
         selectDefault()
     })
-    onPickedChanged:if(picked) reveal()
+    readonly property string selectedEpisode:picked?JSON.stringify([chosen,picked.season.id,picked.episode.key]):""
+    onSelectedEpisodeChanged:if(picked) reveal()
     onSearchEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     onDownloadEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     ColumnLayout {
@@ -237,9 +238,10 @@ Rectangle {
                         Layout.fillWidth:true;Layout.fillHeight:true
                         ListView {
                             id:nav;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
-                            model:page.found
+                            model:StableRows {id:workRows;entries:page.found}
                             delegate:Rectangle {
-                                id:entry;required property var modelData;required property int index
+                                id:entry;required property string rowKey;required property int index
+                                readonly property var modelData:workRows.byKey[rowKey]||{id:"",title:"",hue:0,caption:"",meta:"",favorite:false}
                                 readonly property bool roomy:width>=226
                                 objectName:"entry"+index;x:5;width:nav.width-17;height:roomy?70:61;radius:5
                                 color:modelData.id===page.chosen?page.active:navHit.containsMouse?page.line:"transparent"
@@ -298,11 +300,12 @@ Rectangle {
                     visible:!page.work
                     GridView {
                         id:shelf;anchors.fill:parent;anchors.rightMargin:2;clip:true;boundsBehavior:Flickable.StopAtBounds
-                        model:page.items
+                        model:StableRows {id:posterRows;entries:page.items}
                         cellWidth:page.posters?width/Math.max(2,Math.floor(width/148)):width
                         cellHeight:page.posters?Math.round(cellWidth*1.25)+55:76
                         delegate:Item {
-                            id:tile;required property var modelData;required property int index
+                            id:tile;required property string rowKey;required property int index
+                            readonly property var modelData:posterRows.byKey[rowKey]||{id:"",title:"",hue:0,caption:"",meta:"",favorite:false}
                             objectName:"tile"+index;width:shelf.cellWidth;height:shelf.cellHeight
                             Rectangle {
                                 anchors.fill:parent;anchors.rightMargin:12;anchors.bottomMargin:9
@@ -399,9 +402,10 @@ Rectangle {
                         GridView {
                             id:episodes;anchors.fill:parent;anchors.rightMargin:3;clip:true;boundsBehavior:Flickable.StopAtBounds
                             cellWidth:(width-12)/Math.max(2,Math.min(7,Math.floor((width-12)/78)));cellHeight:45
-                            model:page.picked?page.picked.season.entries:[]
+                            model:StableRows {id:episodeRows;entries:page.picked?page.picked.season.entries:[];keyField:"key"}
                             delegate:Item {
-                                id:ep;required property var modelData;required property int index
+                                id:ep;required property string rowKey;required property int index
+                                readonly property var modelData:episodeRows.byKey[rowKey]||{files:[],num:0,label:""}
                                 objectName:"episode"+index;width:episodes.cellWidth;height:episodes.cellHeight
                                 Btn {
                                     width:ep.width-6;height:ep.height-6
@@ -436,9 +440,10 @@ Rectangle {
                         Layout.preferredHeight:Math.min(page.versionCount,Math.max(1,Math.floor(page.height/280)))*53
                         ListView {
                             id:versions;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
-                            model:page.picked?page.picked.episode.files:[]
+                            model:StableRows {id:fileRows;entries:page.picked?page.picked.episode.files:[];keyField:"ident"}
                             delegate:Rectangle {
-                                id:version;required property var modelData;required property int index
+                                id:version;required property string rowKey;required property int index
+                                readonly property var modelData:fileRows.byKey[rowKey]||{ident:0,title:"",filename:"",folder:""}
                                 objectName:"version"+index;width:versions.width-14;height:51
                                 readonly property bool selected:!!page.file && page.file.ident===modelData.ident
                                 color:selected?page.active:fileHit.containsMouse?page.line:page.panel

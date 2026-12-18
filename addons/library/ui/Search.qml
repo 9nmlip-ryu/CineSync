@@ -131,9 +131,11 @@ Item {
                 id:list;objectName:"searchWorks";anchors.top:filterLine.bottom;anchors.bottom:parent.bottom
                 onContentYChanged:if(root.visible)artDelay.restart()
                 onHeightChanged:if(root.visible)artDelay.restart()
-                width:parent.width;clip:true;model:root.filtered;spacing:4;boundsBehavior:Flickable.StopAtBounds
+                width:parent.width;clip:true;spacing:4;boundsBehavior:Flickable.StopAtBounds
+                model:StableRows {id:searchRows;entries:root.filtered}
                 delegate:Rectangle {
-                    id:entry;required property var modelData
+                    id:entry;required property string rowKey
+                    readonly property var modelData:searchRows.byKey[rowKey]||{id:"",title:"",caption:"",hue:0,rows:[]}
                     readonly property bool picked:!!root.work&&modelData.id===root.work.id
                     x:7;width:list.width-20;height:80;radius:7
                     color:picked?B.Theme.selected:hit.containsMouse?B.Theme.hover:"transparent"

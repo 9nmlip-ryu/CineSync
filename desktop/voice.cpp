@@ -3,6 +3,7 @@
 #include <QPermission>
 #endif
 #include "voice.h"
+#include <QUuid>
 #include <opus.h>
 #include <QUrl>
 #include <QSysInfo>
@@ -341,7 +342,7 @@ QString Voice::summary()const{
         return QString("%1（%2 包，迟到 %3）").arg(total?QString::number(100.*lost/total,'f',1)+"%":"—").arg(total).arg(count(prefix+"Late"));
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
-    return QString("CineSync v1.2.4 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v1.2.5 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),udp.active?"UDP":"TCP",ms(udp.tcpPing),ms(udp.udpPing),line("up"),line("down"))
         .arg(sentUdp).arg(sent-sentUdp).arg(udp.udpCount).arg(udp.tcpCount).arg(udp.switches).arg(networkEvents().mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(udp.jitterMs())+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
@@ -463,7 +464,7 @@ void Voice::reading(bool visible){
     if(chatVisible&&unread.remove(peerId))emit changed();
 }
 void Voice::post(const QString &name,const QString &text,int peer,QString image,bool mine){
-    chat<<QVariantMap{{"stamp",QTime::currentTime().toString("HH:mm")},{"mine",mine},{"name",name},{"body",text.left(4096)},{"peer",peer},{"image",image}};
+    chat<<QVariantMap{{"lineId",QUuid::createUuid().toString(QUuid::Id128)},{"stamp",QTime::currentTime().toString("HH:mm")},{"mine",mine},{"name",name},{"body",text.left(4096)},{"peer",peer},{"image",image}};
     int bytes=0;for(auto &r:chat)bytes+=r.toMap()["image"].toString().size();
     while(chat.size()>250||bytes>13000000){bytes-=chat.first().toMap()["image"].toString().size();chat.removeFirst();}
     if(!mine&&(!chatVisible||peer!=peerId)){

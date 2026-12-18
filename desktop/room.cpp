@@ -1,4 +1,5 @@
 #include "room.h"
+#include <QUuid>
 #include "sync_health.h"
 #include "routes.h"
 #include <QGuiApplication>
@@ -195,7 +196,7 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
     connect(s,&QTcpSocket::disconnected,this,&Room::lost);
     if(!handshake)return;
-    write({{"t","hello"},{"proto",5},{"version","1.2.4"},{"uid",uid},{"token",token},
+    write({{"t","hello"},{"proto",5},{"version","1.2.5"},{"uid",uid},{"token",token},
                    {"key",key},{"name",nickname},{"src","PotPlayer"},{"tz",QDateTime::currentDateTime().offsetFromUtc()/60},
                    {"caps",QJsonArray{"media","text"}}});
     emit changed();
@@ -327,7 +328,7 @@ void Room::process(const QJsonObject &o) {
         auto image=o["img"].toString();
         if(!image.isEmpty())image=checkedImage(image);
         if (!text.isEmpty()||!image.isEmpty()) {
-            chat.append(QVariantMap{{"stamp",QTime::currentTime().toString("HH:mm")},{"sender",sender},{"name",o["name"].toString().left(20)},{"text",text},{"image",image},{"mine",sender==uid}});
+            chat.append(QVariantMap{{"lineId",QUuid::createUuid().toString(QUuid::Id128)},{"stamp",QTime::currentTime().toString("HH:mm")},{"sender",sender},{"name",o["name"].toString().left(20)},{"text",text},{"image",image},{"mine",sender==uid}});
             int total=0;
             for(auto &v:chat)total+=v.toMap()["image"].toString().size();
             while(chat.size()>150||total>18000000){total-=chat.first().toMap()["image"].toString().size();chat.removeFirst();}

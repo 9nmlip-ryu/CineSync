@@ -166,9 +166,11 @@ Sheet {
         ColumnLayout {
             visible:dialog.viaMumble&&voice.info.connected;Layout.fillWidth:true
             Txt {text:voice.info.nick+"   ·   "+voice.info.host;Layout.fillWidth:true;elide:Text.ElideRight}
-            Combo {Layout.fillWidth:true;model:voice.info.channels;textRole:"name";valueRole:"id"
+            Combo {Layout.fillWidth:true;objectName:"syncChannel"
+                model:StableRows {entries:voice.info.channels;labels:true}
+                textRole:"label";valueRole:"rowKey"
                 currentIndex:voice.info.channels.findIndex(c=>c.id===voice.info.channel)
-                onActivated:voice.changeChannel(currentValue)}
+                onActivated:if(currentIndex>=0)voice.changeChannel(Number(currentValue))}
             Btn {visible:dialog.openedSync;text:"更换服务器";onClicked:dialog.cancelSync()}
         }
         Combo {id:net;visible:!dialog.join&&method.currentIndex===3;model:dialog.addresses;Layout.fillWidth:true}
