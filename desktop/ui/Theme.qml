@@ -43,6 +43,7 @@ QtObject {
     readonly property color ink: day ? "#1c2534" : "#eef1f6"
     readonly property color dim: day ? "#536073" : "#9aa3b2"
     readonly property color green: day ? "#08784d" : "#5fd69a"
+    readonly property color greenSoft: day ? "#e1f2e9" : "#192d26"
     readonly property color red: day ? "#b5323e" : "#ff9386"
     readonly property color outline: colors.outline
     readonly property color bubble: day ? "#e9edf2" : "#1f232c"
@@ -69,6 +70,7 @@ QtObject {
     "test": "M9 3h6 M10 3v6l-6 10q-1 2 2 2h12q3 0 2-2L14 9V3 M8 14h8",
     "info": "M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0 M12 11v5 M12 8h.1",
     "bell": "M5 12V9a7 7 0 0 1 14 0v3l2 5H3z M10 20q2 3 4 0",
+    "plus": "M12 5v14 M5 12h14",
     "home": "M3 11l9-8 9 8 M5 9.5V20h14V9.5 M10 20v-6h4v6",
     "minimize": "M4 12h16",
     "maximize": "M5 5h14v14H5z",

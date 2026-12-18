@@ -106,23 +106,28 @@ Rectangle {
         id:section
         property bool chat:false
         readonly property bool closed:chat?rail.shell.voiceFold:rail.shell.roomFold
-        height:32;spacing:8
+        height:36;spacing:4
         Btn {
+            id:heading
             objectName:section.chat?"voiceSection":"movieSection"
-            Layout.fillWidth:true;alignLeft:true
-            symbol:section.chat?"chat":"film";pixels:16
-            text:section.chat?"语音聊天"+(rail.talk.unread?"  ("+rail.talk.unread+")":""):"同步观影"
-            checked:!section.closed
+            Layout.fillWidth:true;implicitHeight:36;alignLeft:true
+            readonly property string title:section.chat?"语音频道"+(rail.talk.unread?"  ("+rail.talk.unread+")":""):"同步观影"
+            Accessible.name:title
             onClicked:rail.fold(section.chat)
+            Txt {
+                x:28;width:parent.width-34;anchors.verticalCenter:parent.verticalCenter;elide:Text.ElideRight
+                text:heading.title;font.pixelSize:Theme.textSubtitle;font.bold:true
+            }
             Icon {
                 objectName:section.chat?"voiceFoldArrow":"movieFoldArrow"
-                name:"right";size:17;tint:parent.ink;x:parent.width-24;y:7
+                name:"right";size:14;tint:Theme.dim;x:8;anchors.verticalCenter:parent.verticalCenter
                 rotation:arrow.value
                 FoldMotion {id:arrow;goal:section.closed?0:90;duration:Theme.motion}
             }
         }
         Btn {
-            visible:!section.closed;text:"+";implicitWidth:32
+            visible:!section.closed;symbol:section.chat?"plus":"network";size:17
+            implicitWidth:34;implicitHeight:34;ink:Theme.dim
             tip:section.chat?"添加语音服务器":"房间与连接"
             onClicked:{
                 if(section.chat)desk.shellOptions("addServer")
@@ -192,8 +197,8 @@ Rectangle {
             height:sectionSize.value
             FoldMotion {
                 id:sectionSize
-                goal:!voices.visible?0:rail.shell.voiceFold?32:!rail.both?rail.available:rail.shell.roomFold?rail.available-32:
-                     Math.max(84,Math.min(rail.available-84,rail.available*rail.shell.split))
+                goal:!voices.visible?0:rail.shell.voiceFold?36:!rail.both?rail.available:rail.shell.roomFold?rail.available-36:
+                     Math.max(84,Math.min(rail.available-(rail.room.online?96:88),rail.available*rail.shell.split))
                 immediate:divider.pressed||addonRail.resizing
                 duration:Theme.layoutMotion
             }
@@ -222,8 +227,9 @@ Rectangle {
                     required property string rowKey
                     readonly property var row:treeKeys.byKey[rowKey]||{level:0,name:""}
                     objectName:row.channel?"voiceChannelRow"+row.id:row.person?"voiceMemberRow"+row.id:""
-                    width:treeView.width;height:35;radius:6
-                    color:mouse.containsMouse?Theme.hover:"transparent"
+                    readonly property bool current:!!row.channel&&row.id===rail.talk.channel
+                    width:treeView.width;height:row.person?32:row.active?30:34;radius:Theme.cornerControl
+                    color:current?Theme.selected:mouse.containsMouse?Theme.hover:"transparent"
                     RowLayout {
                         anchors.fill:parent;anchors.leftMargin:Math.min(90,row.level*15)
                         anchors.rightMargin:6;spacing:6
@@ -231,16 +237,22 @@ Rectangle {
                             visible:!row.person;name:row.active?(rail.serverFold?"right":"down"):row.channel&&!rail.hiddenChannels[row.id]?"down":"right"
                             size:13;tint:Theme.dim;Layout.preferredWidth:15
                         }
-                        Icon {visible:!!row.channel;name:"speaker";size:20}
-                        Rectangle {visible:!!row.active||!!row.profile;width:6;height:6;radius:3;color:row.active?Theme.green:Theme.dim}
+                        Icon {visible:!!row.channel;name:"speaker";size:18;tint:current?Theme.accent:Theme.dim}
+                        Rectangle {visible:!!row.active||!!row.profile;width:8;height:8;radius:4;color:row.active?Theme.green:Theme.dim}
                         Item {visible:!!row.person;implicitWidth:15}
                         Rectangle {
-                            visible:!!row.person;width:24;height:24;radius:12
+                            visible:!!row.person;width:22;height:22;radius:11
                             color:row.id===rail.talk.session?Theme.deep:["#396a68","#695386","#466089","#665986"][Number(row.id||0)%4]
-                            Txt {anchors.centerIn:parent;text:row.name.slice(0,1);color:"#eef2f6";font.pixelSize:12}
-                            Image {anchors.fill:parent;visible:!!row.avatar;source:row.avatar?"data:image/jpeg;base64,"+row.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:48;sourceSize.height:48}
+                            Txt {anchors.centerIn:parent;text:row.name.slice(0,1);color:"#eef2f6";font.pixelSize:Theme.textCaption}
+                            Image {anchors.fill:parent;visible:!!row.avatar;source:row.avatar?"data:image/jpeg;base64,"+row.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:44;sourceSize.height:44}
                         }
-                        Txt {text:(row.recording?"录音 · ":"")+(row.directed?"定向 · ":"")+(row.priority?"优先 · ":"")+(row.friendMark?"★ ":"")+(row.muted?"静音 · ":"")+(row.note||row.name)+(row.badge?"  ("+row.badge+")":"");Layout.fillWidth:true;color:row.active||row.talking?Theme.green:row.profile?Theme.dim:Theme.ink}
+                        Txt {text:(row.recording?"录音 · ":"")+(row.directed?"定向 · ":"")+(row.priority?"优先 · ":"")+(row.friendMark?"★ ":"")+(row.muted?"静音 · ":"")+(row.note||row.name)+(row.badge?"  ("+row.badge+")":"");Layout.fillWidth:true;elide:Text.ElideRight
+                            font.pixelSize:row.person||row.active?Theme.textSmall:Theme.textBody;font.bold:!!row.active
+                            color:row.talking?Theme.green:current?Theme.accent:row.profile?Theme.dim:Theme.ink}
+                        Txt {
+                            visible:!!row.active;text:(rail.talk.udp?"UDP":"TCP")+" · "+Math.max(0,rail.talk.rtt||0)+" ms"
+                            font.pixelSize:Theme.textCaption;color:Theme.dim
+                        }
                         Icon {visible:!!row.channel&&row.id!==rail.talk.channel&&rail.talk.canListen;name:"head";size:18;tint:row.listening?Theme.green:Theme.dim}
                         Icon {visible:!!row.person&&(!!row.deaf||!!row.mute);size:16
                             name:row.deaf?"deaf":"mute";tint:Theme.dim}
@@ -325,12 +337,33 @@ Rectangle {
             y:divider.y+divider.height;width:parent.width;spacing:8;visible:rail.shell.hasSync
             Section {width:parent.width}
             Btn {
-                visible:!rail.shell.roomFold;width:parent.width;symbol:rail.room.online?"film":""
-                kind:rail.room.online?"outline":"flat"
-                ink:rail.room.online?Theme.accent:Theme.dim
-                text:rail.room.online?(rail.room.demo?"周末放映室":"观影房间")+"    "+rail.room.members.length+" / 8":rail.room.connecting?"正在连接…":"创建或加入房间"
-                onClicked:if(rail.room.online)rail.shell.openPage(2);else rail.shell.connection()
+                id:roomCard;objectName:"roomCard"
+                visible:!rail.shell.roomFold;width:parent.width
+                readonly property bool live:rail.room.online
+                readonly property string title:live?(rail.room.demo?"周末放映室":"观影房间"):rail.room.connecting?"正在连接…":"创建或加入房间"
+                implicitHeight:live?52:44;rounding:12
+                kind:live?"outline":"normal";ink:live?Theme.accent:Theme.dim
+                fill:live?Theme.selected:"transparent"
+                Accessible.name:title
+                onClicked:if(live)rail.shell.openPage(2);else rail.shell.connection()
                 TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(rail.room.online)desk.roomMenu("tools");else desk.roomMenu("server")}
+                Txt {
+                    visible:!roomCard.live;anchors.centerIn:parent
+                    text:roomCard.title;font.pixelSize:Theme.textBody;color:Theme.dim
+                }
+                RowLayout {
+                    visible:roomCard.live;anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:12;spacing:10
+                    Icon {name:"film";size:20;tint:Theme.accent}
+                    Column {
+                        Layout.fillWidth:true;spacing:1
+                        Txt {width:parent.width;text:roomCard.title;font.pixelSize:Theme.textBody;font.bold:true;color:Theme.accent;elide:Text.ElideRight}
+                        Txt {
+                            width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textCaption;color:Theme.dim
+                            text:rail.room.film?rail.room.film+(rail.room.ep?" · "+rail.room.ep:""):(webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer"))
+                        }
+                    }
+                    Txt {text:rail.room.members.length+" / 8";font.pixelSize:Theme.textCaption;color:Theme.dim}
+                }
             }
         }
     }
@@ -338,24 +371,63 @@ Rectangle {
         id:addonRail
         anchors.bottom:foot.top;x:12;width:parent.width-24
         shell:rail.shell
-        maxHeight:Math.max(76,foot.y-24-(rail.both?184:(shell.hasVoice||shell.hasSync)?88:0))
+        maxHeight:Math.max(76,foot.y-24-(rail.both?200:(shell.hasVoice||shell.hasSync)?100:0))
+    }
+    // One row per live connection, each with its own exit that names it.
+    component Link:RowLayout {
+        id:link
+        property bool movie:false
+        readonly property bool viaChannel:!movie&&rail.room.online&&!!rail.room.mumble
+        width:parent.width;height:46;spacing:10
+        Rectangle {
+            implicitWidth:30;implicitHeight:30;radius:9;color:Theme.greenSoft
+            Icon {anchors.centerIn:parent;name:link.movie?"film":"talk";size:17;tint:Theme.green}
+        }
+        Column {
+            Layout.fillWidth:true;spacing:1
+            Txt {
+                width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textSmall;font.bold:true
+                text:link.movie?"观影 · "+(rail.room.demo?"周末放映室":"观影房间"):"语音 · "+(rail.talk.room||rail.talk.title||"")
+            }
+            Txt {
+                width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textCaption;color:Theme.dim
+                text:link.movie?rail.room.members.length+" / 8 人 · "+(rail.room.route||"")+" · "+Math.max(0,rail.room.rtt||0)+" ms"
+                    :(rail.talk.title||rail.talk.host||"")+" · "+Math.max(0,rail.talk.rtt||0)+" ms"
+            }
+        }
+        Btn {
+            objectName:link.movie?"leaveRoom":"leaveVoice"
+            text:link.viaChannel?"关闭语音":"退出";pixels:Theme.textCaption;ink:Theme.red
+            implicitHeight:28;implicitWidth:link.viaChannel?72:48;rounding:8
+            tip:link.movie?"退出观影房间":link.viaChannel?"关闭语音，保留同步":"退出语音"
+            onClicked:{
+                if(link.movie)desk.roomMenu("leave")
+                else if(link.viaChannel)voice.setAudioEnabled(false)
+                else voice.leave()
+            }
+        }
     }
     Item {
-        id:foot;height:rail.connected?81:51;anchors.bottom:parent.bottom;width:parent.width
-        Rectangle {x:12;width:parent.width-24;height:1;color:Theme.line}
-        RowLayout {
-            visible:rail.connected;x:12;y:9;width:parent.width-24;height:22
-            Txt {font.pixelSize:13;Layout.fillWidth:true;color:Theme.green
-                text:"●  "+(rail.room.online?"观影 · "+rail.room.members.length+" / 8 人":rail.talk.room)+(rail.shell.compact?"    "+Math.max(0,rail.room.online?rail.room.rtt:rail.talk.rtt)+" ms":"")}
-            Btn {kind:"danger";symbol:"leave";size:15;text:"退出";pixels:13;implicitWidth:68;implicitHeight:21;onClicked:desk.roomMenu("disconnect")}
-        }
-        RowLayout {
-            x:12;y:parent.height-42;width:parent.width-24;spacing:4
-            Txt {Layout.fillWidth:true;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname}
-            // With the navigation rail shown these live at its bottom.
-            GainButton {objectName:"panelGainInput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice&&!rail.shell.navSize;input:true}
-            GainButton {objectName:"panelGainOutput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice&&!rail.shell.navSize}
-            Btn {symbol:"settings";objectName:"panelSettings";visible:!rail.shell.navSize;tip:"设置";onClicked:rail.shell.preferences(0)}
+        id:foot
+        readonly property int links:(rail.talk.online?1:0)+(rail.room.online?1:0)
+        readonly property bool tools:!rail.shell.navSize
+        height:(links?10+links*46:0)+(tools?46:0)+(links||tools?6:0)
+        anchors.bottom:parent.bottom;width:parent.width
+        Rectangle {visible:foot.height>0;width:parent.width;height:1;color:Theme.line}
+        Column {
+            x:12;y:6;width:parent.width-22
+            Link {visible:rail.talk.online}
+            Rectangle {visible:rail.talk.online&&rail.room.online;width:parent.width;height:1;color:Theme.line}
+            Link {visible:rail.room.online;movie:true}
+            // Side panel only window: no navigation rail, so mic, headphone
+            // and settings stay here.
+            RowLayout {
+                visible:foot.tools;width:parent.width;height:46;spacing:4
+                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname}
+                GainButton {objectName:"panelGainInput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice;input:true}
+                GainButton {objectName:"panelGainOutput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice}
+                Btn {symbol:"settings";objectName:"panelSettings";tip:"设置";onClicked:rail.shell.preferences(0)}
+            }
         }
     }
 }
