@@ -6,7 +6,8 @@
 using Seats=QMap<quint32,QPointF>;
 using StereoBlock=std::array<double,960>;
 struct Spatializer{
-    std::array<float,511> l{},r{};
+    std::array<float,639> history{};
+    int previous=-1;
     bool placed=false;
     QPointF smoothed;
     static bool available();

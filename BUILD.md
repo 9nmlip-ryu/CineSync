@@ -111,5 +111,5 @@ v1.1.0 起使用新的更新验签公钥。已用 Windows DPAPI 在当前账户�
 ## 组成与第三方组件
 
 - `desktop/` 包含 C++ 和 QML 客户端及测试。`core/` 包含片源匹配逻辑。`addons/library/` 包含影视库和下载进程。`sdk/` 是原生模组公共头文件。`server/` 是可选网页房间服务。`extension/` 是 Chromium 浏览器扩展。
-- `native/` 包含部署所需的 x64 运行组件、第三方许可与精简版 FFmpeg 8.1.4 的对应源码归档。FFmpeg 用于音频对齐、探测媒体轨道和导出字幕，见 [构建配置](native/FFmpeg-BUILD.txt)。Opus、RNNoise、LiveKit、Mumble 和 KEMAR 的说明分别随组件或资源提供。
+- `native/` 包含部署所需的 x64 运行组件、第三方许可与精简版 FFmpeg 8.1.4 的对应源码归档。FFmpeg 用于音频对齐、探测媒体轨道和导出字幕，见 [构建配置](native/FFmpeg-BUILD.txt)。Opus、RNNoise、LiveKit、Mumble 的说明分别随组件或资源提供。水平面耳机响应来自 MIT Media Laboratory 的 [KEMAR](assets/KEMAR.txt)。仓库保留 44.1 kHz 原数据，客户端使用 48 kHz 均衡版，可通过 Python 和 NumPy 运行 `python tools/kemar.py` 重新生成。
 - 客户端动态链接 Qt。Qt、编译器运行库、OpenSSL、libtorrent、Boost 等组件各自适用其随附许可。请保留发行包中及源码树中的第三方声明。仓库公开并不改变各组件的原有授权。

@@ -9,3 +9,11 @@ License: mit-kemar
  are cited when the data is used in any research or commercial
  application.
 
+
+CineSync runtime derivative (hrir_kemar_48.npz), based on the 72 horizontal
+directions of the MIT KEMAR normal pinna set in hrir_kemar_h0.npz.
+Rebuild with python tools/kemar.py using NumPy. Windowed sinc conversion
+44100 -> 48000 Hz, 1/3 octave horizontal average inverse EQ limited to
++/-12 dB, minimum phase with low/high roll-off, 640 taps per ear, shared
+frontal 300-3400 Hz RMS normalization. The inverse tapers from 75 down
+to 45 Hz and from 13 to 16 kHz. This is not a full-sphere measurement.
