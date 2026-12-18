@@ -1,6 +1,12 @@
 # 影视库原生模组
 
-CineSync v1.2.2，Windows x64，模组版本 1.0.4。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
+CineSync v1.2.4，Windows x64，模组版本 1.1.0。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
+
+1.1.0 提供分季追更、缺集补全、按本地版本推荐和目录增量扫描。详见 [版本说明](RELEASE-1.1.0.md)。
+
+1.0.6 支持跨资料库编号归类、手动合并与拆分、重复下载提醒和增量索引。见 [版本说明](RELEASE-1.0.6.md)。
+
+[1.0.5](RELEASE-1.0.5.md) 支持多语言电影检索、同名电影分组、双语片名和附加视频识别。
 
 1.0.4 向侧栏报告下载、做种、元数据、校验、扫描、整理、搜索和字幕等实际任务。折叠后每个模组只显示一个图标。右键可打开下载管理、暂停或恢复队列、重新扫描、调整下载设置。清除异常提示仅清除本次会话的灯号，失败任务仍留在下载管理中。无活动的暂停队列、后台监听和页面缓存不点灯。
 
@@ -12,9 +18,9 @@ CineSync v1.2.2，Windows x64，模组版本 1.0.4。界面和规则随 provider
 | --- | --- |
 | src/library.*、provider.cpp | 服务入口、播放、历史、设置、宿主事件、进程停机 |
 | src/profile.cpp | v1.2.0 备份、校验与首次迁移 |
-| src/catalog.cpp、titles.*、classification.cpp、organize.*、filing.cpp、migration.cpp | 扫描、索引、识别、分类、整理和目录迁移 |
+| src/catalog.cpp、titles.*、extras.*、classification.cpp、organize.*、filing.cpp、migration.cpp | 扫描、索引、识别、分类、整理和目录迁移 |
 | src/art*、pictures.cpp、online_art.cpp、stills.cpp | 封面、背景图、缓存和元数据 |
-| src/bookmarks.cpp、caption*、resources.cpp、search_sites.cpp | 追集和收藏、字幕、资源搜索及来源管理 |
+| src/bookmarks.cpp、caption*、resources.cpp、movie_search.*、search_sites.cpp | 追集和收藏、字幕、资源搜索及来源管理 |
 | src/transfer.cpp、download_cleanup.cpp、download_source.h | 任务、限速、暂停、续传、做种、清理 |
 | transfer/ | 下载引擎、元数据发现及 DHT 缓存，自带 CMake 工程 |
 | ui/ | Panel.qml、LibrarySettings.qml、影视库页面及 JS 和 JSON 规则 |
@@ -43,26 +49,26 @@ python ./addons/library/tools/prepare-transfer.py --fetch
 
 ## 打包与更新
 
-发布版本在本目录 CMakeLists.txt 的 project 中维护。版本三段各为 0 至 999，serial 按千进制生成，必须严格递增。不要使用已经签过不同内容的版本。1.0.1 用于架构迁移验收，1.0.2 用于下载器更新。1.0.3 用于运行模式与界面回收。1.0.4 用于侧栏任务状态和快捷操作。下次签名从 1.0.5 起。
+发布版本在本目录 CMakeLists.txt 的 project 中维护。版本三段各为 0 至 999，serial 按千进制生成，必须严格递增。不要使用已经签过不同内容的版本。1.0.1 用于架构迁移验收，1.0.2 用于下载器更新。1.0.3 用于运行模式与界面回收。1.0.4 用于侧栏任务状态和快捷操作。1.0.5 用于电影搜索、同名版本与附加视频。1.0.6 用于作品识别、手动归类及下载提醒。1.1.0 用于季集识别和追更。下次签名从 1.1.1 起，同步填写 notes/版本号.txt，使用不超过 500 个字符的纯文本。
 
 以下示例供下一次发布使用。先将 CMakeLists.txt 更新到未签过的新版本，再使用现有发布者的本地 DPAPI 密钥，输出选空目录。环境变量只传文件路径。不要将私钥文件放在源码、模组包、安装目录或发布目录。
 
 ```powershell
 $dev=(Resolve-Path ../Dev).Path
-$out="$dev/releases/library-1.0.5"
+$out="$dev/releases/library-1.1.0"
 ./addons/library/tools/build.ps1 -DevDir $dev -OutputDirectory $out -KeyFile $env:CINESYNC_LIBRARY_KEYFILE
 node tools/check-bundle.mjs "$out/library.csaddon"
 ```
 
-只在独立开发环境初始化新的发行身份时才使用 tools/new-key.ps1 -KeyFile，新的公钥必须经过宿主信任配置。日常更新使用原密钥。pack.mjs 仅打包指定 DLL、引擎 EXE、六个运行库和许可文本。library.json 即包内原始签名清单，另附 SHA256SUMS.txt。
+只在独立开发环境初始化新的发行身份时才使用 tools/new-key.ps1 -KeyFile，新的公钥必须经过宿主信任配置。日常更新使用原密钥。pack.mjs 仅打包指定 DLL、引擎 EXE、六个运行库和许可文本。library.json 即包内原始签名清单，另附 SHA256SUMS.txt 和可选差异更新文件 library.provider。后者是包中 provider.dll 的逐字节副本，只能在其余文件与旧版完全一致时复用。
 
-本地安装在「设置 → 功能与扩展 → 模组管理 → 加载本地模组」选择 library.csaddon，确认并完全退出后重启。远程更新时在同一 HTTPS 目录先放包再放 library.json，使用「订阅模组」添加清单地址。清单和包逐字节绑定。已有订阅可点「检查更新」。Windows x64 [影视库订阅清单](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)和[原生模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)放在 modules 分支。
+本地安装在「设置 → 功能与扩展 → 模组管理 → 加载本地模组」选择 library.csaddon，确认并完全退出后重启。远程更新时在同一 HTTPS 目录先放 library.csaddon 和 library.provider，再放 library.json，使用「订阅模组」添加清单地址。清单和包逐字节绑定。已有订阅可点「检查更新」。Windows x64 [影视库订阅清单](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)和[原生模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)放在 modules 分支。
 
-仅首次分发时可用 `./tools/build-desktop.ps1 -Deploy -Bundle "$out/library.csaddon"` 预装签名种子包。省去 -Bundle 即为无影视库宿主。启动时已安装的版本优先，已卸载的模组不会被种子包自动装回。
+仅首次分发时可用 `./tools/build-desktop.ps1 -Deploy -Bundle "$out/library.csaddon"` 预装签名种子包。省去 -Bundle 即为无影视库宿主。v1.2.3 启动时可升级较旧的官方预装版本，不覆盖较新版本、已卸载状态、手动回滚、取消订阅或自定义来源。
 
 ## 测试
 
-独立构建运行八项 CTest，另测本地任务、回环磁力元数据和队列。用 -CheckCache 加测硬链接与副本保护，临时目录必须允许创建硬链接。测试使用模拟媒体、临时资料和回环服务。不要在真实资料目录运行测试。下面的 $baseline 指向已通过签名和清单校验的 1.0.0 引擎，旁边应有对应的六个运行库。
+独立构建运行九项 CTest，另测本地任务、回环磁力元数据和队列。用 -CheckCache 加测硬链接与副本保护，临时目录必须允许创建硬链接。测试使用模拟媒体、临时资料和回环服务。不要在真实资料目录运行测试。下面的 $baseline 指向已通过签名和清单校验的 1.0.0 引擎，旁边应有对应的六个运行库。
 
 ```powershell
 $dev=(Resolve-Path ../Dev).Path

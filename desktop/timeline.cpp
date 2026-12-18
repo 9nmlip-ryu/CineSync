@@ -1,4 +1,5 @@
 #include "room.h"
+#include "sync_health.h"
 #include <QtConcurrentRun>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -140,6 +141,7 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
     ready=true;
     rememberedOffset=adjust=0;
     lastSample=0;
+    deviations=direction=0;
     lastBeat=-1000;
     write({{"t","offset"},{"on",false},{"value",0}});
     notice="已确认本机片源";
@@ -237,7 +239,16 @@ void Room::follow(bool exact) {
     double position=remote.position+adjust;
     if (remote.playing) position+=remoteTransit+(clock.elapsed()-remoteTime)/1000.;
     position=qBound(0.,position,state.duration>0?state.duration:1e7);
-    if (exact || !state.valid || state.playing!=remote.playing || std::abs(currentPosition()-position)>threshold){
+    const auto error=position-currentPosition();
+    const auto limit=tolerance();
+    const int sign=error>0?1:-1;
+    if(exact||!state.valid||state.playing!=remote.playing||qAbs(error)<=threshold||direction!=sign)deviations=0;
+    direction=sign;
+    if(qAbs(error)>threshold)++deviations;
+    // Commands, pause/play transitions and large errors are always immediate.
+    // Permit at most two noisy heartbeats before correcting a persistent drift.
+    if (exact || !state.valid || state.playing!=remote.playing || qAbs(error)>limit || deviations>=3){
+        deviations=0;
         if(clock.elapsed()-lastCorrection>=3000){
             emit event(QString("跟随主控 · 校正 %1 ms").arg(qRound((position-currentPosition())*1000)));
             lastCorrection=clock.elapsed();
@@ -254,6 +265,7 @@ void Room::pulse() {
         write({{"t","ping"},{"ts",now/1000.},{"last",rtt}});
         lastPing=now;
     }
+    if(members.size()>1&&now-healthUpdate>=1000){healthUpdate=now;emit changed();}
     refreshRoute();syncTick();
     if(!ready)discover();
     dispatch();
@@ -314,6 +326,7 @@ void Room::ingest(Transport st,bool applied) {
     if (!pending.active&&now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
         QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
         auto clip=leading()?ownId:remoteId;
+        frame["check"]=SyncHealth::source(local,leader,browser);
         if (!clip.isEmpty()) frame["clip"]=clip;
         write(frame);
         lastBeat=now;

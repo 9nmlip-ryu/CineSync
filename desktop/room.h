@@ -198,7 +198,15 @@ private:
     double rememberedOffset=0,jitter=0;
     int reconnects=0;
     bool clockSynced=false;
-    struct PeerState {qint64 stamp;double position,lag;bool playing;};
+    struct PeerState {
+        qint64 stamp=0;double position=0,lag=0;bool playing=false;
+        double duration=0,noise=0;
+        QJsonObject source;
+    };
+    void diagnostics(QVariantList &roster,QVariantMap &details)const;
+    double tolerance()const;
+    int deviations=0,direction=0;
+    qint64 healthUpdate=-1000;
     QHash<QString,PeerState> peerState;
     std::unique_ptr<RoomHost> relay=std::make_unique<RoomHost>();
     QPointer<QWebSocket> ws;

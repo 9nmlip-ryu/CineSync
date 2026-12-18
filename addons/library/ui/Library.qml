@@ -28,10 +28,13 @@ Rectangle {
         return captions.status(f.ident)
     }
     function seasonLabel(s){
+        if(s.id===-2)return "附加内容   ·   "+s.entries.length
+        if(work&&!work.series)return "正片"
         let count=s.entries.filter(e=>subtitleStatus(e).chinese).length
         return s.label+"   ·   "+s.entries.length+" 集"+(captions?"   ·   中文 "+count:"")
     }
     LibraryCaptions {id:captionPopup;service:page.captions}
+    Tracking {id:trackingPopup;service:page.provider&&page.provider.tracking?page.provider.tracking:null}
     property string chosen:""
     property int seasonId:-1
     property int fileId:0
@@ -156,7 +159,16 @@ Rectangle {
     function selectDefault() {
         if(!work && items.length && !home) choose(items[0].id)
     }
-    onItemsChanged:Qt.callLater(selectDefault)
+    onItemsChanged:Qt.callLater(function(){
+        if(fileId>0&&chosen&&!home){
+            for(let w of items)for(let s of w.seasons||[])for(let ep of s.entries)
+                if(ep.files.some(f=>f.ident===fileId)){
+                    if(chosen!==w.id){chosen=w.id;seasonId=s.id;managedEpisode=ep.code||""}
+                    return
+                }
+        }
+        selectDefault()
+    })
     onPickedChanged:if(picked) reveal()
     onSearchEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     onDownloadEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
@@ -179,6 +191,7 @@ Rectangle {
                 }
             }
             Item {Layout.fillWidth:true}
+            Btn {objectName:"trackingManager";visible:!!trackingPopup.service&&page.searchEnabled&&page.downloadEnabled;label:"追更";onGo:trackingPopup.present(0)}
             Btn {visible:page.closable;label:"×";onGo:page.action("close",0)}
         }
         Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
@@ -233,7 +246,7 @@ Rectangle {
                                 Behavior on color {ColorAnimation {duration:105}}
                                 Rectangle {width:3;y:10;height:parent.height-20;visible:entry.modelData.id===page.chosen;color:page.accent}
                                 Art {x:9;y:8;width:entry.roomy?38:33;height:parent.height-16;work:page.currentArt(entry.modelData)}
-                                FilmTitle {objectName:"entryTitle"+entry.index;x:entry.roomy?58:50;y:entry.roomy?13:11;width:parent.width-x-6;font.pixelSize:entry.roomy?14:13;text:(entry.modelData.favorite?"★ ":"")+entry.modelData.title;font.bold:true;color:entry.modelData.id===page.chosen?page.accent:page.ink}
+                                FilmTitle {objectName:"entryTitle"+entry.index;x:entry.roomy?58:50;y:entry.roomy?13:11;width:parent.width-x-6;font.pixelSize:entry.roomy?14:13;text:(entry.modelData.favorite?"★ ":"")+entry.modelData.caption;font.bold:true;color:entry.modelData.id===page.chosen?page.accent:page.ink}
                                 Label {x:entry.roomy?58:50;y:entry.roomy?38:33;width:parent.width-x-6;text:entry.modelData.meta;color:page.dim;font.pixelSize:12}
                                 Hit {id:navHit;acceptedButtons:Qt.LeftButton|Qt.RightButton;onClicked:m=>{if(m.button===Qt.RightButton&&entry.modelData.web)page.action("item",entry.modelData.files[0].ident);else page.activate(entry.modelData)}}
                             }
@@ -304,7 +317,7 @@ Rectangle {
                                 FilmTitle {
                                     objectName:"tileTitle"+tile.index
                                     x:page.posters?4:63;y:page.posters?cover.height+4:10;width:parent.width-x-4
-                                    font.pixelSize:14;font.bold:true;text:tile.modelData.title
+                                    font.pixelSize:14;font.bold:true;text:tile.modelData.caption
                                     color:hover.containsMouse?page.accent:page.ink
                                 }
                                 Label {
@@ -336,7 +349,7 @@ Rectangle {
                             z:1;x:21;width:parent.width-42;anchors.bottom:parent.bottom;anchors.bottomMargin:16;spacing:6
                             Label {text:page.work?page.work.category:"";font.pixelSize:12;color:"#c4d4e8"}
                             Image {id:logo;visible:status===Image.Ready&&(!page.work||!/[\u3400-\u9fff]/.test(page.work.title)||page.pictures.userLogo);source:page.pictures.logo||"";width:Math.min(parent.width*.64,240);height:Math.min(78,page.height*.1);fillMode:Image.PreserveAspectFit;horizontalAlignment:Image.AlignLeft;asynchronous:true}
-                            FilmTitle {objectName:"detailTitle";visible:!logo.visible;text:page.work?page.work.title:"";width:parent.width;color:"white";font.pixelSize:page.detailsWidth<420?23:32;minimumPixelSize:16;fontSizeMode:Text.HorizontalFit;font.letterSpacing:1;font.bold:true}
+                            FilmTitle {objectName:"detailTitle";visible:!logo.visible;text:page.work?page.work.caption:"";width:parent.width;color:"white";font.pixelSize:page.detailsWidth<420?23:32;minimumPixelSize:16;fontSizeMode:Text.HorizontalFit;font.letterSpacing:1;font.bold:true}
                             Label {text:page.work&&page.work.web?page.work.meta+"  ·  "+page.file.folder:page.work?page.work.meta+"   ·   "+page.work.files.length+" 个文件   "+(page.file.quality||""):"";color:"#d4dfeb";width:parent.width}
                         }
                         Hit {acceptedButtons:Qt.RightButton;onClicked:page.request("art",page.chosen,page.selectedId)}
@@ -349,7 +362,7 @@ Rectangle {
                         Item {Layout.fillWidth:true}
                         Btn {
                             objectName:"subtitleEntry";label:"字幕"
-                            visible:!!page.captions&&!!page.file&&!page.file.web
+                            visible:!!page.captions&&!!page.file&&!page.file.web&&!page.file.extraKind
                             onGo:{
                                 let ids=page.work.series?page.picked.season.entries.filter(e=>!e.kind).map(e=>
                                     e===page.picked.episode?page.selectedId:e.files[0].ident):[]
@@ -361,9 +374,9 @@ Rectangle {
                     Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
                     Item {
                         Layout.fillWidth:true;Layout.preferredHeight:seasons.contentWidth>seasons.width?53:42;Layout.leftMargin:12
-                        visible:page.work?page.work.series:false
+                        visible:!!page.work&&(page.work.series||page.work.extraCount>0)
                         ListView {
-                            id:seasons;anchors.fill:parent;clip:true;orientation:ListView.Horizontal;spacing:6
+                            id:seasons;anchors.fill:parent;anchors.rightMargin:seasonTools.visible?seasonTools.width+18:0;clip:true;orientation:ListView.Horizontal;spacing:6
                             model:page.work?page.work.seasons:[]
                             delegate:Btn {
                                 required property var modelData
@@ -373,10 +386,16 @@ Rectangle {
                             }
                         }
                         DragBar {view:seasons;day:page.day;horizontal:true}
+                        Btn {
+                            id:seasonTools;objectName:"trackSeason";label:"补集 / 追更"
+                            anchors.right:parent.right;anchors.rightMargin:11;anchors.verticalCenter:parent.verticalCenter
+                            visible:!!trackingPopup.service&&page.searchEnabled&&page.downloadEnabled&&!!page.work&&page.work.series&&!!page.file&&!page.file.web&&!!page.picked&&page.picked.season.id>0
+                            onGo:trackingPopup.present(page.selectedId)
+                        }
                     }
                     Item {
                         Layout.fillWidth:true;Layout.fillHeight:true;Layout.leftMargin:12
-                        visible:page.work?page.work.series:false
+                        visible:!!page.picked&&(page.work.series||page.picked.season.id===-2)
                         GridView {
                             id:episodes;anchors.fill:parent;anchors.rightMargin:3;clip:true;boundsBehavior:Flickable.StopAtBounds
                             cellWidth:(width-12)/Math.max(2,Math.min(7,Math.floor((width-12)/78)));cellHeight:45
@@ -397,7 +416,7 @@ Rectangle {
                                         anchors.bottom:parent.bottom;anchors.right:parent.right;anchors.margins:3
                                     }
                                     selected:!!page.picked&&page.picked.episode.num===ep.modelData.num&&page.picked.episode.kind===ep.modelData.kind
-                                    label:(ep.modelData.kind?ep.modelData.kind+" ":"")+Series.pad(ep.modelData.num)+(ep.modelData.seen?"  √":"")
+                                    label:(page.picked&&page.picked.season.id===-2?ep.modelData.label:(ep.modelData.kind?ep.modelData.kind+" ":"")+Series.pad(ep.modelData.num))+(ep.modelData.seen?"  √":"")
                                     onGo:page.fileId=ep.modelData.files[0].ident
                                     onDoubleGo:{page.fileId=ep.modelData.files[0].ident;page.play()}
                                     Rectangle {visible:ep.modelData.files.length>1;width:5;height:5;radius:3;color:page.accent;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:5}
@@ -413,7 +432,7 @@ Rectangle {
                     }
                     Item {
                         Layout.fillWidth:true;Layout.leftMargin:12
-                        Layout.fillHeight:page.work?!page.work.series:false
+                        Layout.fillHeight:!!page.picked&&!page.work.series&&page.picked.season.id!==-2
                         Layout.preferredHeight:Math.min(page.versionCount,Math.max(1,Math.floor(page.height/280)))*53
                         ListView {
                             id:versions;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds

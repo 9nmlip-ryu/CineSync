@@ -12,6 +12,7 @@
 #include <QQuickStyle>
 #include <QTest>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QCryptographicHash>
@@ -48,7 +49,9 @@ public:
     QMap<QString,QByteArray> files;
     QByteArray newerIndex,newerArchive;
     QStringList requested;
+    QList<QUrl> urls;
     QNetworkReply *createRequest(Operation,const QNetworkRequest &request,QIODevice *)override{
+        urls<<request.url();
         requested<<request.url().fileName();
         return new Reply(this,request,files.value(requested.last()));
     }
@@ -290,6 +293,147 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(!panel(a)&&panel(b)==second);
     return 0;
 }
+// Optional integration case with real, publicly signed ABI 2 packages. The
+// transport only returns supplied bytes. All settings live in the test root.
+static int workspaceUpdates(QApplication &app,const QString &home,const QString &seed,const QString &update){
+    const QString id="library",key="packages/library/",url="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json";
+    const auto source="sources/"+id;
+    const QString custom="https://fixtures.invalid/custom/library.json";
+    const auto directory=home+"/addons";
+    CHECK(QDir().mkpath(directory)&&QFile::copy(seed,directory+"/library.csaddon"));
+    auto read=[](const QString &path){QFile f(path);return f.open(QFile::ReadOnly)?f.readAll():QByteArray{};};
+    auto header=[](const QByteArray &b){return b.mid(8,qFromBigEndian<quint32>(b.constData()+4));};
+    auto old=read(seed),fresh=read(update);
+    CHECK(old.startsWith("CSA1")&&fresh.startsWith("CSA1")&&old.size()>8&&fresh.size()>8);
+    Catalog net;
+    QTimer answer;
+    QObject::connect(&answer,&QTimer::timeout,&app,[&]{
+        if(auto box=qobject_cast<QMessageBox*>(app.activeModalWidget()))
+            if(auto yes=box->button(QMessageBox::Yes))yes->click();
+    });
+    answer.start(10);
+    QSettings state(home+"/addon-host.ini",QSettings::IniFormat);
+    auto body=QJsonDocument::fromJson(QByteArray::fromBase64(QJsonDocument::fromJson(header(fresh)).object()["body"].toString().toLatin1())).object();
+    const bool partial=body["providerPart"].toBool();
+    const auto provider=fresh.mid(8+header(fresh).size(),body["files"].toArray().first().toObject()["bytes"].toInteger());
+    for(int phase=0;phase<=(partial?11:5);++phase){
+        if(phase==1)state.remove(source); // Existing v1.2.2 installer profile.
+        if(phase==3)state.setValue(source,custom);
+        if(phase==4)net.files.clear(); // Offline reinstall
+        if(phase==6){
+            state.setValue(source,url);
+            net.files["library.json"]=header(fresh);net.files["library.provider"]=provider;
+            net.files["library.csaddon"]=fresh;
+        }
+        state.sync();net.requested.clear();net.urls.clear();
+        // Each phase models a process restart. Release the previous DLL
+        // after Qt destroys the window and manager so the next phase can uninstall it.
+        auto release=qScopeGuard([]{AddonManager::releaseTestImage();});
+        Desktop desk(home);
+        std::unique_ptr<AddonManager> owner;
+        QQmlApplicationEngine qml;
+        // With an active workspace use the offline host. Network stages
+        // intentionally use a disabled workspace so its services never start.
+        const bool offline=phase==0||phase==5||phase==11;
+        owner=std::make_unique<AddonManager>(home,qml,offline,&net);
+        auto &manager=*owner;
+        auto c=qml.rootContext();
+        c->setContextProperty("desk",&desk);
+        c->setContextProperty("screening",&desk.room);
+        c->setContextProperty("webPlayer",&desk.web);
+        c->setContextProperty("voice",&desk.voice);
+        c->setContextProperty("addonManager",&manager);
+        manager.bootstrap(&desk,directory);
+        qml.load(QUrl("qrc:/Main.qml"));CHECK(!qml.rootObjects().isEmpty());
+        auto w=qobject_cast<QQuickWindow*>(qml.rootObjects().first());CHECK(w);
+        w->show();manager.attach(w,nullptr);QTest::qWait(60);
+        CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
+        auto prefs=w->findChild<QQuickWindow*>("optionsWindow");
+        CHECK(prefs&&prefs->isVisible()&&prefs->property("page").toInt()==11);
+        // Repeater delegates are visual children, not owned by the window.
+        auto control=[&](const QString &name)->QQuickItem*{
+            QList<QQuickItem*> pending{prefs->contentItem()};
+            while(!pending.isEmpty()){
+                auto item=pending.takeLast();
+                if(item->objectName()==name+"-library")return item;
+                pending.append(item->childItems());
+            }
+            return nullptr;
+        };
+        auto settle=[&]{return QTest::qWaitFor([&]{return !manager.busy();},6000);};
+        auto listed=[&]{return manager.managed().value(0).toMap();};
+        const bool subscribed=phase!=2&&phase!=4&&phase!=10;
+        CHECK(manager.subscriptions().contains(id)==subscribed);
+        CHECK(listed()["subscribed"].toBool()==subscribed&&net.urls.isEmpty());
+        CHECK(control("checkUpdate")&&control("checkUpdate")->isVisible()==subscribed);
+        if(subscribed)CHECK(control("subscription")->property("text")=="已订阅");
+        if(phase==0){
+            CHECK(desk.workspace()&&state.value(source)==url);
+            CHECK(manager.manage(id,"toggle"));
+        }else if(phase==1){
+            CHECK(!desk.workspace()&&state.value(source)==url);
+            net.files["library.json"]=header(old);
+            manager.refresh("");CHECK(settle());
+            CHECK(net.urls.size()==1&&net.urls.first()==QUrl(url)&&manager.status().contains("已是最新"));
+            net.files["library.json"]=header(fresh);
+            net.files["library.csaddon"]=fresh;
+            net.files["library.provider"]="damaged"; // fall back to full archive
+            CHECK(QMetaObject::invokeMethod(control("checkUpdate"),"clicked")&&settle());
+            CHECK(net.urls.size()>=3&&net.urls.last()==QUrl(url.chopped(5)+".csaddon"));
+            CHECK(manager.pending().contains(id)&&state.value(key+"staged").toByteArray()==header(fresh));
+            CHECK(state.value(key+"index").toByteArray()==header(old)&&listed()["ready"].toBool());
+            CHECK(!desk.workspace()&&state.value(key+"disabled").toBool());
+            CHECK(QMetaObject::invokeMethod(control("subscription"),"clicked")&&!manager.subscriptions().contains(id));
+        }else if(phase==2){
+            CHECK(!desk.workspace()&&control("subscription")->property("text")=="恢复订阅");
+            manager.refresh("");CHECK(net.urls.isEmpty());
+            CHECK(QMetaObject::invokeMethod(control("subscription"),"clicked")&&settle());
+            CHECK(net.urls.size()==1&&net.urls.first()==QUrl(url)&&manager.status().contains("已是最新"));
+        }else if(phase==3){
+            manager.refresh(id);CHECK(settle());
+            CHECK(net.urls.size()==1&&net.urls.first()==QUrl(custom)&&state.value(source)==custom);
+            CHECK(manager.manage(id,"remove")&&!manager.subscriptions().contains(id));
+        }else if(phase==4){
+            CHECK(!desk.workspace()&&!listed()["present"].toBool());
+            manager.refresh("");CHECK(net.urls.isEmpty());
+            const bool installed=manager.manage(id,"install");
+            CHECK(settle());
+            if(!installed||!manager.subscriptions().contains(id))qWarning()<<manager.status()<<manager.subscriptions();
+            CHECK(installed&&manager.subscriptions().contains(id));
+        }else if(phase==5){
+            CHECK(desk.workspace()&&state.value(source)==custom&&state.value(key+"index").toByteArray()==header(old));
+            if(partial)CHECK(manager.manage(id,"toggle"));
+        }else if(phase==6){
+            answer.stop();
+            manager.setAutoDownload(false);manager.checkBackground();CHECK(settle());
+            CHECK(net.urls.size()==1&&manager.updateIds().contains(id)&&!listed()["ready"].toBool());
+            CHECK(listed()["latest"]==body["version"].toString()&&!listed()["notes"].toString().isEmpty());
+            auto badge=w->findChild<QQuickItem*>("updatesBadge");CHECK(badge&&badge->isVisible());
+            manager.setAutoDownload(true);manager.checkBackground();CHECK(settle());
+            CHECK(net.urls.size()==3&&net.requested.last()=="library.provider"&&listed()["ready"].toBool());
+            CHECK(state.value(key+"index").toByteArray()==header(old));
+            answer.start(10);
+        }else if(phase==7){
+            CHECK(state.value(key+"index").toByteArray()==header(fresh)&&!desk.workspace());
+            CHECK(manager.manage(id,"rollback"));
+        }else if(phase==8){
+            CHECK(state.value(key+"index").toByteArray()==header(old));
+            manager.checkBackground();CHECK(settle());
+            CHECK(net.urls.size()==1&&manager.updateIds().isEmpty());
+            manager.refresh(id);CHECK(settle());CHECK(listed()["ready"].toBool());
+        }else if(phase==9){
+            CHECK(state.value(key+"index").toByteArray()==header(fresh));
+            CHECK(manager.manage(id,"remove"));
+        }else if(phase==10){
+            CHECK(manager.manage(id,"install")&&settle());
+            CHECK(net.urls.size()==2&&state.value(key+"index").toByteArray()==header(fresh));
+        }else{
+            CHECK(desk.workspace()&&state.value(key+"index").toByteArray()==header(fresh));
+        }
+        qInfo()<<"PASS workspace subscription phase"<<phase;
+    }
+    return 0;
+}
 int main(int argc,char **argv){
     QApplication app(argc,argv);
     if(!qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR")){
@@ -298,6 +442,11 @@ int main(int argc,char **argv){
     }
     QQuickStyle::setStyle("Basic");app.setProperty("offlineArtwork",true);
     QTemporaryDir root;CHECK(root.isValid()&&app.platformName()=="offscreen");
+    if(argc==4&&app.arguments().value(1)=="--workspace-updates"){
+        int result=workspaceUpdates(app,root.path(),app.arguments()[2],app.arguments()[3]);
+        AddonManager::releaseTestImage();
+        return result;
+    }
     QFile fixture(app.arguments().value(1));CHECK(fixture.open(QFile::ReadOnly));
     QByteArray lib=fixture.readAll();
     auto key=EVP_PKEY_Q_keygen(nullptr,nullptr,"ED25519");

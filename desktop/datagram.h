@@ -26,6 +26,21 @@ public:
     QStringList events()const{return history;}
     int switches=0;
     int tcpPing=-1,udpPing=-1;
+    double tcpNoise=-1,udpNoise=-1;
+    int jitterMs()const{
+        double value=active?udpNoise:tcpNoise;
+        return value<0?-1:qRound(value);
+    }
+    void recordPing(bool udp,int ms){
+        if(ms<0||ms>60000)return;
+        auto &previous=udp?udpPing:tcpPing;
+        auto &noise=udp?udpNoise:tcpNoise;
+        if(previous>=0){
+            double delta=qAbs(previous-ms);
+            noise=noise<0?delta:.75*noise+.25*delta;
+        }
+        previous=ms;
+    }
     quint64 tcpCount=0,udpCount=0,upLost=0,upGood=0;
 signals:
     void voice(QByteArray frame);

@@ -583,12 +583,13 @@ void VoiceAudio::poll(){
     if(now-d.report>=1000){
         d.report=now;
         std::erase_if(d.streams,[now](const auto &s){return s.second.stream.expired(now);});
-        int delay=0,fec=0,lost=0,discarded=0;
+        int delay=0,fec=0,lost=0,discarded=0,variation=-1;
         for(auto &[id,speaker]:d.streams){
             const auto &s=speaker.stream.stats;
+            variation=qMax(variation,speaker.stream.jitterMs(now));
             delay=qMax(delay,s.delay);fec+=s.fec;lost+=s.concealed;discarded+=s.discarded;
         }
-        emit quality(d.rate,d.frameMs,delay,fec,lost,discarded);
+        emit quality(d.rate,d.frameMs,delay,fec,lost,discarded,variation);
     }
     for (auto &b:d.playback) {
         if(queued>=2)break;

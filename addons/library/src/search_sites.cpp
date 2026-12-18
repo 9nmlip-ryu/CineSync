@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QTreeWidget>
 #include <QHeaderView>
 #include <QPushButton>
@@ -31,13 +32,19 @@ QVariantList Library::searchSites()const{
     if(!file.open(QFile::ReadOnly))return {};
     QVariantList list;
     const auto disabled=prefs.value("search/disabled").toStringList();
+    const auto customSites=prefs.value("search/custom").toList();
     for(auto entry:QJsonDocument::fromJson(file.readAll()).array()){
         auto row=entry.toObject().toVariantMap();
+        // An existing manual subscription owns its enable switch after an upgrade.
+        if(std::any_of(customSites.cbegin(),customSites.cend(),[&](const QVariant &v){
+            const auto custom=v.toMap();
+            return custom["kind"]==row["kind"]&&custom["url"]==row["url"];
+        }))continue;
         row["builtin"]=true;
         row["enabled"]=!disabled.contains(row["name"].toString());
         list.append(row);
     }
-    for(const auto &entry:prefs.value("search/custom").toList()){
+    for(const auto &entry:customSites){
         auto row=entry.toMap();
         if(!validSearchUrl(row["url"].toString())||!QStringList{"rss","web"}.contains(row["kind"].toString()))continue;
         row["builtin"]=false;
@@ -53,6 +60,9 @@ void Library::editSearchSites(){
     layout.setContentsMargins(18,10,18,18);layout.setSpacing(11);
     auto tip=new QLabel("勾选启用来源。聚合搜索只发送给已启用的接口，网页站点需要单独选择。");
     tip->setWordWrap(true);layout.addWidget(tip);
+    auto translate=new QCheckBox("缺少译名时，用 Wikidata 查询搜索框中的电影名称");
+    const bool wasEnabled=prefs.value("search/translate",true).toBool();
+    translate->setChecked(wasEnabled);layout.addWidget(translate);
     auto tree=new QTreeWidget;tree->setRootIsDecorated(false);
     tree->setHeaderLabels({"启用 · 站点","接入方式","地址"});
     tree->setColumnWidth(0,200);tree->setColumnWidth(1,115);tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -143,7 +153,9 @@ void Library::editSearchSites(){
         if(!row["builtin"].toBool())custom.append(row);
         else if(!row["enabled"].toBool())disabled<<row["name"].toString();
     }
-    if(sites==searchSites())return;
+    if(sites==searchSites()&&translate->isChecked()==wasEnabled)return;
+    prefs.setValue("search/translate",translate->isChecked());
+    if(!translate->isChecked())movieTranslations.clear();
     prefs.setValue("search/custom",custom);prefs.setValue("search/disabled",disabled);prefs.sync();
     cancelSearch();sources.clear();emit searchSitesChanged();emit resultsReady({},lastSearch.isEmpty()?"":"搜索来源已更新，请重新搜索",false);
 }

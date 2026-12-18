@@ -58,8 +58,9 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
         emit speakerLevel(id,strength);
         if(now-utterance[id]>=80)hearing=now;
     },Qt::QueuedConnection);
-    connect(&sound,&VoiceAudio::quality,this,[this](int rate,int ms,int delay,int fec,int plc,int dropped){
+    connect(&sound,&VoiceAudio::quality,this,[this](int rate,int ms,int delay,int fec,int plc,int dropped,int variation){
         if(!online()||dataOnly)return;
+        audioJitter=variation;audioJitterAt=elapsed.elapsed();
         qualitySummary=QString("Opus %1 kb/s · %2 ms/包 · 起播缓冲 %3 ms · 冗余恢复 %4 · 丢帧补偿 %5 · 丢弃 %6")
             .arg(rate/1000).arg(ms).arg(delay).arg(fec).arg(plc).arg(dropped);
     },Qt::QueuedConnection);
@@ -165,7 +166,7 @@ QVariantMap Voice::info()const{
             {"tcpOnly",!settings.value("udp",true).toBool()||config.value("profiles/"+endpoint+"/tcp").toBool()},
             {"online",online()&&!dataOnly},{"connected",online()},{"syncOnly",dataOnly},
             {"demo",previewing},{"title",title.isEmpty()?host:title},{"all",all},{"passwordNeeded",passwordNeeded},{"identityRejected",identityRejected},{"retrying",retry.isActive()},{"busy",bool(socket)||retry.isActive()},{"host",host},{"port",port},{"nick",nick},
-            {"guard",guard},{"udp",udp.active},{"rtt",udp.active?udp.udpPing:udp.tcpPing},
+            {"guard",guard},{"udp",udp.active},{"rtt",udp.active?udp.udpPing:udp.tcpPing},{"jitter",udp.jitterMs()},
             {"gain",settings.value("gain",100)},{"volume",settings.value("volume",100)},{"peer",peerId},{"session",session},
             {"recipient",peerId==-2?"离线私信 · 只读":peerId<0?"频道 · "+channels.value(current()):"私信 · "+users.value(peerId).name},
             {"pending",pending},{"notice",notice},{"mic",mic},{"deaf",deaf},{"blocked",blocked()},
@@ -277,7 +278,7 @@ void Voice::stop(const QString &s){
     if(cacheTimer.isActive()){cacheTimer.stop();cacheChannels();}
     serverVersion=maxBandwidth=maxUsers=0;pendingChannel=-1;permissions.clear();metadata.clear();
     monitoring=false;stoppedListening.clear();utterance.clear();
-    release.clear();welcome.clear();suggested.clear();qualitySummary.clear();invitePath.clear();resetFocus();
+    release.clear();welcome.clear();suggested.clear();qualitySummary.clear();audioJitter=-1;invitePath.clear();resetFocus();
     readAloud({});
     if(attenuation.state()!=QProcess::NotRunning){attenuation.closeWriteChannel();attenuation.waitForFinished(1300);}
     if(trial)testInput(false);
@@ -318,7 +319,7 @@ void Voice::sampleNetwork(){
         if(udp.upLost>prior["upLost"].toULongLong()||udp.cipher.lost>prior["downLost"].toULongLong()+udp.cipher.late)
             emit event("检测到语音丢包，请在网络诊断查看上下行统计");
     }
-    samples.append(QVariantMap{{"time",now},{"udp",udp.active},{"tcpMs",udp.tcpPing},{"udpMs",udp.udpPing},
+    samples.append(QVariantMap{{"audioJitter",elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1},{"time",now},{"udp",udp.active},{"jitter",udp.jitterMs()},{"tcpMs",udp.tcpPing},{"udpMs",udp.udpPing},
         {"upLate",upLate},{"downLate",udp.cipher.late},{"sent",sent},{"received",udp.tcpCount+udp.udpCount},{"upGood",udp.upGood},{"upLost",udp.upLost},
         {"downGood",udp.cipher.good},{"downLost",udp.cipher.lost>udp.cipher.late?udp.cipher.lost-udp.cipher.late:0},
         {"switches",udp.switches}});
@@ -340,9 +341,9 @@ QString Voice::summary()const{
         return QString("%1（%2 包，迟到 %3）").arg(total?QString::number(100.*lost/total,'f',1)+"%":"—").arg(total).arg(count(prefix+"Late"));
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
-    return QString("CineSync v1.2.2 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v1.2.4 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),udp.active?"UDP":"TCP",ms(udp.tcpPing),ms(udp.udpPing),line("up"),line("down"))
-        .arg(sentUdp).arg(sent-sentUdp).arg(udp.udpCount).arg(udp.tcpCount).arg(udp.switches).arg(networkEvents().mid(0,20).join("\n"))+"\n"+qualitySummary;
+        .arg(sentUdp).arg(sent-sentUdp).arg(udp.udpCount).arg(udp.tcpCount).arg(udp.switches).arg(networkEvents().mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(udp.jitterMs())+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
 void Voice::read(){
     if(!authenticated||!socket)return;
@@ -528,7 +529,7 @@ void Voice::dispatch(int type,const QByteArray &data){
             suggested=(p.n.value(2)?QString("空间音效  "):QString())+(p.n.value(3)?QString("按键说话"):QString());
             break;
         case 3:
-            udp.tcpPing=int(elapsed.elapsed()-p.n.value(1)/1000);upLate=p.n.value(3);udp.upGood=p.n.value(2);udp.upLost=p.n.value(4);emit changed();return;
+            udp.recordPing(false,int(elapsed.elapsed()-p.n.value(1)/1000));upLate=p.n.value(3);udp.upGood=p.n.value(2);udp.upLost=p.n.value(4);emit changed();return;
         case 15:
             if(dataOnly){
                 // Hold the negotiated session in memory, without starting UDP.

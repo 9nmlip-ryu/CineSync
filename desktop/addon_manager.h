@@ -18,6 +18,13 @@ class AddonManager final : public QObject {
     Q_PROPERTY(QStringList removed READ removed NOTIFY changed)
     Q_PROPERTY(QStringList pending READ pending NOTIFY changed)
     Q_PROPERTY(QVariantList managed READ managed NOTIFY changed)
+    Q_PROPERTY(QStringList updateIds READ updateIds NOTIFY changed)
+    Q_PROPERTY(bool autoDownload READ autoDownload WRITE setAutoDownload NOTIFY changed)
+    QMap<QString,QByteArray> offers;
+    QString reinstall;
+    void finishUpdates();
+    void refreshOffers();
+    bool tryPart(QUrl url,const QByteArray &header,bool silent,const QString &id);
     QPointer<QObject> host,service;
     QMap<QString,QString> bundles;
     QString mounted,liveId;
@@ -46,10 +53,11 @@ class AddonManager final : public QObject {
     void say(QString message,bool running=false);
     void request(QUrl url,QByteArray expected={},bool silent=false,QString requiredId={});
     void next();
+    void restoreSources();
     void restore();
     bool mount(QString id,QString name,bool wake=false);
     int slotIndex(const QString &)const;
-    bool importFile(QString path,QByteArray expected={});
+    bool importFile(QString path,QByteArray expected={},bool confirmed=false);
     QObject *find(const QString &id)const;
 public:
     AddonManager(QString dir,QQmlApplicationEngine &qml,bool test,QNetworkAccessManager *transport=nullptr);
@@ -68,6 +76,10 @@ public:
     QStringList subscriptions()const{return sources.keys();}
     QStringList removed()const{return forgotten;}
     QStringList pending()const{return updates;}
+    QStringList updateIds()const{return offers.keys();}
+    bool autoDownload()const{return settings.value("policy/download",true).toBool();}
+    void setAutoDownload(bool on){settings.setValue("policy/download",on);emit changed();}
+    Q_INVOKABLE void checkBackground();
     Q_INVOKABLE void openFile();
     Q_INVOKABLE void subscribe();
     Q_INVOKABLE void refresh(QString id);
@@ -76,6 +88,7 @@ public:
     Q_INVOKABLE void startup(QString id,bool lazy);
     Q_INVOKABLE void panelAction(QString id,bool install,bool on);
     Q_INVOKABLE void unsubscribe(QString id);
+    Q_INVOKABLE void restoreSubscription(QString id);
 signals:
     void changed();
     void providersChanged();

@@ -155,6 +155,8 @@ QVariantMap Library::decorate(QVariantMap row) const{
     auto episode=prefs.value(k+"episode",row["ep"]).toString();
     row["ep"]=episode;row["customEpisode"]=prefs.contains(k+"episode");
     bool show=!episode.isEmpty();
+    if(!show&&!manual&&!row["autoYear"].toString().isEmpty())row["year"]=row["autoYear"];
+    if(!show&&!manual)row["edition"]=row["autoEdition"];
     if(series.isEmpty()){
         if(!manual)series=row["autoWork"].toString();
         if(series.isEmpty())series=Titles::names(title).value(0,title);
@@ -162,19 +164,33 @@ QVariantMap Library::decorate(QVariantMap row) const{
     const bool known=Titles::animated(series)||(!manual&&row["autoAnime"].toBool());
     auto id=workKey(series,show,row["year"].toString());
     row["legacyGroup"]=id;
-    const auto ref=row["autoId"].toString();
+    if(!manual&&!show&&!Titles::filmNames(title,row["year"].toString()).isEmpty())
+        row["legacyGroup"]=workKey(Titles::names(title).value(0,title),false,row["year"].toString());
+    const auto ref=row.value("groupRef",row["autoId"]).toString();
     if(!manual&&!ref.isEmpty())id=workKey("@"+ref,show,row["year"].toString());
+    auto match=prefs.value(k+"match").toMap();
+    if(match.value("sample")!=row["sample"]||match["groupId"].toString().isEmpty())match.clear();
+    if(!match.isEmpty()){
+        manual=true;id=match["groupId"].toString();row["legacyGroup"]=id;
+        series=match["work"].toString();
+        for(auto field:{"edition","year","autoId","aliases","autoOriginal"})row[field]=match[field];
+        row["providerId"]=row["autoId"];
+        row["providerIds"]=QStringList{row["providerId"].toString()};
+        row["matched"]=true;
+    }
     row["manualGroup"]=manual;
     row["work"]=series;row["groupId"]=id;
     const auto wk="work/"+pathKey(id)+"/",prior="work/"+pathKey(row["legacyGroup"].toString())+"/";
     // Keep group keys stable across language changes and online matches.
     auto display=prefs.value(wk+"displayName",prefs.value(prior+"displayName")).toString();
+    if(display.isEmpty()&&!match.isEmpty())display=match["displayTitle"].toString();
     if(display.isEmpty()&&manual)display=prefs.value(k+"seriesName").toString().isEmpty()?title:series;
     if(display.isEmpty())display=row["nfoName"].toString();
     if(display.isEmpty())display=prefs.value(wk+"zh",prefs.value(prior+"zh")).toString();
     if(display.isEmpty())display=row["autoDisplay"].toString();
     if(display.isEmpty())display=localizedName(title,Titles::aliases());
     row["displayTitle"]=display.isEmpty()?series:display;
+    row["bilingualTitle"]=Titles::caption(row["displayTitle"].toString(),manual&&match.isEmpty()?QString():row["autoOriginal"].toString());
     QString kind=show?"电视剧":"电影",why=show?"季集编号":"单片";
     int rank=1;
     auto prefer=[&](const QString &name,int level,const QString &basis){
@@ -183,11 +199,21 @@ QVariantMap Library::decorate(QVariantMap row) const{
     prefer(row["typeHint"].toString(),row["typeRank"].toInt(),row["typeWhy"].toString());
     if(known)prefer("动画",87,"动画别名");
     prefer(prefs.value(wk+"matchedType").toString(),91,"匹配的在线作品");
+    if(!match.isEmpty())prefer(match["category"].toString(),105,"手动匹配作品");
     auto suggestion=inferred.value(id);
     prefer(suggestion.first,100,suggestion.second);
     auto saved=prefs.value(wk+"category",prefs.value(prior+"category")).toString();
     prefer(saved=="剧集"?QString("电视剧"):saved,110,"手动指定");
     row["category"]=kind;row["typeWhy"]=why;row["typeRank"]=rank;
+    const auto parent=row.take("extraParent").toMap();
+    if(!parent.isEmpty()&&!manual&&!row["customEpisode"].toBool()){
+        const auto main=decorate(parent);
+        for(auto field:{"groupId","work","displayTitle","bilingualTitle","category","year","aliases","edition"})
+            row[field]=main[field];
+        row["extraSeries"]=!main["ep"].toString().isEmpty();
+        row["extraKind"]=row["badge"]=row["extraLabel"];
+        row["ep"]="";
+    }
     row["omitted"]=row.contains("hasLibraryCopy")?row["hasLibraryCopy"].toBool():
                    prefs.value("filed/"+mark(row),false).toBool();
     return row;
@@ -377,7 +403,9 @@ void Library::rememberFiling(const Filing &j,const QVariantMap &r){
     prefs.setValue(dest+"sample",r["sample"]);
     prefs.setValue(dest+"from",j.id);
     prefs.setValue(dest+"manual",r["manualGroup"].toBool()||r["corrected"].toBool());
-    prefs.setValue(dest+"work",r["work"]);prefs.setValue(dest+"episode",r["ep"]);
+    prefs.setValue(dest+"work",r["work"]);
+    if(r.contains("extraKind"))prefs.remove(dest+"episode");
+    else prefs.setValue(dest+"episode",r["ep"]);
     if(r["corrected"].toBool())prefs.setValue(dest+"category",r["category"]);
     else prefs.remove(dest+"category");
     if(j.mode!="move"){
@@ -448,12 +476,12 @@ void Library::automaticFiling(){
         if(prefs.value(target+"sample")==r["sample"]){
             auto orig="items/"+prefs.value(target+"from").toString()+"/";
             auto k="items/"+r["ident"].toString()+"/";
-            for(auto field:{"name","favorite","seen","later","played","position"})if(prefs.contains(orig+field))prefs.setValue(k+field,prefs.value(orig+field));
+            for(auto field:{"name","favorite","seen","later","played","position","match"})if(prefs.contains(orig+field))prefs.setValue(k+field,prefs.value(orig+field));
             if(prefs.value(target+"manual",true).toBool()){
                 prefs.setValue(k+"seriesName",prefs.value(target+"work"));
                 prefs.setValue(k+"groupPinned",true);
             }
-            prefs.setValue(k+"episode",prefs.value(target+"episode"));
+            if(prefs.contains(target+"episode"))prefs.setValue(k+"episode",prefs.value(target+"episode"));
             if(prefs.contains(target+"category")){
                 const auto work=decorate(v.toMap())["groupId"].toString();
                 prefs.setValue("work/"+pathKey(work)+"/category",prefs.value(target+"category"));
@@ -544,17 +572,30 @@ void Library::importRoots(){
 
 void Library::indexTitles(QVariantList &rows)const{
     if(rows.isEmpty())return;
-    const auto resolved=resolveTitles(rows);
+    // A pinned file must not act as a conflicting alias bridge for its old group.
+    auto inputs=rows;
+    for(auto &v:inputs){
+        auto row=v.toMap();
+        const auto key="items/"+row["ident"].toString()+"/match";
+        if(prefs.contains(key)&&prefs.value(key).toMap()["sample"]==row["sample"])v=QVariantMap{};
+    }
+    const auto resolved=resolveTitles(inputs);
     for(int i=0;i<rows.size();++i){
         auto row=rows[i].toMap();
         const auto name=resolved.at(i).toMap();
+        row.remove("extraParent");row.remove("extraLabel");
         row["autoWork"]=name["canonical"];
         row["aliases"]=name["names"];
         row["autoDisplay"]=name["display"];
+        row["autoEdition"]=name["edition"];
+        row["autoYear"]=name["filmYear"];
+        row["autoOriginal"]=row["nfoOriginal"].toString().isEmpty()?name["original"]:row["nfoOriginal"];
         row["autoId"]=name["providerId"];
+        row.remove("groupRef");if(name.contains("groupRef"))row["groupRef"]=name["groupRef"];
         row["autoAnime"]=name["animated"];
         rows[i]=row;
     }
+    linkExtras(rows);
 }
 
 void Library::rememberTitle(QVariantMap metadata){
@@ -570,7 +611,10 @@ void Library::rememberTitle(QVariantMap metadata){
         if(name.size()<2||name.size()>140||name.contains("://")||name.contains('\\')||names.size()>=32)continue;
         if(!names.contains(name))names<<name;
     }
-    if(names.isEmpty()||names==old["names"].toStringList())return;
+    if(metadata["original"].toString().isEmpty())metadata["original"]=old["original"];
+    if(!metadata.contains("providerIds"))metadata["providerIds"]=old["providerIds"];
+    if(names.isEmpty()||(names==old["names"].toStringList()&&metadata["original"]==old["original"]&&
+                         metadata["providerIds"]==old["providerIds"]))return;
     metadata["year"]=year;metadata["names"]=names;
     titleRecords[key]=metadata;
     QSettings index(home+"/titles.ini",QSettings::IniFormat);

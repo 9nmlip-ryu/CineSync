@@ -126,7 +126,15 @@ int main(int argc,char **argv){
         for(auto child:plugin->findChildren<QProcess*>())CHECK(child->state()==QProcess::Running);
         qInfo()<<"Loaded"<<expect<<title->property("text").toString()<<"native OK, connection limit"<<limit<<"partial 16384/32768 + seed";
     }
-    if(action=="update")CHECK(manager.stage(args.at(5)));
+    if(action=="update"){
+        const auto before=state.value(key+"current");
+        CHECK(manager.stage(args.at(5)));
+        CHECK(state.value(key+"current")==before&&state.contains(key+"staged"));
+        CHECK(plugin&&plugin->findChildren<QProcess*>().size()>=2);
+        for(auto child:plugin->findChildren<QProcess*>())CHECK(child->state()==QProcess::Running);
+        CHECK(plugin->property("railActivity").toMap()["state"]=="running");
+        qInfo()<<"PASS update staged without interrupting either worker";
+    }
     if(action=="reject")CHECK(!manager.stage(args.at(5)));
     if(action=="remove"||action=="install"||action=="toggle"||action=="rollback")CHECK(manager.manage("library",action));
     if(plugin){

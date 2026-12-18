@@ -137,16 +137,17 @@ void showVoiceDiag(Voice &voice){
     QVBoxLayout layout(&d);layout.setContentsMargins(20,20,20,20);layout.setSpacing(11);
     auto title=label("",18),hint=label("",13,true);
     layout.addWidget(title);layout.addWidget(hint);
-    auto cards=new QHBoxLayout;layout.addLayout(cards);cards->setSpacing(10);
+    auto cards=new QGridLayout;layout.addLayout(cards);cards->setSpacing(8);
     bool light=d.palette().color(QPalette::Window).lightness()>130;
     if(qApp->styleSheet().contains("#101216"))light=false;
     QList<QLabel*> values;
-    for(auto name:{"当前路径","TCP 往返","UDP 往返","上行丢包","下行丢包","切换"}){
+    for(auto name:{"当前路径","TCP 往返","UDP 往返","上行丢包","下行丢包","切换","往返抖动","语音包抖动"}){
         auto tile=new QFrame;tile->setFixedHeight(51);
         tile->setObjectName("metric");tile->setStyleSheet(QString("QFrame#metric{border-radius:9px;background:%1}").arg(light?"#eef1f5":"#2b2e37"));
         auto box=new QVBoxLayout(tile);box->setContentsMargins(10,5,5,5);box->setSpacing(0);
         auto value=label("—",17);values<<value;
-        box->addWidget(label(name,12,true));box->addWidget(value);cards->addWidget(tile,1);
+        box->addWidget(label(name,12,true));box->addWidget(value);int index=values.size()-1;cards->addWidget(tile,index/4,index%4);
+        if(index==7)tile->setToolTip("最近 2 秒内各说话者的语音包到达抖动，显示其中的最大值");
     }
     layout.addWidget(label("线：蓝 TCP 往返、绿 UDP 往返    ·    色带：绿 UDP、橙 TCP    ·    柱：橙 发出、蓝 收到    ·    红点：有丢包",12,true));
     auto chart=new NetworkChart;chart->setMinimumHeight(165);chart->light=light;layout.addWidget(chart,1);
@@ -178,6 +179,8 @@ void showVoiceDiag(Voice &voice){
             if(total>=20)values[3+j]->setText(QString::number(lost*100./total,'f',1)+"%");
         }
         values[5]->setText(QString::number(change(first,last,"switches")));
+        if(last["jitter"].toInt()>=0)values[6]->setText(last["jitter"].toString()+" ms");
+        if(last.value("audioJitter",-1).toInt()>=0)values[7]->setText(last["audioJitter"].toString()+" ms");
     };
     QTimer timer;QObject::connect(&timer,&QTimer::timeout,&d,refresh);timer.start(1000);refresh();d.exec();
 }

@@ -1,4 +1,5 @@
 #include "library.h"
+#include "tracker.h"
 #include "captions.h"
 #include <QMenu>
 #include <QProcess>
@@ -37,6 +38,7 @@ QVariantMap Library::railActivity()const{
     if(!cleaning.isEmpty())details<<"清理缓存";
     if(preparing.isRunning())details<<"准备播放";
     if(awaiting>0)details<<"搜索资源";
+    if(tracker&&tracker->working())details<<"检查追更";
     if(!fetchingTorrents.isEmpty())details<<"获取种子";
     if(subs->processing())details<<"处理字幕";
     if(details.isEmpty())return {};

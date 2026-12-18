@@ -1,4 +1,5 @@
 #include "room.h"
+#include "sync_health.h"
 #include "routes.h"
 #include <QCoreApplication>
 #include <QThread>
@@ -165,6 +166,12 @@ int main(int argc,char **argv) {
     auto first=film(1,1,"E:/A/第一集.mkv"), second=film(2,2,"E:/A/第二集.mkv");
     auto local=film(12,1,"D:/B/我的副本.mkv"), other=film(13,2,"D:/B/第2集.mkv");
     CHECK(!movieHint(first).contains("path"));
+    auto check=SyncHealth::source(first,"session",false);
+    CHECK(!check.contains("path")&&!check.contains("title")&&!check.contains("sample")&&check.contains("tag"));
+    CHECK(SyncHealth::compare(check,SyncHealth::source(other,"session",false),500,514).contains("集数不同"));
+    CHECK(SyncHealth::compare(check,check,500,502).isEmpty());
+    CHECK(SyncHealth::tolerance(.3,.05,0,0)==.3&&SyncHealth::tolerance(.3,2,2,2)<.651);
+    CHECK(SyncHealth::tolerance(.3,.1,.04,0)>.3);
     auto forged=movieHint(first);
     forged["title"]="C:/bad";
     CHECK(!validMovie(forged));
@@ -179,6 +186,15 @@ int main(int argc,char **argv) {
     b.opened(b.beginOpen(),local,1,false);
     auto at=[&](Room &r,double pos){return r.timeline()["ready"].toBool() && std::abs(r.timeline()["position"].toDouble()-pos)<.4;};
     CHECK(until([&]{return at(b,11);}));
+    auto health=[&]{
+        for(const auto &v:a.info()["members"].toList())if(v.toMap()["uid"]==b.myId())return v.toMap();
+        return QVariantMap{};
+    };
+    CHECK(until([&]{return health().contains("skewMs")&&qAbs(health()["skewMs"].toInt())<400&&health()["sourceInfo"]=="文件指纹一致";}));
+    b.opened(b.beginOpen(),other,1,false);
+    CHECK(until([&]{return health()["sourceWarning"].toString().contains("集数不同");}));
+    b.opened(b.beginOpen(),local,1,false);
+    CHECK(until([&]{return health()["sourceInfo"]=="文件指纹一致";}));
     a.seek(133);
     CHECK(until([&]{return at(b,133);}));
     a.toggle();

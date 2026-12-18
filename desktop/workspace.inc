@@ -89,6 +89,21 @@ void AddonManager::bootstrap(QObject *owner,QString root){
             settings.setValue(key+"index",header);
             settings.setValue(key+"removed",removed);
             settings.setValue(key+"disabled",inherit&&prior.value("disabled/"+id,false).toBool());
+        }else if(!settings.value(key+"removed").toBool()&&!settings.value(key+"unsubscribed").toBool()&&
+                 settings.value("sources/"+id,workspaceFeed(id)).toString()==workspaceFeed(id)&&
+                 !settings.contains(key+"staged")&&!settings.contains(key+"loading")&&
+                 settings.value(key+"skipped").toString()!=sha(header)){
+            // Cold installer upgrade. Never replace a newer independent install,
+            // a user-selected feed or an explicitly rolled back version.
+            auto former=settings.value(key+"index").toByteArray();
+            auto installed=authenticate(former);
+            if(installed["id"]==id&&sha(former)==settings.value(key+"current").toString()&&
+               installed["serial"].toInteger()<doc["serial"].toInteger()){
+                if(unpack(file,header,doc,base)){
+                    settings.setValue(key+"previous",sha(former));settings.setValue(key+"current",sha(header));
+                    settings.setValue(key+"index",header);settings.remove(key+"warning");settings.remove(key+"fault");
+                }else settings.setValue(key+"warning","随附更新验证失败，已保留原版本。");
+            }
         }
     }
     settings.beginGroup("packages");const auto ids=settings.childGroups();settings.endGroup();
@@ -120,6 +135,8 @@ void AddonManager::bootstrap(QObject *owner,QString root){
             if(old!=hash&&hashId(old)&&activate(id,old)){
                 settings.setValue(key+"index",headerAt(base+"/"+old));
                 settings.setValue(key+"current",old);settings.remove(key+"previous");
+                settings.setValue(key+"skipped",hash);
+                settings.setValue(key+"warning","新版启动失败，已恢复上一个签名版本。");
                 notice=id+" 已恢复上一个签名版本";
             }else{
                 settings.setValue(key+"fault",true);
@@ -142,10 +159,15 @@ QVariantList AddonManager::managed()const{
         if(workspaceKey(id).isEmpty())continue;
         auto doc=authenticate(settings.value(path).toByteArray());if(doc["id"]!=id)continue;
         bool present=!settings.value(key+"removed").toBool(),enabled=!settings.value(key+"disabled").toBool();
-        QString state=updates.contains(id)?"重启后生效":!present?"未安装":!enabled?"已停用":
+        const auto offer=authenticate(offers.value(id));
+        const bool ready=settings.contains(key+"staged");
+        QString state=ready?"已就绪，正常退出后切换":updates.contains(id)?"重启后生效":!present?"未安装":!enabled?"已停用":
             settings.value(key+"fault").toBool()?"加载失败":"已启用";
         out<<QVariantMap{{"id",id},{"label",doc["label"].toString()},{"version",doc["version"].toString()},
+            {"latest",offer["version"].toString()},{"notes",offer["notes"].toString().left(500)},
+            {"ready",ready},{"warning",settings.value(key+"warning").toString()},
             {"status",state},{"present",present},{"enabled",enabled},{"subscribed",sources.contains(id)},
+            {"defaultFeed",bundles.contains(id)&&!workspaceFeed(id).isEmpty()},
             {"rollback",present&&hashId(settings.value(key+"previous").toString())}};
     }
     return out;
@@ -156,6 +178,12 @@ bool AddonManager::manage(QString id,QString op){
     if(op=="install"){
         if(!settings.value(key+"removed").toBool())return false;
         if(!bundles.contains(id)){openFile();return false;}
+        const QUrl source(settings.value("sources/"+id).toString(),QUrl::StrictMode);
+        if(!isolated&&indexUrl(source)&&!settings.value(key+"unsubscribed").toBool()){
+            if(QMessageBox::question(nullptr,"重新安装","获取订阅中的最新签名版本？在线安装失败时会使用随附版本。")!=QMessageBox::Yes)return false;
+            reinstall=id;
+            request(source,{},true,id);return true;
+        }
         return importFile(bundles[id]);
     }
     if(settings.value(key+"removed").toBool())return false;
@@ -168,11 +196,15 @@ bool AddonManager::manage(QString id,QString op){
         auto raw=headerAt(base+"/"+prev);auto doc=authenticate(raw);
         if(sha(raw)!=prev||doc["id"]!=id)return false;
         settings.remove(key+"fault");settings.remove(key+"loading");
+        settings.setValue(key+"skipped",settings.value(key+"current"));
+        settings.remove(key+"staged");offers.remove(id);
         settings.setValue(key+"index",raw);
         settings.setValue(key+"previous",settings.value(key+"current"));
         settings.setValue(key+"current",prev);
     }else if(op=="remove"){
+        settings.remove(key+"staged");settings.remove(key+"warning");offers.remove(id);
         settings.setValue(key+"removed",true);settings.setValue(key+"disabled",false);
+        sources.remove(id);
     }else settings.setValue(key+"disabled",!settings.value(key+"disabled").toBool());
     settings.sync();
     if(settings.status()!=QSettings::NoError){say("保存失败");return false;}

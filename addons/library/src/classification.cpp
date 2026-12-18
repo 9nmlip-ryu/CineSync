@@ -72,7 +72,8 @@ void Library::classifyWorks(){
     struct Evidence {int rank=0,count=0;QString why;};
     QHash<QString,QMap<QString,Evidence>> votes;
     for(auto &v:library){
-        const auto r=decorate(v.toMap());auto &e=votes[r["groupId"].toString()][r["category"].toString()];
+        const auto r=decorate(v.toMap());if(r.contains("extraKind"))continue;
+        auto &e=votes[r["groupId"].toString()][r["category"].toString()];
         if(e.rank<r["typeRank"].toInt()){e.rank=r["typeRank"].toInt();e.why=r["typeWhy"].toString();e.count=0;}
         if(e.rank==r["typeRank"].toInt())++e.count;
     }

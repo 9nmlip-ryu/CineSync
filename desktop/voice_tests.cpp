@@ -26,6 +26,7 @@ struct VoiceChecks {
         Stream stream;
         std::array<short,5760> out{};
         CHECK(stream.put(0,tone,false,0,profile));CHECK(stream.put(4,tone,false,5,profile));
+        CHECK(stream.jitterMs(5)==3&&stream.jitterMs(2006)==-1);
         CHECK(stream.put(2,tone,false,10,profile));CHECK(!stream.put(4,tone,false,11,profile));
         CHECK(!stream.take(12,out.data()));CHECK(stream.put(8,tone,true,14,profile));
         for(int i=0;i<5;++i)CHECK(stream.take(20+i*20,out.data())==960);

@@ -1,6 +1,7 @@
 #include "titles.h"
 #include "platform_paths.h"
 #include "library.h"
+#include "tracker.h"
 #include "captions.h"
 
 #include "vault.h"
@@ -33,14 +34,28 @@ bool Library::matchesTitle(const QString &text,const QString &query,const QStrin
 
 QObject *Library::captionService() const {return subs;}
 
-Library::Library(const QString &base,const QString &worker,QObject *services):
-    host(services),home(base),helper(worker),prefs(base+"/native.ini",QSettings::IniFormat){
+Library::Library(const QString &base,const QString &worker,QObject *services,std::unique_ptr<QNetworkAccessManager> transport):
+    host(services),home(base),helper(worker),prefs(base+"/native.ini",QSettings::IniFormat),
+    network(transport?std::move(transport):std::make_unique<QNetworkAccessManager>()){
     active<<"library";
     for(auto id:{"search","organize","art"})if(!prefs.value("disabled/"+QString(id),false).toBool())active<<id;
     if(installed("search"))active<<"download";
     if(!host||state("sync").toBool())active<<"sync";
     QDir().mkpath(home+"/tasks");
+    tracker=new Tracker(this);
     subs=new Captions(this);
+    changeDelay.setSingleShot(true);
+    connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
+        changedFolders.insert(dir);
+        if(!quitting&&!draining&&(foreground||runMode()=="resident"))changeDelay.start(1800);
+        else scannedOnOpen=false;
+    });
+    connect(&changeDelay,&QTimer::timeout,this,[this]{
+        if(!quitting&&!draining&&(foreground||runMode()=="resident"))scanFolders(changedFolders.values());
+        else scannedOnOpen=false;
+    });
+    searchRefresh.setSingleShot(true);
+    connect(&searchRefresh,&QTimer::timeout,this,&Library::publishSearch);
     connect(this,&Library::downloadsChanged,this,&Library::railActivityChanged);
     connect(subs,&Captions::changed,this,&Library::railActivityChanged);
     for(auto *job:{static_cast<QFutureWatcherBase*>(&watcher),static_cast<QFutureWatcherBase*>(&filing)}){
@@ -59,8 +74,11 @@ Library::Library(const QString &base,const QString &worker,QObject *services):
     startHistory();
     connect(&watcher,&QFutureWatcher<ScanResult>::finished,this,[this]{
         auto result=watcher.result();
+        tracker->indexed(result.error.isEmpty()&&!stop->load());
         if (!result.error.isEmpty()) notify("未能更新目录  ·  "+result.error);
         else {
+            if(!quitting&&!draining&&started)watchFolders(result.directories);
+            indexedRows=std::move(result.raw);indexedDirs=result.directories;
             library=std::move(result.rows);
             indexTitles(library);
             markDownloadSources();
@@ -82,11 +100,13 @@ Library::Library(const QString &base,const QString &worker,QObject *services):
     }
 }
 
+QObject *Library::tracking()const{return tracker;}
 void Library::activate(bool offline){
     if(started||quitting)return;
     started=true;
     if(!offline&&runMode()!="demand"){listenBookmarks();listening=true;}
     offlineTransfers=offline;
+    if(!offline)tracker->start();
     if(enabled()){
         // Older releases understand bt/resume. Park a suspended queue separately
         // so rollback cannot turn a group pause into a request to reconnect.
@@ -185,6 +205,8 @@ bool Library::quiesce(){
     if(draining)return workers.isEmpty()&&!checkpointFailed;
     if(filingActive||preparing.isRunning()||!cleaning.isEmpty()||!removals.isEmpty())return false;
     draining=true;checkpointFailed=false;
+    tracker->cancel();
+    cancelSearch();
     emit railActivityChanged();
     saveTransferOrder();
     prefs.sync();
@@ -209,6 +231,8 @@ bool Library::quiesce(){
     return true;
 }
 Library::~Library(){
+    tracker->cancel();
+    cancelSearch();
     preparing.waitForFinished();
     quitting=true;
     stop->store(true);
@@ -235,19 +259,37 @@ void Library::saveRoot(const QString &path) {
     prefs.setValue("roots",roots);
     scan();
 }
-void Library::scan() {
+void Library::watchFolders(const QStringList &dirs){
+    const auto prior=directoryChanges.directories();
+    QSet<QString> before(prior.cbegin(),prior.cend()),after;
+    for(const auto &dir:dirs){
+        if(dir.compare(home,Qt::CaseInsensitive)==0||dir.startsWith(home+"/",Qt::CaseInsensitive)||
+           dir.startsWith("//")||dir.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive))continue;
+        after.insert(dir);
+    }
+    if(auto removed=before-after;!removed.isEmpty())directoryChanges.removePaths(removed.values());
+    if(auto added=after-before;!added.isEmpty())directoryChanges.addPaths(added.values());
+}
+void Library::scan(){scanFolders({});}
+void Library::scanFolders(QStringList dirs) {
     if (!installed("library")) return;
     if (watcher.isRunning()||filingActive) { refresh=true; return; }
     auto roots=prefs.value("roots").toStringList();
     includeDownloadRoots(roots);
+    changeDelay.stop();changedFolders.clear();
+    if(roots!=indexedRoots||dirs.size()>32)dirs.clear();
+    indexedRoots=roots;
+    dirs.removeIf([this](const QString &dir){return !indexedDirs.contains(dir);});
     if (roots.isEmpty()) {
-        library.clear();subs->index();
+        indexedRows.clear();indexedDirs.clear();
+        tracker->indexed(false);
+        watchFolders({});library.clear();subs->index();
         note="添加目录后即可搜索本机影片";
         render();
         return;
     }
     notify("正在后台更新影视库…");
-    watcher.setFuture(QtConcurrent::run(indexMovies,home+"/catalog.sqlite",roots,stop));
+    watcher.setFuture(QtConcurrent::run(indexChanged,home+"/catalog.sqlite",roots,stop,dirs,indexedRows,indexedDirs));
     emit railActivityChanged();
 }
 void Library::render() {
@@ -266,7 +308,7 @@ void Library::render() {
         if (category=="已看" && !prefs.value(key+"seen").toBool()) continue;
         if (category=="想看" && !prefs.value(key+"later").toBool()) continue;
         auto title=prefs.value(key+"name",row["title"]).toString();
-        auto info=title+" "+row["displayTitle"].toString()+" "+row["detail"].toString()+" "+row["sub"].toString()+" "+row["badge"].toString();
+        auto info=title+" "+row["displayTitle"].toString()+" "+row["year"].toString()+" "+row["detail"].toString()+" "+row["sub"].toString()+" "+row["badge"].toString();
         if(!Titles::matches(info,query,row["aliases"].toStringList()+QStringList{title,row["displayTitle"].toString()}))continue;
         QFileInfo fi(row["path"].toString());
         row["title"]=title;
@@ -296,7 +338,7 @@ void Library::publishCatalogue() {
     for (const auto &entry:library) {
         auto row=decorate(entry.toMap());
         auto key="items/"+row["ident"].toString()+"/";
-        if (prefs.value(key+"hidden").toBool()||row["omitted"].toBool()) continue;
+        if (prefs.value(key+"hidden").toBool()||row["omitted"].toBool()||row.contains("extraKind")) continue;
         row["title"]=prefs.value(key+"name",row["title"]);
         rows.append(row);
     }
@@ -457,6 +499,8 @@ void Library::filmMenu(int id) {
         auto recycle=menu.addAction("将选中文件移至回收站…");
         auto rename=menu.addAction("修正片名…");
         auto group=menu.addAction("归入作品…");
+        auto match=menu.addAction("修正识别、合并或拆分…");
+        match->setObjectName("correctWork");
         auto aliasesAction=menu.addAction("编辑作品别名…");
         menu.addSeparator();
         QMap<QAction*,QString> flags;
@@ -485,12 +529,14 @@ void Library::filmMenu(int id) {
         else if(a==organize){fileMenu(decorate(r));return;}
         else if (a==folder) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(r["path"].toString()).absolutePath()));
         else if (a==hide) prefs.setValue(key+"hidden",true);
+        else if(a==match){correctWork(row);return;}
         else if(a==aliasesAction){editAliases(row);return;}
         else if (a==group) {
             bool ok=false;
             auto title=QInputDialog::getText(nullptr,"归入作品","同名剧集合并，留空自动识别",QLineEdit::Normal,
                 prefs.value(key+"seriesName").toString(),&ok);
             if(ok){
+                prefs.remove(key+"match");
                 prefs.setValue(key+"seriesName",title.trimmed());
                 prefs.setValue(key+"groupPinned",!title.trimmed().isEmpty());
             }

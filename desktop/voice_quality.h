@@ -20,7 +20,7 @@ class Stream {
     JitterBuffer *jitter=nullptr;
     OpusDecoder *decoder=nullptr;
     QMap<quint64,QByteArray> packets;
-    qint64 first=-1,last=-1;
+    qint64 first=-1,last=-1,lastVariation=-1;
     quint64 newest=0,next=0,endAt=0;
     Profile active;
     double variation=0;
@@ -35,6 +35,9 @@ public:
     Stream(const Stream&)=delete;
     bool put(quint64 sequence,const QByteArray &bytes,bool end,qint64 now,const Profile &profile);
     int take(qint64 now,short *out);
+    int jitterMs(qint64 now)const{
+        return lastVariation>=0&&now-lastVariation<=2000?qRound(variation):-1;
+    }
     bool expired(qint64 now)const{return last>=0&&now-last>15000;}
 };
 struct Gain {

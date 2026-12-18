@@ -128,6 +128,14 @@ Item {
         B.Txt {text:caption.key==="hallMembersFold"?"  "+roomPage.info.members.length+" / 8":
               caption.key==="hallTimerFold"&&!caption.expanded&&roomPage.info.utc?"  "+roomPage.remaining:""
               color:caption.key==="hallTimerFold"?B.Theme.accent:B.Theme.dim;Layout.fillWidth:true}
+        B.Btn {
+            visible:caption.key==="hallMembersFold"&&roomPage.info.members.length>1
+            objectName:visible?"syncDiagnostics":""
+            text:roomPage.info.health?.sourceWarnings?"核对片源 "+roomPage.info.health.sourceWarnings:"同步详情"
+            ink:roomPage.info.health?.sourceWarnings?B.Theme.red:B.Theme.accent
+            pixels:12;implicitHeight:26;checked:membersCard.details
+            onClicked:{membersCard.details=!membersCard.details;if(!caption.expanded)roomPage.toggle(caption.key)}
+        }
         B.Btn {symbol:caption.expanded?"down":"right";size:15;ink:B.Theme.dim;tip:caption.expanded?"收起":"展开";onClicked:roomPage.toggle(caption.key)}
     }
     component Badge: Rectangle {
@@ -378,6 +386,7 @@ Item {
                 }
             }
             B.Tile {
+                        property bool details:false
                         id:membersCard;board:roomPage.boardView;slot:2;collapsed:!memberTitle.expanded;natural:95+people.height
                         Caption {id:memberTitle;x:18;y:5;width:parent.width-32;label:"成员";key:"hallMembersFold"}
                         Column {
@@ -385,8 +394,12 @@ Item {
                             x:18;y:40;width:parent.width-36
                             Repeater {
                                 model:roomPage.info.members.slice().sort((a,b)=>Number(b.host)-Number(a.host)||Number(b.uid===roomPage.info.leader)-Number(a.uid===roomPage.info.leader))
-                                delegate:RowLayout {
+                                delegate:Column {
+                                    id:memberView
                                     required property var modelData
+                                    width:people.width
+                                    RowLayout {
+                                    readonly property var modelData:memberView.modelData
                                     readonly property bool mine:modelData.uid===roomPage.info.me
                                     readonly property bool lead:modelData.uid===roomPage.info.leader
                                     width:people.width;height:36;spacing:7
@@ -414,7 +427,23 @@ Item {
                                             MenuItem {text:"拒绝申请";visible:!!memberActions.member.requesting;onTriggered:screening.deny(memberActions.member.uid)}
                                         }
                                     }
+                                    }
+                                    B.Txt {
+                                        visible:membersCard.details||!!memberView.modelData.sourceWarning
+                                        width:parent.width;leftPadding:4;bottomPadding:5;font.pixelSize:12
+                                        wrapMode:Text.Wrap;elide:Text.ElideNone
+                                        color:memberView.modelData.sourceWarning?B.Theme.red:B.Theme.dim
+                                        text:(membersCard.details?(memberView.modelData.syncText||"等待数据")+
+                                            (memberView.modelData.ready?" · 往返 "+memberView.modelData.delay+" ms":""):"")+
+                                            ((membersCard.details&&memberView.modelData.sourceInfo?"\n":"")+
+                                            (membersCard.details?memberView.modelData.sourceInfo||"":memberView.modelData.sourceWarning||""))
+                                    }
                                 }
+                            }
+                            B.Txt {
+                                visible:membersCard.details;width:parent.width;font.pixelSize:12;color:B.Theme.dim
+                                wrapMode:Text.Wrap;elide:Text.ElideNone;topPadding:4
+                                text:"相对主控估算，已扣除手动偏移。\n本机纠偏阈值 "+(roomPage.info.health?.thresholdMs||0)+" ms · 往返抖动 "+roomPage.info.jitter+" ms"
                             }
                         }
                         B.Btn {

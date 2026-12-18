@@ -43,7 +43,7 @@ public:
 signals:
     void routeChanged();
     void audible(int id,quint64 serial,int strength);
-    void quality(int rate,int frame,int buffer,int repaired,int lost,int discarded);
+    void quality(int rate,int frame,int buffer,int repaired,int lost,int discarded,int jitterMs);
     void level(int value);
     void encoded(const QByteArray &frame,quint64 ticket);
     void warning(const QString &message);
@@ -163,6 +163,8 @@ private:
     quint64 nextSerial=0;
     int pendingChannel=-1,serverVersion=0,maxBandwidth=0,maxUsers=0;
     QString release,welcome,suggested,qualitySummary,invitePath;
+    int audioJitter=-1;
+    qint64 audioJitterAt=-1;
     int voiceTarget=0,whisperPeer=-1,whisperChannel=-1;
     QString focus;
     QTimer cacheTimer;

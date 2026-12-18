@@ -13,6 +13,7 @@
 #include "platform_paths.h"
 #include <QJsonObject>
 #include <QTimer>
+#include <QFileSystemWatcher>
 #include <QPointer>
 #include <QNetworkReply>
 #include <QJsonArray>
@@ -25,17 +26,27 @@ void classifyFiles(QVariantList &rows);
 struct ScanResult {
     QVariantList rows;
     QString error;
+    int reused=0, inspected=0;
+    QStringList directories;
+    QVariantList raw;
+    int retained=0;
 };
 ScanResult indexMovies(const QString &database, const QStringList &roots,
                        const std::shared_ptr<std::atomic_bool> &stop);
+ScanResult indexChanged(const QString &database,const QStringList &roots,const std::shared_ptr<std::atomic_bool> &stop,
+                        const QStringList &changes,const QVariantList &raw,const QStringList &dirs);
 ScanResult scanForImport(const QString &source,bool recursive,const std::shared_ptr<std::atomic_bool> &stop);
+class Tracker;
 class Captions;
 namespace platform {inline constexpr auto worker="/CineSyncTransfer.exe";}
 QVariantMap oneMovie(const QString &path);
 class Library final : public QObject {
+    friend class Tracker;
+    Tracker *tracker;
     friend class Captions;
     Captions *subs;
     Q_OBJECT
+    Q_PROPERTY(QObject *tracking READ tracking CONSTANT)
     Q_PROPERTY(QObject *captions READ captionService CONSTANT)
     Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
     Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
@@ -54,8 +65,10 @@ class Library final : public QObject {
     Q_PROPERTY(QVariantList searchSites READ searchSites NOTIFY searchSitesChanged)
 public:
 
-    Library(const QString &directory,const QString &worker,QObject *services=nullptr);
+    Library(const QString &directory,const QString &worker,QObject *services=nullptr,
+            std::unique_ptr<QNetworkAccessManager> transport={});
     ~Library() override;
+    QObject *tracking()const;
     QVariantMap railActivity() const;
     Q_INVOKABLE void popupMenu();
     Q_INVOKABLE void activate(bool offline=false);
@@ -85,6 +98,7 @@ public:
     QVariantList aliases() const;
     int titleRevision()const{return revision;}
     Q_INVOKABLE QVariantList resolveTitles(const QVariantList &titles) const;
+    Q_INVOKABLE QVariantList resolveSearchTitles(const QVariantList &titles,const QString &query) const;
     Q_INVOKABLE bool matchesTitle(const QString &text,const QString &query,const QStringList &titles) const;
     QVariantList jobs() const;
     QString status() const { return note; }
@@ -146,20 +160,23 @@ private:
     QTimer titleRefresh;
     void rememberTitle(QVariantMap metadata);
     void indexTitles(QVariantList &rows)const;
+    void linkExtras(QVariantList &rows)const;
     void editAliases(const QVariantMap &row);
+    void correctWork(const QVariantMap &row);
+    bool confirmVersion(const QString &title);
     QString apiToken;
     QSet<QString> lookedUp;
     QMap<QString,QVariantMap> artQueue;
     QString focusedArt;
     QTimer artTimer;
     bool autoArtwork()const;
-    void queueArtwork(QString key,QString title,QString year,bool animation,bool series);
+    void queueArtwork(QString key,QString title,QString year,bool animation,bool series,QString providerId={});
     void nextArtwork();
     void retrieveArtwork(const QString &key,QVariantMap query,bool anime);
     void artMenu(const QString &key,int id);
     void imageSettings();
     void refreshPictures();
-    void onlinePictures(QString key,QString title,bool interactive,bool bangumi);
+    void onlinePictures(QString key,QString title,bool interactive,bool bangumi,QString ref={});
     void storeImage(QString key,QString kind,QByteArray data,bool manual);
     QHash<QString,QPair<QString,QString>> inferred;
     void classifyWorks();
@@ -194,7 +211,13 @@ private:
     QString playingPath,filingNote;
     bool filingActive=false,paused=false;
     std::shared_ptr<std::atomic_bool> abortFile=std::make_shared<std::atomic_bool>(false);
-    QTimer monitor;
+    QTimer monitor,changeDelay;
+    QFileSystemWatcher directoryChanges;
+    void watchFolders(const QStringList &dirs);
+    void scanFolders(QStringList dirs);
+    QSet<QString> changedFolders;
+    QStringList indexedRoots,indexedDirs;
+    QVariantList indexedRows;
     QSet<QString> stable, filingAttempts;
     const QString home, helper;
     mutable QSettings prefs;
@@ -235,12 +258,20 @@ private:
     void play(QVariantMap item,bool announce=false,bool automatic=false);
     void publishCatalogue();
     void loadJobs();
-    void addJob(bool magnet,QString source={},QString title={});
+    void addJob(bool magnet,QString source={},QString title={},QString episodeKey={});
     bool setMediaRoot(const QString &path, const QString &watch);
     QString requireMediaRoot();
     static class QLineEdit *folderField(class QFormLayout &form,QString label,QString value);
-    QNetworkAccessManager network;
+    std::unique_ptr<QNetworkAccessManager> network;
     int generation=0, awaiting=0;
+    struct SearchBatch;
+    std::shared_ptr<SearchBatch> searchBatch;
+    QHash<QString,QStringList> movieTranslations;
+    void sendTerms(bool translated=false);
+    void finishSearchRequest();
+    void publishSearch();
+    void mergeResults(const QVariantList &items);
+    QTimer searchRefresh;
     QString lastSearch;
     void searchArtwork(const QString &value);
     QHash<QString,int> sourceRows;

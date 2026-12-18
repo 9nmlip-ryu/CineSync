@@ -24,7 +24,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.2.2";
+constexpr auto version="1.2.4";
 constexpr auto feed="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/win-x64/";
 constexpr auto releasePublicKey="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=";
 constexpr qint64 maxBytes=400ll*1024*1024;

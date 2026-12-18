@@ -1,6 +1,8 @@
 #include "titles.h"
+#include "extras.h"
 #include "platform_paths.h"
 #include "library.h"
+#include "tracker.h"
 #include "download_source.h"
 #include "../transfer/policy.h"
 #include <QUuid>
@@ -206,7 +208,9 @@ bool Library::attachTorrent(int id,const QByteArray &data){
     else startJob(id);
     return true;
 }
-void Library::addJob(bool magnet,QString source,QString title) {
+void Library::addJob(bool magnet,QString source,QString title,QString episodeKey) {
+    const bool tracked=!episodeKey.isEmpty();
+    if(tracked&&source.isEmpty())return;
     if(draining)return;
     if (!enabled()) return;
     QByteArray meta;
@@ -216,20 +220,24 @@ void Library::addJob(bool magnet,QString source,QString title) {
         if (source.isEmpty()) return;
         key=download::identity(source);
         if (!source.startsWith("magnet:?",Qt::CaseInsensitive) || key.isEmpty() || source.size()>8192) {
-            QMessageBox::warning(nullptr,"下载管理","磁力链接无效");
+            if(!tracked)QMessageBox::warning(nullptr,"下载管理","磁力链接无效");
             return;
         }
     } else {
         if(source.isEmpty())source=QFileDialog::getOpenFileName(nullptr,"添加种子",{},"种子文件 (*.torrent)");
         if (source.isEmpty()) return;
         if (QFileInfo(source).size()>16*1024*1024) {
-            QMessageBox::warning(nullptr,"下载管理","请选择小于 16 MiB 的种子");
+            if(!tracked)QMessageBox::warning(nullptr,"下载管理","请选择小于 16 MiB 的种子");
             return;
         }
         meta=download::readFile(source);
-        key=download::torrentId(meta);
+        QString fileTitle;
+        key=download::torrentId(meta,&fileTitle);
+        if(title.isEmpty()&&!fileTitle.isEmpty())title=fileTitle;
         if(key.isEmpty()){emit toast("无法读取有效的种子文件",false);return;}
     }
+    if(tracked)for(const auto &task:std::as_const(tasks))
+        if(task["identity"]==key||task["episodeKey"]==episodeKey)return;
     // The same BTIH may arrive as base32, hexadecimal, or a .torrent.
     auto duplicate=[&]{
         for(int id:tasks.keys()){
@@ -253,15 +261,17 @@ void Library::addJob(bool magnet,QString source,QString title) {
         return false;
     };
     if(duplicate())return;
-    const auto root=requireMediaRoot();
-    if(root.isEmpty()||quitting||duplicate())return;
     if(title.isEmpty())title=magnet?QUrlQuery(QUrl(source)).queryItemValue("dn",QUrl::FullyDecoded):QFileInfo(source).completeBaseName();
     if(title.trimmed().isEmpty())title="磁力任务";
+    else if((!tracked&&!confirmVersion(title))||quitting||draining)return;
+    const auto root=tracked?prefs.value("sort/default").toString():requireMediaRoot();
+    if(tracked&&(!QFileInfo(root).isDir()||!QFileInfo(root).isWritable()||QFileInfo(root).isSymLink()))return;
+    if(root.isEmpty()||quitting||draining||duplicate())return;
     const bool staged=installed("organize")&&prefs.value("sort/auto",true).toBool()&&prefs.value("sort/mode")!="index";
     const auto parent=QDir(root).filePath(staged?".CineSync-Downloads":"待整理");
     const bool create=!QFileInfo::exists(parent);
     if((create&&!QDir().mkdir(parent))||QFileInfo(parent).canonicalFilePath().compare(parent,Qt::CaseInsensitive)!=0){
-        QMessageBox::warning(nullptr,"下载管理","无法在媒体库目录中创建下载缓存，请检查权限或更改目录。");
+        if(!tracked)QMessageBox::warning(nullptr,"下载管理","无法在媒体库目录中创建下载缓存，请检查权限或更改目录。");
         return;
     }
 #ifdef Q_OS_WIN
@@ -280,11 +290,11 @@ void Library::addJob(bool magnet,QString source,QString title) {
     int id=QRandomGenerator::global()->bounded(1,2000000000);
     const auto config=taskPath(home,id);
     if (!QDir().mkdir(config)) {
-        QMessageBox::warning(nullptr,"下载管理","无法创建任务记录");return;
+        if(!tracked)QMessageBox::warning(nullptr,"下载管理","无法创建任务记录");return;
     }
     if (!QDir().mkdir(target) || !QFile(target+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::NewOnly)) {
         QDir().rmdir(config);
-        QMessageBox::warning(nullptr,"下载管理","无法创建下载目录");
+        if(!tracked)QMessageBox::warning(nullptr,"下载管理","无法创建下载目录");
         return;
     }
     auto owner=QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -297,9 +307,10 @@ void Library::addJob(bool magnet,QString source,QString title) {
     }
     tasks[id]={{"identity",key},{"root",root},{"owner",owner},{"name",title},{"path",target},{"staged",staged},{"state","已暂停"},
                {"id",id},{"seed",false},{"complete",false}};
+    if(tracked)tasks[id]["episodeKey"]=episodeKey;
     saveJob(id);
     startJob(id);
-    emit openDownloads();
+    if(!tracked)emit openDownloads();
 }
 QJsonObject transferLimits(QSettings &prefs,QJsonObject job,int count,bool busy){
     QJsonObject out;
@@ -463,10 +474,46 @@ void Library::completeDownload(int id){
     if(j["staged"].toBool())scan();
     else saveRoot(path);
 }
+QListWidget *downloadChoices(QWidget *parent,const QVariantList &files,QDialogButtonBox *buttons){
+    auto list=new QListWidget(parent);
+    for(const auto &entry:files){
+        const auto data=entry.toList();
+        if(data.size()!=3)continue;
+        const auto path=data[1].toString(),kind=extraVideoKind(path);
+        const auto label=kind.isEmpty()?QString():"【"+kind+"】 ";
+        auto item=new QListWidgetItem(label+path+"    ·    "+formatted(data[2].toLongLong()),list);
+        item->setData(Qt::UserRole,data[0]);
+        item->setData(Qt::UserRole+1,kind);
+        item->setToolTip(path);
+        item->setCheckState(Qt::Checked);
+    }
+    int count=0;
+    for(int i=0;i<list->count();++i)if(!list->item(i)->data(Qt::UserRole+1).toString().isEmpty())++count;
+    if(count>0&&count<list->count()){
+        auto skip=buttons->addButton(QString("取消勾选疑似附加视频（%1）").arg(count),QDialogButtonBox::ActionRole);
+        skip->setAutoDefault(false);
+        QObject::connect(skip,&QPushButton::clicked,list,[list]{
+            for(int i=0;i<list->count();++i){
+                auto item=list->item(i);
+                if(!item->data(Qt::UserRole+1).toString().isEmpty())item->setCheckState(Qt::Unchecked);
+            }
+        });
+    }
+    return list;
+}
 void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     if(quitting||workers.value(id)!=owner||!owner||owner->property("stopping").toBool())return;
     QPointer<QProcess> process=workers[id];
-    if(files.size()==1&&files.first().toList().size()==3){
+    if(tasks[id].contains("episodeKey")&&!tasks[id]["manualFiles"].toBool()){
+        auto selected=Tracker::safeSelection(files,tasks[id]["episodeKey"].toString().section('/',1).toInt());
+        if(selected.isEmpty()){
+            tasks[id]["manualFiles"]=true;
+            saveJob(id);stopJob(id);return;
+        }
+        tasks[id]["selected"]=selected;saveJob(id);
+        process->write(line({{"selected",selected}}));return;
+    }
+    if(!tasks[id]["manualFiles"].toBool()&&files.size()==1&&files.first().toList().size()==3){
         QJsonArray selected{files.first().toList().first().toInt()};
         tasks[id]["selected"]=selected;
         saveJob(id);
@@ -477,16 +524,9 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     dlg.setWindowTitle("选择下载文件");
     dlg.resize(560,420);
     auto layout=new QVBoxLayout(&dlg);
-    auto list=new QListWidget(&dlg);
-    layout->addWidget(list);
-    for (auto &entry:files) {
-        auto data=entry.toList();
-        if (data.size()!=3) continue;
-        auto item=new QListWidgetItem(data[1].toString()+"    ·    "+formatted(data[2].toLongLong()),list);
-        item->setData(Qt::UserRole,data[0]);
-        item->setCheckState(Qt::Checked);
-    }
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dlg);
+    auto list=downloadChoices(&dlg,files,buttons);
+    layout->addWidget(list);
     layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
@@ -675,7 +715,8 @@ void Library::launchJob(int id){
         }
         if(p->property("unresponsive").toBool()||(code&&!p->property("stopping").toBool())||(draining&&code))
             transferAlerts.insert(id);
-        if(p->property("unresponsive").toBool())j["state"]="下载进程未响应，已暂停，可重试";
+        if(j["manualFiles"].toBool()&&!j.contains("selected"))j["state"]="已暂停 · 继续时请选择下载文件";
+        else if(p->property("unresponsive").toBool())j["state"]="下载进程未响应，已暂停，可重试";
         else if(code&&p->property("stopping").toBool())j["state"]="已停止 · 继续时将校验进度";
         else if (!code && j["complete"].toBool()) {
             j["state"]="已完成";

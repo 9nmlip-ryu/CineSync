@@ -1,4 +1,6 @@
 #include "titles.h"
+#include "movie_search.h"
+#include <QCoreApplication>
 #include "library.h"
 #include "download_source.h"
 #include <QXmlStreamReader>
@@ -26,10 +28,11 @@ QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString 
     const QString kind=site["kind"].toString(),name=site["name"].toString();
     const QString domain=site["url"].toUrl().host();
     QVariantList items;
-    auto add=[&](QString title,QString detail,QString source,QString size,int seeds,QString date,QString author,QString category){
+    auto add=[&](QString title,QString detail,QString source,QString size,int seeds,QString date,QString author,QString category,QString imdb={}){
         title=title.simplified().left(350);
         if(title.isEmpty()||(detail.isEmpty()&&source.isEmpty())||items.size()>=100)return;
-        items<<QVariantMap{{"title",title},{"provider",name},{"category",category},{"author",author.simplified().left(42)},
+        const auto ref="imdb:"+imdb.trimmed().toLower();
+        items<<QVariantMap{{"providerId",Titles::validId(ref)?ref:QString()},{"title",title},{"provider",name},{"category",category},{"author",author.simplified().left(42)},
             {"size",size.left(22)},{"seeds",seeds},{"date",date.left(10)},{"detail",detail},{"source",source},{"available",!source.isEmpty()}};
     };
     if(kind=="bay"||kind=="yts"){
@@ -46,7 +49,7 @@ QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString 
                 auto source=btih(row["info_hash"].toString());if(source.isEmpty())continue;
                 add(row["name"].toString(),"https://thepiratebay.org/description.php?id="+QString::number(id),source,
                     QLocale().formattedDataSize(row["size"].toVariant().toLongLong()),row["seeders"].toVariant().toInt(),
-                    QDateTime::fromSecsSinceEpoch(row["added"].toVariant().toLongLong()).date().toString(Qt::ISODate),{},type);
+                    QDateTime::fromSecsSinceEpoch(row["added"].toVariant().toLongLong()).date().toString(Qt::ISODate),{},type,row["imdb"].toString());
             }
         }else if(kind=="yts"&&doc.object()["status"]=="ok"){
             for(auto value:doc.object()["data"].toObject()["movies"].toArray()){
@@ -56,7 +59,7 @@ QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString 
                     if(link.isEmpty())continue;
                     auto title=movie["title"].toString()+" ("+QString::number(movie["year"].toInt())+") "+t["quality"].toString()+" "+t["type"].toString()+" "+t["video_codec"].toString();
                     add(title,safeUrl(movie["url"].toString(),domain).toString(),link,t["size"].toString(),
-                        t["seeds"].toInt(-1),t["date_uploaded"].toString(),"YTS","电影");
+                        t["seeds"].toInt(-1),t["date_uploaded"].toString(),"YTS","电影",movie["imdb_code"].toString());
                 }
             }
         }else error="返回格式异常";
@@ -73,12 +76,21 @@ QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString 
         QString title,page,date,url,author,guid,hash,size,magnet;int seeds=-1;qint64 bytes=0;
         while(xml.readNextStartElement()){
             auto key=xml.name().toString().toLower();
-            if(key=="enclosure"){
+            if(key=="attr"){
+                const auto name=xml.attributes().value("name").toString().toLower();
+                const auto value=xml.attributes().value("value").toString();
+                if(name=="seeders")seeds=value.toInt();
+                else if(name=="infohash")hash=value;
+                else if(name=="magneturl")magnet=download::magnet(magnet,value);
+                else if(name=="size")bytes=value.toLongLong();
+                xml.skipCurrentElement();
+            }else if(key=="enclosure"){
                 auto value=xml.attributes().value("url").toString().trimmed();
                 if(value.startsWith("magnet:",Qt::CaseInsensitive))magnet=download::magnet(magnet,value);
                 else if(url.isEmpty()||value.endsWith(".torrent",Qt::CaseInsensitive))url=value;
                 bytes=xml.attributes().value("length").toLongLong();xml.skipCurrentElement();
             }else if(key=="title")title=xml.readElementText();
+            else if(key=="comments"&&guid.isEmpty())guid=xml.readElementText().trimmed();
             else if(key=="link")page=xml.readElementText().trimmed();
             else if(key=="guid")guid=xml.readElementText().trimmed();
             else if(key=="infohash")hash=xml.readElementText().trimmed();
@@ -111,7 +123,7 @@ QVariantList parseSearch(const QByteArray &data,const QVariantMap &site,QString 
         if(kind!="rss"&&detail.isEmpty())continue;
         if(bytes>1)size=QLocale().formattedDataSize(bytes);
         const auto before=items.size();
-        add(title,detail.toString(),source,size,seeds,date,author,kind=="rss"?"":"动画");
+        add(title,detail.toString(),source,size,seeds,date,author,kind=="rss"?site["category"].toString():"动画");
         if(attachment&&items.size()!=before){
             auto row=items.last().toMap();
             row["attachments"]=QStringList{torrent.toString()};
@@ -133,9 +145,13 @@ QNetworkReply *Library::fetch(const QUrl &url,int limit,std::function<void(QByte
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
     request.setRawHeader("User-Agent","CineSync/1.0 (desktop media library)");
+    if(url.host()=="www.wikidata.org"){
+        request.setRawHeader("User-Agent","CineSync/" LIBRARY_VERSION " (https://github.com/9nmlip-ryu/CineSync)");
+        request.setTransferTimeout(4500);
+    }
     if(url.host()=="api.themoviedb.org")request.setRawHeader("Authorization","Bearer "+apiToken.toUtf8());
     if(!payload.isEmpty())request.setHeader(QNetworkRequest::ContentTypeHeader,"application/json");
-    auto reply=payload.isEmpty()?network.get(request):network.post(request,payload);reply->setReadBufferSize(256*1024);
+    auto reply=payload.isEmpty()?network->get(request):network->post(request,payload);reply->setReadBufferSize(256*1024);
     auto data=std::make_shared<QByteArray>();
     connect(reply,&QNetworkReply::readyRead,this,[=]{
         *data+=reply->readAll();if(data->size()>limit)reply->abort();
@@ -158,86 +174,175 @@ QNetworkReply *Library::fetch(const QUrl &url,int limit,std::function<void(QByte
 }
 void Library::cancelSearch(){
     ++generation;
+    searchRefresh.stop();
     if(awaiting){awaiting=0;emit railActivityChanged();}
     focusedArt.clear();
     artQueue.removeIf([](auto it){return it.key().startsWith("search/");});
-    const auto requests=network.findChildren<QNetworkReply*>();
+    const auto requests=network->findChildren<QNetworkReply*>();
     for(auto request:requests)
         if(request->property("resourceSearch").toBool()&&request->isRunning())request->abort();
 }
+struct Library::SearchBatch {
+    MovieSearch::Query query;
+    QVariantList sites;
+    QStringList local,international;
+    QMap<QString,QSet<QString>> seen,sent;
+    QMap<QString,QString> errors;
+    QString lookupStatus;
+};
+
+QVariantList Library::resolveSearchTitles(const QVariantList &titles,const QString &query)const{
+    const auto q=searchBatch&&searchBatch->query.input==query.simplified()?searchBatch->query:MovieSearch::plan(query);
+    return MovieSearch::rank(q,titles,titleRecords.values());
+}
+
 void Library::findResources(const QString &text){
     if(!installed("search")||text.trimmed().isEmpty())return;
-    auto all=searchSites();QVariantList chosen;
+    cancelSearch();
+    sourceRows.clear();sources.clear();notices.clear();
     lastSearch=text.trimmed().left(80);
+    searchBatch=std::make_shared<SearchBatch>();
+    auto &batch=*searchBatch;
+    batch.query=MovieSearch::plan(lastSearch,titleRecords.values());
+    bool international=false;
+    for(const auto &entry:searchSites()){
+        const auto site=entry.toMap();
+        const auto kind=site["kind"].toString();
+        if(!site["enabled"].toBool()||kind=="web")continue;
+        if(batch.query.episodic&&site["category"]=="电影")continue;
+        batch.sites<<site;
+        international|=kind=="rss"||kind=="yts"||kind=="bay";
+    }
+    if(batch.sites.isEmpty()){
+        emit resultsReady({},"请前往设置 → 影视库 → 管理网站，启用聚合站点",false);return;
+    }
+    // Untrusted release titles, local names, NFO files and manual overrides
+    // never become query terms. Preserve the existing series alias expansion.
     QVariantList publicNames;
     for(const auto &v:titleRecords){
         auto record=v.toMap();
         if(!record.contains("custom"))publicNames.append(record.value("names"));
     }
-    const auto localTerms=Titles::queries(lastSearch,false,publicNames);
-    const auto internationalTerms=Titles::queries(lastSearch,true,publicNames);
-    for(int i=0;i<all.size();++i){
-        auto site=all[i].toMap();
-        if(!site["enabled"].toBool()||site["kind"]=="web")continue;
-        const auto kind=site["kind"].toString();
-        // At most one additional spelling per enabled source. Never send
-        // filenames, NFO titles or user corrections from the local library.
-        const auto &terms=kind=="nyaa"||kind=="bay"||kind=="yts"?internationalTerms:localTerms;
-        for(const auto &q:terms){
-            site["term"]=q;
-            chosen.append(site);
+    batch.local=Titles::queries(lastSearch,false,publicNames);
+    batch.international=Titles::queries(lastSearch,true,publicNames);
+    if(international&&prefs.value("search/translate",true).toBool()&&batch.query.needsLookup()){
+        auto cached=movieTranslations.value(batch.query.cacheKey());
+        if(!cached.isEmpty())batch.query.applyTranslation(cached);
+        else{
+            ++awaiting;
+            const auto serial=generation;
+            batch.lookupStatus="正在匹配英文名";
+            auto reply=fetch(batch.query.lookupUrl(),256*1024,[this,serial](QByteArray body,QString error){
+                if(serial!=generation||draining)return;
+                auto &batch=*searchBatch;
+                QVariantMap verified;
+                const auto aliases=MovieSearch::identify(body,batch.query,&verified);
+                if(!verified.isEmpty())rememberTitle(verified);
+                if(!aliases.isEmpty()){
+                    if(movieTranslations.size()>=128)movieTranslations.erase(movieTranslations.begin());
+                    movieTranslations.insert(batch.query.cacheKey(),aliases);
+                    batch.query.applyTranslation(aliases);
+                    batch.lookupStatus.clear();
+                    sendTerms(true);
+                }else batch.lookupStatus=error.isEmpty()?"未匹配唯一英文名":"英文名查询暂不可用";
+                finishSearchRequest();
+            });
+            reply->setProperty("resourceSearch",true);
         }
     }
-    cancelSearch();
-    const auto serial=generation;
-    sourceRows.clear();sources.clear();notices.clear();awaiting=chosen.size();
+    sendTerms();
     emit railActivityChanged();
-    if(!awaiting){emit resultsReady({},"请前往设置 → 影视库 → 管理网站，启用聚合站点",false);return;}
-    auto seen=std::make_shared<QMap<QString,QSet<QString>>>();
-    auto failures=std::make_shared<QMap<QString,QString>>();
-    for(const auto &entry:std::as_const(chosen)){
-        auto site=entry.toMap();
-        const auto query=QUrl::toPercentEncoding(site["term"].toString(),{},".");
-        auto url=QUrl::fromEncoded(site["url"].toString().replace("{q}",query).toUtf8(),QUrl::StrictMode);
-        auto request=fetch(url,4*1024*1024,[this,serial,site,seen,failures](QByteArray data,QString error){
-            if(generation!=serial)return;
-            auto items=error.isEmpty()?parseSearch(data,site,error):QVariantList{};
-            const auto provider=site["name"].toString();
-            auto &seenHere=(*seen)[provider];
-            if(!error.isEmpty())failures->insert(provider,error);
-            for(auto &item:items){
-                auto row=item.toMap();
-                auto source=row["source"].toString();
-                const auto hash=download::identity(source);
-                const auto key=hash.isEmpty()?(source.isEmpty()?row.value("detail").toString():source):hash;
-                seenHere.insert(key);
-                if(!key.isEmpty()&&sourceRows.contains(key)){
-                    int n=sourceRows.value(key);
-                    auto existing=sources[n].toMap();
-                    auto names=existing["provider"].toString().split(" · ");
-                    if(!names.contains(row["provider"].toString()))names<<row["provider"].toString();
-                    existing["provider"]=names.join(" · ");
-                    if(!hash.isEmpty())existing["source"]=download::magnet(existing["source"].toString(),source);
-                    auto urls=existing.value("attachments").toStringList()+row.value("attachments").toStringList();
-                    urls.removeDuplicates();
-                    if(!urls.isEmpty())existing["attachments"]=urls.mid(0,3);
-                    existing["seeds"]=qMax(existing["seeds"].toInt(),row["seeds"].toInt());
-                    sources[n]=existing;continue;
-                }
-                if(!key.isEmpty())sourceRows.insert(key,sources.size());
-                row["index"]=int(sources.size());
-                sources.append(row);
-            }
-            notices.clear();
-            for(auto it=seen->cbegin();it!=seen->cend();++it){
-                const auto error=failures->value(it.key());
-                notices<<it.key()+" "+(it->isEmpty()&&!error.isEmpty()?error:QString::number(it->size()));
-            }
-            if(!--awaiting)emit railActivityChanged();
-            emit resultsReady(sources,notices.join("   ·   ")+(awaiting?"    搜索中…":""),awaiting>0);
-        });
-        request->setProperty("resourceSearch",true);
+}
+
+void Library::sendTerms(bool translated){
+    auto &batch=*searchBatch;
+    const auto serial=generation;
+    for(const auto &entry:std::as_const(batch.sites)){
+        const auto site=entry.toMap();
+        const auto kind=site["kind"].toString();
+        const bool global=kind=="rss"||kind=="bay"||kind=="yts"||kind=="nyaa";
+        if(translated&&!global)continue;
+        const auto provider=site["name"].toString();
+        auto &sent=batch.sent[provider];
+        auto terms=batch.query.terms(global);
+        if(!global||batch.query.episodic||batch.query.english().isEmpty()){
+            const auto &other=global?batch.international:batch.local;
+            for(const auto &s:other)if(!terms.contains(s,Qt::CaseInsensitive))terms<<s;
+        }
+        for(const auto &term:std::as_const(terms)){
+            // Keep one slot for a translation arriving after the first results.
+            const int limit=batch.query.editionTitles.size()>1?4:global&&!batch.lookupStatus.isEmpty()?2:3;
+            if(sent.size()>=limit)break;
+            const auto key=term.simplified().toCaseFolded();
+            if(sent.contains(key))continue;
+            sent.insert(key);
+            const auto encoded=QUrl::toPercentEncoding(term,{},".");
+            const auto url=QUrl::fromEncoded(site["url"].toString().replace("{q}",encoded).toUtf8(),QUrl::StrictMode);
+            ++awaiting;
+            auto request=fetch(url,4*1024*1024,[this,serial,site,provider](QByteArray data,QString error){
+                if(generation!=serial||draining)return;
+                auto &batch=*searchBatch;
+                auto items=error.isEmpty()?parseSearch(data,site,error):QVariantList{};
+                if(!error.isEmpty())batch.errors.insert(provider,error);
+                batch.seen[provider];
+                mergeResults(items);
+                finishSearchRequest();
+            });
+            request->setProperty("resourceSearch",true);
+        }
     }
+}
+
+void Library::mergeResults(const QVariantList &items){
+    for(const auto &item:items){
+        auto row=item.toMap();
+        const auto source=row["source"].toString();
+        const auto hash=download::identity(source);
+        const auto key=hash.isEmpty()?(source.isEmpty()?row["detail"].toString():source):hash;
+        searchBatch->seen[row["provider"].toString()].insert(key);
+        if(!key.isEmpty()&&sourceRows.contains(key)){
+            int n=sourceRows.value(key);
+            auto existing=sources[n].toMap();
+            auto names=existing["provider"].toString().split(" · ");
+            if(!names.contains(row["provider"].toString()))names<<row["provider"].toString();
+            names.sort();
+            existing["provider"]=names.join(" · ");
+            if(!hash.isEmpty())existing["source"]=download::magnet(existing["source"].toString(),source);
+            auto urls=existing.value("attachments").toStringList()+row.value("attachments").toStringList();
+            urls.removeDuplicates();
+            if(!urls.isEmpty())existing["attachments"]=urls.mid(0,3);
+            existing["seeds"]=qMax(existing["seeds"].toInt(),row["seeds"].toInt());
+            for(const auto &field:{"detail","size","category","date"})
+                if(existing.value(field).toString().isEmpty()&&!row[field].toString().isEmpty())existing[field]=row[field];
+            sources[n]=existing;
+            continue;
+        }
+        if(!key.isEmpty())sourceRows.insert(key,sources.size());
+        row["index"]=int(sources.size());
+        sources.append(row);
+    }
+}
+
+void Library::finishSearchRequest(){
+    // Coalesce simultaneous language responses before rebuilding the QML view.
+    if(!--awaiting){
+        searchRefresh.stop();
+        emit railActivityChanged();
+        publishSearch();
+    }else if(!searchRefresh.isActive())searchRefresh.start(140);
+}
+
+void Library::publishSearch(){
+    const auto &batch=*searchBatch;
+    notices.clear();
+    const auto english=batch.query.english();
+    if(!batch.lookupStatus.isEmpty())notices<<batch.lookupStatus;
+    else if(!english.isEmpty()&&Titles::key(english)!=Titles::key(batch.query.title))notices<<"英文名 "+english;
+    for(auto it=batch.seen.cbegin();it!=batch.seen.cend();++it){
+        const auto error=batch.errors.value(it.key());
+        notices<<it.key()+" "+(it->isEmpty()&&!error.isEmpty()?error:QString::number(it->size()));
+    }
+    emit resultsReady(sources,notices.join("   ·   ")+(awaiting?"    搜索中…":""),awaiting>0);
 }
 void Library::request(const QString &op,const QString &value,int index){
     if(draining)return;

@@ -119,6 +119,10 @@ int main(int argc,char **argv){
         QUdpSocket endpoint;
         ENSURE(endpoint.bind(QHostAddress::LocalHost,0));
         Datagram link;MumbleCipher echo;
+        link.recordPing(false,50);ENSURE(link.jitterMs()==-1);
+        link.recordPing(false,70);ENSURE(link.jitterMs()==20);
+        link.recordPing(false,70);ENSURE(link.jitterMs()==15);
+        link.reset();ENSURE(link.jitterMs()==-1);
         echo.key=QByteArray(16,3);echo.tx=QByteArray(16,1);echo.rx=QByteArray(16,2);
         bool blocked=false;
         QObject::connect(&endpoint,&QUdpSocket::readyRead,[&]{

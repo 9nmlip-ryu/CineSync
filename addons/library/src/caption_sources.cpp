@@ -140,7 +140,7 @@ static QByteArray get(QUrl url,const Source &s,QByteArray post,Cancel stop,QStri
     if(!(s.adapter.isEmpty()?allowed(url):permittedPublicUrl(s.adapter,url,file))||redirects>3){error="下载域名或重定向不受支持";return {};}
     QNetworkAccessManager net;QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
-    req.setRawHeader("User-Agent","CineSync v1.2.2");
+    req.setRawHeader("User-Agent","CineSync-Library/" LIBRARY_VERSION);
     if(url.host()=="api.assrt.net"&&s.name=="ASSRT")req.setRawHeader("Authorization","Bearer "+s.key.toUtf8());
     if(url.host()=="api.opensubtitles.com"&&s.name=="OpenSubtitles"){
         req.setRawHeader("Api-Key",s.key.toUtf8());

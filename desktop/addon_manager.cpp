@@ -154,14 +154,14 @@ bool unpack(QFile &input,const QByteArray &header,const QJsonObject &doc,const Q
 }
 
 #include "workspace.inc"
+#include "addon_updates.inc"
 AddonManager::AddonManager(QString dir,QQmlApplicationEngine &qml,bool test,QNetworkAccessManager *transport):
     profile(dir),base(dir+"/addon-host"),settings(dir+"/addon-host.ini",QSettings::IniFormat),engine(qml),isolated(test),
     network(transport?transport:new QNetworkAccessManager(this)){}
 AddonManager::~AddonManager(){
-    if(service){
-        park();
-        delete service.data();
-    }
+    const bool saved=park();
+    if(service)delete service.data();
+    if(saved)finishUpdates();
     for(auto pin:pins)CloseHandle(pin);
     while(!live.isEmpty())delete live.takeLast().plugin;
 }
@@ -234,6 +234,14 @@ QVariantList AddonManager::available()const{
     return rows;
 }
 void AddonManager::say(QString msg,bool running){
+    if(!running&&!reinstall.isEmpty()){
+        const auto id=std::exchange(reinstall,QString{});
+        if(settings.value(packageKey(id)+"removed").toBool()&&bundles.contains(id)){
+            working=false;
+            if(importFile(bundles[id],{},true))say("在线安装未完成，已使用随附的签名版本，重启后生效。");
+            return;
+        }
+    }
     if(!running&&!summary.isEmpty())msg=summary.join("  ·  ")+"  ·  "+msg;
     if(!running&&!queue.isEmpty()){
         summary={msg};running=true;
@@ -244,25 +252,46 @@ void AddonManager::say(QString msg,bool running){
 void AddonManager::attach(QWindow *win,QSystemTrayIcon *icon){
     window=win;tray=icon;
     if(service&&attachService)attachService(service,win,icon);
-    if(isolated)return;
+    restoreSources();
+    refreshOffers();
+    if(isolated){emit changed();return;}
     restore();
-    if(!sources.isEmpty())QTimer::singleShot(10000,this,[this]{
-        if(!working&&!sources.isEmpty()){queue=sources.keys();background=true;next();}
-    });
+    QTimer::singleShot(10000,this,&AddonManager::checkBackground);
+    auto timer=new QTimer(this);
+    connect(timer,&QTimer::timeout,this,&AddonManager::checkBackground);
+    timer->start(6*60*60*1000);
 }
-void AddonManager::restore(){
+void AddonManager::restoreSources(){
+    sources.clear();
     const auto legacy=settings.value("sourceId").toString();
     QUrl url(settings.value("source").toString(),QUrl::StrictMode);
     if(validId(legacy)&&indexUrl(url)){
         if(!settings.contains("sources/"+legacy))settings.setValue("sources/"+legacy,url.toString());
         settings.remove("source");settings.remove("sourceId");
     }
+    // Seed missing subscriptions for both fresh installs and existing
+    // profiles. Explicit sources (including legacy ones) always win.
+    for(auto it=bundles.cbegin();it!=bundles.cend();++it){
+        const auto id=it.key(),key=packageKey(id),source="sources/"+id;
+        const auto feed=workspaceFeed(id);
+        if(feed.isEmpty()||settings.contains(source)||settings.value(key+"unsubscribed").toBool()
+           ||settings.value(key+"removed").toBool())continue;
+        const auto header=settings.value(key+"index").toByteArray();
+        if(sha(header)==settings.value(key+"current").toString()&&authenticate(header)["id"]==id)
+            settings.setValue(source,feed);
+    }
     settings.beginGroup("sources");
-    for(auto key:settings.childKeys()){
-        QUrl source(settings.value(key).toString(),QUrl::StrictMode);
+    const auto keys=settings.childKeys();
+    settings.endGroup();
+    for(const auto &key:keys){
+        // Keep the chosen source for reinstall, but never poll a removed workspace.
+        if(!workspaceKey(key).isEmpty()&&settings.value(packageKey(key)+"removed").toBool())continue;
+        QUrl source(settings.value("sources/"+key).toString(),QUrl::StrictMode);
         if(validId(key)&&indexUrl(source))sources.insert(key,source);
     }
-    settings.endGroup();
+    settings.sync();
+}
+void AddonManager::restore(){
     settings.beginGroup("packages");auto names=settings.childGroups();settings.endGroup();
     const auto selected=settings.value("selected").toString();
     if(names.removeOne(selected))names.prepend(selected);
@@ -344,7 +373,7 @@ bool AddonManager::mount(QString id,QString name,bool wake){
     emit providersChanged();
     return true;
 }
-bool AddonManager::importFile(QString path,QByteArray expected){
+bool AddonManager::importFile(QString path,QByteArray expected,bool confirmed){
     auto fail=[&](QString why){say(why);return false;};
     QFile file(path);
     const auto header=headerFrom(file);
@@ -360,7 +389,10 @@ bool AddonManager::importFile(QString path,QByteArray expected){
         if(prev["id"]==name&&prev["serial"].toInteger()>doc["serial"].toInteger())return fail("已安装更高版本。");
         if(prev["id"]==name&&prev["serial"]==doc["serial"]&&sha(header)!=old)return fail("同序号的签名包不一致。");
     }
-    if(!isolated&&QMessageBox::question(window?QApplication::activeWindow():nullptr,"加载签名模组",
+    const auto staged=settings.value(key+"staged").toByteArray();
+    if(!staged.isEmpty()&&staged!=header&&authenticate(staged)["serial"].toInteger()>=doc["serial"].toInteger())
+        return fail("已准备相同或更新版本，请先重启。");
+    if(!isolated&&!confirmed&&QMessageBox::question(window?QApplication::activeWindow():nullptr,"加载签名模组",
         QString("加载 %1（%2）？\n已验证 CineSync 发行签名。此模组可在当前用户权限下运行本机代码。")
          .arg(doc["label"].toString()).arg(doc["serial"].toInteger()),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)
         return fail("已取消，未加载。");
@@ -369,7 +401,18 @@ bool AddonManager::importFile(QString path,QByteArray expected){
     if(!workspaceKey(name).isEmpty()){
         const auto digest=sha(header);
         if(mounted==digest&&old==digest){say("当前已是此版本。");return true;}
-        if(restart&&!park())return fail("模组仍有未保存任务，操作未执行。");
+        if(old!=digest&&hashId(old)&&!settings.value(key+"removed").toBool()&&!settings.value(key+"fault").toBool()){
+            // The active provider owns its worker until the host actually exits.
+            settings.setValue(key+"staged",header);
+            settings.remove(key+"skipped");
+            settings.sync();
+            if(settings.status()!=QSettings::NoError)return fail("无法保存更新记录。");
+            offers[name]=header;
+            if(!updates.contains(name))updates<<name;
+            say(doc["label"].toString()+" 更新已就绪，正常退出后切换。");return true;
+        }
+        settings.remove(key+"staged");settings.remove(key+"skipped");
+        offers.remove(name);
         if(old!=digest)settings.setValue(key+"previous",mounted.isEmpty()?old:mounted);
         settings.setValue(key+"current",digest);
         settings.setValue(key+"removed",false);
@@ -377,6 +420,7 @@ bool AddonManager::importFile(QString path,QByteArray expected){
         settings.remove(key+"fault");settings.remove(key+"loading");
         settings.sync();
         if(settings.status()!=QSettings::NoError)return fail("无法保存安装记录。");
+        restoreSources();
         if(!updates.contains(name))updates<<name;
         say(doc["label"].toString()+" 已校验，重启后生效。");return true;
     }
@@ -391,6 +435,7 @@ bool AddonManager::importFile(QString path,QByteArray expected){
     settings.sync();
     if(settings.status()!=QSettings::NoError)return fail("无法保存模组记录。");
     const auto label=doc["label"].toString();
+    offers.remove(name);
     for(const auto &p:live)if(p.id==name&&p.digest!=sha(header)){
         if(!updates.contains(name))updates<<name;
         say(label+" 更新已就绪，重启后生效。");return true;
@@ -417,8 +462,19 @@ void AddonManager::openFile(){
 void AddonManager::unsubscribe(QString id){
     if(working||isolated||!sources.contains(id))return;
     if(QMessageBox::question(nullptr,"取消订阅","停止检查此模组的更新？已安装的版本和个人配置将保留。")!=QMessageBox::Yes)return;
+    if(!workspaceKey(id).isEmpty())settings.setValue(packageKey(id)+"unsubscribed",true);
     settings.remove("sources/"+id);settings.remove("indexes/"+id);
-    sources.remove(id);settings.sync();say("已取消订阅。");
+    sources.remove(id);settings.sync();
+    if(!settings.contains(packageKey(id)+"staged"))offers.remove(id);
+    say("已取消订阅。");
+}
+void AddonManager::restoreSubscription(QString id){
+    if(working||isolated||!bundles.contains(id)||workspaceFeed(id).isEmpty()
+       ||settings.contains("sources/"+id)||settings.value(packageKey(id)+"removed").toBool())return;
+    settings.remove(packageKey(id)+"unsubscribed");
+    restoreSources();
+    if(!sources.contains(id)||settings.status()!=QSettings::NoError){say("无法恢复预装模组订阅。");return;}
+    refresh(id);
 }
 void AddonManager::forget(QString id){
     if(working||isolated||!validId(id))return;
@@ -476,7 +532,7 @@ void AddonManager::request(QUrl url,QByteArray expected,bool silent,QString requ
         reply->deleteLater();
         if(reply->error()!=QNetworkReply::NoError||reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()!=200||
            !flush()||!file->flush()||!file->seek(0)){say(requiredId+" 无法下载，请核对订阅地址和网络。");return;}
-        if(!index){file->close();importFile(file->fileName(),expected);return;}
+        if(!index){file->close();importFile(file->fileName(),expected,true);return;}
         const auto header=file->readAll();
         auto doc=authenticate(header);
         if(doc.isEmpty()){say(requiredId+" 订阅签名或兼容性验证失败。");return;}
@@ -489,21 +545,53 @@ void AddonManager::request(QUrl url,QByteArray expected,bool silent,QString requ
             QMessageBox::question(nullptr,"更换订阅","替换 "+label+" 的现有订阅地址？")!=QMessageBox::Yes){
             say("保留原订阅。");return;
         }
-        if(!silent){
+        if(!silent&&reinstall.isEmpty()){
             sources.insert(id,url);
+            if(!workspaceKey(id).isEmpty())settings.remove(packageKey(id)+"unsubscribed");
             settings.setValue("sources/"+id,url.toString());settings.setValue("indexes/"+id,header);settings.sync();
         }
-        const auto current=settings.value("packages/"+id+"/current").toString();
-        if(hashId(current)&&(find(id)||slotIndex(id)>=0)){
+        const auto key=packageKey(id);
+        const auto current=settings.value(key+"current").toString();
+        // Disabled workspaces and pending updates can have no live QObject.
+        const bool installedWorkspace=!workspaceKey(id).isEmpty()&&!settings.value(key+"removed").toBool()
+            &&!settings.value(key+"fault").toBool();
+        if(hashId(current)&&(installedWorkspace||find(id)||slotIndex(id)>=0)){
             const auto raw=headerAt(base+"/"+current);
             const auto prev=authenticate(raw);
             if(sha(raw)==current&&prev["id"]==id&&prev["serial"].toInteger()>=doc["serial"].toInteger()){
                 if(doc["serial"]==prev["serial"]&&header!=raw){say(label+" 同序号签名包不一致。");return;}
+                if(!settings.contains(key+"staged"))offers.remove(id);
                 say(label+" 已是最新版本");return;
             }
         }
-        if(!silent&&QMessageBox::question(nullptr,"订阅模组","下载 "+label+" 的签名包？")==QMessageBox::Yes)
-            request(url,header,false,id);
-        else say(label+" 可下载，点击「检查更新」获取。");
+        const auto staged=settings.value(key+"staged").toByteArray();
+        if(!staged.isEmpty()&&authenticate(staged)["serial"].toInteger()>=doc["serial"].toInteger()){
+            say(label+" 更新已就绪，正常退出后切换。");return;
+        }
+        if(reinstall==id&&bundles.contains(id)){
+            QFile seed(bundles[id]);
+            auto bundled=authenticate(headerFrom(seed));
+            if(bundled["id"]==id&&bundled["serial"].toInteger()>doc["serial"].toInteger()){
+                say("随附版本较新。");return;
+            }
+        }
+        if(silent&&reinstall.isEmpty()&&settings.value(key+"skipped").toString()==sha(header)){
+            say(label+" 保留回滚版本，可手动检查更新。");return;
+        }
+        offers[id]=header;
+        const bool bundled=installedWorkspace&&bundles.contains(id)&&hashId(current)&&sources.value(id)==workspaceFeed(id);
+        const auto version=doc["version"].toString(QString::number(doc["serial"].toInteger()));
+        const auto notes=doc["notes"].toString().left(500);
+        bool proceed=!reinstall.isEmpty()||(silent&&autoDownload()&&bundled);
+        if(!proceed&&!silent){
+            QMessageBox ask(QMessageBox::Question,"订阅模组",{},QMessageBox::Yes|QMessageBox::No);
+            ask.setTextFormat(Qt::PlainText);
+            ask.setText("下载 "+label+" v"+version+" 的签名包？\n"+notes+
+                "\n已验证发行签名。此模组可在当前用户权限下运行本机代码。");
+            ask.setDefaultButton(QMessageBox::No);
+            proceed=ask.exec()==QMessageBox::Yes;
+        }
+        if(!proceed){say(label+" 有新版本，点击「检查更新」获取。");return;}
+        if(!installedWorkspace||!tryPart(url,header,silent,id))request(url,header,silent,id);
     });
 }

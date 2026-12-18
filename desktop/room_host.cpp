@@ -1,4 +1,5 @@
 #include "room.h"
+#include "sync_health.h"
 #include <QJsonDocument>
 #include <QMessageAuthenticationCode>
 #include <QRandomGenerator>
@@ -234,7 +235,7 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
         p.profile={{"uid",uid},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
                    {"tz",qBound(-720,o["tz"].toInt(),840)},{"src",o["src"].toString().left(20)},
                    {"offset",0},{"offset_on",false},{"requesting",false}};
-        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","1.2.2"}});
+        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","1.2.4"}});
         publish();
         if(!page.isEmpty()&&uid!=leader)send(s,{{"t","page"},{"from",leader},{"page",page}});
         if (!media.isEmpty() && uid!=leader) send(s,{{"t","media"},{"from",leader},{"data",media}});
@@ -252,6 +253,7 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
         if (t=="state" && mode=="leader" && !lead) return;
         QJsonObject frame{{"t",t},{"from",p.uid},{"pos",o["pos"]},{"playing",o["playing"]},
                           {"dur",o["dur"].toDouble()},{"rtt",o["rtt"].toDouble()}};
+        if(t=="hb"&&o.contains("check"))frame["check"]=SyncHealth::validated(o["check"].toObject());
         if (opaque(o["clip"].toString())) frame["clip"]=o["clip"];
         if (t=="state") {
             frame["seq"]=++seq;

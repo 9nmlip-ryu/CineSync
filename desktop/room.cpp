@@ -1,4 +1,5 @@
 #include "room.h"
+#include "sync_health.h"
 #include "routes.h"
 #include <QGuiApplication>
 #include <QClipboard>
@@ -42,16 +43,8 @@ QVariantMap Room::info() const {
         seats.append(who);
     }
     auto roster=members;
-    for(auto &r:roster){
-        auto m=r.toMap();auto id=m["uid"].toString();
-        auto it=peerState.constFind(id);
-        if(id==uid){m["ready"]=ready&&state.valid;m["delay"]=qRound(1000*rtt);m["playing"]=state.playing;}
-        else if(it!=peerState.cend()&&clock.elapsed()-it->stamp<4500){
-            m["ready"]=true;m["delay"]=qRound(1000*it->lag);m["playing"]=it->playing;
-        }
-        r=m;
-    }
-    return {{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
+    QVariantMap details;diagnostics(roster,details);
+    return {{"health",details},{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
         {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
         {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},
         {"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
@@ -202,7 +195,7 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
     connect(s,&QTcpSocket::disconnected,this,&Room::lost);
     if(!handshake)return;
-    write({{"t","hello"},{"proto",5},{"version","1.2.2"},{"uid",uid},{"token",token},
+    write({{"t","hello"},{"proto",5},{"version","1.2.4"},{"uid",uid},{"token",token},
                    {"key",key},{"name",nickname},{"src","PotPlayer"},{"tz",QDateTime::currentDateTime().offsetFromUtc()/60},
                    {"caps",QJsonArray{"media","text"}}});
     emit changed();
@@ -283,6 +276,7 @@ void Room::process(const QJsonObject &o) {
         if (!ids.contains(uid)||!ids.contains(o["leader"].toString())) return stop("房间主控无效");
         bool entering=!online(),newPeer=roster.size()>members.size();
         if (leader!=o["leader"].toString()) {
+            peerState.clear();deviations=direction=0;
             if(viaMumble&&!entering){
                 // Same film, new controller. Retain the player, tab and calibration.
                 outbox.dropPlayback();resetFeatures();
@@ -348,6 +342,7 @@ void Room::process(const QJsonObject &o) {
         if (!idPattern.match(id).hasMatch() || id==remoteId) return;
         if (!info["movie"].isNull() && !validMovie(info["movie"].toObject())) return;
         invalidate();
+        if(id!=remoteId){peerState.clear();deviations=direction=0;}
         remoteId=id;
         hint=info["movie"].toObject();
         if (hint.isEmpty()) notice="主控已取消分享";
@@ -362,8 +357,13 @@ void Room::process(const QJsonObject &o) {
             lastSeq=seq;
         }
         if(type=="hb"&&sender!=uid){
+            if(o.contains("clip")&&o["clip"].toString()!=(leading()?ownId:remoteId))return;
             for(auto m:members)if(m.toMap()["uid"].toString()==sender){
-                peerState[sender]={clock.elapsed(),o["pos"].toDouble(),qBound(0.,o["rtt"].toDouble(),30.),o["playing"].toBool()};
+                auto &p=peerState[sender];
+                const double lag=qBound(0.,o["rtt"].toDouble(),30.);
+                const double noise=p.stamp&&clock.elapsed()-p.stamp<8000?.75*p.noise+.25*qAbs(p.lag-lag):0;
+                p={clock.elapsed(),o["pos"].toDouble(),lag,o["playing"].toBool(),qBound(0.,o["dur"].toDouble(),1e7),
+                   noise,SyncHealth::validated(o["check"].toObject())};
                 break;
             }
         }
@@ -377,7 +377,7 @@ void Room::process(const QJsonObject &o) {
         double peer=qBound(0.,o["rtt"].toDouble(),15.);
         auto prior=peerState.constFind(sender);
         if(!peer&&prior!=peerState.cend()&&remoteTime-prior->stamp<10000)peer=prior->lag;
-        remoteTransit=qMin(.75,.5*(viaMumble?qMax(peer,rtt):peer+rtt));
+        remoteTransit=SyncHealth::transit(peer,rtt,viaMumble);
         remote={true,o["playing"].toBool(),o["pos"].toDouble()};
         follow(type=="state");
         emit receivedState();

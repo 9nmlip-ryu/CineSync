@@ -8,6 +8,19 @@ export const EMPTY_GRACE = 600000; // 空房 10 分钟后回收
 export const MEMBER_TIMEOUT = 60000; // 60 秒没有消息视为掉线
 const SEATS = ['C3', 'C4', 'B3', 'B4', 'C2', 'C5', 'B2', 'B5', 'A3', 'D3'];
 
+// Ephemeral source comparison hints only. Never persist or forward raw filenames.
+function diagnostics(m) {
+  const out = {};
+  if (Number.isFinite(m.dur) && m.dur > 0 && m.dur < 1e7) out.dur = m.dur;
+  if (Number.isFinite(m.rtt) && m.rtt >= 0 && m.rtt < 30) out.rtt = m.rtt;
+  const c = m.check;
+  if (c?.kind === 'web' || c?.kind === 'file') {
+    out.check = {kind: c.kind};
+    for (const [k, pattern] of [['tag', /^[a-f0-9]{24}$/], ['ep', /^S\d{1,2}E\d{1,4}$/], ['year', /^\d{4}$/]])
+      if (typeof c[k] === 'string' && pattern.test(c[k])) out.check[k] = c[k];
+  }
+  return out;
+}
 const OPEN = 1;
 const send = (ws, m) => {
   try {
@@ -190,7 +203,7 @@ export class Room {
     }
     switch (m.t) {
       case 'presence':
-        if (!lead && validPlay(m)) this.desktop({t: 'presence', from: a.id, pos: m.pos, playing: m.playing}, w);
+        if (!lead && validPlay(m)) this.desktop({t: 'presence', from: a.id, pos: m.pos, playing: m.playing, ...diagnostics(m)}, w);
         return;
       case 'ping': return send(w, {t: 'pong', ts: m.ts, at: now});
       case 'request': if (lead) return; a.request = !!m.on; break;
@@ -228,6 +241,7 @@ export class Room {
           this.persist();
         }
         this.broadcast({t: m.t, rev: r.revision, seq: r.seq, from: a.id, state: r.state, at: now,
+          ...(m.t === 'hb' ? diagnostics(m) : {}),
           op: Number.isSafeInteger(m.op) ? m.op : undefined, action: typeof m.action === 'string' ? m.action.slice(0, 16) : ''},
           m.t === 'hb' && !initial ? w : null);
         return;

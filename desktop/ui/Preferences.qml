@@ -128,6 +128,11 @@ Window {
                     checked:prefs.currentEntry.page===modelData.page;ink:checked?Theme.accent:Theme.ink
                     iconColor:checked?Theme.accent:Theme.dim
                     objectName:"preference"+modelData.page
+                    Rectangle {
+                        anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter
+                        visible:modelData.page===11&&!!prefs.shell.signedAddons?.updateIds?.length
+                        width:7;height:7;radius:4;color:"#479fff"
+                    }
                     onClicked:if(!checked)prefs.go(modelData.page)
                 }
             }
@@ -682,12 +687,19 @@ Window {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.2.2  ·  "+(desk.betaBuild?"测试版":"正式版")
+                visible:prefs.page===10;title:"CineSync v1.2.4  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {
                 id:moduleGroup
                 readonly property var manager:prefs.shell.signedAddons
+                Line {
+                    visible:!!moduleGroup.manager;label:"后台下载预装模组的官方更新"
+                    SwitchBar {
+                        objectName:"autoDownloadAddons";checked:moduleGroup.manager?.autoDownload??true
+                        onClicked:moduleGroup.manager.autoDownload=checked
+                    }
+                }
                 visible:prefs.page===11;title:"我的模组"
                 RowLayout {
                     enabled:!moduleGroup.manager?.busy;Layout.fillWidth:true;spacing:6
@@ -722,13 +734,33 @@ Window {
                             Layout.fillWidth:true;spacing:8
                             ColumnLayout {
                                 Layout.fillWidth:true;spacing:2
-                                Txt {Layout.fillWidth:true;text:pkg.label;font.pixelSize:15}
-                                Txt {Layout.fillWidth:true;text:pkg.status+"  ·  v"+pkg.version;color:pkg.enabled&&pkg.present?Theme.accent:Theme.dim;font.pixelSize:12}
+                                RowLayout {
+                                    Layout.fillWidth:true;spacing:4
+                                    Txt {text:pkg.label;font.pixelSize:15;Layout.maximumWidth:175}
+                                    Btn {
+                                        objectName:"subscription-"+pkg.id
+                                        visible:pkg.present&&(pkg.subscribed||pkg.defaultFeed)
+                                        enabled:!moduleGroup.manager.busy
+                                        text:pkg.subscribed?"已订阅":"恢复订阅"
+                                        tip:pkg.subscribed?"取消订阅，保留已安装的版本":"使用预装模组的官方地址检查更新"
+                                        Accessible.name:pkg.subscribed?"取消订阅":"恢复订阅"
+                                        pixels:12;implicitHeight:24;ink:pkg.subscribed?Theme.dim:Theme.accent
+                                        onClicked:if(pkg.subscribed)moduleGroup.manager.unsubscribe(pkg.id)
+                                                  else moduleGroup.manager.restoreSubscription(pkg.id)
+                                    }
+                                    Item {Layout.fillWidth:true}
+                                }
+                                Txt {Layout.fillWidth:true;text:pkg.status+"  ·  v"+pkg.version+(pkg.latest?"  →  v"+pkg.latest:"");color:pkg.enabled&&pkg.present?Theme.accent:Theme.dim;font.pixelSize:12}
                             }
-                            Btn {kind:"normal";visible:pkg.present&&pkg.subscribed;text:"检查更新";onClicked:moduleGroup.manager.refresh(pkg.id)}
+                            Btn {objectName:"checkUpdate-"+pkg.id;kind:"normal";visible:pkg.present&&pkg.subscribed;enabled:!moduleGroup.manager.busy&&!pkg.ready;text:pkg.ready?"待重启":pkg.latest?"获取更新":"检查更新";onClicked:moduleGroup.manager.refresh(pkg.id)}
                             Btn {kind:"normal";visible:pkg.rollback;text:"回滚";onClicked:moduleGroup.manager.manage(pkg.id,"rollback")}
                             Btn {kind:"normal";objectName:"toggleLocalAddon-"+pkg.id;visible:pkg.present;text:pkg.enabled?"停用":"启用";onClicked:moduleGroup.manager.manage(pkg.id,"toggle")}
                             Btn {kind:"normal";objectName:"installLocalAddon-"+pkg.id;text:pkg.present?"卸载":"安装";onClicked:moduleGroup.manager.manage(pkg.id,pkg.present?"remove":"install")}
+                        }
+                        Txt {
+                            Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:12
+                            textFormat:Text.PlainText;color:Theme.dim
+                            text:[pkg.warning,pkg.notes].filter(Boolean).join("\n");visible:pkg.present&&!!text
                         }
                         RunPolicy {
                             visible:pkg.present&&pkg.enabled&&extended

@@ -19,7 +19,7 @@ QVariantMap nfoMetadata(const QFileInfo &file,bool series){
     if(!file.isFile()||file.isSymLink()||file.size()>1048576)return {};
     QFile input(file.absoluteFilePath());
     if(!input.open(QIODevice::ReadOnly))return {};
-    QXmlStreamReader xml(input.read(1048576));QString root,display;
+    QXmlStreamReader xml(input.read(1048576));QString root,display,original,year;
     QStringList names;
     QMap<QString,QString> ids;
     static const QRegularExpression digits("^[1-9][0-9]{0,11}$"),imdb("^tt[0-9]{6,12}$");
@@ -33,9 +33,13 @@ QVariantMap nfoMetadata(const QFileInfo &file,bool series){
             auto name=xml.readElementText().simplified();
             if(!name.isEmpty()&&name.size()<=140){
                 names<<name;
+                if(tag=="originaltitle")original=name;
                 if(display.isEmpty())display=chineseTitle(name);
             }
-        }else if(work&&(tag=="uniqueid"||tag=="tmdbid"||tag=="tvdbid"||tag=="imdbid")){
+        }else if(work&&!series&&(tag=="year"||tag=="premiered")){
+            const auto value=xml.readElementText().trimmed().left(4);
+            if(value.toInt()>=1888&&value.toInt()<2040)year=value;
+        }else if(work&&(tag=="uniqueid"||tag=="tmdbid"||tag=="tvdbid"||tag=="imdbid"||tag=="bangumiid"||tag=="anilistid")){
             auto type=tag=="uniqueid"?xml.attributes().value("type").toString().toLower():tag.chopped(2);
             const auto id=xml.readElementText().trimmed();
             if((type=="imdb"&&imdb.match(id).hasMatch())||
@@ -44,7 +48,8 @@ QVariantMap nfoMetadata(const QFileInfo &file,bool series){
         }
     }
     if(xml.hasError())return {};
-    QVariantMap out{{"metaNames",names},{"nfoName",display}};
+    QVariantMap out{{"metaNames",names},{"nfoName",display},{"nfoOriginal",original},{"year",year}};
+    out["providerIds"]=QStringList(ids.values());
     for(QString type:{"tmdb","tvdb","imdb","anilist","bangumi"})if(ids.contains(type)){
         out["providerId"]=ids[type];break;
     }
@@ -159,14 +164,19 @@ void selectLocalArt(QVariantList &movies,const QStringList &roots){
             bool exclusive=titles.value(path).size()==1;
             const bool up=path!=file.absolutePath();
             auto meta=[&](QString name){
-                if(!r["providerId"].toString().isEmpty())return;
+                if(r.contains("nfoProvider"))return;
                 auto f=dir.meta.value(workKey(name,true));if(f.filePath().isEmpty())return;
                 auto key=f.filePath()+(series?"/tv":"/film");
                 if(!nfoCache.contains(key))nfoCache.insert(key,nfoMetadata(f,series));
                 const auto meta=nfoCache.value(key);
+                if(r["year"].toString().isEmpty()&&!meta["year"].toString().isEmpty())r["year"]=meta["year"];
+                if(r["nfoOriginal"].toString().isEmpty())r["nfoOriginal"]=meta["nfoOriginal"];
                 if(r["nfoName"].toString().isEmpty())r["nfoName"]=meta["nfoName"];
                 r["metaNames"]=r["metaNames"].toStringList()+meta["metaNames"].toStringList();
-                if(meta.contains("providerId"))r["providerId"]=meta["providerId"];
+                if(meta.contains("providerId")){
+                    r["providerId"]=meta["providerId"];r["nfoProvider"]=true;
+                    r["providerIds"]=meta["providerIds"].toStringList()+r["providerIds"].toStringList();
+                }
             };
             if(!up)meta(file.completeBaseName());
             if(exclusive)meta(series?"tvshow":"movie");

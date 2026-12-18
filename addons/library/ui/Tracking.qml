@@ -1,0 +1,136 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "qrc:/ui"
+
+Popup {
+    id: panel
+    objectName: "trackingPanel"
+    required property var service
+    readonly property var s: service ? service.state : ({})
+    readonly property var rule: s.current || ({})
+    readonly property var rows: s.rows || []
+    readonly property bool editing: !!rule.id
+    property var picks: []
+    property string lookupKey: ""
+    readonly property bool stale: lookupKey !== JSON.stringify(options())
+    function options() {
+        return {term:term.text, team:team.text, quality:quality.currentIndex>0?quality.currentText:"",
+                sub:sub.currentIndex>0?sub.currentText:"", codec:codec.currentIndex>0?codec.currentText:"",
+                from:Number(startAt.text), until:Number(endAt.text)}
+    }
+    function restore() {
+        picks = []; lookupKey = ""
+        term.text = rule.term || ""; team.text = rule.team || ""
+        for (let pair of [[quality,rule.quality],[sub,rule.sub],[codec,rule.codec]])
+            pair[0].currentIndex = Math.max(0,pair[0].model.indexOf(pair[1]))
+        startAt.text = String(rule.from||1); endAt.text = rule.until?String(rule.until):""
+    }
+    function present(fileId) {
+        if (service && service.open(fileId)) { restore(); open() }
+    }
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(846,parent?parent.width-36:800)
+    height: Math.min(630,parent?parent.height-36:570)
+    padding: 20; modal:true; focus:true
+    closePolicy: Popup.CloseOnEscape
+    onClosed: if (service) service.close()
+    enter: Transition {NumberAnimation {property:"opacity"; from:0; to:1; duration:Theme.motion; easing.type:Easing.OutCubic}}
+    exit: Transition {NumberAnimation {property:"opacity"; to:0; duration:Theme.fast}}
+    background: Rectangle {color:Theme.card; radius:15; border.color:Theme.stroke}
+    Overlay.modal: Rectangle {color:"#8c050911"}
+    component Line: Txt {
+        Layout.fillWidth:true; Layout.minimumWidth:0
+        elide:Text.ElideRight
+        HoverHandler {id:hover}
+        ToolTip.visible: truncated && hover.hovered
+        ToolTip.text: text; ToolTip.delay:400
+    }
+    component Hint: Line {color:Theme.dim; font.pixelSize:13}
+    contentItem: ColumnLayout {
+        spacing:10
+        RowLayout {
+            Btn {visible:panel.editing; text:"全部追更";enabled:!panel.s.busy;onClicked:panel.present(0)}
+            Line {font.pixelSize:19;font.bold:true;text:panel.editing?(panel.rule.title+"   ·   第 "+panel.rule.season+" 季"):"追更管理"}
+            Btn {text:"关闭";onClicked:panel.close()}
+        }
+        Hint {
+            visible:panel.editing
+            text:"本地 "+(panel.rule.count||0)+" 集   ·   已有至第 "+(panel.rule.last||0)+" 集   ·   "+
+                 (panel.rule.gaps?"缺第 "+panel.rule.gaps+" 集":"此前无缺集")
+        }
+        RowLayout {
+            visible:panel.editing;enabled:!panel.s.busy
+            Field {id:term;Layout.fillWidth:true;placeholderText:"搜索片名";maximumLength:80}
+            Txt {text:"从第"}
+            Field {id:startAt;Layout.preferredWidth:60;validator:IntValidator{bottom:1;top:9999} maximumLength:4}
+            Txt {text:"集追至"}
+            Field {id:endAt;Layout.preferredWidth:72;placeholderText:"不限";validator:IntValidator{bottom:1;top:9999} maximumLength:4}
+            Btn {objectName:"findEpisodes";text:"查找缺集";kind:"primary";enabled:!!term.text.trim()
+                onClicked:{panel.picks=[];panel.lookupKey=JSON.stringify(panel.options());panel.service.lookup(panel.options())}}
+        }
+        RowLayout {
+            visible:panel.editing;enabled:!panel.s.busy
+            Field {id:team;Layout.fillWidth:true;placeholderText:panel.rule.prefer_team?"优先 "+panel.rule.prefer_team:"指定发布组（可选）";maximumLength:55}
+            Combo {id:quality;Layout.preferredWidth:122;model:["全部画质","4K","1080p","720p","480p"]}
+            Combo {id:sub;Layout.preferredWidth:124;model:["全部字幕","简中","繁中","简繁中","中日双语","中英双语","中文","无字幕"]}
+            Combo {id:codec;Layout.preferredWidth:117;model:["全部编码","HEVC","AVC","AV1"]}
+        }
+        Hint {
+            visible:panel.editing
+            text:"查缺从第 1 集开始。开启追更后，每小时检索已启用的内置来源，仅自动下载指定范围内符合条件的单集。"
+            wrapMode:Text.Wrap;elide:Text.ElideNone
+        }
+        RowLayout {
+            visible:panel.editing;enabled:!panel.s.busy
+            Btn {objectName:"saveTracking";text:panel.rule.enabled?"保存追更条件":"开启自动追更";kind:"normal";ink:Theme.accent;enabled:startAt.acceptableInput&&!!term.text.trim()&&(!endAt.text||endAt.acceptableInput)
+                onClicked:{panel.picks=[];panel.service.save(panel.options())}}
+            Btn {visible:!!panel.rule.enabled;text:"暂停追更";onClicked:panel.service.enable(panel.rule.id,false)}
+            Item {Layout.fillWidth:true}
+            Btn {text:"全选";visible:panel.rows.length>0&&!panel.stale;onClicked:panel.picks=panel.rows.slice(0,24).map((_,i)=>i)}
+            Btn {text:"下载所选 ("+panel.picks.length+")";kind:"primary";enabled:panel.picks.length>0&&!panel.stale
+                onClicked:{panel.service.queue(panel.picks);panel.picks=[]}}
+        }
+        Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.stroke}
+        Hint {visible:!!text;text:panel.rows.length&&panel.stale?"条件已修改，请重新查找缺集":panel.s.message||""}
+        ListView {
+            id: list;objectName:"trackingList"
+            Layout.fillHeight:true;Layout.fillWidth:true;clip:true;spacing:6
+            model:panel.editing?(panel.stale?[]:panel.rows):(panel.s.rules||[])
+            delegate: Rectangle {
+                required property var modelData
+                required property int index
+                width:list.width-12;height:panel.editing?86:68;radius:8
+                color:Theme.card;border.color:Theme.stroke
+                RowLayout {
+                    anchors.fill:parent;anchors.margins:10;spacing:10
+                    CheckBox {
+                        id:selector;visible:panel.editing;checked:panel.picks.indexOf(index)>=0
+                        implicitWidth:28;implicitHeight:32
+                        indicator: Rectangle {
+                            anchors.centerIn:parent;implicitWidth:19;implicitHeight:19;radius:5
+                            color:selector.checked?Theme.brand:Theme.btn
+                            border.color:selector.checked||selector.hovered?Theme.accent:Theme.dim
+                            Txt {anchors.centerIn:parent;text:"✓";font.bold:true;font.pixelSize:14;color:Theme.onBrand;visible:selector.checked}
+                        }
+                        enabled:!panel.s.busy&&(checked||panel.picks.length<24)
+                        onClicked:panel.picks=checked?panel.picks.concat([index]):panel.picks.filter(i=>i!==index)
+                    }
+                    ColumnLayout {
+                        spacing:2;Layout.fillWidth:true;Layout.minimumWidth:0
+                        Line {font.bold:true;text:panel.editing?modelData.code+"   "+(modelData.episode<=panel.rule.last?"缺集":"新集")+"   ·   "+modelData.summary:modelData.title+"   ·   第 "+modelData.season+" 季   ·   "+(modelData.enabled?"追更中":"已暂停")}
+                        Hint {text:panel.editing?modelData.why:modelData.status||""}
+                        Hint {visible:panel.editing;text:modelData.title||""}
+                    }
+                    Btn {visible:!panel.editing;text:"查看";onClicked:if(panel.service.select(modelData.id))panel.restore()}
+                    Btn {visible:!panel.editing;text:modelData.enabled?"暂停":"恢复";onClicked:panel.service.enable(modelData.id,!modelData.enabled)}
+                    Btn {visible:!panel.editing;text:"取消追更";onClicked:panel.service.remove(modelData.id)}
+                }
+            }
+            ScrollBar.vertical: ScrollBar {}
+            Txt {anchors.centerIn:parent;color:Theme.dim;visible:list.count===0&&!panel.s.busy
+                text:panel.editing?"查找缺集后可逐集选择推荐版本":"在本地剧集的季列表旁点击「补集 / 追更」"}
+        }
+    }
+}

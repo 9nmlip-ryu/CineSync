@@ -52,7 +52,7 @@ Datagram::Datagram(){
             if(uchar(frame[0])==32&&frame.size()==10&&uchar(frame[1])==244){
                 auto now=timer.elapsed(),stamp=qFromBigEndian<qint64>(frame.constData()+2);
                 if(stamp<0||stamp>now||now-stamp>4000)continue;
-                udpPing=int(now-stamp);
+                recordPing(true,int(now-stamp));
                 streak=now-last<3000?streak+1:1;last=now;
                 if(drop<0||(streak>=3&&now-drop>=hold))route(true);
             }else if((uchar(frame[0])>>5)==4){++udpCount;emit voice(frame);}
@@ -71,7 +71,7 @@ void Datagram::route(bool udp){
 }
 void Datagram::reset(){
     sock.abort();ready=active=false;cipher={};streak=0;last=0;lastProbe=-3000;drop=-100000;hold=5000;
-    history.clear();switches=0;tcpPing=udpPing=-1;upGood=upLost=tcpCount=udpCount=0;
+    history.clear();switches=0;tcpNoise=udpNoise=-1;tcpPing=udpPing=-1;upGood=upLost=tcpCount=udpCount=0;
 }
 void Datagram::setup(QHostAddress host,quint16 port,QByteArray key,QByteArray tx,QByteArray rx){
     if(key.isEmpty()&&rx.size()==16){cipher.rx=rx;cipher.seen.clear();return;}

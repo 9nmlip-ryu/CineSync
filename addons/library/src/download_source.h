@@ -57,7 +57,7 @@ inline QByteArray readFile(const QString &file,int limit=16*1024*1024){
 }
 // Locate the exact encoded info dictionary. The worker still validates the
 // torrent layout, priorities and paths using libtorrent before any transfer.
-inline QString torrentId(QByteArrayView raw){
+inline QString torrentId(QByteArrayView raw,QString *display=nullptr){
     if(raw.size()<10||raw.size()>16*1024*1024||raw[0]!='d')return {};
     qsizetype pos=1;
     auto string=[&](QByteArrayView &out){
@@ -69,6 +69,7 @@ inline QString torrentId(QByteArrayView raw){
         if(pos>=raw.size()||raw[pos++]!=':'||len>raw.size()-pos)return false;
         out=raw.sliced(pos,len);pos+=len;return true;
     };
+    QString name;
     bool v2=false,pieces=false;
     auto skip=[&](auto &self,int depth,bool info)->bool{
         if(depth>80||pos>=raw.size())return false;
@@ -89,6 +90,11 @@ inline QString torrentId(QByteArrayView raw){
             if(tag=='d'&&!string(key))return false;
             if(info&&key=="meta version")v2=true;
             if(info&&key=="pieces")pieces=true;
+            if(info&&display&&(key=="name"||key=="name.utf-8")&&pos<raw.size()&&raw[pos]>='0'&&raw[pos]<='9'){
+                QByteArrayView value;if(!string(value))return false;
+                if(value.size()<=1024&&(name.isEmpty()||key=="name.utf-8"))name=QString::fromUtf8(value);
+                continue;
+            }
             if(!self(self,depth+1,false))return false;
         }
         if(pos>=raw.size())return false;
@@ -105,6 +111,7 @@ inline QString torrentId(QByteArrayView raw){
         }
     }
     if(info.isEmpty()||pos+1!=raw.size())return {};
+    if(display)*display=name.simplified();
     return QString::fromLatin1(QCryptographicHash::hash(info,v2&&!pieces?QCryptographicHash::Sha256:QCryptographicHash::Sha1).toHex());
 }
 }

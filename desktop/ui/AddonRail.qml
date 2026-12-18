@@ -164,6 +164,7 @@ Item {
             component Entry:Item {
                 id:row
                 readonly property string key:dataRow.id
+                readonly property string subscriptionId:page===0?"library":key
                 readonly property string title:rail.shell.pageName(page)
                 readonly property var service:page===0?desk.workspace:plugin
                 readonly property var activity:position<0||!service?null:service.railActivity
@@ -177,6 +178,10 @@ Item {
                 Lamp {
                     entryRow:row;objectName:"activity-"+row.key
                     x:row.buttonWidth+4;y:15
+                }
+                Rectangle {
+                    objectName:"offer-"+row.key;visible:!!rail.shell.signedAddons?.updateIds?.includes(row.subscriptionId)
+                    x:3;y:3;z:3;width:7;height:7;radius:4;color:"#479fff"
                 }
                 HoverHandler {id:over}
                 ToolTip.visible:over.hovered&&row.lit&&!grip.containsMouse

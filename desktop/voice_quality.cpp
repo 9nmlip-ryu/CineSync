@@ -60,6 +60,7 @@ bool Stream::put(quint64 seq,const QByteArray &bytes,bool end,qint64 now,const P
         jitter_buffer_ctl(jitter,JITTER_BUFFER_SET_MARGIN,&margin);
         opus_decoder_ctl(decoder,OPUS_SET_COMPLEXITY(p.deep?6:0));
     }else if(seq>newest){
+        lastVariation=now;
         variation+=.08*(qMin(150.,std::abs(double(now-last)-10.*(seq-newest)))-variation);
     }
     if(seq>=newest){newest=seq;last=now;}

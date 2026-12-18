@@ -18,7 +18,7 @@ Item {
     readonly property var work:filtered.find(w=>w.id===selected)||filtered[0]||null
     property int season:0
     readonly property int currentSeason:work&&work.seasons.includes(season)?season:work?work.seasons[0]:1
-    readonly property var rows:work?work.rows.filter(r=>r.season===currentSeason):[]
+    readonly property var rows:work?Releases.recommendations(work.rows.filter(r=>r.season===currentSeason),work,currentSeason,library.works):[]
     property string quality:""
     property string subtitles:""
     property string grouping:""
@@ -29,14 +29,16 @@ Item {
     readonly property int matches:groups.reduce((n,g)=>n+g.total,0)
     function art(w){
         if(!w)return null
-        let match=library.works.find(x=>x.series===w.series&&Releases.key(x.title)===Releases.key(w.title)&&(!w.year||!x.year||String(w.year)===String(x.year)))
+        let match=library.works.find(x=>x.series===w.series&&Releases.key(x.title)===Releases.key(w.title)
+            &&(x.edition||"")===(w.edition||"")&&(!w.distinct||x.caption===w.caption)
+            &&(w.series||String(w.year||"")===String(x.year||"")))
         let local=match?library.currentArt(match):{}
         let a=library.artwork["search/"+w.id]||{}
         return {title:w.title,hue:w.hue,cover:local.cover||a.poster||"",
                 banner:local.banner&&local.banner!==local.still?local.banner:a.banner||local.banner||"",still:local.still||""}
     }
     function requestArt(w,priority){
-        if(!w||!w.rows.length)return
+        if(!w||!w.rows.length||w.edition==="版本待确认")return
         let existing=art(w)
         if(existing.cover&&existing.banner&&existing.banner!==existing.still)return
         library.request("searchArt",JSON.stringify({id:w.id,title:w.lookup||w.original||w.title,year:w.year,
@@ -139,8 +141,8 @@ Item {
                     Rectangle {height:56;width:3;radius:2;color:B.Theme.brand;visible:entry.picked;y:12}
                     Art {id:poster;work:root.art(entry.modelData);x:10;y:9;width:44;height:62}
                     B.Marquee {x:64;y:14;width:parent.width-71;height:25;font.weight:Font.DemiBold
-                        text:entry.modelData.title;color:entry.picked?B.Theme.accent:B.Theme.ink}
-                    Fine {x:64;y:42;width:parent.width-70;text:[entry.modelData.category,entry.modelData.year,entry.modelData.rows.length+" 条"].filter(Boolean).join(" · ")}
+                        text:entry.modelData.caption;color:entry.picked?B.Theme.accent:B.Theme.ink}
+                    Fine {x:64;y:42;width:parent.width-70;text:[entry.modelData.edition||entry.modelData.category,entry.modelData.year,entry.modelData.rows.length+" 条"].filter(Boolean).join(" · ")}
                     MouseArea {
                         id:hit;anchors.fill:parent;cursorShape:Qt.PointingHandCursor;hoverEnabled:true
                         onClicked:root.changeWork(entry.modelData.id)
@@ -153,8 +155,8 @@ Item {
             id:rightPanel;anchors.left:leftPanel.right;anchors.right:parent.right;height:parent.height;clip:true
             Column {
                 visible:!root.work;anchors.centerIn:parent;spacing:11;width:parent.width-36
-                B.Txt {text:library.waiting?"正在搜索…":root.works.length?"当前分类没有匹配的作品":"没有找到可用资源";anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:17}
-                Fine {text:library.response;width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;elide:Text.ElideNone}
+                B.Txt {objectName:"searchEmptyMessage";text:library.waiting?"正在搜索…":root.works.length?"当前分类没有匹配的作品":"未找到结果";anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:17}
+                Fine {visible:library.waiting||!library.results.length;text:library.response;width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;elide:Text.ElideNone}
                 SearchButton {anchors.horizontalCenter:parent.horizontalCenter;visible:!library.waiting&&root.works.length>0;text:"清除分类";onClicked:category.currentIndex=0}
             }
             NumberAnimation {id:reveal;target:detail;property:"opacity";from:.72;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
@@ -169,8 +171,8 @@ Item {
                         Column {
                             anchors.left:parent.left;anchors.leftMargin:21;anchors.verticalCenter:parent.verticalCenter
                             width:parent.width-40;spacing:9
-                            B.Marquee {width:parent.width;text:root.work?root.work.title:"";font.pixelSize:root.compact?22:27;color:"#f0f4fc";font.bold:true}
-                            B.Txt {width:parent.width;font.pixelSize:13;color:"#dde5ed";text:root.work?[root.work.category,root.work.year,root.work.seasons.length>1?root.work.seasons.length+" 季":"",root.work.rows.length+" 条资源"].filter(Boolean).join("   ·   "):""}
+                            B.Marquee {width:parent.width;text:root.work?root.work.caption:"";font.pixelSize:root.compact?22:27;color:"#f0f4fc";font.bold:true}
+                            B.Txt {width:parent.width;font.pixelSize:13;color:"#dde5ed";text:root.work?[root.work.category,root.work.edition,root.work.year,root.work.seasons.length>1?root.work.seasons.length+" 季":"",root.work.rows.length+" 条资源"].filter(Boolean).join("   ·   "):""}
                         }
                     }
                     Flow {
@@ -277,7 +279,7 @@ Item {
                     width:Math.max(0,parent.width-tools.width-9);spacing:5;anchors.verticalCenter:parent.verticalCenter
                     B.Txt {
                         width:parent.width;font.pixelSize:13;font.weight:Font.DemiBold
-                        text:[release.r.episode?"第 "+release.r.episode+" 集":release.r.pack?(release.r.span||"合集"):"",
+                        text:[release.r.hint||"",release.r.episode?"第 "+release.r.episode+" 集":release.r.pack?(release.r.span||"合集"):"",
                               release.r.quality,release.r.version,release.r.codec,release.r.sub].filter(Boolean).join("  ·  ")
                     }
                     B.Marquee {

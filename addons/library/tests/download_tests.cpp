@@ -187,6 +187,7 @@ static int titleTest(Library &desk,QQuickItem *library,const QString &root){
     for(QString title:{"[甲] 學生會也有洞！ Seitokai ni mo Ana wa Aru! - 09 [1080p]","[乙] 脑洞学生会 - 09 [720p]",
                        "[甲] 穹廬下的魔女 - 03 [1080p]","[乙] Tenmaku no Jaadugar - 11 [1080p]"})
         results<<QVariantMap{{"title",title},{"index",results.size()}};
+    view->setProperty("submittedQuery","");
     emit desk.resultsReady(results,"离线测试",false);
     CHECK(view->property("workCount").toInt()==2);
     qInfo()<<"Library, RSS, fuzzy and alternate title identification passed";
@@ -822,11 +823,14 @@ static int residualCacheTest(bool recycle=false){
     return 0;
 }
 
+#include "search_cases.h"
+#include "identity_cases.h"
+#include "tracker_cases.h"
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     const bool online = app.arguments().contains("--online-search");
 #ifdef Q_OS_WIN
-    if(app.arguments().contains("--history-preview")||app.arguments().contains("--queue")){
+    if(app.arguments().contains("--history-preview")||app.arguments().contains("--queue")||app.arguments().contains("--tracking")){
         for(const auto &face:{"msyh.ttc","msyhbd.ttc","segoeui.ttf"}){
             auto file=qEnvironmentVariable("WINDIR")+"/Fonts/"+face;
             if(QFileInfo::exists(file))QFontDatabase::addApplicationFont(file);
@@ -834,6 +838,8 @@ int main(int argc, char **argv) {
     }
 #endif
     app.setProperty("offlineArtwork", !online);
+    if(app.arguments().contains("--identity"))return identityCases();
+    if(app.arguments().contains("--tracking"))return trackingCases();
     if(app.arguments().contains("--metadata"))return titleMetadataTest();
     if(app.arguments().contains("--residual"))return residualCacheTest();
     if(app.arguments().contains("--migration"))return migrationTest();
@@ -866,11 +872,12 @@ int main(int argc, char **argv) {
     QSettings prefs(home.filePath("native.ini"), QSettings::IniFormat);
     prefs.setValue("sort/default",root);
     prefs.setValue("roots",QStringList{root});
+    if(app.arguments().contains("--public-movie"))prefs.setValue("search/disabled",QStringList{"蜜柑计划","动漫花园","Nyaa","ACG.RIP"});
     prefs.sync();
     Library desk(home.path(), home.filePath("no-worker"));
     CHECK(desk.jobs().size() == 2);
-    QQmlApplicationEngine engine;
     TestShell shell(&desk);
+    QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("desk",&shell);
     engine.load(QUrl("qrc:/test.qml"));
     CHECK(!engine.rootObjects().isEmpty());
@@ -880,6 +887,8 @@ int main(int argc, char **argv) {
     win->show();
     auto library = win->findChild<QQuickItem *>("library");
     CHECK(library);
+    if(app.arguments().contains("--movie-search"))return movieSearchTest(desk,library,root);
+    if(app.arguments().contains("--public-movie"))return publicMovie(desk,library,app.arguments().value(2,"茶馆1982"));
     if(app.arguments().contains("--hover"))return titleHoverTest(win,library);
     if(app.arguments().contains("--titles"))return titleTest(desk,library,root);
     if (online) return searchArt(desk, library, home.path(), true);
@@ -998,16 +1007,24 @@ int main(int argc, char **argv) {
     CHECK(download::identity(digests[0])==download::identity(digests[1]));
     CHECK(download::identity(QString(32,'A')).isEmpty());
     CHECK(download::magnet("magnet:?xt=urn:btih:"+digests[1]+"&tr=udp%3A%2F%2Fexample.org%3A80").contains("&tr="));
+    int warnings=0;
     for(int n=0;n<digests.size();++n){
         QTimer accept;
         QObject::connect(&accept,&QTimer::timeout,[&]{
             if(auto input=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){
                 input->setTextValue("magnet:?xt=urn:btih:"+digests[n]+"&dn=GNOSIA");input->accept();
+            }else if(auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget())){
+                if(box->objectName()=="versionConflict"){
+                    ++warnings;
+                    for(auto button:box->buttons())if(box->buttonRole(button)==QMessageBox::AcceptRole){button->click();return;}
+                }
+                box->reject();
             }
         });
         accept.start(20);desk.action("bt-magnet");
         CHECK(desk.jobs().size()==(n<2?2:3));
     }
+    CHECK(warnings==1);
     const auto staged = root + "/.CineSync-Downloads/GNOSIA";
     CHECK(QFileInfo::exists(staged + "/.cinesync-incomplete"));
     CHECK(QFileInfo::exists(staged + " (2)/.cinesync-incomplete"));

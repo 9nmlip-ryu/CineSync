@@ -124,13 +124,19 @@ Filing planFiling(const QVariantMap &r,QString root,QString folder,QString name,
     if(!physical(job.source))return fail("源文件离线或为链接");
     auto ep=r["ep"].toString(),season=ep.section("E",0,0).mid(1);
     auto expand=[&](QString s){
-        const auto title=r["displayTitle"].toString().isEmpty()?r["work"].toString():r["displayTitle"].toString();
+        auto title=r["displayTitle"].toString().isEmpty()?r["work"].toString():r["displayTitle"].toString();
+        const auto edition=r["edition"].toString();
+        if(!edition.isEmpty()&&!title.contains(edition))title+="（"+edition+"）";
         s.replace("{类型}",cleanName(r["category"].toString())).replace("{片名}",cleanName(title))
          .replace("{年份}",r["year"].toString()).replace("{季度}",season.isEmpty()?QString():"Season "+season)
          .replace("{季集}",ep).replace("{画质}",r["quality"].toString()).replace("{原名}",fi.completeBaseName());
         return cleanName(s);
     };
     auto dir=root;
+    if(r.contains("extraKind")&&!folder.isEmpty()){
+        folder+="/附加内容";
+        name="{原名}";
+    }
     for(auto part:QDir::fromNativeSeparators(folder).split('/',Qt::SkipEmptyParts)){
         if(part=="."||part==".."||part.contains(':'))return fail("目录模板不能包含上级目录或盘符");
         auto value=expand(part);

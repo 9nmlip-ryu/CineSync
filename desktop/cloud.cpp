@@ -131,5 +131,9 @@ void Room::fromCloud(QJsonObject o){
         snapshot["seq"]=o["seq"].toInteger();
         auto st=o["state"].toObject();o["playing"]=st["playing"];o["pos"]=st["pos"];
     }
-    if(t!="presence")process(o);
+    if(t=="presence"){
+        if(o["from"].toString()==leader)return;
+        o["t"]="hb";
+    }
+    process(o);
 }

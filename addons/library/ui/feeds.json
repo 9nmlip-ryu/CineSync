@@ -5,6 +5,10 @@
   {"name":"ACG.RIP","kind":"acg","url":"https://acg.rip/.xml?term={q}"},
   {"name":"YTS","kind":"yts","url":"https://yts.pw/api/v2/list_movies.json?query_term={q}"},
   {"name":"The Pirate Bay","kind":"bay","url":"https://apibay.org/q.php?cat=200&q={q}"},
+  {"name":"The RarBg 电影","kind":"rss","category":"电影","url":"https://therarbg.com/api/torznab?t=movie&cat=2000&q={q}"},
+  {"name":"Knaben 高清电影","kind":"rss","category":"电影","url":"https://rss.knaben.org/{q}/003001000/50"},
+  {"name":"Knaben 4K 电影","kind":"rss","category":"电影","url":"https://rss.knaben.org/{q}/003003000/50"},
+  {"name":"Nyaa 真人影视","kind":"rss","url":"https://nyaa.si/?page=rss&c=4_0&q={q}"},
   {"name":"SidHub","kind":"web","url":"https://sidhub.cc/"},
   {"name":"1337x","kind":"web","url":"https://1337x.to/search/{q}/1/"},
   {"name":"EZTV","kind":"web","url":"https://eztvx.to/search/{q}"}

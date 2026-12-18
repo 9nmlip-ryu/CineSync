@@ -2,10 +2,20 @@
 #include <QVariant>
 
 namespace Titles {
+bool validId(const QString &id);
+QString stripIds(QString name,QStringList &ids);
+void reconcile(QVariantList &rows,QVariantList &refs);
 QString convert(const QString &text,bool traditional=false);
 QString key(const QString &text);
+QString caption(const QString &display,const QString &original);
 QVariantList aliases();
 QStringList names(const QString &title);
+struct FilmEdition {
+    QString label;
+    QStringList years,names;
+};
+QList<FilmEdition> editions(const QString &title,const QString &year={});
+QStringList filmNames(const QString &title,const QString &year={});
 bool animated(const QString &title);
 QVariantList resolve(const QVariantList &entries,const QVariantList &references={});
 bool matches(const QString &text,const QString &query,const QStringList &titles={});

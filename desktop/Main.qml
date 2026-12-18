@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.2.2  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.2.4  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -359,7 +359,16 @@ ApplicationWindow {
                 }
                 Item {visible:!tabStrip.visible;Layout.fillWidth:true}
                 B.Btn {symbol:"layout";objectName:"layoutButton";visible:win.room.online;size:19;tip:"布局与显示";onClicked:{win.openPage(2);screeningView.item.layoutMenu()}}
-                B.Btn {symbol:"settings";objectName:"headerSettings";size:19;tip:"设置";onClicked:win.preferences(0)}
+                B.Btn {
+                    symbol:"settings";objectName:"headerSettings";size:19
+                    tip:updateBadge.visible?"设置 · 模组有更新":"设置"
+                    onClicked:win.preferences(updateBadge.visible?11:0)
+                    Rectangle {
+                        id:updateBadge;objectName:"updatesBadge";width:8;height:8;radius:4;color:"#479fff"
+                        visible:!!win.signedAddons?.updateIds?.length
+                        anchors {right:parent.right;top:parent.top;rightMargin:3;topMargin:3}
+                    }
+                }
                 Rectangle {color:B.Theme.edge;implicitWidth:1;implicitHeight:20;Layout.leftMargin:4}
             }
             Item {Layout.fillWidth:win.compact;visible:win.compact}

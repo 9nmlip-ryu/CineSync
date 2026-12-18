@@ -2,6 +2,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
@@ -45,8 +46,30 @@ bool chinese(const QString &s){
 struct Dictionary {
     QVariantList groups;
     QHash<QString,QStringList> byName;
+    QHash<QString,QStringList> films;
+    QHash<QString,QList<FilmEdition>> editions;
     QSet<QString> animation;
     Dictionary(){
+        QFile filmsFile(":/film-names.json");
+        if(filmsFile.open(QIODevice::ReadOnly)){
+            for(const auto &v:QJsonDocument::fromJson(filmsFile.readAll()).array()){
+                const auto entry=v.toObject();
+                const auto prefix=entry["year"].toString()+"/";
+                const auto group=(v.isArray()?v:entry["names"]).toVariant().toStringList();
+                for(const auto &name:group)films.insert(prefix+key(name),group);
+                if(!entry["edition"].toString().isEmpty()&&group.size()>=2){
+                    QStringList years{entry["year"].toString()};
+                    years.append(entry["otherYears"].toVariant().toStringList());
+                    FilmEdition edition{entry["edition"].toString(),years,group};
+                    QSet<QString> seen;
+                    for(const auto &name:group){
+                        auto k=key(name);
+                        if(!seen.contains(k))editions[k]<<edition;
+                        seen.insert(k);
+                    }
+                }
+            }
+        }
         for(QString file:{":/series-aliases.json",":/movie-aliases.json"}){
             QFile input(file);
             if(!input.open(QIODevice::ReadOnly))continue;
@@ -82,7 +105,7 @@ QStringList splitNames(QString title){
         const auto latin=chinese(a)?b:a;
         static const QRegularExpression technical(R"((?i)\b(?:web|dl|remux|hdr|sub|subs|hevc|avc|bd|blu|season|part|movie|ova|special|final|version|episode|uncut)\b)");
         if(!technical.match(latin).hasMatch()&&!tag.match(latin).hasMatch()&&
-           (latin.contains(' ')||!names(latin).isEmpty()))title=a+" / "+b;
+           (latin.contains(' ')||!filmNames(latin).isEmpty()))title=a+" / "+b;
     }
     // "中文名 (Original Title)" is common in both filenames and feeds.
     static const QRegularExpression bilingual(R"(^(.{2,100}?)\s*[(（]([^()（）]{2,100})[)）]$)");
@@ -90,7 +113,7 @@ QStringList splitNames(QString title){
     if(m.hasMatch()&&chinese(m.captured(1))!=chinese(m.captured(2))&&!tag.match(m.captured(2)).hasMatch())
         title=m.captured(1)+" / "+m.captured(2);
     title.remove(ends);
-    if(dictionary().byName.contains(key(title)))return {title};
+    if(!filmNames(title).isEmpty())return {title};
     auto parts=title.split(separator,Qt::SkipEmptyParts);
     QStringList names;
     for(auto part:parts){
@@ -122,11 +145,73 @@ bool nearby(const QString &name,const QString &token){
 }
 }
 
+QString caption(const QString &display,const QString &original){
+    const auto name=original.simplified();
+    if(!chinese(display)||name.isEmpty()||key(display).contains(key(name)))return display;
+    return display+"（"+name+"）";
+}
 QVariantList aliases(){return dictionary().groups;}
 QStringList names(const QString &title){return dictionary().byName.value(key(title));}
+QList<FilmEdition> editions(const QString &title,const QString &year){
+    auto possible=dictionary().editions.value(key(title));
+    if(!year.isEmpty())possible.removeIf([&](const auto &f){return !f.years.contains(year);});
+    return possible;
+}
+
+QStringList filmNames(const QString &title,const QString &year){
+    const auto &d=dictionary();
+    const auto k=key(title);
+    const auto specific=d.films.constFind(year+"/"+k);
+    if(specific!=d.films.cend())return *specific;
+    return d.films.value("/"+k,d.byName.value(k));
+}
 bool animated(const QString &title){return dictionary().animation.contains(key(title));}
 
-QVariantList resolve(const QVariantList &entries,const QVariantList &references){
+QVariantList resolve(const QVariantList &input,const QVariantList &referenceData){
+    auto references=referenceData;
+    // Resolve remakes before alias expansion. A shared translation can
+    // identify several releases, but an original title or year narrows it.
+    QVariantList entries;
+    for(const auto &v:input){
+        auto r=v.toMap();
+        if(r.value("series",!r["ep"].toString().isEmpty()).toBool()){
+            // Strip explicit season labels only. A bare number can be a sequel.
+            auto base=[](QString s){
+                static const QRegularExpression suffix(R"((?i)(?:[ ._-]+S(?:eason)?[ ._-]*\d{1,2}|第\s*[0-9一二三四五六七八九十]{1,2}\s*[季期]|[ ._-]+\d{1,2}(?:st|nd|rd|th)[ ._-]+season)\s*$)");
+                auto clean=QString(s).remove(suffix).trimmed();
+                return clean.size()>=2?clean:s;
+            };
+            r["title"]=base(r["title"].toString());
+            auto names=r["metaNames"].toStringList()+r["alternates"].toStringList();
+            for(auto &name:names)name=base(name);
+            names.removeDuplicates();r["metaNames"]=names;
+        }else{
+            const auto year=r["year"].toString();
+            const auto title=r["title"].toString();
+            auto labels=QStringList{title}+splitNames(title)+r["metaNames"].toStringList()+r["alternates"].toStringList();
+            QMap<QString,FilmEdition> candidates;
+            bool recognized=false;
+            for(const auto &label:std::as_const(labels)){
+                auto choices=editions(label);
+                if(choices.isEmpty())continue;
+                QMap<QString,FilmEdition> subset;
+                for(const auto &f:choices){
+                    const auto &id=f.names.first();
+                    if((!recognized||candidates.contains(id))&&(year.isEmpty()||f.years.contains(year)))subset[id]=f;
+                }
+                candidates=subset;recognized=true;
+            }
+            if(candidates.size()==1){
+                const auto &film=candidates.first();
+                r["edition"]=film.label;
+                r["year"]=film.years.first();
+                r["title"]=film.names.first();
+                r["metaNames"]=film.names;
+            }else if(recognized&&year.isEmpty())r["edition"]="版本待确认";
+        }
+        entries<<r;
+    }
+    reconcile(entries,references);
     // Build the complete graph first: a bilingual listing may arrive after
     // either monolingual release. Keep film years and film/series separate.
     QStringList rows;
@@ -144,22 +229,25 @@ QVariantList resolve(const QVariantList &entries,const QVariantList &references)
         const bool series=r.value("series",!r["ep"].toString().isEmpty()).toBool();
         return series?QString("s/"):"m/"+r["year"].toString()+"/";
     };
-    auto familyKey=[](const QString &s){
+    auto family=[](const QString &scope,const QString &name){
+        return scope.startsWith("m/")?filmNames(name,scope.section('/',1,1)):names(name);
+    };
+    auto familyKey=[&](const QString &scope,const QString &s){
         const auto k=key(s);
-        const auto group=dictionary().byName.value(k);
+        const auto group=family(scope,s);
         return group.isEmpty()?k:key(group.first());
     };
     // References are scoped by provider and type. A reused translation
     // can point to multiple IDs and then cannot identify an untagged file.
     QHash<QString,QSet<QString>> byAlias,customAliases;
     QHash<QString,QStringList> byId;
-    QHash<QString,QString> identities;
+    QHash<QString,QString> identities,originals;
     auto registerNames=[&](const QString &scope,const QString &id,const QStringList &terms){
         if(id.isEmpty())return;
         const auto group=scope+"@"+id;
         identities[group]=id;
         for(const auto &term:terms){
-            auto k=familyKey(term);
+            auto k=familyKey(scope,term);
             if(k.isEmpty()||term.size()>150)continue;
             if(!byId[group].contains(term))byId[group]<<term;
             if(k.size()>1)byAlias[scope+k].insert(group);
@@ -170,16 +258,34 @@ QVariantList resolve(const QVariantList &entries,const QVariantList &references)
         const auto scope=scopeOf(r),id=r["providerId"].toString();
         const auto names=r["names"].toStringList();
         registerNames(scope,id,names);
-        if(r.contains("custom"))for(const auto &name:names)customAliases[scope+familyKey(name)].insert(scope+"@"+id);
+        const auto original=r["original"].toString();
+        if(!id.isEmpty()&&!original.isEmpty())originals[scope+"@"+id]=original;
+        if(r.contains("custom"))for(const auto &name:names)customAliases[scope+familyKey(scope,name)].insert(scope+"@"+id);
     }
     QList<QStringList> parsed;
+    // An explicitly bilingual film title or an NFO can distinguish two
+    // films even in the same year. Shared translations must not join them.
+    QHash<QString,QSet<QString>> originalsByTranslation;
+    QStringList sourceNames;
+    QHash<QString,QString> separate;
     for(const auto &v:entries){
         const auto r=v.toMap();
         auto terms=splitNames(r["title"].toString());
+        const auto explicitNames=terms;
         terms.append(r["metaNames"].toStringList());
         const auto nfo=r["nfoName"].toString().trimmed();
         if(nfo.size()>=2&&nfo.size()<=140)terms<<nfo;
         terms.removeDuplicates();
+        auto native=r["nfoOriginal"].toString();
+        const auto scope=scopeOf(r);
+        if(scope.startsWith("m/")&&terms.size()>1&&!r.contains("edition")){
+            if(native.isEmpty())for(const auto &part:explicitNames){
+                if(!chinese(part)&&!key(part).isEmpty()){native=part;break;}
+            }
+            if(!native.isEmpty())for(const auto &part:native==r["nfoOriginal"].toString()?terms:explicitNames)if(chinese(part))
+                originalsByTranslation[scope+key(part)].insert(familyKey(scope,native));
+        }
+        sourceNames<<native;
         parsed<<terms;
         registerNames(scopeOf(r),r["providerId"].toString(),terms);
     }
@@ -187,12 +293,16 @@ QVariantList resolve(const QVariantList &entries,const QVariantList &references)
         const auto r=entries[index].toMap();
         const auto scope=scopeOf(r);
         const auto &parts=parsed[index];
+        const bool ambiguous=std::any_of(parts.cbegin(),parts.cend(),[&](const auto &part){
+            return originalsByTranslation.value(scope+key(part)).size()>1;
+        });
         auto id=r["providerId"].toString();
         QString ref=id.isEmpty()?QString():scope+"@"+id;
         if(ref.isEmpty()){
             QSet<QString> candidates;
-            for(const auto &part:parts)candidates.unite(customAliases.value(scope+familyKey(part)));
-            if(candidates.isEmpty())for(const auto &part:parts)candidates.unite(byAlias.value(scope+familyKey(part)));
+            for(const auto &part:parts)candidates.unite(customAliases.value(scope+familyKey(scope,part)));
+            if(candidates.isEmpty())for(const auto &part:parts)
+                if(!ambiguous||!chinese(part))candidates.unite(byAlias.value(scope+familyKey(scope,part)));
             if(candidates.size()==1)ref=*candidates.cbegin();
         }
         if(!ref.isEmpty()&&!byId.value(ref).isEmpty()){
@@ -200,12 +310,19 @@ QVariantList resolve(const QVariantList &entries,const QVariantList &references)
             for(const auto &part:parts)if(!part.isEmpty()&&!all.contains(part))all<<part;
             rows<<ref;continue;
         }
+        if(ambiguous&&!sourceNames[index].isEmpty()){
+            const auto unique=scope+familyKey(scope,sourceNames[index]);
+            separate[unique]=sourceNames[index];
+            labels[unique].append(parts);
+            rows<<unique;
+            continue;
+        }
         QStringList ids;
         QSet<QString> known;
         for(const auto &name:parts){
             auto k=key(name);
             if(k.isEmpty())continue;
-            const auto group=dictionary().byName.value(k);
+            const auto group=family(scope,name);
             if(!group.isEmpty()){k=key(group.first());known.insert(k);}
             const auto id=scope+k;
             auto &list=labels[id];
@@ -239,23 +356,68 @@ QVariantList resolve(const QVariantList &entries,const QVariantList &references)
         auto all=i.value();all.sort();
         QStringList known;
         for(const auto &name:std::as_const(all)){
-            const auto group=names(name);
+            const auto group=family(i.key(),name);
             if(!group.isEmpty()){known=group;break;}
         }
         all=known+all;all.removeDuplicates();
-        QString display,original;
+        QString display,original,native=originals.value(i.key());
+        static const QRegularExpression script(R"([ぁ-ヿ가-힣])");
         for(const auto &name:std::as_const(all)){
             if(display.isEmpty()&&chinese(name))display=convert(name);
-            if(original.isEmpty()&&name.front().isLetter()&&name.front().unicode()<128)original=name;
+            if(native.isEmpty()&&script.match(name).hasMatch())native=name;
+            if(original.isEmpty()&&!name.isEmpty()&&name.front().isLetter()&&name.front().unicode()<128)original=name;
         }
-        if(display.isEmpty())display=all.first();
-        const auto canonical=known.isEmpty()?display:known.first();
-        resolved[i.key()]={{"canonical",canonical},{"display",display},{"lookup",original},{"names",all},
+        if(display.isEmpty())display=all.value(0);
+        if(native.isEmpty()||key(native)==key(display))native=original;
+        const auto canonical=separate.value(i.key(),known.isEmpty()?display:known.first());
+        resolved[i.key()]={{"canonical",canonical},{"distinct",separate.contains(i.key())},{"display",display},{"lookup",original},{"names",all},
+                           {"original",native},{"caption",caption(display,native)},
                            {"animated",animated(canonical)||identities.value(i.key()).startsWith("anilist:")},
                            {"providerId",identities.value(i.key())}};
     }
     QVariantList result;
-    for(const auto &row:rows)result.append(resolved.value(root(row)));
+    for(int n=0;n<rows.size();++n){
+        auto item=resolved.value(root(rows[n]));
+        const auto r=entries[n].toMap();
+        if(!r["providerId"].toString().isEmpty()&&!r["year"].toString().isEmpty())item["filmYear"]=r["year"];
+        if(r.contains("edition")){
+            item["edition"]=r["edition"];
+            item["filmYear"]=r["year"];
+        }
+        result.append(item);
+    }
+    // Bangumi and AniList can assign a separate subject to each season.
+    // Group the view only. IDs for artwork and metadata stay intact.
+    QMap<QString,QMap<int,QSet<QString>>> seasons;
+    QMap<QString,QList<int>> members;
+    for(int i=0;i<result.size();++i){
+        auto r=entries[i].toMap(),item=result[i].toMap();
+        if(!r.value("series",!r["ep"].toString().isEmpty()).toBool())continue;
+        const int n=r.value("season",r["ep"].toString().mid(1).section('E',0,0)).toInt();
+        QString label=key(item["canonical"].toString());
+        if(n<1||label.size()<2)continue;
+        auto id=item["providerId"].toString();
+        if(!id.isEmpty())seasons[label][n].insert(id);
+        else seasons[label][n];
+        members[label]<<i;
+    }
+    for(auto it=seasons.cbegin();it!=seasons.cend();++it){
+        if(it->size()<2)continue;
+        QSet<QString> namespaces;
+        QString anchor;
+        bool conflict=false;
+        for(const auto &ids:it.value()){
+            if(ids.size()>1){conflict=true;break;}
+            if(ids.isEmpty())continue;
+            const auto id=*ids.cbegin();
+            namespaces.insert(id.section(':',0,0));
+            if(anchor.isEmpty())anchor=id;
+        }
+        if(conflict||namespaces.size()!=1||!(anchor.startsWith("anilist:")||anchor.startsWith("bangumi:")))continue;
+        for(int i:members.value(it.key())){
+            auto item=result[i].toMap();item["groupRef"]=anchor;result[i]=item;
+        }
+    }
     return result;
 }
 
@@ -264,7 +426,11 @@ bool matches(const QString &text,const QString &query,const QStringList &titles)
     const auto folded=key(text);
     QStringList words;
     for(const auto &name:titles)words<<key(name);
-    for(const auto &word:query.simplified().split(' ',Qt::SkipEmptyParts)){
+    // Accept a joined Chinese title and year in the local filter too.
+    static const QRegularExpression withYear(R"((?<=\p{Han})((?:18[89]|19\d|20[0-3])\d)(?:年(?:版)?)?$)");
+    auto clean=query.normalized(QString::NormalizationForm_KC).simplified();
+    if(!folded.contains(key(clean))&&filmNames(clean).isEmpty())clean.replace(withYear," \\1");
+    for(const auto &word:clean.split(' ',Qt::SkipEmptyParts)){
         const auto token=key(word);
         if(token.isEmpty()||folded.contains(token))continue;
         if(std::none_of(words.cbegin(),words.cend(),[&](const auto &n){return n.contains(token)||nearby(n,token);}))return false;

@@ -1,0 +1,232 @@
+#pragma once
+#include "movie_search.h"
+#include "extras.h"
+#include <QDialogButtonBox>
+#include <QListWidget>
+#include <QPushButton>
+#include <QNetworkReply>
+#include <QSignalSpy>
+#include <cstring>
+
+static QVariantMap currentWork(QQuickItem *item){
+    auto w=item->property("work");
+    return w.metaType()==QMetaType::fromType<QJSValue>()?w.value<QJSValue>().toVariant().toMap():w.toMap();
+}
+
+// No worker, user settings, media downloads, or voice host. Public requests
+// are confined to an explicit smoke test outside CTest.
+static int publicMovie(Library &desk,QQuickItem *library,const QString &q){
+    library->setProperty("online",true);
+    auto view=library->findChild<QQuickItem*>("resourceSearch");CHECK(view);
+    view->setProperty("submittedQuery",q);
+    QSignalSpy ready(&desk,&Library::resultsReady);
+    desk.request("lookup",q,0);
+    CHECK(QTest::qWaitFor([&]{return !ready.isEmpty()&&!ready.last()[2].toBool();},45000));
+    const auto w=currentWork(view);
+    qInfo().noquote()<<q<<ready.last()[1].toString()<<"raw"<<ready.last()[0].toList().size()
+                     <<"works"<<view->property("workCount").toInt()<<"top"<<w["caption"].toString()
+                     <<w["year"].toString()<<"releases"<<view->property("matches").toInt();
+    for(const auto &v:view->property("works").value<QJSValue>().toVariant().toList()){
+        auto group=v.toMap();
+        qInfo().noquote()<<"GROUP"<<QString::fromLatin1(group["caption"].toString().toUtf8().toPercentEncoding())
+                         <<group["year"].toString()<<group["relevant"].toInt()<<group["rows"].toList().size();
+    }
+    if(q=="茶馆1982")CHECK(w["caption"]=="茶馆（Teahouse）"&&w["year"]=="1982");
+    if(q=="少年派的奇幻漂流")CHECK(w.isEmpty()||w["caption"]=="少年派的奇幻漂流（Life of Pi）");
+    return 0;
+}
+
+class SearchFixtureReply final: public QNetworkReply {
+    QByteArray content;
+public:
+    SearchFixtureReply(const QNetworkRequest &request,QByteArray data,QObject *parent):QNetworkReply(parent),content(std::move(data)){
+        setRequest(request);setUrl(request.url());setOperation(QNetworkAccessManager::GetOperation);
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute,200);
+        open(QIODevice::ReadOnly|QIODevice::Unbuffered);
+        QTimer::singleShot(0,this,[this]{
+            if(isFinished())return;
+            emit readyRead();setFinished(true);emit finished();
+        });
+    }
+    void abort()override{
+        if(isFinished())return;
+        setError(OperationCanceledError,"cancel");setFinished(true);emit finished();
+    }
+    qint64 bytesAvailable()const override{return content.size()+QNetworkReply::bytesAvailable();}
+    qint64 readData(char *out,qint64 size)override{
+        if(content.isEmpty())return -1;
+        const auto n=qMin(size,qint64(content.size()));
+        std::memcpy(out,content.constData(),n);content.remove(0,n);return n;
+    }
+};
+class SearchFixtureNetwork final: public QNetworkAccessManager {
+public:
+    QList<QUrl> requests;
+    QNetworkReply *createRequest(Operation,const QNetworkRequest &request,QIODevice *)override{
+        const auto url=request.url();requests<<url;
+        QByteArray data=R"(<rss><channel/></rss>)";
+        if(url.host()=="www.wikidata.org")
+            data=R"({"search":[{"id":"Q100","label":"Example Movie","description":"2020 film","match":{"language":"zh","text":"测试影片"}}]})";
+        else if(url.host()=="therarbg.com"||url.host()=="rss.knaben.org")
+            data=R"(<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>Example.Movie.2020.1080p</title><torznab:attr name="seeders" value="17"/><torznab:attr name="infohash" value="0011223344556677889900112233445566778899"/></item></channel></rss>)";
+        return new SearchFixtureReply(request,data,this);
+    }
+};
+static int searchTransportTest(){
+    QTemporaryDir dir;CHECK(dir.isValid());
+    auto fake=std::make_unique<SearchFixtureNetwork>();
+    auto *network=fake.get();
+    Library service(dir.path(),dir.filePath("no-worker"),nullptr,std::move(fake));
+    QSignalSpy ready(&service,&Library::resultsReady);
+    service.request("lookup","不再需要的影片",0);
+    service.request("lookup","测试影片 2020",0);
+    CHECK(QTest::qWaitFor([&]{return !ready.isEmpty()&&!ready.last()[2].toBool();},2000));
+    CHECK(ready.size()==1&&ready.last()[0].toList().size()==1);
+    auto hit=ready.last()[0].toList()[0].toMap();
+    CHECK(hit["seeds"].toInt()==17&&hit["provider"].toString().contains("Knaben")&&hit["provider"].toString().contains("RarBg"));
+    QSet<QString> hosts;
+    for(const auto &url:network->requests)
+        if(url.toEncoded().contains("Example%20Movie%202020"))hosts.insert(url.host());
+    CHECK(hosts.contains("rss.knaben.org")&&hosts.contains("therarbg.com")&&hosts.contains("apibay.org"));
+    auto linked=service.resolveTitles({QVariantMap{{"title","Example Movie"},{"year","2020"}},QVariantMap{{"title","测试影片"},{"year","2020"}}});
+    CHECK(linked[0]==linked[1]&&linked[0].toMap()["caption"]=="测试影片（Example Movie）");
+    return 0;
+}
+static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root){
+    using namespace MovieSearch;
+    CHECK(searchTransportTest()==0);
+    QDialogButtonBox buttons;
+    const QStringList choices{"电影/电影.2011.mkv","电影/Extras/导演访谈.mp4","剧/新作 PV01.mkv","剧/NCED02.mkv",
+        "剧/Extras/剧.SP01.mkv","电影/Extras/字幕.ass","电影/Interview.with.the.Vampire.mkv","电影/The.Interview.2014.mkv"};
+    QVariantList inputs;
+    for(const auto &name:choices)inputs.append(QVariant(QVariantList{int(inputs.size()),name,1500}));
+    auto filesList=downloadChoices(&buttons,inputs,&buttons);
+    CHECK(filesList->count()==choices.size()&&buttons.buttons().size()==1);
+    for(int i=0;i<filesList->count();++i)CHECK(filesList->item(i)->checkState()==Qt::Checked);
+    buttons.buttons().first()->click();
+    for(int i=0;i<filesList->count();++i){
+        CHECK(filesList->item(i)->data(Qt::UserRole).toInt()==i);
+        CHECK(filesList->item(i)->checkState()==(i>=1&&i<=3?Qt::Unchecked:Qt::Checked));
+    }
+    CHECK(extraVideoKind("剧/Extras/导演访谈.mp4")=="访谈");
+    const auto versions=plan("触不可及").terms(true);
+    CHECK(versions.contains("The Upside")&&versions.contains("Intouchables")&&versions.contains("One Step Away"));
+    CHECK(plan("触不可及美版").english()=="The Upside");
+    CHECK(plan("触不可及2011").english()=="Intouchables");
+    auto split=Titles::resolve({QVariantMap{{"title","夜空 (Night Magic)"},{"year","2000"}},
+                                QVariantMap{{"title","夜空 (Star Sky)"},{"year","2000"}},
+                                QVariantMap{{"title","Night Magic"},{"year","2000"}}});
+    CHECK(split[0]==split[2]&&split[0].toMap()["canonical"]!=split[1].toMap()["canonical"]);
+    auto q=plan("茶馆1982");
+    CHECK(q.title=="茶馆"&&q.year=="1982"&&q.terms(true).contains("Teahouse 1982")&&q.terms(true).contains("Cha Guan 1982"));
+    CHECK(plan("茶館（1982）").english()=="Teahouse");
+    CHECK(plan("银翼杀手2049").title=="银翼杀手2049");
+    CHECK(plan("1917 2019").title=="1917");
+    CHECK(plan("脑洞学生会 09").episode==9);
+    CHECK(plan("测试影片 2020").needsLookup()&&!plan("D:\\影片\\测试影片.mkv").needsLookup());
+    CHECK(!plan("测试影片 S01E02").needsLookup());
+    const QByteArray answer=R"({"search":[{"label":"One Film","description":"2020 film","match":{"language":"zh","text":"测试影片"}},{"label":"Another","description":"2021 film","match":{"language":"zh","text":"测试影片"}}]})";
+    CHECK(identify(answer,plan("测试影片 2020")).value(0)=="One Film");
+    CHECK(identify(answer,plan("测试影片")).isEmpty());
+    CHECK(identify(answer,plan("测试影片 2019")).isEmpty());
+    CHECK(identify(answer,plan("测试电影")).isEmpty());
+    library->setProperty("online",true);
+    auto view=library->findChild<QQuickItem*>("resourceSearch");CHECK(view);
+    auto submit=[&](QString query,QStringList titles){
+        QVariantList rows;
+        for(const auto &t:titles)rows<<QVariantMap{{"title",t},{"index",rows.size()}};
+        view->setProperty("submittedQuery",query);
+        emit desk.resultsReady(rows,"离线搜索",false);
+    };
+    QStringList hits{"The.Teahouse.1974.1080p","Cha.Guan.1982.BluRay","茶館 (1982) 720p","Teahouse.1982.1080p","Dexter.S02E04.1080p"};
+    for(int n=0;n<2;++n){
+        submit("茶馆1982",hits);
+        CHECK(view->property("workCount").toInt()==1&&view->property("matches").toInt()==3);
+        CHECK(currentWork(view)["caption"]=="茶馆（Teahouse）");
+        std::reverse(hits.begin(),hits.end());
+    }
+    QStringList remakes{"Intouchables.2011.1080p","触不可及 法国版 2011 720p","The.Upside.2017.1080p",
+                        "The.Upside.2019.720p","美版触不可及.2019.4K","触不可及.2014.720p","触不可及.1080p"};
+    for(int pass=0;pass<2;++pass){
+        submit("触不可及",remakes);
+        auto items=view->property("works").value<QJSValue>().toVariant().toList();
+        QMap<QString,int> counts;
+        for(auto v:items){
+            auto item=v.toMap();
+            counts[item["edition"].toString()]=item["rows"].toList().size();
+        }
+        if(items.size()!=4)qInfo()<<counts;
+        CHECK(items.size()==4&&counts["法国版"]==2&&counts["美国版"]==3&&counts["中国版"]==1&&counts["版本待确认"]==1);
+        submit("触不可及 美国版",remakes);
+        CHECK(view->property("workCount").toInt()==1&&currentWork(view)["caption"]=="触不可及（The Upside）");
+        submit("触不可及2011",remakes);
+        CHECK(view->property("workCount").toInt()==1&&currentWork(view)["caption"]=="触不可及（Intouchables）");
+        std::reverse(remakes.begin(),remakes.end());
+    }
+    QStringList popular{"Dexter.Resurrection.S02E01.1080p","Rick.and.Morty.S09E02","The.Odyssey.2026.1080p","[少年派的奇幻漂流] VisionQuest.S01E01"};
+    submit("少年派的奇幻漂流",popular);
+    CHECK(!view->property("workCount").toInt()&&currentWork(view).isEmpty());
+    auto empty=view->findChild<QQuickItem*>("searchEmptyMessage");
+    CHECK(empty&&empty->isVisible()&&empty->property("text")=="未找到结果");
+    popular<<"Life.of.Pi.2012.1080p"<<"Life.Of.Pi.3D.2012.720p"<<"As Aventuras de Pi (Life of Pi 2012)"
+           <<"Ratchet & Clank Life of Pie 2021"<<"Life of Pi - Hindi - DVDScr - XviD - 1CDRip";
+    submit("Life of Pi",popular);
+    CHECK(view->property("workCount").toInt()==1&&view->property("matches").toInt()==4);
+    submit("少年派的奇幻漂流",popular);
+    CHECK(view->property("workCount").toInt()==1&&currentWork(view)["caption"]=="少年派的奇幻漂流（Life of Pi）");
+    submit("随机不存在的电影",popular);
+    CHECK(!view->property("workCount").toInt());
+    submit("Dune",{"Dune.Part.Two.2024","Dune.Part.Two.2024.720p","Dune.2021.1080p"});
+    CHECK(currentWork(view)["title"]=="沙丘");
+    library->setProperty("online",false);
+    const QStringList files{
+        "映画/茶馆.1982.mkv","映画/Cha.Guan.1982.mkv","映画/Teahouse.1982.Trailer.1080p.mkv",
+        "映画/Extras/导演访谈.mp4","映画/Extras/幕后花絮.mp4","剧/海风.S01E01.mkv",
+        "剧/海风.S01E02.mkv","剧/海风.PV01.mp4","剧/海风.NCOP01.mp4","剧/海风.SP01.mp4",
+        "其他/The.Interview.2014.mkv","其他/Interview.with.the.Vampire.1994.mkv","其他/访谈录.2021.mkv",
+        "同名/触不可及.法国版.2011.720p.mkv","同名/Intouchables.2011.mkv","同名/The.Upside.2019.mkv",
+        "同名/触不可及.2017.mkv","同名/触不可及.mkv","同名/触不可及.2014.mkv",
+        "其他/Extras/Bonus.mkv","其他/Blade.Runner.2049.2017.mkv","其他/1917.2019.1080p.mkv"
+    };
+    for(const auto &name:files){
+        CHECK(QDir().mkpath(QFileInfo(root+"/"+name).absolutePath()));
+        CHECK(writeFile(root+"/"+name,name.toUtf8()));
+    }
+    QSignalSpy scans(&desk,&Library::scanned);
+    desk.action("scan");CHECK(QTest::qWaitFor([&]{return !scans.isEmpty();},10000));
+    CHECK(desk.movies().size()==files.size());
+    QTemporaryDir target;CHECK(target.isValid());
+    int extras=0;
+    QMap<QString,QSet<QString>> versionsByGroup;
+    for(auto v:desk.movies()){
+        auto r=v.toMap();
+        if(r["folder"]=="同名")versionsByGroup[r["groupId"].toString()].insert(r["edition"].toString());
+        if(r.contains("extraKind")||r["folder"]=="同名"){
+            const auto job=planFiling(r,target.path(),"{类型}/{片名}/{季度}","{原名}","copy",false);
+            CHECK(job.error.isEmpty()&&QFileInfo(job.target).fileName()==r["filename"]);
+            if(r["folder"]=="同名")CHECK(job.target.contains("触不可及（"+r["edition"].toString()+"）/"));
+            else CHECK(job.target.contains("/附加内容/"));
+        }
+        if(r.contains("extraKind")){
+            ++extras;
+            CHECK(r["groupId"]=="film/teahouse/1982"||r["groupId"]=="series/海风");
+        }
+        if(r["filename"].toString().startsWith("Blade"))CHECK(r["year"]=="2017"&&r["bilingualTitle"]=="银翼杀手2049（Blade Runner 2049）");
+        if(r["filename"].toString().startsWith("1917"))CHECK(r["year"]=="2019");
+    }
+    CHECK(extras==5);
+    if(versionsByGroup.size()!=4)qInfo()<<versionsByGroup;
+    CHECK(versionsByGroup.size()==4);
+    CHECK(versionsByGroup["film/intouchables/2011"].contains("法国版")&&versionsByGroup["film/theupside/2017"].contains("美国版"));
+    desk.search("茶馆1982",false);CHECK(desk.movies().size()==5);desk.search("",false);
+    library->setProperty("chosen","film/teahouse/1982");
+    auto film=currentWork(library);
+    CHECK(film["caption"]=="茶馆（Teahouse）"&&film["extraCount"]==3&&film["episodes"]==1);
+    CHECK(library->property("versionCount").toInt()==2);
+    CHECK(film["seasons"].toList().last().toMap()["label"]=="附加内容");
+    library->setProperty("chosen","series/海风");
+    auto series=currentWork(library);
+    CHECK(series["extraCount"]==2&&series["episodes"]==3);
+    qInfo()<<"Multilingual search, no-match UI, local editions and extras passed";
+    return 0;
+}

@@ -169,8 +169,11 @@ test('普通网页仅同步播放，地址留在本机，网页成员不接收�
     await until(()=>b.inbox.some(m=>m.page?.id==='local'));
     const room=b.inbox.find(m=>m.page?.id==='local');
     assert.deepEqual(room.page,{id:'local',url:''});
-    a.send(JSON.stringify({t:'hb',rev:room.revision,seq:room.seq,pageId:'local',pos:12,rate:1.5,playing:true}));
+    a.send(JSON.stringify({t:'hb',rev:room.revision,seq:room.seq,pageId:'local',pos:12,rate:1.5,playing:true,dur:400,rtt:.1,check:{kind:'file',ep:'S01E09',path:'private'}}));
     await until(()=>b.inbox.some(m=>m.t==='hb'&&m.state.rate===1.5));
+    const beat=b.inbox.find(m=>m.t==='hb'&&m.state.rate===1.5);
+    assert.deepEqual(beat.check,{kind:'file',ep:'S01E09'});
+    assert.equal(beat.dur,400);
     b.send(JSON.stringify({t:'state',rev:room.revision,pageId:'local',pos:37,rate:1,playing:false}));
     await until(()=>a.inbox.some(m=>m.t==='state'&&m.state.pos===37&&!m.state.playing));
     pc.send(JSON.stringify({t:'resource',data:'desktop only'}));

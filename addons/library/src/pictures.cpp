@@ -1,4 +1,5 @@
 #include "library.h"
+#include "titles.h"
 #include "art_selection.h"
 #include <QFileDialog>
 #include <QInputDialog>
@@ -94,7 +95,8 @@ void Library::refreshPictures(){
     QMap<QString,QVariantMap> representatives;
     QMap<QString,QVariantMap> local;
     for(auto &v:library){
-        auto r=decorate(v.toMap());auto key=r["groupId"].toString();
+        auto r=decorate(v.toMap());if(r.contains("extraKind"))continue;
+        auto key=r["groupId"].toString();
         if(r["omitted"].toBool()||prefs.value("items/"+r["ident"].toString()+"/hidden").toBool())continue;
         const auto candidate=r["localArt"].toMap();
         auto &best=local[key];
@@ -130,7 +132,8 @@ void Library::refreshPictures(){
             });
             w->setFuture(QtConcurrent::run(&thumbs,thumbnail,r["path"].toString()));
         }
-        queueArtwork(key,r["work"].toString(),r["year"].toString(),r["category"]=="动画",!r["ep"].toString().isEmpty());
+        if(r["edition"]!="版本待确认")queueArtwork(key,r["work"].toString(),r["year"].toString(),r["category"]=="动画",
+            !r["ep"].toString().isEmpty(),r["autoId"].toString());
     }
     emit artChanged();
 }
@@ -187,7 +190,7 @@ void Library::imageSettings(){
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
     if(dlg.exec()){apiToken=token->text().trimmed();prefs.setValue("images/auto",automatic->isChecked());artTimer.stop();artQueue.clear();lookedUp.clear();refreshPictures();}
 }
-void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm){
+void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm,QString ref){
     QFile f(":"+modulePage("art").path());if(!f.open(QFile::ReadOnly))return;
     auto endpoints=QJsonDocument::fromJson(f.readAll()).object();
     auto tm=endpoints["tmdb"].toString(),cdn=endpoints["cdn"].toString();
@@ -197,6 +200,12 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
         if(item["category"]=="电视剧"||item["category"]=="动画")kind="tv";
     }
     QUrl url(bgm?endpoints["bangumi"].toString()+"/v0/search/subjects?limit=10":tm+"/search/"+kind+"?language=zh-CN&query="+QString::fromLatin1(QUrl::toPercentEncoding(title)));
+    const bool exact=Titles::validId(ref)&&ref.startsWith(bgm?"bangumi:":"tmdb:");
+    if(exact){
+        const auto id=ref.section(':',1);
+        url=QUrl(bgm?endpoints["bangumi"].toString()+"/v0/subjects/"+id:
+                 tm+"/"+kind+"/"+id+"?language=zh-CN&append_to_response=external_ids");
+    }
     auto receive=[this,key,interactive](QString part,QUrl u){
         if(!interactive&&(!autoArtwork()||pictures.value(key).toMap().contains(part)))return;
         if(u.scheme()!="https"||!QStringList{"image.tmdb.org","lain.bgm.tv","lain.bangumi.tv"}.contains(u.host()))return;
@@ -208,12 +217,14 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
     if(interactive)notify("正在查找 "+title);
     fetch(url,4*1024*1024,[=,this](QByteArray data,QString error){
         if(!interactive&&(!autoArtwork()||!pictures.contains(key)))return;
-        auto items=QJsonDocument::fromJson(data).object()[bgm?"data":"results"].toArray();
+        const auto response=QJsonDocument::fromJson(data).object();
+        if(exact&&(QString::number(response["id"].toInteger())!=ref.section(':',1)||!error.isEmpty()))return;
+        auto items=exact?QJsonArray{response}:response[bgm?"data":"results"].toArray();
         QStringList labels;QList<QJsonObject> options;
         for(auto value:items){
             auto r=value.toObject();auto a=r[bgm?"name_cn":kind=="tv"?"name":"title"].toString();
             auto b=r[bgm?"name":kind=="tv"?"original_name":"original_title"].toString();
-            if(!interactive){
+            if(!interactive&&!exact){
                 const auto normalized=canonical(title);
                 if(normalized!=canonical(a)&&normalized!=canonical(b)&&
                    normalized!=canonical(localizedName(b,aliases()))&&normalized!=canonical(localizedName(a,aliases())))continue;
@@ -234,8 +245,11 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
             const auto a=result[bgm?"name_cn":kind=="tv"?"name":"title"].toString();
             const auto b=result[bgm?"name":kind=="tv"?"original_name":"original_title"].toString();
             const auto year=kind=="movie"?result[bgm?"date":"release_date"].toString().left(4):QString();
-            rememberTitle({{"providerId",(bgm?"bangumi:":"tmdb:")+QString::number(result["id"].toInt())},
-                           {"names",QStringList{a,b}},{"series",kind=="tv"},{"year",year}});
+            const auto source=(bgm?"bangumi:":"tmdb:")+QString::number(result["id"].toInt());
+            const auto imdb="imdb:"+result["external_ids"].toObject()["imdb_id"].toString();
+            QStringList ids{source};if(!bgm&&Titles::validId(imdb))ids<<imdb;
+            rememberTitle({{"providerId",source},{"providerIds",ids},
+                           {"names",QStringList{a,b}},{"original",b},{"series",kind=="tv"},{"year",year}});
         }
         auto translated=chineseTitle(result[bgm?"name_cn":kind=="tv"?"name":"title"].toString());
         if(!translated.isEmpty())prefs.setValue("work/"+pathKey(key)+"/zh",translated);
@@ -263,5 +277,5 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
                     receive(part,QUrl(cdn+(section=="backdrops"?"/w1280":section=="posters"?"/w780":"/w500")+path));
             }
         });
-    },bgm?QJsonDocument(QJsonObject{{"keyword",title},{"filter",QJsonObject{{"type",QJsonArray{2}}}}}).toJson(QJsonDocument::Compact):QByteArray());
+    },bgm&&!exact?QJsonDocument(QJsonObject{{"keyword",title},{"filter",QJsonObject{{"type",QJsonArray{2}}}}}).toJson(QJsonDocument::Compact):QByteArray());
 }
