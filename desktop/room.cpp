@@ -52,7 +52,7 @@ QVariantMap Room::info() const {
         {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
         {"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
-        {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()}};
+        {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()},{"channelRoom",nearbyRoom()}};
 }
 QVariantMap Room::timeline() const {
     return {{"ready",ready&&state.valid},{"playing",state.playing},{"position",state.position},{"duration",state.duration},

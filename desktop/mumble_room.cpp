@@ -269,7 +269,12 @@ void Room::elect(int departed){
     authority=next;heardAuthority=electedAt=now;
 }
 void Room::fromMumble(int sender,const QByteArray &data){
-    if(!viaMumble||!bus)return;
+    if(!bus)return;
+    if(!viaMumble){
+        // Not in a room: the only thing we take is a beacon, and only to show it.
+        for(const auto &o:PluginOutbox::decode(data,bus->self()))if(o["t"]=="beacon")hearBeacon(sender,o);
+        return;
+    }
     for(const auto &o:PluginOutbox::decode(data,bus->self())){
         mumbleItem(sender,o,false);
         if(!viaMumble)return;
@@ -282,6 +287,7 @@ void Room::mumbleItem(int sender,QJsonObject o,bool local){
     if(!local&&sender==authority)heardAuthority=now;
     if(!local&&relay->authority()&&upstream().contains(t)){authorityInput(sender,o);return;}
     if(t=="hello"){if(!welcomed&&!local)knocking[sender]=now;return;}
+    if(t=="beacon")return;
     if(t=="bye"){
         if(local)return;
         knocking.remove(sender);
@@ -370,7 +376,12 @@ void Room::mumbleItem(int sender,QJsonObject o,bool local){
     }
 }
 void Room::mumbleRoster(){
-    if(!viaMumble)return;
+    if(!viaMumble){
+        if(nearby.session>=0&&(!bus||!bus->online()||bus->channel()!=nearby.channel||!bus->peers().contains(nearby.session))){
+            nearby={};emit changed();
+        }
+        return;
+    }
     if(!bus||!bus->online()){stop("Mumble 已断开，同步已结束");return;}
     if(RoomHost::sessionId(bus->self())!=uid||bus->channel()!=joinedChannel){
         const auto name=nickname;
@@ -409,8 +420,37 @@ void Room::mumbleTick(){
             welcomed=false;authority=-1;joinedAt=now;electedAt=-1;sayHello();
         }else if(now-heardAuthority>12000)elect(authority);
     }
+    if(online()&&welcomed&&relay->authority())sendBeacon(now);
     flushMumble();
     if(online()&&welcomed)featureTick(now);
+}
+// The authority tells channel members outside the room that it exists: member count and
+// film only. Receivers show it on their 在当前频道同步 button; nothing pops up and nobody joins.
+void Room::sendBeacon(qint64 now){
+    if(!bus||!bus->online())return;
+    const auto inside=roomSessions();
+    QList<int> to,fresh;
+    for(int s:presentSessions())if(s!=bus->self()&&!inside.contains(s)){to<<s;if(!beaconed.contains(s))fresh<<s;}
+    beaconed=QSet<int>(to.cbegin(),to.cend());
+    if(to.isEmpty()||(fresh.isEmpty()&&now-beaconAt<8000))return;
+    beaconAt=now;
+    queueMumble(to,{{"t","beacon"},{"n",int(members.size())},{"film",hint["title"].toString().left(60)}});
+}
+void Room::hearBeacon(int sender,const QJsonObject &o){
+    if(!bus||!bus->online()||!bus->peers().contains(sender))return;
+    const int count=o["n"].toInt();
+    if(count<1||count>8)return;
+    const bool news=nearby.session!=sender||nearby.count!=count||nearby.film!=o["film"].toString().left(60);
+    nearby={sender,bus->channel(),count,o["film"].toString().left(60),clock.elapsed()};
+    if(news)emit changed();
+    // Beacons repeat every 8 s; forget the room when they stop.
+    QTimer::singleShot(25000,this,[this,sender]{
+        if(nearby.session==sender&&clock.elapsed()-nearby.at>=24000){nearby={};emit changed();}
+    });
+}
+QVariantMap Room::nearbyRoom()const{
+    if(viaMumble||nearby.session<0||!bus||!bus->online()||bus->channel()!=nearby.channel)return {};
+    return {{"count",nearby.count},{"film",nearby.film},{"host",bus->name(nearby.session)}};
 }
 void Room::leaveMumble(){
     if(!viaMumble||!bus||!bus->online()||!welcomed)return;

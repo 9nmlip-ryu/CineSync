@@ -102,9 +102,24 @@ Item {
                         +(page.stateInfo.listenCount?"\n正在监听  "+page.stateInfo.channels.filter(c=>c.listening).map(c=>c.name).join("、"):"")
                 }
                 B.Btn {
+                    id:syncHere
+                    // A room already runs in this channel (learned silently): offer to join it directly.
+                    readonly property var nearby:screening.info.channelRoom||({})
+                    readonly property bool live:!!nearby.count
                     objectName:"voiceSyncHere";visible:page.stateInfo.online&&!!page.shell&&page.shell.hasSync&&!page.shell.room.online
-                    implicitHeight:34;kind:"outline";fill:"transparent";symbol:"film";size:15;pixels:B.Theme.textSmall;text:"在当前频道同步"
-                    onClicked:page.shell.connection(true)
+                    implicitHeight:34;kind:live?"normal":"outline";fill:live?B.Theme.greenSoft:"transparent";ink:live?B.Theme.green:B.Theme.accent
+                    symbol:"film";size:15;pixels:B.Theme.textSmall
+                    text:live?"加入本频道同步 · "+nearby.count+" 人":"在当前频道同步"
+                    tip:live?nearby.host+(nearby.film?"  ·  "+nearby.film:""):""
+                    onClicked:{
+                        if(live)desk.screeningConnect(page.shell.nickname||voice.info.nick||"我","","Mumble 频道",0,false)
+                        else page.shell.connection(true)
+                    }
+                    Rectangle {
+                        visible:syncHere.live
+                        width:9;height:9;radius:4.5;color:B.Theme.green;border.width:2;border.color:B.Theme.bg
+                        x:parent.width-6;y:-3
+                    }
                 }
                 B.Btn {
                     visible:page.stateInfo.online&&!!page.shell&&page.shell.room.online
