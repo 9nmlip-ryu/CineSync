@@ -74,6 +74,7 @@ QtObject {
     "home": "M3 11l9-8 9 8 M5 9.5V20h14V9.5 M10 20v-6h4v6",
     "minimize": "M4 12h16",
     "maximize": "M5 5h14v14H5z",
+    "theater": "M2 5h20v12H2z M7 20h10",
     "fullscreen": "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
     "sidebar": "M3 5h18v14H3z M10 5v14",
     "chat": "M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-6 4v-4a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2 M7 8h10 M7 12h6",

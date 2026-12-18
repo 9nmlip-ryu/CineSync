@@ -286,6 +286,7 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
+    Shortcut {sequence:"Escape";enabled:win.theaterOnly;onActivated:win.setView(0)}
     Shortcut {sequence:"Ctrl+B";enabled:!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     Connections {
         target:desk
@@ -353,15 +354,6 @@ ApplicationWindow {
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
             B.Txt {text:"CineSync";font.pixelSize:22;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
             Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.sideSpace-191,win.width-985));Layout.minimumWidth:0}
-            // One labelled menu for the three window views and the room layout,
-            // instead of two look-alike icons.
-            B.Btn {
-                id:viewButton;objectName:"panelButton"
-                symbol:"layout";size:17;pixels:13;text:"视图";kind:"normal";implicitHeight:34;rounding:10
-                ink:B.Theme.dim;fill:viewMenu.visible?B.Theme.selected:"transparent"
-                tip:"视图与布局"
-                onClicked:viewMenu.popup(viewButton,0,viewButton.height+4)
-            }
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:18}
@@ -388,6 +380,14 @@ ApplicationWindow {
                 Rectangle {color:B.Theme.edge;implicitWidth:1;implicitHeight:20;Layout.leftMargin:4}
             }
             Item {Layout.fillWidth:win.compact;visible:win.compact}
+            // Side-panel-only is a window size, so it sits with the window buttons.
+            // The theatre view is switched from the room page instead.
+            B.Btn {
+                objectName:"panelButton";visible:!win.theaterOnly
+                symbol:"sidebar";size:16;pixels:13;text:win.compact?"展开":"迷你";kind:"normal";implicitHeight:32;rounding:10
+                ink:B.Theme.dim;fill:"transparent";Layout.rightMargin:4
+                tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()
+            }
             Repeater {
                 model:["minimize",win.maxed?"restore":"maximize","close"]
                 delegate:B.Btn {
@@ -401,37 +401,6 @@ ApplicationWindow {
                 }
             }
         }
-    }
-    B.ActionMenu {
-        id:viewMenu;objectName:"viewMenu"
-        readonly property var hall:win.room.online?screeningView.item:null
-        // A checkable MenuItem flips its own checked state and drops the binding;
-        // State rows put it back after acting so they keep following the window.
-        // Plain actions are State rows too, so every label lines up.
-        component State:MenuItem {
-            id:row
-            property var state:()=>false
-            signal act()
-            checkable:true;checked:state()
-            onTriggered:{act();checked=Qt.binding(()=>row.state())}
-        }
-        State {text:"完整窗口";state:()=>!win.compact&&!win.theaterOnly;onAct:win.setView(0)}
-        State {text:"仅显示侧栏";state:()=>win.compact;onAct:win.setView(1)}
-        State {text:"仅显示观影窗口";state:()=>win.theaterOnly;enabled:win.room.online;onAct:win.setView(2)}
-        MenuSeparator {visible:!!viewMenu.hall}
-        State {
-            text:"嵌入 PotPlayer 画面";visible:!!viewMenu.hall&&!!viewMenu.hall.canEmbed
-            state:()=>!!viewMenu.hall&&!!viewMenu.hall.embedded
-            onAct:{win.openPage(2);viewMenu.hall.toggle("embedPlayer")}
-        }
-        State {text:"交换左右布局";visible:!!viewMenu.hall;onAct:{win.openPage(2);viewMenu.hall.toggle("hallFlip")}}
-        State {
-            text:"播放控制";visible:!!viewMenu.hall
-            state:()=>!!viewMenu.hall&&!viewMenu.hall.saved("hallNoPlayer")
-            onAct:{win.openPage(2);viewMenu.hall.toggle("hallNoPlayer")}
-        }
-        MenuSeparator{}
-        State {text:"恢复默认布局";onAct:win.resetLayout()}
     }
     B.NavRail {
         id:nav;objectName:"navRail";z:5

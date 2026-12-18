@@ -109,8 +109,8 @@ Item {
     }
     B.ActionMenu {
         id:layoutPopup
-        MenuItem {text:roomPage.shell&&roomPage.shell.theater?"显示侧栏":"仅显示观影窗口"
-            onTriggered:{roomPage.shell.openPage(2);roomPage.shell.theater=!roomPage.shell.theater;desk.layoutValue(roomPage.shell.scene,roomPage.shell.theater?2:0)}}
+        MenuItem {text:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式":"影院模式"
+            onTriggered:roomPage.shell.setView(roomPage.shell.theaterOnly?0:2)}
         MenuItem {text:"交换左右布局";onTriggered:roomPage.toggle("hallFlip")}
         MenuSeparator{}
         MenuItem {text:"播放控制";checkable:true;checked:!roomPage.saved("hallNoPlayer");onTriggered:roomPage.toggle("hallNoPlayer")}
@@ -348,6 +348,14 @@ Item {
                     tip:"嵌入画面";checked:roomPage.embedded
                     fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
                     onClicked:roomPage.toggle("embedPlayer")
+                }
+                B.Btn {
+                    objectName:"theaterToggle";visible:!!roomPage.shell&&!roomPage.shell.compact
+                    symbol:"theater";size:16;pixels:13;text:roomPage.small?"":"影院模式"
+                    tip:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式  Esc":"影院模式"
+                    checked:!!roomPage.shell&&roomPage.shell.theaterOnly
+                    fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
+                    onClicked:roomPage.shell.setView(checked?0:2)
                 }
                 B.Btn {
                     objectName:"playerFullscreen";visible:roomPage.embedded&&roomPage.embedState.available
