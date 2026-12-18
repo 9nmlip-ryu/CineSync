@@ -71,6 +71,7 @@ void Library::searchArtwork(const QString &value){
     queueArtwork(key,item["title"].toString(),item["year"].toString(),item["anime"].toBool(),item["series"].toBool());
 }
 void Library::refreshPictures(){
+    queueIdentities();
     for(auto it=pictures.begin();it!=pictures.end();){
         if(it.key().startsWith("search/"))++it;
         else it=pictures.erase(it);

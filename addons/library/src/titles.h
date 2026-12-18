@@ -2,6 +2,9 @@
 #include <QVariant>
 
 namespace Titles {
+QVariantMap identityQuery(const QVariantMap &row);
+QVariantMap wikiRecord(const QVariantMap &query,const QJsonObject &entities);
+void groupFilms(QVariantList &rows);
 void matchKeys(QVariantMap &record);
 bool validId(const QString &id);
 QString stripIds(QString name,QStringList &ids);

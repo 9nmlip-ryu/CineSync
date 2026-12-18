@@ -60,7 +60,7 @@ void Library::editSearchSites(){
     layout.setContentsMargins(18,10,18,18);layout.setSpacing(11);
     auto tip=new QLabel("勾选启用来源。聚合搜索只发送给已启用的接口，网页站点需要单独选择。");
     tip->setWordWrap(true);layout.addWidget(tip);
-    auto translate=new QCheckBox("缺少译名时，用 Wikidata 查询搜索框中的电影名称");
+    auto translate=new QCheckBox("用 Wikidata 查询搜索译名和本地作品编号、缺少译名的中文片名");
     const bool wasEnabled=prefs.value("search/translate",true).toBool();
     translate->setChecked(wasEnabled);layout.addWidget(translate);
     auto tree=new QTreeWidget;tree->setRootIsDecorated(false);
@@ -155,7 +155,8 @@ void Library::editSearchSites(){
     }
     if(sites==searchSites()&&translate->isChecked()==wasEnabled)return;
     prefs.setValue("search/translate",translate->isChecked());
-    if(!translate->isChecked())movieTranslations.clear();
+    if(!translate->isChecked()){movieTranslations.clear();identityQueue.clear();}
+    else queueIdentities();
     prefs.setValue("search/custom",custom);prefs.setValue("search/disabled",disabled);prefs.sync();
     cancelSearch();sources.clear();emit searchSitesChanged();emit resultsReady({},lastSearch.isEmpty()?"":"搜索来源已更新，请重新搜索",false);
 }

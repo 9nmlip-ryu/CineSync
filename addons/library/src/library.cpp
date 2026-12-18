@@ -63,7 +63,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
         connect(job,&QFutureWatcherBase::finished,this,&Library::railActivityChanged);
     }
     QSettings index(home+"/titles.ini",QSettings::IniFormat);
-    for(const auto &k:index.allKeys())titleRecords[k]=index.value(k).toMap();
+    for(const auto &k:index.allKeys())if(!k.startsWith("lookup/"))titleRecords[k]=index.value(k).toMap();
     titleRefresh.setSingleShot(true);
     connect(&titleRefresh,&QTimer::timeout,this,[this]{
         if(quitting)return;

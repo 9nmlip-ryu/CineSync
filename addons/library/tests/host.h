@@ -10,7 +10,11 @@ public:
     QObject *workspace=nullptr;
     bool light=false;
     bool busy=false;
-    Q_INVOKABLE QVariant invokeService(QString op,QVariantMap)const{
+    mutable QVariantList catalogue;
+    mutable QVariantMap played;
+    Q_INVOKABLE QVariant invokeService(QString op,QVariantMap args)const{
+        if(op=="media.catalogue"){catalogue=args["rows"].toList();return true;}
+        if(op=="media.play"){played=args["record"].toMap();return true;}
         if(op=="state")return QVariantMap{{"busy",busy}};
         return {};
     }

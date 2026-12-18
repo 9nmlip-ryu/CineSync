@@ -1,4 +1,5 @@
 #include "titles.h"
+#include "organize.h"
 #include <QRegularExpression>
 #include <QSet>
 #include <QMap>
@@ -100,6 +101,76 @@ void reconcile(QVariantList &rows,QVariantList &refs){
         auto r=v.toMap();const auto options=years.value(r["providerId"].toString());
         if(scope(r)=="m/"&&options.size()==1&&r["year"].toString().isEmpty()){
             r["year"]=*options.cbegin();v=r;
+        }
+    }
+}
+
+// View-only grouping. Keep raw years, provider IDs and filenames intact.
+// Never bridge chains of adjacent years (or merge a remake via an undated file).
+void groupFilms(QVariantList &rows){
+    struct Film {
+        QString id;
+        int year=0;
+        QSet<QString> keys;
+        QList<double> lengths;
+        QList<int> rows;
+    };
+    QMap<QString,Film> films;
+    QHash<QString,QSet<QString>> known;
+    for(int i=0;i<rows.size();++i){
+        const auto row=rows[i].toMap();
+        if(row["skipGrouping"].toBool()||!row["ep"].toString().isEmpty()||row.contains("extraLabel"))continue;
+        auto title=row["autoWork"].toString();
+        if(title.isEmpty())title=row["title"].toString();
+        if(key(title).isEmpty())continue;
+        auto year=row["autoYear"].toString();if(year.isEmpty())year=row["year"].toString();
+        const auto id=row["autoId"].toString(),group=workKey(id.isEmpty()?title:"@"+id,false,year);
+        auto &f=films[group];f.id=id;f.year=year.toInt();f.rows<<i;
+        auto terms=row["aliases"].toStringList();
+        terms<<title<<row["title"].toString()<<row["autoOriginal"].toString();
+        for(const auto &v:terms){
+            const auto k=key(v);
+            if(k.isEmpty())continue;
+            f.keys.insert(k);if(f.year)known[k].insert(group);
+        }
+        auto len=row["duration"].toDouble();if(len>0)f.lengths<<len;
+    }
+    auto candidates=[&](const Film &film){
+        QSet<QString> result;
+        for(const auto &k:film.keys)result.unite(known.value(k));
+        return result;
+    };
+    auto compatible=[](const Film &a,const Film &b){
+        if(!a.id.isEmpty()&&!b.id.isEmpty())return a.id==b.id;
+        for(double x:a.lengths)for(double y:b.lengths)if(qAbs(x-y)<=120.)return true;
+        return false;
+    };
+    QMap<QString,QSet<QString>> adjacent;
+    for(auto i=films.cbegin();i!=films.cend();++i)if(i->year){
+        for(const auto &k:candidates(i.value())){
+            const auto &b=films.constFind(k).value();
+            if(qAbs(i->year-b.year)==1&&compatible(i.value(),b))adjacent[i.key()].insert(k);
+        }
+    }
+    QMap<QString,QString> target;
+    for(auto i=adjacent.cbegin();i!=adjacent.cend();++i)if(i->size()==1){
+        const auto other=*i->cbegin();
+        if(adjacent.value(other).size()!=1)continue;
+        const auto &a=films.constFind(i.key()).value(),&b=films.constFind(other).value();
+        // Prefer a known provider and then the earlier release.
+        if(a.id.isEmpty()!=b.id.isEmpty()?a.id.isEmpty():a.year>b.year)target[i.key()]=other;
+    }
+    for(auto i=films.cbegin();i!=films.cend();++i)if(!i->year){
+        QSet<QString> options;
+        for(const auto &k:candidates(i.value()))options.insert(target.value(k,k));
+        if(options.size()!=1)continue;
+        const auto k=*options.cbegin(),id=films.value(k).id;
+        if(i->id.isEmpty()||i->id==id)target[i.key()]=k;
+    }
+    for(auto it=target.cbegin();it!=target.cend();++it){
+        for(int i:films.value(it.key()).rows){
+            auto r=rows[i].toMap();r["filmGroup"]=it.value();
+            rows[i]=r;
         }
     }
 }

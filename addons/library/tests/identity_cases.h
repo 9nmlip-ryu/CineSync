@@ -1,5 +1,59 @@
 #include <QListWidget>
+static int groupCases(){
+    auto film=[](QString year,int seconds=0,QString id={}){
+        return QVariantMap{{"title","晴空回聲"},{"autoWork","晴空回声"},{"year",year},{"duration",seconds},{"autoId",id}};
+    };
+    auto group=[](QVariantList list,int index){
+        Titles::groupFilms(list);
+        return list[index].toMap()["filmGroup"].toString();
+    };
+    CHECK(group({film(""),film("2001")},0)==workKey("晴空回声",false,"2001"));
+    CHECK(group({film(""),film("2001"),film("2026")},0).isEmpty());
+    CHECK(group({film("2001"),film("2002")},1).isEmpty());
+    CHECK(group({film("2001",3901),film("2002",4021)},1)==workKey("晴空回声",false,"2001"));
+    CHECK(group({film("2001",3900),film("2002",4021)},1).isEmpty());
+    CHECK(group({film("2001",3901),film("2002",3901),film("2003",3901)},1).isEmpty());
+    CHECK(group({film("2001",0,"tmdb:3"),film("2002",0,"tmdb:3")},1)==workKey("@tmdb:3",false,"2001"));
+    CHECK(group({film("2001",5000,"tmdb:3"),film("2002",5000,"tmdb:4")},1).isEmpty());
+    auto manual=film("");manual["skipGrouping"]=true;
+    CHECK(group({manual,film("2025")},0).isEmpty());
+    auto row=film("2023");const auto q=Titles::identityQuery(row);
+    CHECK(q["name"]=="晴空回聲");
+    auto bad=row;bad["title"]="D:/私有/资源.mp4";CHECK(Titles::identityQuery(bad).isEmpty());
+    auto entry=QJsonDocument::fromJson(R"json({
+      "labels":{"zh":{"value":"晴空回声"},"en":{"value":"Sky Echo"}},
+      "claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q11424"}}}}],
+        "P345":[{"mainsnak":{"datavalue":{"value":"tt1234567"}}}],
+        "P4947":[{"mainsnak":{"datavalue":{"value":"42"}}}],
+        "P4983":[{"mainsnak":{"datavalue":{"value":"87"}}}],
+        "P577":[{"mainsnak":{"datavalue":{"value":{"time":"+2024-01-01T00:00:00Z","precision":11}}}}]}
+      })json").object();
+    QJsonObject results{{"Q1",entry}};
+    auto record=Titles::wikiRecord(q,results);
+    CHECK(record["original"]=="Sky Echo"&&record["providerIds"].toStringList().contains("tmdb:42"));
+    CHECK(Titles::wikiRecord(q,{{"Q1",entry},{"Q2",entry}}).isEmpty());
+    CHECK(Titles::wikiRecord(Titles::identityQuery(film("1990")),results).isEmpty());
+    auto other=q;other["name"]="晴空";CHECK(Titles::wikiRecord(other,results).isEmpty());
+    auto request=Titles::identityQuery(film("2023",0,"tmdb:42"));
+    CHECK(Titles::wikiRecord(request,results)["providerId"]=="imdb:tt1234567");
+    request["id"]="tmdb:43";CHECK(Titles::wikiRecord(request,results).isEmpty());
+    request["series"]=true;request["id"]="tmdb:87";CHECK(Titles::wikiRecord(request,results).isEmpty());
+    auto tv=QJsonDocument::fromJson(QJsonDocument(entry).toJson().replace("Q11424","Q5398426")).object();
+    CHECK(Titles::wikiRecord(request,{{"Q4",tv}})["providerIds"].toStringList().contains("tmdb:87"));
+    auto latin=film("2023");latin["title"]="Sky Echo";
+    QVariantList raw{row,latin};
+    auto found=Titles::resolve(raw,{record});
+    CHECK(found[0].toMap()["providerId"]=="tmdb:42"&&found[1].toMap()["providerId"]=="tmdb:42");
+    row["providerId"]="imdb:tt1234567";latin["providerId"]="tmdb:42";
+    raw={row,latin};found=Titles::resolve(raw,{record});
+    CHECK(found[0].toMap()["providerId"]==found[1].toMap()["providerId"]);
+    auto conflict=record;conflict["providerIds"]=QStringList{"imdb:tt1234567","tmdb:43"};
+    found=Titles::resolve(raw,{record,conflict});
+    CHECK(found[0].toMap()["providerId"]!=found[1].toMap()["providerId"]);
+    return 0;
+}
 static int identityCases(){
+    CHECK(groupCases()==0);
     auto stop=std::make_shared<std::atomic_bool>(false);
     QTemporaryDir profile;CHECK(profile.isValid());
     const auto root=profile.filePath("Media"),db=profile.filePath("catalog.sqlite");
@@ -39,6 +93,27 @@ static int identityCases(){
         QSignalSpy scans(&desk,&Library::scanned);desk.action("scan");
         return QTest::qWaitFor([&]{return !scans.isEmpty();},6000);
     };
+    {
+        QTemporaryDir test;CHECK(test.isValid());
+        auto dir=test.filePath("films");CHECK(QDir().mkpath(dir));
+        CHECK(writeFile(dir+"/Inception.2010.mkv","cinema"));
+        CHECK(writeFile(dir+"/晴空回声.mkv","undated"));
+        CHECK(writeFile(dir+"/晴空回声.2023.mkv","dated"));
+        QSettings s(test.filePath("native.ini"),QSettings::IniFormat);
+        s.setValue("roots",QStringList{dir});
+        s.setValue("work/"+pathKey(workKey("晴空回声",false,""))+"/displayName","保留名称");
+        s.sync();
+        TestShell shell(nullptr);Library lib(test.path(),test.filePath("missing"),&shell);CHECK(scan(lib));
+        const auto un=read(lib,dir+"/晴空回声.mkv"),dated=read(lib,dir+"/晴空回声.2023.mkv");
+        CHECK(!un.isEmpty()&&!dated.isEmpty()&&un["groupId"]==dated["groupId"]&&un["displayTitle"]=="保留名称");
+        QVariantMap item;
+        for(const auto &v:shell.catalogue)if(v.toMap()["path"]==dir+"/Inception.2010.mkv")item=v.toMap();
+        CHECK(item.contains("matchIds")&&item["matchNames"].toStringList().contains("inception"));
+        CHECK(item["matchNames"].toStringList().contains("盗梦空间"));
+        lib.eventFromHost("media.open",{{"id",item["ident"]}});
+        CHECK(QTest::qWaitFor([&]{return !shell.played.isEmpty();},5000));
+        CHECK(shell.played["matchNames"]==item["matchNames"]&&shell.played.contains("matchIds"));
+    }
     auto correct=[&](Library &desk,int mode,QString target={}){
         int checked=-1;bool saved=false;
         QTimer t;

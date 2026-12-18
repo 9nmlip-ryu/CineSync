@@ -168,6 +168,16 @@ QVariantMap Library::decorate(QVariantMap row) const{
         row["legacyGroup"]=workKey(Titles::names(title).value(0,title),false,row["year"].toString());
     const auto ref=row.value("groupRef",row["autoId"]).toString();
     if(!manual&&!ref.isEmpty())id=workKey("@"+ref,show,row["year"].toString());
+    if(!manual){
+        const auto replacement=row["filmGroup"].toString();
+        const auto oldRef=row["providerId"].toString();
+        const auto oldKey=oldRef.isEmpty()?id:workKey("@"+oldRef,show,row["year"].toString());
+        if(!show&&!replacement.isEmpty()){
+            row["legacyGroup"]=id;id=replacement;
+            if(row["year"].toString().isEmpty())row["year"]=id.section('/',-1);
+        }
+        if(!oldRef.isEmpty()&&oldRef!=ref&&oldKey!=id)row["legacyGroup"]=oldKey;
+    }
     auto match=prefs.value(k+"match").toMap();
     if(match.value("sample")!=row["sample"]||match["groupId"].toString().isEmpty())match.clear();
     if(!match.isEmpty()){
@@ -590,6 +600,10 @@ void Library::indexTitles(QVariantList &rows)const{
         auto row=rows[i].toMap();
         const auto name=resolved.at(i).toMap();
         row.remove("extraParent");row.remove("extraLabel");row.remove("extraOrphan");
+        row.remove("filmGroup");
+        const auto prefix="items/"+row["ident"].toString()+"/";
+        row["skipGrouping"]=inputs.at(i).toMap().isEmpty()||prefs.value(prefix+"groupPinned").toBool()||
+            prefs.contains(prefix+"name")||prefs.contains(prefix+"episode")||!prefs.value(prefix+"seriesName").toString().isEmpty();
         row["autoWork"]=name["canonical"];
         row["aliases"]=name["names"];
         row["autoDisplay"]=name["display"];
@@ -602,6 +616,18 @@ void Library::indexTitles(QVariantList &rows)const{
         rows[i]=row;
     }
     linkExtras(rows);
+    Titles::groupFilms(rows);
+    // linkExtras embeds a snapshot of its parent. Keep it on the same view key.
+    QHash<int,QString> groups;
+    for(const auto &v:std::as_const(rows)){
+        const auto r=v.toMap();
+        if(r.contains("filmGroup"))groups.insert(r["ident"].toInt(),r["filmGroup"].toString());
+    }
+    if(!groups.isEmpty())for(auto &v:rows){
+        auto r=v.toMap(),parent=r.value("extraParent").toMap();
+        const auto key=groups.value(parent.value("ident").toInt());
+        if(!parent.isEmpty()&&!key.isEmpty()){parent["filmGroup"]=key;r["extraParent"]=parent;v=r;}
+    }
 }
 
 void Library::rememberTitle(QVariantMap metadata){
@@ -618,7 +644,11 @@ void Library::rememberTitle(QVariantMap metadata){
         if(!names.contains(name))names<<name;
     }
     if(metadata["original"].toString().isEmpty())metadata["original"]=old["original"];
-    if(!metadata.contains("providerIds"))metadata["providerIds"]=old["providerIds"];
+    auto links=old["providerIds"].toStringList();
+    // Preserve conflicting evidence so reconcile can reject the entire bridge.
+    for(const auto &link:metadata["providerIds"].toStringList())
+        if(Titles::validId(link)&&!links.contains(link))links<<link;
+    metadata["providerIds"]=links;
     if(names.isEmpty()||(names==old["names"].toStringList()&&metadata["original"]==old["original"]&&
                          metadata["providerIds"]==old["providerIds"]))return;
     metadata["year"]=year;metadata["names"]=names;

@@ -158,6 +158,12 @@ private:
     QVariantMap titleRecords;
     int revision=0;
     QTimer titleRefresh;
+    QMap<QString,QVariantMap> identityQueue;
+    bool identityBusy=false;
+    bool canResolveIdentity()const;
+    void queueIdentities();
+    void resolveNextIdentity();
+    void endIdentity(const QString &key,const QVariantMap &info,bool cache);
     void rememberTitle(QVariantMap metadata);
     void indexTitles(QVariantList &rows)const;
     void linkExtras(QVariantList &rows)const;
