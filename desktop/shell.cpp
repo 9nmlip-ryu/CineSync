@@ -33,6 +33,22 @@ void updates(Desktop*,QSettings&,bool);
 #include <QDateTime>
 #include <QDesktopServices>
 #include <cmath>
+#include <QProxyStyle>
+
+namespace {
+// Widget dialogs (host and modules) order buttons like the QML dialogs: cancel on
+// the left, the primary action on the right, no button icons. Margins and the
+// primary button are set in dialogs.cpp; colours in dark.qss / light.qss.
+class DialogStyle final:public QProxyStyle {
+public:
+    DialogStyle():QProxyStyle(QStringLiteral("Fusion")){}
+    int styleHint(StyleHint hint,const QStyleOption *option,const QWidget *widget,QStyleHintReturn *data)const override{
+        if(hint==SH_DialogButtonLayout)return QDialogButtonBox::MacLayout;
+        if(hint==SH_DialogButtonBox_ButtonsHaveIcons||hint==SH_MessageBox_CenterButtons)return 0;
+        return QProxyStyle::styleHint(hint,option,widget,data);
+    }
+};
+}
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <mmsystem.h>
@@ -165,7 +181,7 @@ void Desktop::uiValue(const QString &key,int value){
     emit updated();
 }
 void Desktop::shell(QWindow *window){
-    qApp->setStyle("Fusion");
+    qApp->setStyle(new DialogStyle);
     auto refresh=[this]{
         QFile css(light()?":/ui/light.qss":":/ui/dark.qss");
         if(!css.open(QFile::ReadOnly))return;
