@@ -1,5 +1,6 @@
 singleton Theme 1.0 Theme.qml
 NavRail 1.0 NavRail.qml
+RailEntry 1.0 RailEntry.qml
 GainButton 1.0 GainButton.qml
 Home 1.0 Home.qml
 Segmented 1.0 Segmented.qml
@@ -21,11 +22,9 @@ Messages 1.0 Messages.qml
 StableRows 1.0 StableRows.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml
-Tile 1.0 Tile.qml
 HallStyle 1.0 HallStyle.qml
 Seat 1.0 Seat.qml
 ScreenLight 1.0 ScreenLight.qml
-Board 1.0 Board.qml
 Sheet 1.0 Sheet.qml
 Schedule 1.0 Schedule.qml
 RoomConnect 1.0 RoomConnect.qml

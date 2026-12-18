@@ -360,6 +360,18 @@ int main(int argc,char **argv){
         }
         qFatal("Missing %s",qPrintable(name));
     };
+    auto find=[&](const QString &name)->QQuickItem*{
+        QList<QQuickItem*> stack{win->contentItem()};
+        while(!stack.isEmpty()){
+            auto v=stack.takeLast();if(v->objectName()==name)return v;stack+=v->childItems();
+        }
+        return nullptr;
+    };
+    // The 影厅 strip entry toggles its panel, so only click it when the seats are not showing.
+    auto openHall=[&]{
+        auto seat=find("seatD5");
+        if(!seat||!seat->isVisible()){click(item("seatsTab"));QTest::qWait(120);}
+    };
     ENSURE(!desk.setKey(0,Qt::Key_A,0));
     ENSURE(desk.setKey(0,Qt::Key_Up,Qt::AltModifier));
     ENSURE(desk.setKey(0,Qt::Key_F9,Qt::ControlModifier));
@@ -489,7 +501,7 @@ int main(int argc,char **argv){
     QTest::qWait(260);
     // A click on the entry of the page already shown folds the channel column.
     if(win->property("mode")!=2)click(item("movieTab"));
-    click(item("seatsTab"));
+    openHall();
     ENSURE(item("seatD5")->isVisible());
     click(item("seatD5"));
     ENSURE(QTest::qWaitFor([&]{return desk.room.info()["seats"].toList()[22].toMap()["name"]=="我";},1500));
@@ -551,36 +563,37 @@ int main(int argc,char **argv){
     desk.voice.privateChat(-1);QTest::qWait(90);ENSURE(messageInput->property("text")=="draft");
     click(item("gainInput"));ENSURE(!desk.voice.info()["mic"].toBool());
     click(item("gainOutput"));ENSURE(desk.voice.info()["deaf"].toBool());
-    click(item("movieTab"));click(item("seatsTab"));
+    click(item("movieTab"));openHall();
     ENSURE(item("sourceChoice")->property("count").toInt()==2);
     ENSURE(item("libraryTab")->isVisible());
     auto chosen=lib->property("chosen");
     click(item("libraryTab"));ENSURE(item("library")==lib&&lib->isVisible()&&lib->property("chosen")==chosen);
     click(item("movieTab"));ENSURE(item("libraryTab")->isVisible());
     auto chair=item("seatC3");ENSURE(chair->width()>0&&chair->height()>.5*chair->width());
-    auto board=item("hallBoard");board->setProperty("editing",true);QTest::qWait(100);
-    ENSURE(item("playbackCard")->y()>=board->y()+board->height());
+    auto stage=item("roomStage");
+    ENSURE(item("playbackCard")->y()>=stage->y()+stage->height());
     auto dragPoint=[&](QQuickItem *from,QPoint delta){
         auto start=from->mapToScene(from->boundingRect().center()).toPoint();
         QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,start);
         QTest::mouseMove(win,start+delta/2,20);QTest::mouseMove(win,start+delta,20);
         QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,start+delta);QTest::qWait(270);
     };
-    dragPoint(item("moveCard2"),QPoint(-330,15));
-    ENSURE(desk.preferenceText("layout/hall-v4-order")=="219");
-    dragPoint(item("sizeCard2"),QPoint(0,24));
-    ENSURE(desk.preferenceText("layout/hall-v4-size-2").toInt()>170);
-    QMetaObject::invokeMethod(board,"reset");
-    ENSURE(board->property("order")=="192");
-    win->resize(795,560);QTest::qWait(320);ENSURE(board->property("single").toBool());
+    // Right strip: clicking the open entry closes the panel and the chat takes its room.
+    auto chatCard=item("roomChatCard");const auto withPanel=chatCard->width();
+    click(item("seatsTab"));QTest::qWait(320);
+    ENSURE(desk.setting("hallMembersFold")&&!find("roomPanel")->isVisible()&&chatCard->width()>withPanel);
+    click(item("timeTab"));QTest::qWait(320);
+    ENSURE(!desk.setting("hallMembersFold")&&item("roomPanel")->isVisible()&&qAbs(chatCard->width()-withPanel)<=1);
+    openHall();ENSURE(item("seatD5")->isVisible());
+    dragPoint(item("hallDivider"),QPoint(-30,0));
+    ENSURE(!desk.preferenceText("layout/hall-v4-width").isEmpty());
+    // Narrow: the open panel takes the chat's place; closing it brings the chat back.
+    win->resize(795,560);QTest::qWait(320);
+    ENSURE(stage->property("narrow").toBool()&&item("roomPanel")->isVisible()&&!chatCard->isVisible());
     ENSURE(balancedControls());
-    auto lane=item("leftHallLane");auto bottom=item("playbackCard")->mapToScene({0,0});
-    lane->setProperty("contentY",80);QTest::qWait(50);
-    ENSURE(lane->property("contentY").toDouble()>0&&item("playbackCard")->mapToScene({0,0})==bottom);
-    lane->setProperty("contentY",0);QTest::qWait(50);
-    auto tabBottom=item("seatsTab")->mapToScene({0,item("seatsTab")->height()}).y();
-    ENSURE(item("seatNumber5")->mapToScene({0,0}).y()>=tabBottom+8);
-    win->resize(before);QTest::qWait(230);ENSURE(!board->property("single").toBool());
+    click(item("seatsTab"));QTest::qWait(320);ENSURE(chatCard->isVisible()&&chatCard->width()>200);
+    win->resize(before);QTest::qWait(230);ENSURE(!stage->property("narrow").toBool());
+    openHall();
     click(item("settingsButton"));
     QQuickWindow *options=nullptr;
     for(auto window:app.allWindows())if(window->objectName()=="optionsWindow")options=qobject_cast<QQuickWindow*>(window);

@@ -40,49 +40,10 @@ Rectangle {
     Connections {target:bar.shell;function onModeChanged(){Qt.callLater(bar.reveal)}}
     Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:Theme.line}
 
-    component Entry:Item {
-        id:entry
+    component Entry:RailEntry {
         property int page:-1
-        property string title
-        property string glyph
-        property string logo
-        property bool selected
-        property color tint:selected?Theme.accent:Theme.dim
-        readonly property alias hovered:hot.hovered
+        tight:bar.tight;quiet:card.visible
         width:bar.width-1;height:bar.step-bar.gap
-        Accessible.role:Accessible.PageTab;Accessible.name:title;Accessible.selected:selected
-        Rectangle {
-            x:9;width:parent.width-18;height:parent.height;radius:Theme.cornerControl
-            color:entry.selected?Theme.selected:hot.hovered?Theme.hover:"transparent"
-            Behavior on color {ColorAnimation{duration:Theme.fast}}
-        }
-        Rectangle {
-            visible:entry.selected;x:2;width:3;radius:1.5;color:Theme.brand
-            height:parent.height-20;anchors.verticalCenter:parent.verticalCenter
-        }
-        HoverHandler {id:hot;cursorShape:Qt.PointingHandCursor}
-        Item {
-            id:mark;width:22;height:22;anchors.horizontalCenter:parent.horizontalCenter
-            y:bar.tight?(parent.height-height)/2:9
-            Image {id:picture;anchors.fill:parent;source:entry.logo;fillMode:Image.PreserveAspectFit;mipmap:true}
-            Icon {
-                visible:picture.status!==Image.Ready&&!!entry.glyph
-                anchors.centerIn:parent;size:22;name:entry.glyph
-                tint:entry.tint
-            }
-            Txt {
-                anchors.centerIn:parent;visible:picture.status!==Image.Ready&&!entry.glyph
-                text:entry.title.slice(0,1).toUpperCase();font.pixelSize:16;font.bold:true
-                color:entry.selected?Theme.accent:Theme.dim
-            }
-        }
-        Txt {
-            visible:!bar.tight;y:mark.y+mark.height+4;x:6;width:parent.width-12
-            horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight
-            text:entry.title;font.pixelSize:Theme.textCaption;color:entry.selected?Theme.ink:Theme.dim
-        }
-        ToolTip.visible:hot.hovered&&!card.visible&&(bar.tight||entry.title.length>5)
-        ToolTip.text:entry.title;ToolTip.delay:550
     }
 
     Entry {

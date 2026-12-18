@@ -60,10 +60,10 @@ set_source_files_properties(../assets/icon.ico PROPERTIES QT_RESOURCE_ALIAS icon
 set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS icon64.png)
 set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/check.svg
-    ui/NavRail.qml ui/GainButton.qml ui/Home.qml ui/Segmented.qml ui/MemberCard.qml ui/AddonRail.qml
+    ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/Segmented.qml ui/MemberCard.qml ui/AddonRail.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
-    ui/Tile.qml ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/Board.qml ui/ThemePicker.qml
+    ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
     ui/Sheet.qml ui/Schedule.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
 )
 qt_add_resources(cinesyncObjects ui PREFIX "/" FILES ${shell_ui} Main.qml Screening.qml VoicePage.qml ${shared_ui} ../assets/icon.ico ../assets/icon64.png)
