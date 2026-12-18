@@ -554,6 +554,25 @@ ApplicationWindow {
             B.Btn {objectName:"syncBarOpen";text:"回到同步观影";kind:"normal";onClicked:win.openPage(2)}
         }
     }
+    // Connection problems float over the top of the page, most serious first,
+    // each with the one action that helps. Nothing shows while all is well.
+    Rectangle {
+        id:alertBar;objectName:"alertBar"
+        readonly property var issue:win.talk.retrying&&!win.talk.online?{text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
+            win.room.retrying&&!win.room.online?{text:"和房间的连接断开，正在重连，播放不受影响",action:"",run:null}:null
+        visible:!!issue&&!win.compact
+        z:12;x:pages.x+(pages.width-width)/2;y:pages.y+8
+        width:Math.min(pages.width-24,alertRow.implicitWidth+28);height:40;radius:12
+        color:B.Theme.day?"#fbe5e3":"#3a1f22";border.color:B.Theme.day?"#f0c4c0":"#5a2b30"
+        RowLayout {
+            id:alertRow;anchors.verticalCenter:parent.verticalCenter;x:14;spacing:10
+            B.Icon {name:"network";size:16;tint:B.Theme.day?"#b5323e":"#ff9386"}
+            B.Txt {text:alertBar.issue?.text||"";color:B.Theme.day?"#b5323e":"#ff9386";font.pixelSize:13;elide:Text.ElideRight
+                Layout.maximumWidth:pages.width-200}
+            B.Btn {visible:!!alertBar.issue?.action;text:alertBar.issue?.action||"";kind:"normal";implicitHeight:28;pixels:13
+                onClicked:alertBar.issue.run()}
+        }
+    }
     B.RoomConnect {id:connectionWindow;shell:win}
     B.Schedule {id:scheduleWindow;shell:win}
     B.ResizeFrame {}

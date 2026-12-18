@@ -47,7 +47,7 @@ QVariantMap Room::info() const {
     QVariantMap details;diagnostics(roster,details);
     return {{"health",details},{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
         {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
-        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},
+        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},
         {"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
         {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
