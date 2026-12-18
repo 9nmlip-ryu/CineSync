@@ -17,6 +17,10 @@ Item {
                      .map(u=>({name:u.name,id:u.id,badge:u.badge||0,icon:"chat"})))
     function flag(key,fallback){const v=voice.audio[key];return v===undefined?fallback:v===true||v==="true"}
     readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
+    // 成员 shows member cards with per-member volume; 聊天 the text chat. Remembered.
+    property bool cards:desk.setting("voiceCards")
+    readonly property int cardColumns:Math.max(1,Math.floor((width-72+14)/254))
+    readonly property var here:stateInfo.online?stateInfo.all.filter(u=>u.channel===stateInfo.channel):[]
     Window {
         id:talkers
         readonly property var activeNames:page.stateInfo.all.filter(m=>m.talking&&!m.muted).slice(0,8)
@@ -49,8 +53,22 @@ Item {
             anchors.fill:parent;anchors.margins:1;spacing:0
             RowLayout {
                 Layout.fillWidth:true;Layout.margins:10;Layout.leftMargin:12;Layout.rightMargin:12;spacing:8
+                B.Segmented {
+                    objectName:"voiceView";visible:page.stateInfo.online
+                    model:["成员","聊天"];currentIndex:page.cards?0:1
+                    onPicked:i=>{page.cards=i===0;desk.preference("voiceCards",page.cards)}
+                }
+                ColumnLayout {
+                    visible:page.stateInfo.online&&page.cards;Layout.fillWidth:true;Layout.leftMargin:8;spacing:0
+                    B.Txt {text:page.stateInfo.room||"";font.pixelSize:B.Theme.textTitle;font.bold:true;elide:Text.ElideRight;Layout.fillWidth:true}
+                    B.Txt {
+                        font.pixelSize:B.Theme.textCaption;color:B.Theme.dim;elide:Text.ElideRight;Layout.fillWidth:true
+                        text:page.here.length+" 人在频道"+(page.stateInfo.jitter>=0?" · 抖动 "+page.stateInfo.jitter+" ms":"")
+                            +(page.stateInfo.listeners?.length?" · 旁听 "+page.stateInfo.listeners.map(u=>u.name).join("、"):"")
+                    }
+                }
                 Flow {
-                    id:target;objectName:"chatTarget";visible:page.stateInfo.online
+                    id:target;objectName:"chatTarget";visible:page.stateInfo.online&&!page.cards
                     Layout.fillWidth:true;Layout.minimumWidth:110;spacing:4
                     property B.StableRows model:B.StableRows {id:conversations;entries:page.audience;labels:true}
                     readonly property int currentValue:page.audience.some(m=>m.id===page.stateInfo.peer)?page.stateInfo.peer:-1
@@ -77,7 +95,7 @@ Item {
                 B.Txt {text:"语音聊天";visible:!page.stateInfo.online;font.pixelSize:B.Theme.textHeading;Layout.fillWidth:true}
                 B.Btn {
                     objectName:"listenChip"
-                    visible:page.stateInfo.online&&(page.stateInfo.listeners.length>0||page.stateInfo.listenCount>0)
+                    visible:page.stateInfo.online&&!page.cards&&(page.stateInfo.listeners.length>0||page.stateInfo.listenCount>0)
                     implicitHeight:30;rounding:15;kind:"normal";ink:B.Theme.dim;pixels:B.Theme.textCaption
                     text:[page.stateInfo.listeners.length?"旁听 "+page.stateInfo.listeners.length:"",page.stateInfo.listenCount?"监听 "+page.stateInfo.listenCount:""].filter(t=>t).join(" · ")
                     tip:(page.stateInfo.listeners.length?"旁听本频道  "+page.stateInfo.listeners.map(u=>u.name).join("、"):"")
@@ -152,12 +170,32 @@ Item {
             Item {Layout.fillHeight:true}
         }
 
-            B.Messages {id:msgs;objectName:"voiceFeed";visible:page.stateInfo.online;Layout.fillWidth:true;Layout.fillHeight:true
+            // Member cards.
+            Flickable {
+                objectName:"voiceCards";visible:page.stateInfo.online&&page.cards
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true
+                contentHeight:cardFlow.height+32;boundsBehavior:Flickable.StopAtBounds
+                ScrollBar.vertical:B.Scroll {}
+                Flow {
+                    id:cardFlow;x:16;y:16;width:parent.width-32;spacing:14
+                    Repeater {
+                        model:B.StableRows {id:memberRows;entries:page.here}
+                        B.MemberCard {
+                            required property string rowKey
+                            person:memberRows.byKey[rowKey]||{name:"",id:-1}
+                            info:page.stateInfo;speech:page.speech;shell:page.shell
+                            width:(cardFlow.width-(page.cardColumns-1)*cardFlow.spacing)/page.cardColumns
+                            onChatRequested:{page.cards=false;desk.preference("voiceCards",false)}
+                        }
+                    }
+                }
+            }
+            B.Messages {id:msgs;objectName:"voiceFeed";visible:page.stateInfo.online&&!page.cards;Layout.fillWidth:true;Layout.fillHeight:true
                 Layout.leftMargin:22;Layout.rightMargin:18;Layout.topMargin:12
                 entries:voice.messages;conversation:page.stateInfo.destination}
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line;visible:compose.visible}
             B.Composer {
-                id:compose;visible:page.stateInfo.online&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
+                id:compose;visible:page.stateInfo.online&&!page.cards&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 targetKey:page.stateInfo.online?page.stateInfo.destination:""
                 placeholder:"发送到"+page.stateInfo.recipient

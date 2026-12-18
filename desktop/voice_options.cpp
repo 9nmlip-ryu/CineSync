@@ -237,6 +237,11 @@ void Voice::memberVolume(int id){
     });
     connect(done,&QPushButton::clicked,&box,&QDialog::accept);box.exec();
 }
+void Voice::setMemberVolume(int id,int percent){
+    if(id==session||!users.contains(id))return;
+    config.setValue("people/"+userKey(id),qBound(0,percent,200));
+    userConfig(id);emit changed();
+}
 bool Voice::testInput(bool enabled){
     if(trial){trial->close();trial.reset();level=0;emit meter();emit changed();}
     if(!enabled||online()||socket||retry.isActive())return false;

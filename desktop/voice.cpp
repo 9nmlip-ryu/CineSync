@@ -150,7 +150,7 @@ QVariantMap Voice::info()const{
     for(auto it=users.cbegin();it!=users.cend();++it){
         QVariantMap person{{"id",it.key()},{"badge",unread.value(it.key())},{"name",it->name},{"mute",it->selfMute||it->mute||it->suppressed},
             {"channel",it->channel},{"talking",speaking.contains(it.key())},{"deaf",it->deaf||it->selfDeaf}};
-        person["serial"]=it->serial;person["muted"]=it->muted;person["ignored"]=it->ignored;
+        person["serial"]=it->serial;person["muted"]=it->muted;person["volume"]=memberPreference("people",it.key(),100).toInt();person["ignored"]=it->ignored;
         person["friendMark"]=it->friendMark;person["note"]=it->note;person["avatar"]=it->avatar;
         person["priority"]=it->priority;person["recording"]=it->recording;person["registered"]=it->registration>=0;
         person["directed"]=speaking.contains(it.key())&&elapsed.elapsed()-it->directed<600;

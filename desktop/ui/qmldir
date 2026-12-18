@@ -2,6 +2,8 @@ singleton Theme 1.0 Theme.qml
 NavRail 1.0 NavRail.qml
 GainButton 1.0 GainButton.qml
 Home 1.0 Home.qml
+Segmented 1.0 Segmented.qml
+MemberCard 1.0 MemberCard.qml
 AddonRail 1.0 AddonRail.qml
 ThemePicker 1.0 ThemePicker.qml
 Icon 1.0 Icon.qml

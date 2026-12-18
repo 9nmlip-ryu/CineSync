@@ -81,6 +81,8 @@ public:
 #endif
     Q_INVOKABLE void action(QString op,int id=-1,QString value={});
     Q_INVOKABLE void memberVolume(int id);
+    // Same setting as the member dialog's volume slider, 0-200 %.
+    Q_INVOKABLE void setMemberVolume(int id,int percent);
     Q_INVOKABLE void saveDuck(bool movie);
     Q_INVOKABLE void previewDuck(bool on);
     Q_INVOKABLE void reading(bool visible);
