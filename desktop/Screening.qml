@@ -84,7 +84,7 @@ Item {
     B.ActionMenu {
         id:playOptions
         MenuItem {text:"选择本机片源…";onTriggered:desk.action("manual",0)}
-        MenuItem {text:"影视库…";visible:desk.installed("library");onTriggered:roomPage.browse()}
+        MenuItem {text:"影视库…";visible:!!desk.workspace;onTriggered:roomPage.browse()}
         MenuItem {text:"接管播放器…";onTriggered:desk.roomMenu("bind")}
         MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
         MenuSeparator{}

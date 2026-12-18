@@ -40,13 +40,7 @@ function pack(id,label,files) {
     catalog.modules[id]={label,version,bytes:contents.length,sha256:digest(contents)};
     console.log(id, version, contents.length);
 }
-const assets=names=>names.split(" ").map(n=>[n,join(repo,"assets",n)]);
 if(app!=="-"){
-    pack("library","影视库",assets("Library.qml DragBar.qml Art.qml Series.js series-aliases.json images.json organize.json"));
-    const worker=join(app,"worker");
-    const files=readdirSync(worker,{withFileTypes:true}).filter(x=>x.isFile()&&/^(CineSyncTransfer(\.exe)?|.*\.dll)$/.test(x.name)).map(x=>["worker/"+x.name,join(worker,x.name)]);
-    if(!files.some(x=>x[0].includes("CineSyncTransfer")))throw Error("Missing packaged transfer worker");
-    pack("search","资源搜索与下载",[...assets("Search.qml Releases.js Collection.qml DragBar.qml Art.qml feeds.json"),...files]);
     if(platform==="win-x64")pack("voice","语音聊天",["rnnoise.dll","livekit_ffi.dll"].map(n=>[n,join(app,n)]));
 }
 if(tool&&tool!=="-"){

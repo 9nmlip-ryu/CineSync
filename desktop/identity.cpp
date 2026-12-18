@@ -42,14 +42,16 @@ struct Identity {
     bool unpack(QByteArray data,QByteArray password={}){
         auto ptr=reinterpret_cast<const unsigned char*>(data.constData());
         auto p=d2i_PKCS12(nullptr,&ptr,data.size());if(!p)return false;
-        bool ok=PKCS12_parse(p,password.constData(),&key,&cert,nullptr)&&cert&&key&&X509_check_private_key(cert,key)&&EVP_PKEY_is_a(key,"RSA");
+        bool ok=ptr==reinterpret_cast<const unsigned char*>(data.constData()+data.size())&&
+            PKCS12_parse(p,password.constData(),&key,&cert,nullptr)&&cert&&key&&X509_check_private_key(cert,key)&&
+            (EVP_PKEY_is_a(key,"RSA")||EVP_PKEY_is_a(key,"EC"));
         PKCS12_free(p);return ok;
     }
     bool use(QSslSocket *s){
         unsigned char *ptr=nullptr;
         int n=i2d_PrivateKey(key,&ptr);
         if(n<=0)return false;
-        QSslKey k(QByteArray(reinterpret_cast<char*>(ptr),n),QSsl::Rsa,QSsl::Der);
+        QSslKey k(QByteArray(reinterpret_cast<char*>(ptr),n),EVP_PKEY_is_a(key,"EC")?QSsl::Ec:QSsl::Rsa,QSsl::Der);
         OPENSSL_clear_free(ptr,n);ptr=nullptr;
         n=i2d_X509(cert,&ptr);if(n<=0)return false;
         QSslCertificate c(QByteArray(reinterpret_cast<char*>(ptr),n),QSsl::Der);OPENSSL_free(ptr);
@@ -58,6 +60,24 @@ struct Identity {
     }
 };
 }
+#ifdef Q_OS_WIN
+// Keep the original certificate (and hence the registered Mumble identity).
+// Exercise the same Qt TLS conversion as a real connection, without dialing.
+QString mumbleIdentityFingerprint(const QByteArray &bundle,const QByteArray &password,QByteArray *normalized){
+    Identity id;
+    if(bundle.isEmpty()||bundle.size()>1024*1024||password.contains(char(0))||!id.unpack(bundle,password))return {};
+    QSslSocket probe;
+    if(!id.use(&probe))return {};
+    const auto c=probe.localCertificate();
+    const auto now=QDateTime::currentDateTimeUtc();
+    if(normalized){
+        if(c.effectiveDate()>now||c.expiryDate()<=now)return {};
+        *normalized=id.pack();
+        if(normalized->isEmpty())return {};
+    }
+    return QString::fromLatin1(c.digest(QCryptographicHash::Sha256).toHex(':').toUpper());
+}
+#endif
 QString Voice::profileKey(QString server,int p)const{
     return QString::fromLatin1(QCryptographicHash::hash((server.toLower()+":"+QString::number(p)).toUtf8(),QCryptographicHash::Sha256).toHex());
 }
@@ -179,9 +199,24 @@ void Voice::manageIdentity(QString id,QString op){
     if(id.isEmpty())return;
     bool ok=true;
     QStringList actions{"导出带密码的身份备份","导入身份备份","恢复 Beta 2.6 身份","重新核对服务器指纹"};
+    const auto prefix="profiles/"+id+"/";
+    const auto forget=QStringLiteral("清除导入的密码和令牌");
+    if(config.contains(prefix+"mumblePassword")||config.contains(prefix+"mumbleTokens"))actions<<forget;
     if(config.contains("identityBackup/"+id))actions<<"切回上一次的身份";
     if(op.isEmpty())op=QInputDialog::getItem(nullptr,"管理身份","选择操作",actions,0,false,&ok);
     if(!ok)return;
+    if(op==forget){
+        if(socket||online()||retry.isActive()){
+            QMessageBox::information(nullptr,"管理身份","请先断开语音连接并停止重试。");return;
+        }
+        if(QMessageBox::question(nullptr,"管理身份","清除此入口导入的密码和令牌？个人证书和原版配置会保留。上次导入的撤销备份也会清除。",
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+            for(auto k:{"mumblePassword","mumbleNick","mumbleTokens"})config.remove(prefix+k);
+            config.remove("mumbleImport/undo");config.sync();
+            if(config.status()!=QSettings::NoError)QMessageBox::warning(nullptr,"管理身份","无法保存更改，请检查配置目录。");
+        }
+        return;
+    }
     if(op.startsWith("恢复")||op.startsWith("切回"))
         return changeIdentity(id,config.value("profiles/"+id+"/name").toString(),op.startsWith("切回"));
     if(op.startsWith("重")){

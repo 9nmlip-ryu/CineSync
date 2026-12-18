@@ -1,4 +1,4 @@
-param([switch]$Deploy,[switch]$Beta,[string]$LocalAddon='')
+param([switch]$Deploy,[switch]$Beta,[string]$LocalAddon='',[string]$BuildDir,[string]$Bundle)
 $ErrorActionPreference='Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $source = Split-Path -Parent $PSScriptRoot
@@ -14,19 +14,14 @@ if ($LocalAddon) {
     $LocalAddon = (Resolve-Path -LiteralPath $LocalAddon).Path.Replace('\','/')
     $build = "$root\Dev\desktop-personal"
 }
-$transfer = "$root\Dev\transfer"
-if ((Split-Path -Leaf $source) -ne "Source") { $transfer = "$root\Dev\transfer-v1" }
-& $cmake -S "$source\desktop" -B $build -G Ninja "-DCINESYNC_LOCAL_ADDON=$LocalAddon" "-DCINESYNC_LIBRARY_BASE=" "-DCINESYNC_LIBRARY_FIXTURE=" "-DCINESYNC_BETA=$($Beta.IsPresent)" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=$compiler\gcc.exe" "-DCMAKE_CXX_COMPILER=$compiler\g++.exe"
+if($BuildDir){$build=[IO.Path]::GetFullPath($BuildDir)}
+& $cmake -S "$source\desktop" -B $build -G Ninja "-DCINESYNC_LOCAL_ADDON=$LocalAddon" "-DCINESYNC_TEST_WORKSPACE=" "-DCINESYNC_BETA=$($Beta.IsPresent)" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=$compiler\gcc.exe" "-DCMAKE_CXX_COMPILER=$compiler\g++.exe"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & $cmake --build $build --parallel 4
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & "$tools\cmake\data\bin\ctest.exe" --test-dir $build --output-on-failure
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 if ($Deploy) {
-    # Keep the UCRT64 toolchain for the worker out of Qt's DLL search path.
-    $qtPath = $env:Path
-    try { & "$PSScriptRoot\build-transfer.ps1" } finally { $env:Path = $qtPath }
-    if ($LASTEXITCODE) { exit $LASTEXITCODE }
     $channel = if ($Beta) { 'Beta' } else { 'Stable' }
     $package = "$root\dist\CineSync-$channel-$(Get-Date -Format yyyyMMdd-HHmmss)"
     if ($LocalAddon) { $package = "$root\Private\dist\CineSync-Personal-$(Get-Date -Format yyyyMMdd-HHmmss)" }
@@ -59,15 +54,16 @@ if ($Deploy) {
     Copy-Item -LiteralPath "$build\libssl-3-x64.dll","$build\libcrypto-3-x64.dll" -Destination $target
     Copy-Item -LiteralPath "$root\Dev\qt-openssl\ucrt64\share\licenses\openssl\LICENSE" -Destination "$docs\LICENSE-Qt-OpenSSL.txt"
     Copy-Item -LiteralPath "$sdk\Tools\mingw1310_64\licenses" -Destination "$docs\mingw-licenses" -Recurse
-    Copy-Item -LiteralPath "$source\assets\KEMAR.txt","$source\LGPL-3.txt","$source\GPL-3.txt","$source\desktop\README.md","$source\desktop\SUBTITLES.md" -Destination $docs
+    Copy-Item -LiteralPath "$source\assets\KEMAR.txt","$source\LGPL-3.txt","$source\GPL-3.txt","$source\desktop\README.md" -Destination $docs
     Copy-Item -LiteralPath "$source\native\LICENSE-FFmpeg.txt","$source\native\FFmpeg-BUILD.txt" -Destination $docs
     Copy-Item -LiteralPath "$source\native\ffmpeg.exe" -Destination $target
-    $worker = "$target\worker"
-    New-Item -ItemType Directory -Force -Path "$worker\licenses" | Out-Null
-    Copy-Item -LiteralPath "$transfer\CineSyncTransfer.exe" -Destination $worker
-    Get-ChildItem -LiteralPath $transfer -Filter '*.dll' -File | Where-Object { $_.Name -in @('libtorrent-rasterbar.dll','libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll','libssl-4-x64.dll','libcrypto-4-x64.dll') } | Copy-Item -Destination $worker
-    foreach ($name in 'libtorrent-rasterbar','openssl','boost','json','libgcc','libwinpthread','libstdc++','crt') {
-        Copy-Item -LiteralPath "$root\Dev\ucrt64\share\licenses\$name" -Destination "$worker\licenses" -Recurse
+    # Shared Qt API used by native providers even when the shell has no direct SQL imports.
+    Copy-Item -LiteralPath "$sdk\bin\Qt6Sql.dll" -Destination $target -Force
+    if($Bundle){
+        & node "$PSScriptRoot/check-bundle.mjs" $Bundle
+        if($LASTEXITCODE){throw 'Invalid standard module'}
+        New-Item -ItemType Directory "$target\addons"|Out-Null
+        Copy-Item -LiteralPath $Bundle -Destination "$target\addons\library.csaddon"
     }
     foreach ($name in "libwinpthread-1.dll","libgcc_s_seh-1.dll","libstdc++-6.dll") {
         Copy-Item -LiteralPath "$compiler\$name" -Destination $target
@@ -86,6 +82,12 @@ if ($Deploy) {
         if ($LASTEXITCODE -ne 0 -or $messages -match 'QQmlComponent|QQmlApplicationEngine|qrc:/|\.qml:\d+|is not installed') {
             throw "Packaged desktop smoke test failed $LASTEXITCODE $messages"
         }
+        if($Bundle){
+            $messages = & "$package\CineSync.exe" --smoke --require-workspace --show-settings 12 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $messages -match 'QQmlComponent|QQmlApplicationEngine|qrc:/|is not installed') {
+                throw "Bundled module smoke failed $LASTEXITCODE $messages"
+            }
+        }
         if ($LocalAddon) {
             $messages = & "$package\CineSync.exe" --smoke --smoke-addon 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -or $messages -match 'QQmlComponent|QQmlApplicationEngine|qrc:/|\.qml:\d+|is not installed') {
@@ -94,10 +96,6 @@ if ($Deploy) {
             Write-Output $messages
         }
         $env:Path = $savePath
-        & "$build\CineSyncDownloadTests.exe" --worker $worker
-        if ($LASTEXITCODE) { throw "Offline download and filing test failed $LASTEXITCODE" }
-        & "$build\CineSyncDownloadTests.exe" --magnet $worker
-        if ($LASTEXITCODE) { throw "Loopback metadata transfer failed $LASTEXITCODE" }
     } finally {
         $env:Path = $savePath
         $env:QT_QPA_PLATFORM = $savePlatform

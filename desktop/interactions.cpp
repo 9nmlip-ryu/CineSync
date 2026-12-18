@@ -53,7 +53,7 @@ QStringList Desktop::syncServers() const{
 void Desktop::manageServer(QString address,bool remove){
     auto host=Room::origin(address);
     if(host.isEmpty()||address.contains('#')){QMessageBox::warning(nullptr,"同步服务器","请填写 HTTPS 服务器根地址");return;}
-    auto key="codes/"+pathKey(host);
+    auto key="codes/"+sessionKey(host);
     if(remove){
         if(!confirm("移除服务器",host==builtin?"清除默认服务器的建房码？":"移除信任并清除已保存的建房码？\n"+host))return;
         auto known=prefs.value("sync/trust").toStringList();known.removeAll(host);
@@ -127,7 +127,7 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
             if(server.isEmpty()||servers->currentText().contains('#')){QMessageBox::warning(nullptr,"同步服务器","请填写 HTTPS 服务器根地址");return false;}
             if(!trust(prefs,server))return false;
             prefs.setValue("sync/default",server);
-            auto key="codes/"+pathKey(server);
+            auto key="codes/"+sessionKey(server);
             if(code.isEmpty())code=QString::fromUtf8(vault(prefs.value(key).toByteArray(),true));
             else if(save->isChecked())prefs.setValue(key,vault(code.toUtf8()));
         }else if(server.isEmpty()||!invite.contains('#')){
@@ -209,9 +209,9 @@ void Desktop::roomMenu(QString op){
     }
     if(op=="clearHistory"){
         if(!confirm("清空续播记录","清空已保存的续播位置和偏移？影片、收藏和已看标记都会保留。"))return;
-        prefs.remove("playback");prefs.remove("legacyPlayback");progressKey.clear();
-        for(const auto &k:prefs.allKeys())if(k.startsWith("items/")&&k.endsWith("/position"))prefs.remove(k);
-        lastPosition=lastOffset=0;savedAt=QDateTime::currentMSecsSinceEpoch();emit playbackChanged();render();return;
+        prefs.remove("playback");prefs.remove("legacyPlayback");publish("history.clear");
+
+        lastPosition=lastOffset=0;savedAt=QDateTime::currentMSecsSinceEpoch();emit playbackChanged();return;
     }
     if(op=="addSync"){
         auto url=QInputDialog::getText(nullptr,"添加同步服务器","HTTPS 根地址").trimmed();
@@ -314,7 +314,7 @@ void Desktop::roomMenu(QString op){
         auto selection=QInputDialog::getItem(nullptr,"接管播放器","仅控制选中的实例，保留当前播放进度",names,0,false);
         int i=names.indexOf(selection);if(i<0||room.invitation()!=context)return;
         auto chosen=players.at(i);
-        auto row=oneMovie(chosen.path);if(row.isEmpty())return;
+        auto row=manualMedia(chosen.path);if(row.isEmpty())return;
         room.opened(room.beginOpen(),row,chosen.window,false);
     }else if(a==both){roomMenu("leaveBoth");}
     else if(a==schedule){
@@ -368,7 +368,7 @@ void Desktop::roomMenu(QString op){
         auto data=received[i].second;auto link=data["link"].toString();
         if(!link.isEmpty()){
             if(!confirm("接收链接","打开以下资源？\n"+link))return;
-            if(link.startsWith("magnet:")){if(enabled())addJob(true,link);}
+            if(link.startsWith("magnet:")){if(workspace())publish("link.receive",{{"url",link}});else emit toast("没有可接收此链接的模组",false);}
             else QDesktopServices::openUrl(QUrl(link));
         }else{
             auto path=QFileDialog::getSaveFileName(nullptr,"另存附件",data["file"].toString());

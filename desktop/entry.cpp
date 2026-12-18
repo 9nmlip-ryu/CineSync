@@ -90,8 +90,8 @@ static int runClient(QApplication &app){
         QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
     app.setFont(QFont("Microsoft YaHei UI",10));
 #endif
-    bool transfer=app.arguments().contains("--smoke-bt");
-    bool smoke=app.arguments().contains("--smoke") || app.arguments().contains("--smoke-addon") || transfer;
+
+    bool smoke=app.arguments().contains("--smoke") || app.arguments().contains("--smoke-addon");
     std::unique_ptr<QTemporaryDir> temp;
     bool demo=!smoke&&app.arguments().contains("--demo");
     app.setProperty("offlineArtwork",smoke||demo);
@@ -110,20 +110,27 @@ static int runClient(QApplication &app){
     // QTemporaryDir removes the profile. Resident providers stay loaded in production.
     auto releaseTestImage=qScopeGuard([]{AddonManager::releaseTestImage();});
 #endif
-    Desktop desktop(base,app.applicationDirPath()+"/worker");
+    Desktop desktop(base);
+#ifdef CINESYNC_ADDON_MANAGER
+    std::unique_ptr<AddonManager> owner;
+#endif
     QQmlApplicationEngine qml;
 #ifdef CINESYNC_LOCAL_ADDON
     app.setProperty("privateEdition",true);
     LocalAddon addon(base,qml,smoke||demo);
     qml.rootContext()->setContextProperty("localAddon",&addon);
 #elif defined(CINESYNC_ADDON_MANAGER)
-    AddonManager manager(base,qml,smoke||demo);
+    owner=std::make_unique<AddonManager>(base,qml,smoke||demo);
+    auto &manager=*owner;
     qml.rootContext()->setContextProperty("addonManager",&manager);
 #endif
     qml.rootContext()->setContextProperty("desk",&desktop);
     qml.rootContext()->setContextProperty("screening",&desktop.room);
     qml.rootContext()->setContextProperty("voice",&desktop.voice);
     qml.rootContext()->setContextProperty("webPlayer",&desktop.web);
+#ifdef CINESYNC_ADDON_MANAGER
+    manager.bootstrap(&desktop,app.applicationDirPath()+"/addons");
+#endif
     qml.load(QUrl("qrc:/Main.qml"));
     if (qml.rootObjects().isEmpty()) return 3;
     auto mainWindow=qobject_cast<QWindow*>(qml.rootObjects().first());
@@ -143,31 +150,12 @@ static int runClient(QApplication &app){
 #endif
     if (smoke) {
         QTimer::singleShot(18000,&app,[&]{app.exit(8);});
-        if (transfer) {
-            QObject::connect(&desktop,&Desktop::scanned,&app,[&]{
-                const auto rows=desktop.movies();
-                app.exit(rows.size()==1 && rows[0].toMap()["title"]=="test" &&
-                         QFileInfo::exists(base+"/tasks/7/resume.bin") ? 0 : 7);
-            });
-            if (!desktop.smokeTransfer()) return 6;
-            return app.exec();
-        }
-        QObject::connect(&desktop,&Desktop::scanned,&app,[&]{
-            desktop.search("春日 s01e03 1080",false);
-            bool ok=desktop.movies().size()==1 && desktop.jobs().isEmpty();
-            desktop.search("not-ready",false);
-            ok=ok && desktop.movies().isEmpty();
-            desktop.search("",false);
-            ok=ok && desktop.movies().size()==6;
-            auto root=qml.rootObjects().first();
-            auto lib=root->findChild<QObject*>("library");
-            ok=ok && lib && lib->setProperty("downloading",true);
+        {
+            const bool ok=!app.arguments().contains("--require-workspace")||desktop.workspace();
             QTimer::singleShot(260,&app,[&,ok]{
                 auto window=qobject_cast<QQuickWindow*>(qml.rootObjects().first());
                 if (!window) return app.exit(9);
-                window->setProperty("mode",app.arguments().contains("--show-voice")?3:0);
-                if(auto library=window->findChild<QObject*>("library"))library->setProperty("downloading",app.arguments().contains("--show-downloads"));
-                if (app.arguments().contains("--show-search") && window->findChild<QObject*>("library")) window->findChild<QObject*>("library")->setProperty("online",true);
+                window->setProperty("mode",app.arguments().contains("--show-voice")?3:desktop.workspace()?0:4);
                 if (app.arguments().contains("--show-room")) {
                     window->setProperty("roomOpen",true);
                     window->setProperty("mode",2);
@@ -185,7 +173,7 @@ static int runClient(QApplication &app){
                     if(app.arguments().contains("--show-voice"))window->setProperty("mode",3);
                     if(app.arguments().contains("--show-chat"))window->setProperty("previewChat",true);
                 });
-                if(app.arguments().contains("--show-server")||app.arguments().contains("--show-sites")||app.arguments().contains("--show-check")||app.arguments().contains("--show-msg")||app.arguments().contains("--show-update")||app.arguments().contains("--show-diag")||app.arguments().contains("--show-picture")||app.arguments().contains("--show-volume")){
+                if(app.arguments().contains("--show-server")||app.arguments().contains("--show-check")||app.arguments().contains("--show-msg")||app.arguments().contains("--show-update")||app.arguments().contains("--show-diag")||app.arguments().contains("--show-picture")||app.arguments().contains("--show-volume")){
                     QTimer::singleShot(600,&app,[&,ok]{
                         QTimer::singleShot(260,&app,[&,ok]{
                             auto dlg=qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -194,7 +182,6 @@ static int runClient(QApplication &app){
                             dlg->reject();app.exit(ok&&good?0:4);
                         });
                         if(app.arguments().contains("--show-server"))desktop.voice.options("add");
-                        else if(app.arguments().contains("--show-sites"))desktop.editSearchSites();
                         else if(app.arguments().contains("--show-check"))desktop.shellOptions("check");
                         else if(app.arguments().contains("--show-msg"))QMessageBox::question(nullptr,"添加下载","确认添加到下载管理？");
                         else if(app.arguments().contains("--show-update"))desktop.shellOptions("update");
@@ -213,17 +200,16 @@ static int runClient(QApplication &app){
                     app.exit(ok && !image.isNull()?0:4);
                 });
             });
-        });
-        if (!desktop.smoke(base+"/测试")) return 5;
+        }
     }else if(demo){
         desktop.voice.preview();emit desktop.showRoom();desktop.room.demo(app.arguments().value(app.arguments().indexOf("--demo")+1).toInt());
     }else{
 #ifdef Q_OS_WIN
         upgrade::acknowledge();
 #endif
-        desktop.listenBookmarks();
+
         if(desktop.installed("sync")&&desktop.setting("webBridge"))desktop.web.enable(true);
-        desktop.scan();
+
     }
     return app.exec();
 }

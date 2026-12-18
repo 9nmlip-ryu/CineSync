@@ -88,6 +88,10 @@ struct VoiceChecks {
         v.privateChat(2);const auto first=v.destination();CHECK(v.messages().size()==1);
         const auto key=v.userKey(2);v.action("mute",2);
         v.dispatch(9,num(1,2)+str(3,"Renamed"));CHECK(v.userKey(2)==key&&v.users[2].muted);
+        QList<int> amplitudes;
+        QObject::connect(&v,&Voice::speakerLevel,&v,[&](int who,int strength){
+            if(who==2)amplitudes.append(strength);
+        });
         QByteArray packet=QByteArray::fromHex("800200");
         if(tone.size()>127)packet+=char(128|(tone.size()>>8));
         packet+=char(tone.size());packet+=tone;
@@ -99,9 +103,11 @@ struct VoiceChecks {
         QTest::qWait(50);CHECK(v.hearing<0&&v.decoded()==0);
         v.action("mute",2);v.dispatch(1,packet);
         CHECK(QTest::qWaitFor([&]{return v.decoded()==1&&v.activity.contains(2);},1000));
+        CHECK(amplitudes.size()==1&&amplitudes.first()>0&&amplitudes.first()<=100);
         CHECK(v.hearing<0);
         QTest::qWait(115);packet[2]=char(2);v.dispatch(1,packet);
         CHECK(QTest::qWaitFor([&]{return v.hearing>=0&&v.decoded()==2;},1000));
+        CHECK(amplitudes.size()==2);
         v.action("mute",2);CHECK(v.hearing<0);v.action("mute",2);
         v.action("whisper",2);v.setMic(true);CHECK(v.voiceTarget==1&&v.mic);
         v.dispatch(8,num(1,2));CHECK(!v.voiceTarget&&!v.mic&&v.peerId<0&&!v.unread.contains(2));

@@ -7,7 +7,7 @@ import sys
 
 contents = Path(sys.argv[1]) / "Contents"
 libs = contents / "Frameworks"
-todo = [contents / "MacOS/CineSync", contents / "MacOS/worker/CineSyncTransfer"]
+todo = [contents / "MacOS/CineSync"]
 todo += list(libs.glob("*.dylib"))
 todo += list(contents.glob("**/PlugIns/**/*.dylib"))
 seen = set()
@@ -33,6 +33,3 @@ while todo:
     if changes:
         file.chmod(0o755)
         subprocess.run(["install_name_tool", *changes, file], check=True)
-worker = contents / "MacOS/worker/CineSyncTransfer"
-if "@loader_path/../../Frameworks" not in subprocess.check_output(["otool", "-l", worker], text=True):
-    subprocess.run(["install_name_tool", "-add_rpath", "@loader_path/../../Frameworks", worker], check=True)

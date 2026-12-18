@@ -5,14 +5,7 @@ set_target_properties(CineSyncNative PROPERTIES OUTPUT_NAME CineSync
 if(CINESYNC_BETA)
   target_compile_definitions(CineSyncNative PRIVATE CINESYNC_BETA=1)
 endif()
-add_dependencies(CineSyncNative CineSyncTransfer CineSyncIcons)
-add_custom_command(TARGET CineSyncNative POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:CineSyncNative>/worker"
-  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:CineSyncTransfer>" "$<TARGET_FILE_DIR:CineSyncNative>/worker/CineSyncTransfer")
-add_test(NAME magnet-loopback COMMAND CineSyncDownloadTests --magnet "$<TARGET_FILE_DIR:CineSyncTransfer>")
-set_tests_properties(magnet-loopback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 40)
-add_test(NAME download-filing COMMAND CineSyncDownloadTests --worker "$<TARGET_FILE_DIR:CineSyncTransfer>")
-set_tests_properties(download-filing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
+add_dependencies(CineSyncNative CineSyncIcons)
 add_executable(CineSyncRoomTests sync_tests.cpp)
 target_link_libraries(CineSyncRoomTests PRIVATE synchronization)
 add_test(NAME room-loopback COMMAND CineSyncRoomTests)

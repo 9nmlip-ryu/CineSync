@@ -42,7 +42,7 @@ public:
     static QByteArray testTone();
 signals:
     void routeChanged();
-    void audible(int id,quint64 serial);
+    void audible(int id,quint64 serial,int strength);
     void quality(int rate,int frame,int buffer,int repaired,int lost,int discarded);
     void level(int value);
     void encoded(const QByteArray &frame,quint64 ticket);
@@ -76,6 +76,9 @@ public:
     Q_INVOKABLE bool canDenoise()const{return VoiceAudio::noiseAvailable();}
     Q_INVOKABLE bool canLocate()const{return Spatializer::available();}
     Q_INVOKABLE void options(QString op);
+#ifdef Q_OS_WIN
+    Q_INVOKABLE void importMumble();
+#endif
     Q_INVOKABLE void action(QString op,int id=-1,QString value={});
     Q_INVOKABLE void memberVolume(int id);
     Q_INVOKABLE void saveDuck(bool movie);
@@ -130,8 +133,11 @@ signals:
     void profilesChanged();
     void event(QString message);
     void meter();
+    void speakerLevel(int session,int strength);
 private:
     friend struct VoiceChecks;
+    friend class MumbleImport;
+    QVariant memberPreference(const QString &key,int id,QVariant fallback={}) const;
     struct User {
         quint64 serial=0;
         QSet<int> listening;
@@ -141,7 +147,7 @@ private:
         bool hasAvatar=false,hasComment=false;
         QString avatar,comment,note,stats;
         qint64 directed=-3000;
-        int percent=100;
+        int percent=100,amplitude=0;
         QString name,hash;
         int channel=0;
         bool mute=false,deaf=false,selfMute=false,selfDeaf=false,suppressed=false;

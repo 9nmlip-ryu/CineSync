@@ -30,6 +30,10 @@ class Fixture final : public QObject {
     Q_PROPERTY(QString notice MEMBER blank CONSTANT)
     Q_PROPERTY(bool updateReady MEMBER busy CONSTANT)
     Q_PROPERTY(bool canRollback MEMBER busy CONSTANT)
+    Q_PROPERTY(bool foreground MEMBER foreground NOTIFY foregroundChanged)
+    Q_PROPERTY(QVariantMap railActivity MEMBER railActivity NOTIFY railActivityChanged)
+    QVariantMap railActivity;
+    bool foreground=false;
     QSettings prefs;
     QQuickItem *container=nullptr,*panel=nullptr;
     QString label,version="1.0",blank;
@@ -48,6 +52,8 @@ public:
     }
     ~Fixture()override{delete panel;}
     Q_INVOKABLE void palette(const QVariantMap &){}
+    Q_INVOKABLE void popupMenu(){setProperty("quickInvoked",true);}
+    Q_INVOKABLE void setForeground(bool value){foreground=value;emit foregroundChanged();}
     Q_INVOKABLE void setInstalled(bool value){
         installed=value;
         prefs.setValue("installed",value);
@@ -61,6 +67,8 @@ public:
     }
 signals:
     void changed();
+    void foregroundChanged();
+    void railActivityChanged();
     void openRequested();
 };
 extern "C" Q_DECL_EXPORT QObject *cineCreateV1(const QString *dir,const QString *,QQmlApplicationEngine *,bool){

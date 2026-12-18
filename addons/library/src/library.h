@@ -1,0 +1,265 @@
+#pragma once
+#include <QObject>
+#include <QUrl>
+#include <QNetworkAccessManager>
+#include <QProcess>
+#include <QVariant>
+#include <QSettings>
+#include <QFutureWatcher>
+#include <QJsonObject>
+#include <memory>
+#include <atomic>
+#include "organize.h"
+#include "platform_paths.h"
+#include <QJsonObject>
+#include <QTimer>
+#include <QPointer>
+#include <QNetworkReply>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QDir>
+void classifyFiles(QVariantList &rows);
+struct ScanResult {
+    QVariantList rows;
+    QString error;
+};
+ScanResult indexMovies(const QString &database, const QStringList &roots,
+                       const std::shared_ptr<std::atomic_bool> &stop);
+ScanResult scanForImport(const QString &source,bool recursive,const std::shared_ptr<std::atomic_bool> &stop);
+class Captions;
+namespace platform {inline constexpr auto worker="/CineSyncTransfer.exe";}
+QVariantMap oneMovie(const QString &path);
+class Library final : public QObject {
+    friend class Captions;
+    Captions *subs;
+    Q_OBJECT
+    Q_PROPERTY(QObject *captions READ captionService CONSTANT)
+    Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
+    Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
+    Q_PROPERTY(int titleRevision READ titleRevision NOTIFY titlesChanged)
+    Q_PROPERTY(QVariantList jobs READ jobs NOTIFY downloadsChanged)
+    Q_PROPERTY(QVariantMap transferStatus READ transferStatus NOTIFY downloadsChanged)
+    Q_PROPERTY(QVariantMap railActivity READ railActivity NOTIFY railActivityChanged)
+    Q_PROPERTY(QString status READ status NOTIFY updated)
+    Q_PROPERTY(QString filter READ filter NOTIFY updated)
+    Q_PROPERTY(bool enabled READ enabled NOTIFY updated)
+    Q_PROPERTY(QString runMode READ runMode NOTIFY policyChanged)
+    Q_PROPERTY(bool backgroundTransfers READ backgroundTransfers NOTIFY policyChanged)
+    Q_PROPERTY(bool scanOnStartup READ scanOnStartup NOTIFY policyChanged)
+    Q_PROPERTY(bool posters READ posters NOTIFY updated)
+    Q_PROPERTY(QVariantMap artwork READ artwork NOTIFY artChanged)
+    Q_PROPERTY(QVariantList searchSites READ searchSites NOTIFY searchSitesChanged)
+public:
+
+    Library(const QString &directory,const QString &worker,QObject *services=nullptr);
+    ~Library() override;
+    QVariantMap railActivity() const;
+    Q_INVOKABLE void popupMenu();
+    Q_INVOKABLE void activate(bool offline=false);
+    Q_INVOKABLE bool quiesce();
+    QString runMode()const{return prefs.value("policy/runMode","tasks").toString();}
+    bool backgroundTransfers()const{return prefs.value("policy/backgroundTransfers",true).toBool();}
+    bool scanOnStartup()const{return prefs.value("policy/scanOnStartup",true).toBool();}
+    Q_INVOKABLE void setRunMode(QString mode);
+    Q_INVOKABLE void setForeground(bool visible);
+    Q_INVOKABLE void eventFromHost(QString topic,QVariantMap data);
+    Q_PROPERTY(QUrl page READ page CONSTANT)
+    Q_PROPERTY(QUrl settingsPage READ settingsPage CONSTANT)
+    Q_PROPERTY(QString diagnostics READ diagnostics CONSTANT)
+    QString diagnostics()const{return !enabled()?"未启用":QFileInfo(helper+platform::worker).isFile()?"下载组件可用":"未找到下载组件";}
+    Q_PROPERTY(QString label READ label CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    QUrl page()const{return QUrl("qrc:/Panel.qml");}
+    QUrl settingsPage()const{return QUrl("qrc:/LibrarySettings.qml");}
+    QString label()const{return QStringLiteral("影视库");}
+    QString version()const{return QStringLiteral(LIBRARY_VERSION);}
+    Q_INVOKABLE QString preferenceText(QString key)const{return prefs.value(key).toString();}
+    Q_INVOKABLE void resizeList(int width){prefs.setValue("layout/libraryList",width);}
+    QVariant call(QString op,QVariantMap args={}) const;
+    QVariant state(QString name)const{return call("state").toMap().value(name);}
+    QObject *captionService() const;
+    QVariantList movies() const { return visible; }
+    QVariantList aliases() const;
+    int titleRevision()const{return revision;}
+    Q_INVOKABLE QVariantList resolveTitles(const QVariantList &titles) const;
+    Q_INVOKABLE bool matchesTitle(const QString &text,const QString &query,const QStringList &titles) const;
+    QVariantList jobs() const;
+    QString status() const { return note; }
+    QString filter() const { return category; }
+    bool enabled() const { return installed("download"); }
+    QVariantList searchSites()const;
+    Q_INVOKABLE void editSearchSites();
+    QVariantMap artwork()const{return pictures;}
+    Q_INVOKABLE bool installed(const QString &key) const {return active.contains(key);}
+    Q_INVOKABLE QUrl modulePage(const QString &key)const;
+    Q_INVOKABLE QByteArray sanitizeShare(QString path){
+        QProcess p;p.start(helper+platform::worker,QStringList{});
+        p.write(QJsonDocument(QJsonObject{{"share",path}}).toJson(QJsonDocument::Compact)+"\n");p.closeWriteChannel();
+        if(!p.waitForFinished(8000)||p.exitCode()||p.exitStatus()!=QProcess::NormalExit)return {};
+        return p.readAllStandardOutput();
+    }
+    bool posters() const { return prefs.value("grid",true).toBool(); }
+    Q_INVOKABLE void request(const QString &op,const QString &value,int index);
+    Q_INVOKABLE void action(const QString &key,int id=0);
+    Q_INVOKABLE void search(const QString &words,bool download);
+    Q_INVOKABLE void preference(const QString &key,bool value);
+    bool smoke(const QString &path);
+    bool smokeTransfer();
+    void scan();
+    Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge").toBool();}
+    void listenBookmarks(quint16 port=52522);
+    quint16 bookmarkPort=0;
+    Q_INVOKABLE bool autoMatch() const {return prefs.value("autoMatch",false).toBool();}
+signals:
+    void toast(QString text,bool joined);
+    void artChanged();
+    void titlesChanged();
+    void searchSitesChanged();
+    void resultsReady(QVariantList rows,QString message,bool waiting);
+    void openDownloads();
+    void updated();
+    void downloadsChanged();
+    void railActivityChanged();
+    void policyChanged();
+    void scanned();
+    void showRoom();
+private:
+
+    QPointer<QObject> host;
+    bool started=false,draining=false;
+    bool foreground=false,opened=false,scannedOnOpen=false,listening=false;
+    bool transfersHeld()const{return !foreground&&(!backgroundTransfers()||(!opened&&runMode()=="demand"));}
+    void applyActivity();
+    QFutureWatcher<QVariantMap> preparing;
+    QStringList active;
+    QMap<int,QJsonObject> links;
+    void readBookmarks();
+    void addWebRows();
+    void linkAction(int id,QString op);
+    QJsonObject bookmark(QJsonObject request);
+    QVariantMap pictures;
+    QVariantMap titleRecords;
+    int revision=0;
+    QTimer titleRefresh;
+    void rememberTitle(QVariantMap metadata);
+    void indexTitles(QVariantList &rows)const;
+    void editAliases(const QVariantMap &row);
+    QString apiToken;
+    QSet<QString> lookedUp;
+    QMap<QString,QVariantMap> artQueue;
+    QString focusedArt;
+    QTimer artTimer;
+    bool autoArtwork()const;
+    void queueArtwork(QString key,QString title,QString year,bool animation,bool series);
+    void nextArtwork();
+    void retrieveArtwork(const QString &key,QVariantMap query,bool anime);
+    void artMenu(const QString &key,int id);
+    void imageSettings();
+    void refreshPictures();
+    void onlinePictures(QString key,QString title,bool interactive,bool bangumi);
+    void storeImage(QString key,QString kind,QByteArray data,bool manual);
+    QHash<QString,QPair<QString,QString>> inferred;
+    void classifyWorks();
+    QVariantMap decorate(QVariantMap row) const;
+    void organizeSettings();
+    void migrationWizard();
+    void filingHistory();
+    void deleteLocal(const QVariantMap &row,bool permanent);
+    void cacheCleanup();
+    void recordCacheLinks(const Filing &j);
+    QString pairedCache(const QString &target,bool *unverified=nullptr) const;
+    int seedingJob(const QString &path) const;
+    bool fileInUse(const QString &path,bool allowSeed=false) const;
+    QString planBlock(const Filing &job) const;
+    void rememberFiling(const Filing &job,const QVariantMap &row);
+    void fileMenu(const QVariantMap &row);
+    void filePlans(QList<Filing> plans,bool ask=true);
+    void nextFiling();
+    void automaticFiling();
+    void scanForNew();
+    void importRoots();
+    Filing plan(const QVariantMap &row,QString task={})const;
+    void startHistory();
+    void undoMove();
+    void verifyDuplicates();
+    QFutureWatcher<QSet<int>> verifier;
+    QSet<int> duplicates;
+    QFutureWatcher<QString> filing;
+    QList<Filing> waiting;
+    Filing current;
+    QStringList pendingRoots;
+    QString playingPath,filingNote;
+    bool filingActive=false,paused=false;
+    std::shared_ptr<std::atomic_bool> abortFile=std::make_shared<std::atomic_bool>(false);
+    QTimer monitor;
+    QSet<QString> stable, filingAttempts;
+    const QString home, helper;
+    mutable QSettings prefs;
+    QString note, category="全部影片", query, taskQuery;
+    QVariantList library,visible;
+    QFutureWatcher<ScanResult> watcher;
+    QVariantMap opening;
+    std::shared_ptr<std::atomic_bool> stop=std::make_shared<std::atomic_bool>(false);
+    bool refresh=false, quitting=false;
+    QMap<int,QJsonObject> tasks,retainedDownloads;
+    void includeDownloadRoots(QStringList &roots) const;
+    void markDownloadSources();
+    void localVideoDeleted(const QString &path);
+    bool downloadInUse(const QString &path) const;
+    QMap<int,QProcess*> workers;
+    // Requested order includes running downloads and seeds. A user pause removes the id.
+    QList<int> transferOrder;
+    bool queuePaused=false,dispatching=false,offlineTransfers=false;
+    QVariantMap transferStatus() const;
+    int activeLimit() const;
+    void saveTransferOrder();
+    void dispatchTransfers();
+    void launchJob(int id);
+    void pauseQueue(bool pause);
+    void moveQueued(int id,int direction);
+    bool checkpointFailed=false;
+    QSet<int> transferAlerts;
+    QMap<int,bool> removals;
+    QMap<int,QFutureWatcher<QString>*> cleaning;
+    void removeJob(int id,bool clean);
+    void finishRemoval(int id);
+    void retired(int id,QString error);
+    QString cleanupBlock(int id) const;
+    bool attachTorrent(int id,const QByteArray &data);
+    void stopWorker(int id,bool restart=false,bool retain=false);
+    void render();
+    void filmMenu(int id);
+    void play(QVariantMap item,bool announce=false,bool automatic=false);
+    void publishCatalogue();
+    void loadJobs();
+    void addJob(bool magnet,QString source={},QString title={});
+    bool setMediaRoot(const QString &path, const QString &watch);
+    QString requireMediaRoot();
+    static class QLineEdit *folderField(class QFormLayout &form,QString label,QString value);
+    QNetworkAccessManager network;
+    int generation=0, awaiting=0;
+    QString lastSearch;
+    void searchArtwork(const QString &value);
+    QHash<QString,int> sourceRows;
+    QSet<QString> fetchingTorrents;
+    void tryTorrent(QStringList urls,QString source,QString title);
+    QVariantList sources;
+    QStringList notices;
+    void cancelSearch();
+    QNetworkReply *fetch(const QUrl &url,int limit,std::function<void(QByteArray,QString)> callback,QByteArray body={});
+    void findResources(const QString &text);
+    void jobMenu(int id);
+    void startJob(int id);
+    void readJob(int id);
+    void saveJob(int id);
+    void applyLimits();
+    void downloadSettings(int id=0);
+    void completeDownload(int id);
+    void stopJob(int id);
+    void chooseFiles(int id,QVariantList files,QProcess *owner);
+    void saveRoot(const QString &path);
+    void notify(const QString &s) { note=s; emit updated(); }
+};

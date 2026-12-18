@@ -17,6 +17,14 @@ class AddonManager final : public QObject {
     Q_PROPERTY(QStringList subscriptions READ subscriptions NOTIFY changed)
     Q_PROPERTY(QStringList removed READ removed NOTIFY changed)
     Q_PROPERTY(QStringList pending READ pending NOTIFY changed)
+    Q_PROPERTY(QVariantList managed READ managed NOTIFY changed)
+    QPointer<QObject> host,service;
+    QMap<QString,QString> bundles;
+    QString mounted,liveId;
+    QList<void *> pins;
+    void (*attachService)(QObject *,QWindow *,QSystemTrayIcon *)=nullptr;
+    bool park();
+    bool activate(const QString &id,const QString &hash);
     QString profile,base,notice;
     QSettings settings;
     QQmlApplicationEngine &engine;
@@ -28,6 +36,7 @@ class AddonManager final : public QObject {
         QString id,digest;
         QObject *plugin;
         Check verify;
+        QString label;
     };
     QList<Loaded> live;
     QStringList forgotten,updates,queue,summary;
@@ -38,12 +47,17 @@ class AddonManager final : public QObject {
     void request(QUrl url,QByteArray expected={},bool silent=false,QString requiredId={});
     void next();
     void restore();
-    bool mount(QString id,QString name);
+    bool mount(QString id,QString name,bool wake=false);
+    int slotIndex(const QString &)const;
     bool importFile(QString path,QByteArray expected={});
     QObject *find(const QString &id)const;
 public:
     AddonManager(QString dir,QQmlApplicationEngine &qml,bool test,QNetworkAccessManager *transport=nullptr);
     ~AddonManager() override;
+    QVariantList managed()const;
+    Q_INVOKABLE bool manage(QString id,QString op);
+    bool stage(const QString &file){return isolated&&importFile(file);}
+    void bootstrap(QObject *,QString);
     void attach(QWindow *,QSystemTrayIcon *);
     int check(QApplication &,const QString &path);
     static void releaseTestImage();
@@ -58,6 +72,9 @@ public:
     Q_INVOKABLE void subscribe();
     Q_INVOKABLE void refresh(QString id);
     Q_INVOKABLE void forget(QString id);
+    Q_INVOKABLE bool wake(QString id);
+    Q_INVOKABLE void startup(QString id,bool lazy);
+    Q_INVOKABLE void panelAction(QString id,bool install,bool on);
     Q_INVOKABLE void unsubscribe(QString id);
 signals:
     void changed();

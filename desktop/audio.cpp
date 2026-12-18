@@ -463,7 +463,10 @@ bool VoiceAudio::decode(quint32 session,qint64 now){
     double scale=speaker.gain.update(rms,d.profile.balance);
     if(rms*scale*d.volume*d.levels.value(session,100)/100.>55&&now-speaker.announced>=100){
         if(d.priority.contains(session))d.priorityAt=now;
-        emit audible(session,speaker.serial);speaker.announced=now;
+        // Display the remote envelope before automatic loudness balancing.
+        // No PCM leaves the audio thread for the meter.
+        const int strength=qBound(1,qRound(20.*std::log10(1.+rms/32.)*1.8),100);
+        emit audible(session,speaker.serial,strength);speaker.announced=now;
     }
     if (!d.hasOutput()) return true;
     for(int i=0;i<n;++i)pcm[i]=short(std::clamp(scale*pcm[i],-32768.,32767.));

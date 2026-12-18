@@ -211,7 +211,7 @@ void Voice::action(QString op,int id,QString value){
     else if((op=="mute"||op=="ignore"||op=="friend"||op=="note")&&member&&id!=session){
         const auto key=op+"/"+userKey(id);
         if(op=="note")config.setValue(key,value.trimmed().left(60));
-        else config.setValue(key,!config.value(key).toBool());
+        else config.setValue(key,!memberPreference(op,id).toBool());
         userConfig(id);
     }else if(op=="channel"&&room)detail(op,id);
     else if(op=="person"&&member)detail(op,id);

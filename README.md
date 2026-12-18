@@ -2,11 +2,11 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-**v1.2.0** · [Windows x64 安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.0/CineSync-v1.2.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.0/CineSync-v1.2.0-win64.zip) · [发行页和校验文件](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.2.0) · [Windows 使用说明](desktop/README.md) · [构建指南](BUILD.md)
+**CineSync v1.2.2 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.2/CineSync-v1.2.2-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.2/CineSync-v1.2.2-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.2/CineSync-v1.2.2-SHA256SUMS.txt)
 
-**Windows 升级提示**　从 v1.1.1 或更早版本升级，请完全退出后手动安装一次。v1.2.0 起在「设置 → 关于与更新」通过独立更新分支检查新版。
+[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.2.2) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
 
-当前仅发布 Windows x64 版本。macOS 暂停维护，保留[历史源码和构建说明](BUILD.md)。
+当前提供 Windows 10 和 11 的 64 位版本。可在「设置 → 关于与更新」检查新版。macOS 暂停维护。
 
 ![同步观影房间、座位与播放控制](docs/room.png)
 
@@ -17,12 +17,18 @@
 3. 各自选择本地文件，或绑定浏览器视频。本地播放使用 PotPlayer。同步播放、暂停和跳转。片头长度不同可以做音频对齐或手动微调。房间不会把本地视频传给其他人。
 4. 想一起聊天时连接 Mumble，首次连接请核对服务器证书指纹。可按键说话、单独调整成员音量，或在影厅里选座，开启空间音效。
 
+## 语音和模组
+
+- 在「设置 → 语音设置 → 数据迁移」预览 Mumble 的服务器和身份，确认后再导入。原配置保留。加入和退出提示音可分别选择或关闭。
+- 顶部标签可拖动排序、固定或关闭。折叠侧栏的模组区后，每个正在工作的模组占一个图标。绿灯表示运行中，蓝灯表示处理中，红灯表示需要处理，空闲时熄灯。
+- 在「设置 → 模组管理」选择运行方式。模组可按需加载、随任务在后台运行或保持常驻，实际选项由模组提供。
+
 ## 影视库
 
-内置影视库 v1.1.2，版本号独立于桌面端。可在「设置 → 模组管理 → 影视库」检查签名更新。
+随附[影视库 1.0.4](addons/library/README.md)，下载器包含在同一个签名模组内。首次使用无需单独下载。要独立检查更新，在「设置 → 模组管理 → 订阅模组」粘贴[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，或[下载本地模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)后选择「加载本地模组」。切换版本后请完全退出并重新启动客户端。
 
 - **本地资源**按作品、季和集归组，双击集号播放。也能把网页收藏为观看入口，下次从同一部作品回到保存的网址。
-- **字幕**支持识别内嵌字幕和外挂文件。选好影片或集数，点击「字幕」可在线查找、导入或整季补全。默认提供三个免密钥来源，详见[字幕使用说明](desktop/SUBTITLES.md)。
+- **字幕**支持识别内嵌字幕和外挂文件。选好影片或集数，点击「字幕」可在线查找、导入或整季补全。默认提供三个免密钥来源，详见[字幕使用说明](addons/library/SUBTITLES.md)。
 - **搜索资源**先选作品，再按字幕组、集数、版本或画质挑选。在「设置 → 影视库 → 管理网站」中管理来源。
 - **下载管理**支持种子和磁力链接。自动整理可指定目标目录，默认保留下载源。请只获取和分享已获授权的资源。
 
@@ -32,7 +38,7 @@
 
 只看本地文件可以跳过此步骤。在「设置 → 浏览器扩展」找到 Chrome 或 Edge，点击「加载扩展」。在浏览器扩展管理页开启开发者模式，选择「加载已解压的扩展程序」，粘贴已复制的目录路径，再刷新视频页。
 
-浏览器扩展重新编号为 1.2.0。若已加载 2.9.x，请先在浏览器中移除旧扩展，再从新版客户端点击「加载扩展」，重新加载上述固定目录一次。之后客户端启动时会将内置扩展更新到这个位置，浏览器扩展空闲时自行重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
+随附浏览器扩展 1.2.0。桌面端启动时会更新固定目录下的扩展，浏览器在扩展空闲时重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
 
 首次追剧时点击工具栏的「收藏当前页」，确认片名和分类。保持桌面影视库运行，在同一站点播放后面的集数，扩展会更新观看入口和集号。回看旧集不自动回退。可在扩展弹窗里单独关闭某部作品的自动追集。自动追集不记录播放秒数。
 

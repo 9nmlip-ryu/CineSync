@@ -28,7 +28,7 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
     config.setValue("light",!voice);
     config.sync();
     CHECK(config.status()==QSettings::NoError);
-    Desktop desk(path,"");
+    Desktop desk(path);
     QStringList warnings;
     QQmlApplicationEngine engine;
     QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){
@@ -82,16 +82,12 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
         QTest::qWait(240);CHECK(prefs->grabWindow().save("settings-no-voice.png"));
     }
     CHECK(go(999,false));
-    CHECK(go(11)&&!has("扫描与迁移")&&has("toggleLocalAddon-library")==installed);
-    auto install=get("installLocalAddon-library");
-    CHECK(install&&install->property("text").toString()==(installed?"卸载":"安装"));
+    CHECK(go(11)&&!has("扫描与迁移")&&!has("toggleLocalAddon-library")&&!has("installLocalAddon-library"));
     if(snapshot&&sync&&!installed&&voice){
         QTest::qWait(240);CHECK(prefs->grabWindow().save("settings-no-library.png"));
     }
     // Changes affecting bundled pages only take effect in the next process.
     desk.setModuleEnabled("sync",!sync);
-    if(installed)desk.setModuleEnabled("library",!library);
-    else desk.toggleModule("library");
     CHECK(has("preference6")==sync&&has("preference12")==library);
     CHECK(desk.modules().last().toMap()["pending"].toBool());
     prefs->close();
@@ -108,13 +104,13 @@ int main(int argc,char **argv){
     QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyhbd.ttc");
     app.setFont(QFont("Microsoft YaHei",10));
 #endif
-    for(bool voice:{true,false})for(bool sync:{true,false})for(int state:{0,1,2}){
+    for(bool voice:{true,false})for(bool sync:{true,false})for(int state:{0}){
         QTemporaryDir profile;
         if(!profile.isValid()||!checkSettings(profile.path(),voice,sync,state!=0,state==2,
             app.arguments().contains("--snapshot")))return 1;
-        Desktop restarted(profile.path(),"");
+        Desktop restarted(profile.path());
         if(restarted.installed("voice")!=voice||restarted.installed("sync")==sync||
-           restarted.installed("library")!=(state!=2))return 1;
+           restarted.workspace())return 1;
     }
     return 0;
 }

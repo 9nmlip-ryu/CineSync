@@ -43,7 +43,7 @@ bool Desktop::syncExtension(bool manual) {
         browserStatus=message;emit extensionChanged();return ok;
     };
     if(!manual&&!prefs.value("extensionAuto",true).toBool())return finish("已关闭随客户端更新");
-    if(!manual&&!installed("library")&&!installed("sync"))return finish("网页功能未启用");
+    if(!manual&&!workspace()&&!installed("sync"))return finish("网页功能未启用");
     const QString target=extensionPath();
     QLockFile lock(target+".lock");
     if(!lock.tryLock())return finish("扩展目录正被使用，请稍后重试");

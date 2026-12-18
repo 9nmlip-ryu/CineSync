@@ -10,6 +10,10 @@
 #include <QTextDocumentFragment>
 #include <QtEndian>
 #include <QSslCertificate>
+#include <QSslKey>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QRegularExpression>
@@ -44,12 +48,14 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     elapsed.start();loadSettings();
     cacheTimer.setSingleShot(true);cacheTimer.setInterval(180);
     connect(&cacheTimer,&QTimer::timeout,this,&Voice::cacheChannels);
-    connect(&sound,&VoiceAudio::audible,this,[this](int id,quint64 serial){
-        auto it=users.constFind(id);
+    connect(&sound,&VoiceAudio::audible,this,[this](int id,quint64 serial,int strength){
+        auto it=users.find(id);
         if(!online()||dataOnly||deaf||it==users.cend()||it->serial!=serial||it->muted||!it->percent||id==session)return;
         auto now=elapsed.elapsed();
         if(!activity.contains(id)||now-activity[id]>260)utterance[id]=now;
         activity[id]=now;
+        it->amplitude=strength;
+        emit speakerLevel(id,strength);
         if(now-utterance[id]>=80)hearing=now;
     },Qt::QueuedConnection);
     connect(&sound,&VoiceAudio::quality,this,[this](int rate,int ms,int delay,int fec,int plc,int dropped){
@@ -146,6 +152,9 @@ QVariantMap Voice::info()const{
         person["friendMark"]=it->friendMark;person["note"]=it->note;person["avatar"]=it->avatar;
         person["priority"]=it->priority;person["recording"]=it->recording;person["registered"]=it->registration>=0;
         person["directed"]=speaking.contains(it.key())&&elapsed.elapsed()-it->directed<600;
+        // The first level can arrive before the sidebar creates a speaking row.
+        if(speaking.contains(it.key())&&elapsed.elapsed()-activity.value(it.key(),-1000)<160)
+            person["amplitude"]=it->amplitude;
         all<<person;
         if(it->channel==current())people<<person;
     }
@@ -245,7 +254,23 @@ void Voice::trust(const QString &fingerprint){
 void Voice::authorize(){
     authenticated=true;heardAt=elapsed.elapsed();
     send(0,num(1,0x010400)+str(2,"CineSync")+str(3,QSysInfo::kernelType()=="darwin"?"macOS":"Windows"));
-    send(2,str(1,nick)+(pass.isEmpty()?QByteArray():str(2,pass))+num(5,1));
+    QByteArray access;
+    if(socket&&socket->property("savedProfile").toBool()&&!expected.isEmpty()){
+        const auto prefix="profiles/"+endpoint+"/";
+        if(pass.isEmpty()&&config.value(prefix+"mumbleNick").toString()==nick){
+            protectedPass=config.value(prefix+"mumblePassword").toByteArray();
+            pass=QString::fromUtf8(vault(protectedPass,true));
+        }
+        const auto key=socket->peerCertificate().publicKey().toDer();
+        if(!key.isEmpty()&&config.contains(prefix+"mumbleTokens")){
+            // Mumble's lookup key only. TLS trust still requires the SHA-256 certificate pin.
+            const auto digest=QCryptographicHash::hash(key,QCryptographicHash::Sha1).toHex();
+            auto saved=QJsonDocument::fromJson(vault(config.value(prefix+"mumbleTokens").toByteArray(),true)).object();
+            auto tokens=saved.value(QString::fromLatin1(digest)).toArray();
+            for(const auto &value:tokens)access+=str(3,value.toString());
+        }
+    }
+    send(2,str(1,nick)+(pass.isEmpty()?QByteArray():str(2,pass))+access+num(5,1));
     pass.clear();notice="验证中…";emit changed();read();
 }
 void Voice::stop(const QString &s){
@@ -315,7 +340,7 @@ QString Voice::summary()const{
         return QString("%1（%2 包，迟到 %3）").arg(total?QString::number(100.*lost/total,'f',1)+"%":"—").arg(total).arg(count(prefix+"Late"));
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
-    return QString("CineSync v1.2.0 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v1.2.2 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),udp.active?"UDP":"TCP",ms(udp.tcpPing),ms(udp.udpPing),line("up"),line("down"))
         .arg(sentUdp).arg(sent-sentUdp).arg(udp.udpCount).arg(udp.tcpCount).arg(udp.switches).arg(networkEvents().mid(0,20).join("\n"))+"\n"+qualitySummary;
 }

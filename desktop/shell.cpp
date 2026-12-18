@@ -160,7 +160,7 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
     else if(key=="notify/volume")prefs.setValue(key,qBound(0,value,100));
-    else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,2));
+    else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,3));
     else return;
     emit updated();
 }
@@ -254,12 +254,29 @@ void Desktop::alerts(bool isVoice,QVariantMap state){
     auto &last=isVoice?lastVoice:lastRoom;
     auto current=state["members"].toList();
     auto channel=state["channel"].toInt();
-    if(!state["online"].toBool()||last.isEmpty()||(isVoice&&channel!=lastChannel)){
-        if(isVoice)lastChannel=channel;last=current;return;
+    auto &connected=isVoice?wasVoiceOnline:wasRoomOnline;
+    const bool online=state["online"].toBool();
+    const bool alerts=prefs.value(isVoice?"notify/voice":"notify/movie",true).toBool();
+    auto cue=[&](bool joined){
+        if(!alerts||state["demo"].toBool())return;
+        const auto audio=voice.info();
+        if(audio["online"].toBool()&&audio["deaf"].toBool())return;
+        int style=qBound(0,prefs.value(joined?"notify/in":"notify/out",1).toInt(),3);
+        int volume=qBound(0,prefs.value("notify/volume",30).toInt(),100);
+        if(!style||!volume)return;
+        emit cuePlayed(joined,style,volume);
+        if(qApp->platformName()!="offscreen")sound(style,volume,joined);
+    };
+    // Snapshot the roster on entry. A channel move plays just the arrival cue.
+    if(connected!=online||!online||(isVoice&&channel!=lastChannel)){
+        if(connected!=online||online)cue(online);
+        connected=online;
+        if(isVoice)lastChannel=channel;
+        last=current;
+        return;
     }
     if(current==last)return;
     auto prior=last;last=current;
-    bool alerts=prefs.value(isVoice?"notify/voice":"notify/movie",true).toBool();
     auto names=[isVoice](QVariantList rows){
         QMap<QString,QString> out;
         for(auto r:rows){auto m=r.toMap();out[m[isVoice?"id":"uid"].toString()]=m["name"].toString();}
@@ -277,7 +294,7 @@ void Desktop::alerts(bool isVoice,QVariantMap state){
         if(prefs.value("notify/popup",true).toBool())
             emit memberAlert(joined,changes.first()+(changes.size()>1?QString(" 等 %1 人").arg(changes.size()):QString()),
                              isVoice?"语音频道":"观影房间");
-        if(!voice.info()["deaf"].toBool())sound(prefs.value(joined?"notify/in":"notify/out").toInt(),prefs.value("notify/volume",30).toInt(),joined);
+        cue(joined);
     }
 }
 bool Desktop::betaBuild()const{return qApp->property("betaBuild").toBool();}
@@ -322,7 +339,7 @@ void Desktop::shellOptions(QString op){
     if(op=="addServer"&&installed("voice")){voice.connectionDialog("",64738,-1,prefs.value("nickname","我").toString());return;}
     if(op=="listen-in"||op=="listen-out"){
         bool joined=op=="listen-in";
-        sound(prefs.value(joined?"notify/in":"notify/out").toInt(),prefs.value("notify/volume",30).toInt(),joined);return;
+        sound(prefs.value(joined?"notify/in":"notify/out",1).toInt(),prefs.value("notify/volume",30).toInt(),joined);return;
     }
     if(op=="stereo"){sound(1,35,true,true);return;}
     if(op=="legacy"){importBeta();return;}
@@ -334,14 +351,13 @@ void Desktop::shellOptions(QString op){
         form.addRow("Qt",new QLabel(qVersion()));
         form.addRow("TLS 加密连接",new QLabel(QSslSocket::supportsSsl()?QSslSocket::activeBackend():"不可用"));
         form.addRow("影视库数据库",new QLabel(QSqlDatabase::isDriverAvailable("QSQLITE")?"可用":"驱动缺失"));
-        form.addRow("下载组件",new QLabel(!enabled()?"未启用":QFileInfo(helper+platform::worker).isFile()?"可用":"未找到"));
+        if(auto p=workspace())form.addRow(p->property("label").toString(),new QLabel(p->property("diagnostics").toString()));
         form.addRow(QString("%1").arg(platform::player),new QLabel(locatePlayer(prefs.value("player").toString()).isEmpty()?"未找到，请在播放设置指定":"已找到"));
         QTemporaryFile probe(home+"/.check-XXXXXX");
         form.addRow("配置目录",new QLabel(probe.open()?"可写":"不可写"));
         form.addRow("Opus 编解码",new QLabel(test.decoded()?"正常":"不可用"));
         form.addRow("RNNoise",new QLabel(VoiceAudio::noiseAvailable()?"可用":"不可用"));
         form.addRow("音轨读取",new QLabel(QFileInfo::exists(QCoreApplication::applicationDirPath()+platform::ffmpeg)?"可用":"未找到"));
-        form.addRow("收藏扩展",new QLabel(bookmarkPort?"本机服务正常":"未启动"));
         form.addRow("设备数量",new QLabel(QString("输入 %1   输出 %2").arg(VoiceAudio::devices(true).size()).arg(VoiceAudio::devices(false).size())));
         VoiceAudio local(false);
         if(betaBuild()){
@@ -398,7 +414,7 @@ void Desktop::shellOptions(QString op){
     }
     auto volume=new QSpinBox;volume->setRange(0,100);volume->setValue(prefs.value("notify/volume",30).toInt());volume->setSuffix("%");form.addRow("音量",volume);
     for(auto key:QStringList{"in","out"}){
-        auto effect=new QComboBox;effect->setObjectName(key);effect->addItems({"关闭","轻铃","木琴","水滴"});effect->setCurrentIndex(prefs.value("notify/"+key,0).toInt());
+        auto effect=new QComboBox;effect->setObjectName(key);effect->addItems({"关闭","轻铃","木琴","水滴"});effect->setCurrentIndex(prefs.value("notify/"+key,1).toInt());
         auto preview=new QPushButton("试听");auto row=new QHBoxLayout;row->addWidget(effect);row->addWidget(preview);form.addRow(key=="in"?"加入":"退出",row);
         connect(preview,&QPushButton::clicked,&box,[=]{sound(effect->currentIndex(),volume->value(),key=="in");});
     }

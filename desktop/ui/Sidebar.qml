@@ -157,17 +157,18 @@ Rectangle {
         MenuItem {text:"连接";onTriggered:voice.server("join",rail.profile)}
         MenuItem {text:"编辑服务器";onTriggered:voice.server("edit",rail.profile)}
         MenuItem {text:"身份与证书";onTriggered:voice.server("identity",rail.profile)}
+        MenuItem {visible:Qt.platform.os==="windows";text:"从 Mumble 导入…";onTriggered:voice.importMumble()}
         MenuItem {text:"移除入口";onTriggered:voice.server("remove",rail.profile)}
     }
     Item {
         id:sections
-        anchors {top:parent.top;topMargin:10;left:parent.left;right:parent.right;margins:12;bottom:library.top;bottomMargin:8}
+        anchors {top:parent.top;topMargin:10;left:parent.left;right:parent.right;margins:12;bottom:addonRail.top;bottomMargin:3}
         Item {
             id:voices
             width:parent.width;visible:rail.shell.hasVoice;clip:true
             height:!visible?0:rail.shell.voiceFold?32:!rail.both?rail.available:rail.shell.roomFold?rail.available-32:
                    Math.max(84,Math.min(rail.available-84,rail.available*rail.shell.split))
-            Behavior on height {enabled:!divider.pressed;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+            Behavior on height {enabled:!divider.pressed&&!addonRail.resizing;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
             Section {id:voiceHeading;width:parent.width;chat:true}
             Field {
                 id:search;anchors.top:voiceHeading.bottom;width:parent.width-(showHidden.visible?45:0)
@@ -211,8 +212,37 @@ Rectangle {
                         }
                         Txt {text:(row.recording?"录音 · ":"")+(row.directed?"定向 · ":"")+(row.priority?"优先 · ":"")+(row.friendMark?"★ ":"")+(row.muted?"静音 · ":"")+(row.note||row.name)+(row.badge?"  ("+row.badge+")":"");Layout.fillWidth:true;color:row.active||row.talking?Theme.green:row.profile?Theme.dim:Theme.ink}
                         Icon {visible:!!row.channel&&row.id!==rail.talk.channel&&rail.talk.canListen;name:"head";size:18;tint:row.listening?Theme.green:Theme.dim}
-                        Icon {visible:!!row.person&&(!!row.deaf||!!row.mute||!!row.talking);size:row.talking?22:16
-                            name:row.deaf?"deaf":row.mute?"mute":"talk";tint:row.talking?Theme.green:Theme.dim}
+                        Icon {visible:!!row.person&&(!!row.deaf||!!row.mute);size:16
+                            name:row.deaf?"deaf":"mute";tint:Theme.dim}
+                        Item {
+                            id:wave
+                            objectName:row.person?"speakerWave"+row.id:""
+                            visible:!!row.person&&!!row.talking&&!row.deaf&&!row.mute&&!row.muted
+                            implicitWidth:24;implicitHeight:24
+                            property var levels:[0,0,row.amplitude||0,0,0]
+                            Component.onCompleted:if(visible&&row.amplitude)fade.restart()
+                            function sample(value){
+                                levels=[levels[1],levels[2],levels[3],levels[4],Math.min(100,value)]
+                                fade.restart()
+                            }
+                            onVisibleChanged:if(!visible){fade.stop();levels=[0,0,0,0,0]}
+                            Timer {id:fade;interval:155;onTriggered:wave.levels=[0,0,0,0,0]}
+                            Connections {
+                                target:wave.visible?voice:null
+                                function onSpeakerLevel(session,strength){if(row.id===session)wave.sample(strength)}
+                                function onMeter(){if(row.id===rail.talk.session)wave.sample(Math.sqrt(voice.inputLevel)*10)}
+                            }
+                            Repeater {
+                                model:wave.visible?5:0
+                                Rectangle {
+                                    required property int index
+                                    anchors.verticalCenter:parent.verticalCenter
+                                    x:1+index*5;width:3;radius:1.5;color:Theme.green
+                                    height:3+wave.levels[index]*(.20-.035*Math.abs(index-2))
+                                    Behavior on height {NumberAnimation{duration:92;easing.type:Easing.OutCubic}}
+                                }
+                            }
+                        }
                     }
                     MouseArea {
                         id:mouse;anchors.fill:parent;hoverEnabled:true;acceptedButtons:Qt.LeftButton|Qt.RightButton
@@ -271,47 +301,11 @@ Rectangle {
             }
         }
     }
-    Btn {
-        id:library;objectName:"libraryEntry";visible:rail.shell.hasLibrary
-        x:12;width:parent.width-24;height:visible?32:0;anchors.bottom:providerList.top;anchors.bottomMargin:visible?7:0
-        symbol:"library";text:"影视库";pixels:16;alignLeft:true;checked:rail.shell.mode===0
-        onClicked:rail.shell.openPage(0)
-    }
-    Flickable {
-        id:providerList
-        x:12;width:parent.width-24;anchors.bottom:foot.top
-        height:Math.min(contentHeight,Math.floor(rail.height*.36))
-        contentHeight:providerRows.implicitHeight;clip:true
-        boundsBehavior:Flickable.StopAtBounds
-        ScrollBar.vertical:ScrollBar {policy:ScrollBar.AsNeeded}
-        Column {
-            id:providerRows;width:parent.width
-            Component.onCompleted:rail.shell.appendProviders(providerRows,entryFactory)
-            Connections {
-                target:rail.shell
-                function onProvidersChanged(){rail.shell.appendProviders(providerRows,entryFactory)}
-            }
-            Component {
-                id:entryFactory
-                Item {
-                    id:cell
-                    required property var dataRow
-                    width:providerRows.width;height:entry.active?44:0
-                    readonly property var plugin:dataRow.plugin
-                    Loader {
-                        id:entry
-                        objectName:cell.dataRow.page===5?"addonEntry":"addonEntry-"+cell.dataRow.id
-                        width:parent.width;height:active?37:0
-                        active:!!cell.plugin?.panel
-                        Component.onCompleted:setSource(cell.plugin.sidebar,{
-                            panel:Qt.binding(()=>cell.plugin?.panel||null),
-                            selected:Qt.binding(()=>rail.shell.mode===cell.dataRow.page)
-                        })
-                        Connections {target:entry.item;function onRequested(){rail.shell.openPage(cell.dataRow.page)}}
-                    }
-                }
-            }
-        }
+    AddonRail {
+        id:addonRail
+        anchors.bottom:foot.top;x:12;width:parent.width-24
+        shell:rail.shell
+        maxHeight:Math.max(76,foot.y-24-(rail.both?184:(shell.hasVoice||shell.hasSync)?88:0))
     }
     component Gain:Btn {
         id:gain

@@ -32,7 +32,7 @@ QString linkForShare(QString value){
     for(QString k:{"v","p","t"})if(query.hasQueryItem(k))allowed.addQueryItem(k,query.queryItemValue(k));
     u.setQuery(allowed);u.setFragment({});return u.toString();
 }
-bool validName(QString n){return !n.isEmpty()&&n.size()<=180&&n==cleanName(n)&&QStringList{"ass","ssa","srt","vtt","torrent"}.contains(QFileInfo(n).suffix().toLower());}
+bool validName(QString n){return !n.isEmpty()&&n.size()<=180&&n==safeFileName(n)&&QStringList{"ass","ssa","srt","vtt","torrent"}.contains(QFileInfo(n).suffix().toLower());}
 }
 QImage decodedImage(QByteArray bytes);
 bool pictureDialog(QImage image,QString dest);
@@ -81,9 +81,9 @@ void Desktop::shareResource(){
         if(!validName(fi.fileName())||!f.open(QIODevice::ReadOnly)||f.size()>1024000||f.size()<=0){QMessageBox::warning(nullptr,"无法分享","文件无效或大于 1000 KiB");return;}
         auto raw=f.readAll();desc=fi.fileName();
         if(fi.suffix().toLower()=="torrent"){
-            QProcess p;p.start(helper+platform::worker,QStringList{});
-            p.write(QJsonDocument(QJsonObject{{"share",path}}).toJson(QJsonDocument::Compact)+"\n");p.closeWriteChannel();
-            if(!p.waitForFinished(8000)||p.exitCode()||p.exitStatus()!=QProcess::NormalExit||!(raw=p.readAllStandardOutput()).startsWith("d4:info")){
+            raw.clear();
+            if(workspace())QMetaObject::invokeMethod(workspace(),"sanitizeShare",Q_RETURN_ARG(QByteArray,raw),Q_ARG(QString,path));
+            if(!raw.startsWith("d4:info")){
                 QMessageBox::warning(nullptr,"无法分享","私有或无效的种子不能分享");return;
             }
             desc+="（已移除外部 Tracker）";

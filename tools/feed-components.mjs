@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {lstatSync, readdirSync, readFileSync} from "node:fs";
 import {join, sep} from "node:path";
+import {fileURLToPath} from "node:url";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
 
@@ -12,6 +13,14 @@ function scan(root) {
     for (const file of readdirSync(root, {recursive:true})) {
         const path = join(root,file), stat = lstatSync(path), rel = file.split(sep).join("/");
         if (stat.isDirectory()) continue;
+        // Keep the signed seed available for a first install or a reinstall.
+        // Startup never overwrites a user's selected provider with this seed.
+        if(rel==="app/addons/library.csaddon"&&stat.isFile()){
+            execFileSync(process.execPath,[fileURLToPath(new URL("./check-bundle.mjs",import.meta.url)),path]);
+            groups.runtime[rel]=hash(readFileSync(path));
+            continue;
+        }
+        if(rel.startsWith("app/addons/")||rel.startsWith("app/worker/"))throw Error("Unexpected file "+rel);
         if (!stat.isFile() || !/^(CineSync\.exe$|app\/|docs\/|extension\/)/.test(rel) ||
             /^(app\/addon\/)|(?:^|\/)(?:provider\.dll|Bridge\.exe|PersonalRuntime\.exe|private-build\.json|runtime-approval\.json)$/i.test(rel) ||
             /\.(ini|pem|pfx|key|dpapi|csaddon|csmodule|sys|sqlite|db|log|py|pyd|torrent|dmp|pdb)$/i.test(rel)) throw Error("Unexpected file "+rel);

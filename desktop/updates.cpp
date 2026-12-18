@@ -24,7 +24,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.2.0";
+constexpr auto version="1.2.2";
 constexpr auto feed="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/win-x64/";
 constexpr auto releasePublicKey="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=";
 constexpr qint64 maxBytes=400ll*1024*1024;
@@ -39,9 +39,15 @@ QList<int> versionParts(QString text){
     auto m=format.match(text);if(!m.hasMatch())return {};
     return {m.captured(1).toInt(),m.captured(2).toInt(),m.captured(3).toInt(),int(QStringList{"alpha","beta","rc",""}.indexOf(m.captured(4))),m.captured(5).toInt(),m.captured(6).toInt()};
 }
+// Both feeds carry a numeric version. Comparing an installed beta against
+// "X.Y.Z-beta.1" would offer the same beta on every check.
+bool hasUpdate(const QString &remote,bool installedBeta,const QString &channel){
+    if(remote==version)return installedBeta&&channel=="stable";
+    return versionParts(remote)>versionParts(version);
+}
 bool safe(QString rel){
     if(rel.isEmpty()||rel.size()>200||rel.contains('\\')||rel.contains(':')||rel.contains(QChar(0)))return false;
-    for(auto part:rel.split('/'))if(part.isEmpty()||part=="."||part==".."||cleanName(part)!=part)return false;
+    for(auto part:rel.split('/'))if(part.isEmpty()||part=="."||part==".."||safeFileName(part)!=part)return false;
     return true;
 }
 void require(bool valid,QString error){if(!valid)throw error;}
@@ -211,6 +217,9 @@ bool releaseTest(QUrl base,QString old){
 bool updateTest(const QUrl &fixture){
     if(safe("../bin")||safe("sub/C:/app")||safe("x/./file")||safe("/a")||!safe("worker/app.dll"))return false;
     if(versionParts(version)>=versionParts("3.0.0"))return false;
+    if(hasUpdate(version,true,"beta")||hasUpdate(version,false,"stable")||
+       !hasUpdate(version,true,"stable")||hasUpdate("0.0.1",true,"stable")||
+       !hasUpdate("3.0.0",true,"beta"))return false;
     try{
         validate("{}",R"({"key":"cinesync-release-20261217","sig":"bad"})","stable",{});
         return false;
@@ -268,7 +277,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
     auto w=new QFutureWatcher<QJsonObject>(desk);
     QObject::connect(w,&QFutureWatcher<QJsonObject>::finished,desk,[=]{
         desk->setProperty("checking",false);w->deleteLater();auto m=w->result();
-        if(m.contains("error")||versionParts(m["version"].toString())<=versionParts(version)){
+        if(m.contains("error")||!hasUpdate(m["version"].toString(),desk->betaBuild(),channel)){
             if(!automatic)QMessageBox::information(nullptr,"关于与更新",m["error"].toString("已是最新版本"));return;
         }
         if(automatic){emit desk->toast("发现新版，请打开关于与更新",true);return;}

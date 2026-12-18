@@ -1,5 +1,5 @@
 #include "desktop.h"
-#include "caption_io.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QThread>
@@ -128,7 +128,7 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
     quintptr verified=0;
     QString result="未确认播放器实例，请手动检查播放文件";
     const auto sub=record.value("subtitleFile").toString();
-    if (QProcess::startDetached(exe,CaptionIO::arguments(path,sub),QFileInfo(exe).absolutePath())) {
+    if (QProcess::startDetached(exe,(QStringList{QDir::toNativeSeparators(path)}+(sub.isEmpty()?QStringList{}:QStringList{"/sub="+QDir::toNativeSeparators(sub)})),QFileInfo(exe).absolutePath())) {
         QElapsedTimer wait;
         wait.start();
         bool found=false;

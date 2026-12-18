@@ -160,6 +160,13 @@ QString Voice::userKey(int id)const{
 void Voice::refreshVolumes(){
     for(auto it=users.cbegin();it!=users.cend();++it)userConfig(it.key());
 }
+QVariant Voice::memberPreference(const QString &key,int id,QVariant fallback) const{
+    const auto path=key+"/"+userKey(id);
+    if(config.contains(path))return config.value(path);
+    const auto hash=users.value(id).hash;
+    if(hash.isEmpty()||!config.value("profiles/"+endpoint+"/mumbleMembers").toBool())return fallback;
+    return config.value("mumbleMembers/"+profileKey(hash,0)+"/"+key,fallback);
+}
 void Voice::userConfig(int id){
     if(!users.contains(id))return;
     auto &user=users[id];
@@ -175,11 +182,11 @@ void Voice::userConfig(int id){
         }
         if(migrate)config.setValue("claimed/"+oldName,true);
     }
-    user.muted=config.value("mute/"+suffix).toBool();
-    user.ignored=config.value("ignore/"+suffix).toBool();
-    user.friendMark=config.value("friend/"+suffix).toBool();
-    user.note=config.value("note/"+suffix).toString();
-    int volume=user.muted?0:config.value("people/"+suffix,100).toInt();
+    user.muted=memberPreference("mute",id).toBool();
+    user.ignored=memberPreference("ignore",id).toBool();
+    user.friendMark=memberPreference("friend",id).toBool();
+    user.note=memberPreference("note",id).toString();
+    int volume=user.muted?0:memberPreference("people",id,100).toInt();
     const auto me=users.value(session);
     if(user.channel!=current()&&me.listening.contains(user.channel))
         volume=qRound(volume*me.factors.value(user.channel,1));
@@ -204,7 +211,7 @@ void Voice::memberVolume(int id){
     layout.addWidget(title);
     auto caption=new QLabel;layout.addWidget(caption);
     auto bar=new QSlider(Qt::Horizontal);bar->setObjectName("memberGain");bar->setAccessibleName("成员音量");
-    bar->setRange(0,200);bar->setValue(config.value("people/"+suffix,100).toInt());
+    bar->setRange(0,200);bar->setValue(memberPreference("people",id,100).toInt());
     caption->setText(QString("音量   %1%").arg(bar->value()));layout.addWidget(bar);
     auto reduce=new QComboBox;reduce->addItems({"跟随全局","关闭","适中","强"});
     reduce->setCurrentIndex(config.value("reduce/"+suffix,-1).toInt()+1);
@@ -316,8 +323,12 @@ void Voice::options(QString op){
     if(op=="servers"){
         QMenu menu;
         auto add=menu.addAction("添加并连接…");
+#ifdef Q_OS_WIN
+        auto migrate=menu.addAction("从 Mumble 导入…");
+#endif
         config.beginGroup("profiles");auto profiles=config.childGroups();config.endGroup();
         for(auto id:profiles){
+            if(!config.contains("profiles/"+id+"/server"))continue;
             auto key="profiles/"+id+"/";auto label=config.value(key+"server").toString()+":"+config.value(key+"port").toString();
             auto title=config.value(key+"title").toString();
             if(!title.isEmpty())label=title+"  ·  "+label;
@@ -327,6 +338,9 @@ void Voice::options(QString op){
         }
         auto a=menu.exec(QCursor::pos());if(!a)return;
         if(a==add)return connectionDialog("",64738,-1,nick);
+#ifdef Q_OS_WIN
+        if(a==migrate)return importMumble();
+#endif
         auto id=a->data().toString(),key="profiles/"+id+"/";
         if(a->text()=="身份与证书")return manageIdentity(id);
         if(a->text()=="移除入口"){
@@ -449,7 +463,11 @@ void Voice::server(QString op,QString id){
         auto h=config.value(k+"server").toString(),n=config.value(k+"name").toString();
         int p=config.value(k+"port",64738).toInt();
         if(op=="join"&&online()&&dataOnly&&h.compare(host,Qt::CaseInsensitive)==0&&p==port)setAudioEnabled(true);
-        else if(op=="join"&&!socket)enter(h,p,n,{});
+        else if(op=="join"&&!socket){
+            enter(h,p,n,{});
+            // Secrets are only eligible on the explicit saved-profile action.
+            if(socket&&endpoint==id)socket->setProperty("savedProfile",true);
+        }
         else connectionDialog(h,p,-1,n);
         return;
     }

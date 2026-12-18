@@ -185,7 +185,7 @@ QString Desktop::migrateBeta(const QString &source,bool identities,bool trust){
                 auto code=decoded.value(origin).toString();
                 if(code.isEmpty()||code.size()>256)continue;
                 auto encrypted=vault(code.toUtf8());
-                if(!encrypted.isEmpty())put(prefs,"codes/"+pathKey(origin),encrypted);
+                if(!encrypted.isEmpty())put(prefs,"codes/"+sessionKey(origin),encrypted);
             }
         }
     }

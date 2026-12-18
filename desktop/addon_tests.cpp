@@ -1,6 +1,7 @@
 #include "addon_manager.h"
 #include "desktop.h"
 #include <QFile>
+#include <QFontDatabase>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QNetworkReply>
@@ -56,6 +57,7 @@ public:
              {"sha256",QString::fromLatin1(QCryptographicHash::hash(lib,QCryptographicHash::Sha256).toHex())}};
         QJsonObject manifest{{"format","cine-addon/1"},{"id",name},{"label",name},{"platform","win-x64"},
             {"serial",revision},{"qt",qVersion()},{"abi","qt-mingw64-v1"},{"files",QJsonArray{file}}};
+        if(name.startsWith("lazy"))manifest["startup"]="demand";
         QByteArray body=QJsonDocument(manifest).toJson(QJsonDocument::Compact),sig(64,0);
         size_t n=sig.size();
         auto ctx=EVP_MD_CTX_new();
@@ -73,7 +75,7 @@ public:
 };
 static QQuickItem *panel(QObject *p){return p->property("panel").value<QQuickItem*>();}
 static int run(QApplication &app,QString dir,Catalog &net,int stage){
-    Desktop desk(dir,"");
+    Desktop desk(dir);
     QQmlApplicationEngine qml;
     AddonManager manager(dir,qml,false,&net);
     auto c=qml.rootContext();
@@ -127,6 +129,116 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         CHECK(QMetaObject::invokeMethod(b,"setInstalled",Q_ARG(bool,false)));
         CHECK(!panel(b)&&panel(a)&&w->property("mode")!=6);
         CHECK(QMetaObject::invokeMethod(b,"setInstalled",Q_ARG(bool,true))&&panel(b)&&panel(a));
+        // A dormant signed package must not execute its factory, even to
+        // create a sidebar entry. First use retains the original page ID.
+        for(int n=0;n<8;++n){
+            auto id="lazy"+QString::number(n);
+            address="https://fixtures.invalid/"+id+".json";
+            manager.subscribe();CHECK(settle());
+            auto stub=manager.providers().last().toMap();
+            CHECK(stub["id"]==id&&stub["dormant"].toBool()&&!stub["plugin"].value<QObject*>());
+            CHECK(!QFileInfo::exists(dir+"/external/"+id+"/sidebar.qml"));
+            manager.panelAction(id,false,false);CHECK(!manager.wake(id));
+            manager.panelAction(id,false,true);
+            CHECK(QMetaObject::invokeMethod(w,"openPage",Q_ARG(QVariant,stub["page"])));
+            CHECK(w->property("mode")==stub["page"]&&QFileInfo::exists(dir+"/external/"+id+"/sidebar.qml"));
+        }
+        w->resize(795,560);QTest::qWait(170);
+        auto viewport=w->findChild<QQuickItem*>("tabViewport");
+        if(!qEnvironmentVariableIsEmpty("CINESYNC_TAB_TEST_IMAGE"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_TAB_TEST_IMAGE"));
+        CHECK(viewport&&viewport->width()>0&&viewport->property("contentX").toReal()>0);
+        auto drag=[&](QPoint from,QPoint to){
+            QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,from);
+            QTest::mouseMove(w,to,40);
+            QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,to);
+            QTest::qWait(80);
+        };
+        auto last=viewport->mapToScene({viewport->width()-46,32}).toPoint();
+        drag(last,last-QPoint(99,0));
+        CHECK(w->property("openTabs").value<QJSValue>().toVariant().toList().at(6)==14);
+        QTest::mouseClick(w,Qt::MiddleButton,Qt::NoModifier,last);
+        CHECK(w->property("openTabs").value<QJSValue>().toVariant().toList().size()==7);
+        auto invoke=[&](const char *op,int n){
+            return QMetaObject::invokeMethod(w,op,Q_ARG(QVariant,QVariant(n)));
+        };
+        CHECK(invoke("togglePin",7)&&invoke("closeOthers",14));QTest::qWait(100);
+        CHECK(w->property("mode")==14&&w->property("openTabs").value<QJSValue>().toVariant().toList().size()==2);
+        auto active=manager.providers().last().toMap()["plugin"].value<QObject*>();
+        auto stillLoaded=panel(active);
+        w->requestActivate();CHECK(QTest::qWaitFor([&]{return w->isActive();},800));
+        QTest::keyClick(w,Qt::Key_W,Qt::ControlModifier);QTest::qWait(100);
+        CHECK(!active->property("foreground").toBool());
+        CHECK(w->property("mode")==7&&panel(active)==stillLoaded&&!stillLoaded->isVisible());
+        CHECK(invoke("openPage",14)&&stillLoaded->isVisible());
+        CHECK(QTest::qWaitFor([&]{return active->property("foreground").toBool();}));
+        auto fold=w->findChild<QQuickItem*>("foldModules"),entries=w->findChild<QQuickItem*>("moduleEntries");
+        CHECK(fold&&entries&&QMetaObject::invokeMethod(fold,"clicked")&&!entries->isVisible());
+        auto strip=w->findChild<QQuickItem*>("activeModules");
+        auto more=w->findChild<QQuickItem*>("moreModules");
+        auto lamp=w->findChild<QQuickItem*>("activity-alpha");
+        CHECK(strip&&more&&lamp&&!lamp->isVisible()&&!more->isVisible());
+        auto report=[](QObject *p,QString state,QString detail={}){
+            return p->setProperty("railActivity",QVariantMap{{"state",state},{"detail",detail}});
+        };
+        auto sim=manager.providers();
+        CHECK(report(a,"running","传输中")&&report(b,"busy","检查中"));
+        QTest::qWait(80);
+        // A Repeater gives its visual children the row as parentItem.
+        auto icon=[&](QString key)->QQuickItem*{
+            for(auto *i:strip->childItems())if(i->objectName()=="mini-"+key)return i;
+            return nullptr;
+        };
+        CHECK(icon("alpha")&&icon("bravo")&&!more->isVisible()&&icon("alpha")->property("tip").toString().contains("传输中"));
+        auto click=[&](QQuickItem *item,Qt::MouseButton button){
+            QTest::mouseClick(w,button,Qt::NoModifier,item->mapToScene(item->boundingRect().center()).toPoint());
+            QTest::qWait(50);
+        };
+        click(icon("alpha"),Qt::RightButton);
+        CHECK(a->property("quickInvoked").toBool()&&w->property("mode")==14);
+        click(icon("alpha"),Qt::LeftButton);
+        CHECK(w->property("mode")==5&&w->property("entryFold").toBool());
+        CHECK(report(a,"error","任务出错")&&icon("alpha")->property("tip").toString().contains("任务出错"));
+        for(int i=2;i<sim.size();i++)CHECK(report(sim[i].toMap()["plugin"].value<QObject*>(),"running","运行中"));
+        QTest::qWait(80);
+        CHECK(more->isVisible()&&more->property("text").toString().startsWith("+"));
+        CHECK(strip->width()<=strip->parentItem()->width()-34);
+        click(more,Qt::LeftButton);
+        auto popup=w->findChild<QObject*>("moduleOverflow");
+        CHECK(popup&&popup->property("visible").toBool());
+        auto view=popup->property("contentItem").value<QQuickItem*>();
+        CHECK(view);
+        QTest::qWait(120);
+        auto delegate=view->property("currentItem").value<QQuickItem*>();
+        CHECK(delegate&&delegate->isVisible());
+        if(!qEnvironmentVariableIsEmpty("CINESYNC_RAIL_SHOT"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_RAIL_SHOT"));
+        click(delegate,Qt::LeftButton);
+        CHECK(!popup->property("visible").toBool()&&w->property("mode").toInt()>6);
+        for(int i=1;i<sim.size();i++)CHECK(report(sim[i].toMap()["plugin"].value<QObject*>(),""));
+        CHECK(icon("alpha")&&!icon("bravo")&&!more->isVisible());
+        CHECK(QMetaObject::invokeMethod(fold,"clicked")&&entries->isVisible());
+        CHECK(lamp->isVisible()&&report(a,"")&&!lamp->isVisible());
+        CHECK(invoke("openPage",14));
+        CHECK(w->setProperty("entryHeight",110)&&entries->height()==110);
+        auto divider=w->findChild<QQuickItem*>("moduleDivider");
+        CHECK(divider);
+        const auto point=divider->mapToScene(divider->boundingRect().center()).toPoint();
+        drag(point,point-QPoint(0,32));
+        CHECK(entries->height()>110&&desk.preferenceText("layout/entryHeight").toInt()>110);
+        QList<int> cues;
+        const auto observeCues=QObject::connect(&desk,&Desktop::cuePlayed,&desk,[&](bool in,int effect,int volume){
+            if(volume>0)cues.append(in?effect:-effect);
+        });
+        desk.uiValue("notify/out",3);
+        desk.room.host("Local","127.0.0.1",0);
+        CHECK(QTest::qWaitFor([&]{return desk.room.online();},3000));
+        CHECK(cues==QList<int>{1});
+        desk.room.leave();
+        CHECK(cues==QList<int>({1,-3}));
+        desk.uiValue("notify/in",0);desk.uiValue("notify/out",0);
+        desk.room.host("Local","127.0.0.1",0);
+        CHECK(QTest::qWaitFor([&]{return desk.room.online();},3000));
+        desk.room.leave();CHECK(cues.size()==2);
+        QObject::disconnect(observeCues);
         return 0;
     }
     CHECK(manager.subscriptions().size()==2);
@@ -180,6 +292,10 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
 }
 int main(int argc,char **argv){
     QApplication app(argc,argv);
+    if(!qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR")){
+        QFontDatabase::addApplicationFont(qEnvironmentVariable("QT_QPA_FONTDIR")+"/msyh.ttc");
+        app.setFont(QFont("Microsoft YaHei",10));
+    }
     QQuickStyle::setStyle("Basic");app.setProperty("offlineArtwork",true);
     QTemporaryDir root;CHECK(root.isValid()&&app.platformName()=="offscreen");
     QFile fixture(app.arguments().value(1));CHECK(fixture.open(QFile::ReadOnly));
@@ -192,10 +308,11 @@ int main(int argc,char **argv){
     net.package(key,lib,"alpha",2);
     net.newerIndex=net.files["alpha.json"];net.newerArchive=net.files["alpha.csaddon"];
     net.package(key,lib,"alpha");net.package(key,lib,"bravo");
+    for(int n=0;n<8;++n)net.package(key,lib,"lazy"+QString::number(n));
     EVP_PKEY_free(key);
     int result=run(app,root.path(),net,0);
     if(!result)result=run(app,root.path(),net,1);
     AddonManager::releaseTestImage();
-    if(!result)qInfo()<<"PASS two signed subscriptions, distinct panels, sidebar, independent lifecycle, restart, identity mismatch and rollback";
+    if(!result)qInfo()<<"PASS signed subscriptions, deferred first use, tab overflow, ordering, focus, sidebar, room cues, restart and rollback";
     return result;
 }

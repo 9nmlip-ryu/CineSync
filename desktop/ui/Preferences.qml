@@ -20,7 +20,7 @@ Window {
         {group:"语音与观影",name:"播放与同步",icon:"play",page:6,hidden:!shell.hasSync},
         {group:"语音与观影",name:"影厅设置",icon:"film",page:7,hidden:!shell.hasSync,
             tabs:shell.hasVoice?[{name:"外观与座位",page:7},{name:"影厅音效",page:4}]:[]},
-        {group:"功能与扩展",name:"影视库",icon:"library",page:12,hidden:!shell.hasLibrary},
+        {group:"功能与扩展",name:desk.workspace?.label||"影视库",icon:"library",page:12,hidden:!shell.hasLibrary},
         {group:"功能与扩展",name:"浏览器扩展",icon:"browser",page:13,hidden:!shell.hasSync&&!shell.hasLibrary},
         {group:"功能与扩展",name:"模组管理",icon:"layout",page:11},
         {group:"系统",name:"网络与自检",icon:"network",page:8,
@@ -186,15 +186,41 @@ Window {
         }
     }
 
+    component RunPolicy:RowLayout {
+        id:policy
+        required property string moduleId
+        required property var service
+        property bool panel:false
+        property bool lazy:false
+        readonly property bool extended:typeof service?.setRunMode==="function"
+        Layout.fillWidth:true
+        Txt {text:"运行模式";color:Theme.dim;font.pixelSize:13}
+        Combo {
+            objectName:"policy-"+policy.moduleId
+            implicitWidth:126
+            model:policy.extended?["后台常驻","按需加载","任务驱动"]:["后台常驻","按需加载"]
+            currentIndex:policy.lazy||policy.service?.runMode==="demand"?1:policy.service?.runMode==="tasks"?2:0
+            onActivated:index=>{
+                if(policy.panel)prefs.shell.signedAddons.startup(policy.moduleId,index===1)
+                if(policy.extended)policy.service.setRunMode(["resident","demand","tasks"][index])
+            }
+        }
+        Txt {
+            Layout.fillWidth:true;color:Theme.dim;font.pixelSize:12;wrapMode:Text.Wrap;elide:Text.ElideNone
+            text:policy.lazy?(policy.service?"下次启动生效，不中断当前任务":"首次打开时启动"):
+                policy.service?.runMode==="tasks"?"保留后台任务，闲置时释放界面":
+                policy.service?.runMode==="demand"?"首次打开时恢复任务":"随客户端启动"
+        }
+    }
     component ModuleRow:ColumnLayout {
         id:row
         required property var dataRow
         readonly property var plugin:dataRow.plugin||null
         readonly property var manager:prefs.shell.signedAddons
         readonly property bool bundled:!!dataRow.key
-        readonly property var libraryFeed:Qt.platform.os==="windows"&&bundled&&key==="library"?desk.libraryUpdate:null
-        readonly property bool present:bundled?dataRow.installed:!!plugin?.installed
-        readonly property bool running:bundled?dataRow.enabled:!!plugin?.panel
+        readonly property bool dormant:!!dataRow.dormant
+        readonly property bool present:bundled?dataRow.installed:dormant||!!plugin?.installed
+        readonly property bool running:bundled?dataRow.enabled:dormant?!dataRow.disabled:!!plugin?.panel
         readonly property string key:dataRow.key||dataRow.id
         readonly property bool removed:!!manager?.removed.includes(key)
         readonly property bool subscribed:!!manager?.subscriptions.includes(key)
@@ -202,7 +228,7 @@ Window {
         readonly property bool busy:!!plugin?.deploying||(!bundled&&!!manager?.busy)
         readonly property string suffix:dataRow.page===5?"":"-"+key
         // Only link to a live panel. Older panels expose their own named tabs.
-        readonly property var activePanel:!bundled&&present&&running&&!removed?plugin.panel:null
+        readonly property var activePanel:!bundled&&present&&running&&!removed?plugin?.panel:null
         readonly property int settingsIndex:typeof activePanel?.navigate==="function"&&
             typeof activePanel.names?.indexOf==="function"?activePanel.names.indexOf("设置"):-1
         property bool expanded:false
@@ -216,19 +242,10 @@ Window {
                 Txt {
                     Layout.fillWidth:true;font.pixelSize:12
                     color:row.plugin?.failed?Theme.red:row.running&&row.present&&!row.dataRow.pending&&!row.dataRow.blocked?Theme.accent:Theme.dim
-                    text:row.bundled?row.dataRow.status+(row.libraryFeed&&row.present?"  ·  v"+row.libraryFeed.version:""):row.removed?"重启后移除":row.waiting?"重启后更新":
-                        (row.plugin?.failed?"加载异常":!row.present?"未安装":row.running?"已启用":"已停用")
+                    text:row.bundled?row.dataRow.status:row.removed?"重启后移除":row.waiting?"重启后更新":
+                        (row.plugin?.failed?"加载异常":!row.present?"未安装":row.running?(row.dormant?"等待打开":"已启用"):"已停用")
                         +(row.subscribed?"  ·  已订阅":"")+(row.present&&row.plugin?.version?"  ·  "+row.plugin.version.split(" ")[0]:"")
                 }
-            }
-            Btn {
-                objectName:"libraryUpdateButton"
-                visible:!!row.libraryFeed&&row.present&&row.running&&!row.dataRow.pending
-                enabled:!!row.libraryFeed&&!row.libraryFeed.busy&&!row.libraryFeed.pending
-                kind:row.libraryFeed?.offer?"primary":"normal"
-                text:row.libraryFeed?.pending?"待重启":row.libraryFeed?.busy?"请稍候":row.libraryFeed?.offer?"安装 "+row.libraryFeed.offer:"检查更新"
-                tip:"只检查并更新影视库"
-                onClicked:if(row.libraryFeed.offer)row.libraryFeed.install();else row.libraryFeed.check()
             }
             Btn {
                 objectName:"addonSettings"+row.suffix
@@ -244,7 +261,7 @@ Window {
                 }
             }
             Btn {
-                visible:!row.bundled&&!row.removed
+                visible:!row.bundled&&!row.removed&&(!row.dormant||row.subscribed)
                 text:row.expanded?"收起":"更多"
                 onClicked:row.expanded=!row.expanded
             }
@@ -253,7 +270,9 @@ Window {
                 visible:row.present&&(!row.bundled||row.dataRow.wanted)
                 enabled:!row.busy&&!row.removed&&!row.dataRow.blocked
                 kind:"normal";text:row.running?"停用":"启用"
-                onClicked:if(row.plugin)row.plugin.setEnabled(!row.running);else desk.setModuleEnabled(row.key,!row.running)
+                onClicked:if(row.bundled)desk.setModuleEnabled(row.key,!row.running)
+                    else if(row.manager)row.manager.panelAction(row.key,false,!row.running)
+                    else if(row.plugin)row.plugin.setEnabled(!row.running)
             }
             Btn {
                 objectName:"installLocalAddon"+row.suffix
@@ -263,15 +282,20 @@ Window {
                 text:row.bundled&&row.dataRow.wanted!==row.present?(row.present?"撤销卸载":"撤销安装"):(row.present?"卸载":"安装")
                 onClicked:{
                     if(row.bundled)desk.toggleModule(row.key)
+                    else if(row.manager&&(row.plugin||row.dormant))row.manager.panelAction(row.key,true,!row.present)
                     else if(row.plugin)row.plugin.setInstalled(!row.present)
                     else row.manager.refresh(row.key)
                 }
             }
         }
+        RunPolicy {
+            visible:!row.bundled&&row.present&&row.running&&!!row.manager&&!row.removed
+            moduleId:row.key;service:row.plugin;lazy:!!row.dataRow.lazy;panel:true
+        }
         Txt {
             visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:12
             color:row.plugin?.failed?Theme.red:Theme.dim
-            text:row.libraryFeed?row.libraryFeed.status:row.plugin?(row.plugin.failed?row.plugin.status:(row.plugin.notice||"")):""
+            text:row.plugin?(row.plugin.failed?row.plugin.status:(row.plugin.notice||"")):""
         }
         Line {
             visible:row.present&&!!row.plugin&&(row.expanded||!row.plugin.runtimePresent)
@@ -283,9 +307,9 @@ Window {
             Layout.fillWidth:true;spacing:5
             Btn {text:"取消订阅";visible:row.subscribed;onClicked:row.manager.unsubscribe(row.key)}
             Btn {text:"移除记录";visible:!!row.plugin&&!row.present&&!!row.manager;onClicked:row.manager.forget(row.key)}
-            Btn {text:"更新源";visible:row.present;onClicked:row.plugin.configureUpdates()}
-            Btn {text:row.plugin?.updateReady?"安装更新":"检查组件更新";visible:row.present;onClicked:if(row.plugin.updateReady)row.plugin.applyRelease();else row.plugin.checkOnline()}
-            Btn {text:"本地组件更新";visible:row.present;onClicked:row.plugin.openRelease()}
+            Btn {text:"更新源";visible:row.present&&!!row.plugin;onClicked:row.plugin.configureUpdates()}
+            Btn {text:row.plugin?.updateReady?"安装更新":"检查组件更新";visible:row.present&&!!row.plugin;onClicked:if(row.plugin.updateReady)row.plugin.applyRelease();else row.plugin.checkOnline()}
+            Btn {text:"本地组件更新";visible:row.present&&!!row.plugin;onClicked:row.plugin.openRelease()}
             Btn {text:"回退";visible:row.present&&!!row.plugin?.canRollback;onClicked:row.plugin.rollback()}
         }
     }
@@ -428,7 +452,7 @@ Window {
                     Line {
                         required property string modelData
                         label:modelData==="in"?"加入提示音":"退出提示音"
-                        Combo {model:["关闭","轻铃","木琴","水滴"];currentIndex:prefs.number("notify/"+parent.modelData,0);onActivated:desk.uiValue("notify/"+parent.modelData,currentIndex)}
+                        Combo {model:["关闭","轻铃","木琴","水滴"];currentIndex:prefs.number("notify/"+parent.modelData,1);onActivated:desk.uiValue("notify/"+parent.modelData,currentIndex)}
                         Btn {text:"试听";kind:"normal";onClicked:prefs.action("listen-"+parent.modelData)}
                     }
                 }
@@ -439,6 +463,10 @@ Window {
                 Flag {label:"显示聊天气泡";key:"noBubbles";inverted:true}
                 Level {label:"最短冒泡时间";key:"bubbleMin";maximum:prefs.number("bubbleMax",12);minimum:1;sound:false;fallback:4;suffix:" 秒"}
                 Level {label:"最长冒泡时间";key:"bubbleMax";maximum:60;minimum:prefs.number("bubbleMin",4);sound:false;fallback:12;suffix:" 秒"}
+            }
+            Group {
+                visible:prefs.page===3&&prefs.shell.hasVoice&&Qt.platform.os==="windows";title:"数据迁移"
+                Link {label:"Mumble 配置与身份";caption:"预览导入";onRun:voice.importMumble()}
             }
             Group {
                 visible:prefs.page===3;title:"麦克风与耳机"
@@ -551,7 +579,7 @@ Window {
                 Flag {label:"记住播放进度和偏移";key:"skipHistory";inverted:true}
                 Link {label:"本机续播记录";caption:"清空记录";onRun:desk.roomMenu("clearHistory")}
                 Link {visible:Qt.platform.os!=="osx";label:"本地播放器";caption:"指定 PotPlayer 路径";onRun:desk.action("player",0)}
-                Flag {visible:prefs.shell.hasLibrary;label:"唯一指纹匹配时自动打开本机影片";key:"autoMatch";fallback:desk.autoMatch()}
+                Line {visible:prefs.shell.hasLibrary;label:"唯一指纹匹配时自动打开本机影片";SwitchBar {checked:desk.workspace?.autoMatch()||false;onClicked:desk.workspace.preference("autoMatch",checked)}}
                 Flag {visible:Qt.platform.os!=="osx";label:"入房后自动发现 PotPlayer 和外部换片";key:"sync/discover";fallback:true}
                 Flag {label:"自动分析当前文件的音轨";key:"sync/autoFile";fallback:true}
                 Flag {visible:Qt.platform.os!=="osx";label:"播放时允许系统声音回环（含其他应用，仅在内存中处理）";key:"sync/loopback";fallback:false}
@@ -654,9 +682,8 @@ Window {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.2.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+                visible:prefs.page===10;title:"CineSync v1.2.2  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
-                Link {visible:Qt.platform.os!=="osx";label:"导入 Beta 2.6 设置与语音身份";caption:"导入";onRun:prefs.action("legacy")}
             }
             Group {
                 id:moduleGroup
@@ -669,12 +696,10 @@ Window {
                     Item {Layout.fillWidth:true}
                     Btn {
                         objectName:"checkLocalAddon";text:"检查更新";kind:"normal"
-                        tip:"检查影视库和所有已订阅的模组"
+                        tip:"检查所有已订阅的模组"
                         onClicked:{
-                            let library=Qt.platform.os==="windows"&&desk.installed("library")&&desk.libraryUpdate
-                            if(library)library.check()
-                            if(moduleGroup.manager?.subscriptions.length)moduleGroup.manager.refresh("")
-                            else if(!library)prefs.action("update")
+                            if(moduleGroup.manager)moduleGroup.manager.refresh("")
+                            else prefs.action("update")
                         }
                     }
                 }
@@ -685,6 +710,31 @@ Window {
                 Repeater {
                     model:desk.modules
                     ModuleRow {required property var modelData;dataRow:modelData}
+                }
+                Repeater {
+                    model:moduleGroup.manager?.managed||[]
+                    ColumnLayout {
+                        required property var modelData
+                        property var pkg:modelData
+                        Layout.fillWidth:true;spacing:8
+                        Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.line}
+                        RowLayout {
+                            Layout.fillWidth:true;spacing:8
+                            ColumnLayout {
+                                Layout.fillWidth:true;spacing:2
+                                Txt {Layout.fillWidth:true;text:pkg.label;font.pixelSize:15}
+                                Txt {Layout.fillWidth:true;text:pkg.status+"  ·  v"+pkg.version;color:pkg.enabled&&pkg.present?Theme.accent:Theme.dim;font.pixelSize:12}
+                            }
+                            Btn {kind:"normal";visible:pkg.present&&pkg.subscribed;text:"检查更新";onClicked:moduleGroup.manager.refresh(pkg.id)}
+                            Btn {kind:"normal";visible:pkg.rollback;text:"回滚";onClicked:moduleGroup.manager.manage(pkg.id,"rollback")}
+                            Btn {kind:"normal";objectName:"toggleLocalAddon-"+pkg.id;visible:pkg.present;text:pkg.enabled?"停用":"启用";onClicked:moduleGroup.manager.manage(pkg.id,"toggle")}
+                            Btn {kind:"normal";objectName:"installLocalAddon-"+pkg.id;text:pkg.present?"卸载":"安装";onClicked:moduleGroup.manager.manage(pkg.id,pkg.present?"remove":"install")}
+                        }
+                        RunPolicy {
+                            visible:pkg.present&&pkg.enabled&&extended
+                            moduleId:pkg.id;service:desk.workspace
+                        }
+                    }
                 }
                 ColumnLayout {
                     id:loadedRows;Layout.fillWidth:true;spacing:10;visible:children.length>0
@@ -700,27 +750,9 @@ Window {
                     ModuleRow {required property var modelData;dataRow:modelData}
                 }
             }
-            Group {
-                visible:prefs.page===12;title:"媒体目录与整理"
-                Link {label:"仅显示其他目录的影片，保留原位置";caption:"添加媒体目录";onRun:desk.action("add",0)}
-                Flag {label:"整理与迁移（重启生效）";key:"disabled/organize";inverted:true}
-                Link {visible:desk.installed("organize");label:"选择外部目录，预览文件去向并确认迁移";caption:"扫描与迁移";onRun:desk.action("migrate",0)}
-                Link {visible:desk.installed("organize");label:"自动整理、分类与目录模板";caption:"整理设置";onRun:desk.action("organize",0)}
-                Link {visible:desk.installed("organize");label:"查看文件去向、失败原因或撤销上次移动";caption:"整理记录";onRun:desk.action("filingHistory",0)}
-            }
-            Group {
-                visible:prefs.page===12;title:"搜索与下载"
-                Flag {label:"资源搜索与下载（重启生效）";key:"disabled/search";inverted:true}
-                Link {visible:desk.installed("search");label:"搜索来源 · 管理内置和自定义网站";caption:"管理网站";onRun:desk.editSearchSites()}
-                Link {visible:desk.enabled;label:"媒体库目录、下载限速与联机策略";caption:"下载设置";onRun:desk.action("limits",0)}
-                Link {label:"核对已删除视频的下载缓存与空目录";caption:"扫描残留缓存";onRun:desk.action("bt-cache",0)}
-            }
-            Group {
-                visible:prefs.page===12;title:"播放、字幕与海报"
-                Flag {label:"记住本机播放进度";key:"skipHistory";inverted:true}
-                Link {visible:desk.libraryUpdate?.version!=="1.1.0";label:"字幕来源与语言偏好";caption:"管理字幕";onRun:desk.captions.settings()}
-                Flag {label:"在线海报（重启生效）";key:"disabled/art";inverted:true}
-                Link {visible:desk.installed("art");label:"在线海报来源";caption:"海报设置";onRun:desk.action("artSettings",0)}
+            Loader {
+                Layout.fillWidth:true;visible:active;active:prefs.page===12&&prefs.shell.hasLibrary
+                source:desk.workspace?.settingsPage||""
             }
         }
     }

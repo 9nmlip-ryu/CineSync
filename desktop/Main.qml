@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.2.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.2.2  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -30,7 +30,7 @@ ApplicationWindow {
     readonly property var talk: voice.info
     readonly property bool hasVoice:desk.installed("voice")
     readonly property bool hasSync:desk.installed("sync")
-    readonly property bool hasLibrary:desk.installed("library")
+    readonly property bool hasLibrary:!!desk.workspace
     readonly property var signedAddons:typeof addonManager==="undefined"?null:addonManager
     readonly property var legacyPlugin:typeof localAddon==="undefined"?null:localAddon
     readonly property var providers:signedAddons?signedAddons.providers:
@@ -40,8 +40,9 @@ ApplicationWindow {
     // controls so existing focus, expanded details and sidebar items survive.
     function appendProviders(parentItem,factory){
         for(const p of providers){
-            if(!parentItem.children.some(c=>c.dataRow?.id===p.id))
-                factory.createObject(parentItem,{dataRow:p})
+            const existing=parentItem.children.find(c=>c.dataRow?.id===p.id)
+            if(existing)existing.dataRow=p
+            else factory.createObject(parentItem,{dataRow:p})
         }
     }
     function createAddonSlot(page,plugin){
@@ -60,16 +61,91 @@ ApplicationWindow {
             enabled:visible
             readonly property var themeTokens:addonHost.themeTokens
             onThemeTokensChanged:if(running)plugin.palette(themeTokens)
-            onRunningChanged:if(!running)win.closeAddon(page)
+
+            readonly property bool inFront:visible&&win.foreground
+            function syncActivity(){
+                if(running&&typeof plugin?.setForeground==="function")plugin.setForeground(inFront)
+            }
+            onInFrontChanged:Qt.callLater(syncActivity)
+            onRunningChanged: {
+                if(!running)win.closeTab(page,true)
+                else Qt.callLater(syncActivity)
+            }
             Connections {
                 target:slot.plugin
                 function onOpenRequested(){if(slot.running)win.openPage(slot.page)}
             }
         }
     }
-    function closeAddon(page){
-        addonPages=addonPages.filter(n=>n!==page)
-        if(mode===page)mode=addonPages.length?addonPages[addonPages.length-1]:libraryOpen?0:roomOpen?2:voiceOpen?3:4
+    readonly property bool foreground:visible&&!compact&&visibility!==Window.Minimized&&visibility!==Window.Hidden
+    readonly property bool viewingWorkspace:mode===0&&foreground
+    property var tabOrder:storedList("tabs")
+    property var pins:storedList("pins")
+    property var entryOrder:storedList("entries")
+    property var recents:[]
+    property bool entryFold:desk.preferenceText("layout/entryFold")==="1"
+    property int entryHeight:Number(desk.preferenceText("layout/entryHeight"))||0
+    function storedList(key){return desk.preferenceText("layout/"+key).split(",").filter(k=>!!k)}
+    function pageKey(n){
+        if(n<5)return "@"+n
+        return providers.find(p=>p.page===n)?.id||""
+    }
+    function pageName(n){
+        if(n===3)return "语音聊天"
+        if(n===2)return "同步观影"
+        if(n===0)return desk.workspace?.label||""
+        const p=providers.find(p=>p.page===n)
+        return p?.plugin?.label||p?.label||""
+    }
+    // Do not rebuild tab delegates on every voice activity or position update.
+    readonly property bool lockedVoice:!!talk.online
+    readonly property bool lockedMovie:!!room.online
+    function locked(n){return (n===2&&lockedMovie)||(n===3&&lockedVoice)}
+    function pinned(n){return locked(n)||pins.includes(pageKey(n))}
+    function ordered(numbers,order,group){
+        function rank(n){
+            const i=order.indexOf(pageKey(n))
+            return i<0?order.length+numbers.indexOf(n):i
+        }
+        return numbers.slice().sort((a,b)=>(group?(Number(pinned(b))-Number(pinned(a))):0)||rank(a)-rank(b))
+    }
+    readonly property var openTabs:ordered((voiceOpen||mode===3?[3]:[]).concat(roomOpen||mode===2?[2]:[],
+        libraryOpen&&hasLibrary?[0]:[],addonPages),tabOrder,true)
+    readonly property var entryPages:ordered((hasLibrary?[0]:[]).concat(providers.filter(p=>
+        !!p.plugin?.panel||(p.dormant&&!p.disabled)).map(p=>p.page)),entryOrder,false)
+    function reorder(list,from,to,rail){
+        if(from===to||from<0||to<0||from>=list.length||to>=list.length)return
+        if(!rail&&pinned(list[from])!==pinned(list[to]))return
+        const next=list.map(pageKey)
+        next.splice(to,0,next.splice(from,1)[0])
+        const old=rail?entryOrder:tabOrder
+        const result=next.concat(old.filter(k=>!next.includes(k)))
+        if(rail)entryOrder=result
+        else tabOrder=result
+        desk.navigation(rail?"entries":"tabs",result.join(","))
+    }
+    function togglePin(n){
+        if(locked(n))return
+        const key=pageKey(n)
+        pins=pins.includes(key)?pins.filter(k=>k!==key):pins.concat(key)
+        desk.navigation("pins",pins.join(","))
+    }
+    function closeTab(n,force){
+        if(!force&&pinned(n))return
+        if(n===0)libraryOpen=false
+        if(n===2)roomOpen=false
+        if(n===3)voiceOpen=false
+        if(n>=5)addonPages=addonPages.filter(k=>k!==n)
+        recents=recents.filter(k=>k!==n)
+        if(mode===n){
+            const candidates=openTabs.filter(k=>k!==n)
+            const prev=recents.find(k=>candidates.includes(k))
+            mode=prev!==undefined?prev:candidates.length?candidates[0]:4
+        }
+    }
+    function closeOthers(n){
+        openPage(n)
+        for(const tab of openTabs.slice())if(tab!==n&&!pinned(tab))closeTab(tab)
     }
     readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
     readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554))
@@ -81,7 +157,14 @@ ApplicationWindow {
     property bool roomOpen:false
     property bool voiceOpen:false
     property bool libraryOpen:false
-    onModeChanged:if(mode===0&&hasLibrary)libraryOpen=true
+    onModeChanged:{
+        if(mode===0&&hasLibrary)libraryOpen=true
+        if(mode!==4)recents=[mode].concat(recents.filter(n=>n!==mode))
+    }
+    function syncWorkspace(){
+        if(typeof desk.workspace?.setForeground==="function")desk.workspace.setForeground(viewingWorkspace)
+    }
+    onViewingWorkspaceChanged:syncWorkspace()
     property bool compact:false
     property int fullWidth:1180
     property int sideWidth:315
@@ -139,15 +222,22 @@ ApplicationWindow {
     onCompactChanged:if(initialized&&visible)resizeFade.restart()
     function maximize(){if(maxed)showNormal();else showMaximized()}
     function openPage(n){
-        if(n>=5&&!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
+        if(n>=5){
+            const p=providers.find(p=>p.page===n)
+            if(p?.dormant&&!signedAddons.wake(p.id)){preferences(11);return}
+            if(!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
+        }
+        if((n===0||n===1)&&!hasLibrary)return
         if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()
         if(n!==2)theater=false
         if(compact)resizePanel()
-        if(n===1){if(lib.item)lib.item.switchPage(2);n=0}
+        const downloads=n===1
+        if(downloads)n=0
         if(n===2)roomOpen=true
         if(n===3)voiceOpen=true
         if(n>=5&&!addonPages.includes(n))addonPages=addonPages.concat(n)
         mode=n
+        if(downloads&&lib.item)lib.item.switchPage(2)
     }
     function connection(){if(hasSync)connectionWindow.openRoom()}
     function schedule(){if(room.online)scheduleWindow.setup()}
@@ -161,6 +251,8 @@ ApplicationWindow {
     }
     function resetLayout(){
         rail=306;split=2/3;voiceFold=false;roomFold=false
+        entryHeight=0;entryFold=false;entryOrder=[];tabOrder=[];pins=[]
+        for(const key of ["entryHeight","entryFold","entries","tabs","pins"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
         if(lib.item)lib.item.resetListWidth()
         desk.layoutValue("rail",306);desk.layoutValue("split",67)
@@ -169,11 +261,12 @@ ApplicationWindow {
         if(screeningView.item)screeningView.item.resetLayout()
     }
     function cycle(step){
-        const options=[voiceOpen?3:-1,roomOpen?2:-1,hasLibrary?0:-1].filter(n=>n>=0).concat(providers.filter(p=>!!p.plugin?.panel).map(p=>p.page))
+        const options=openTabs
         if(options.length)openPage(options[(options.indexOf(mode)+step+options.length)%options.length])
     }
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
+    Shortcut {sequence:"Ctrl+W";enabled:!win.compact&&win.mode!==4&&!win.pinned(win.mode);onActivated:win.closeTab(win.mode)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
     Connections {
         target:desk
@@ -185,7 +278,6 @@ ApplicationWindow {
         }
         function onShowRoom(){win.openPage(2)}
         function onOpenDownloads(){win.openPage(1)}
-        function onResultsReady(rows,message,waiting){if(lib.item){lib.item.results=rows;lib.item.response=message;lib.item.waiting=waiting}}
     }
     B.LogBook {id:history}
     function logs(){
@@ -223,19 +315,6 @@ ApplicationWindow {
         target:voice
         function onChanged(){if((voice.info.pending||voice.info.passwordNeeded)&&win.mode!==3)win.openPage(3)}
     }
-    component Tab: B.Btn {
-        id:tab
-        property int page
-        checked:win.mode===page
-        fill:checked?B.Theme.bubble:"transparent"
-        ink:checked?B.Theme.ink:B.Theme.dim
-        pixels:15
-        implicitHeight:50;rounding:10;Layout.topMargin:10;Layout.bottomMargin:-1;implicitWidth:win.shortHeader?86:112
-        onClicked:win.openPage(page)
-        Rectangle {visible:tab.checked;width:30;height:3;radius:1.5;color:B.Theme.brand;anchors.horizontalCenter:parent.horizontalCenter}
-        Rectangle {visible:tab.checked;y:parent.height-9;width:parent.width;height:9;color:tab.background.color}
-        iconColor:checked?B.Theme.accent:ink
-    }
     Rectangle {
         id:header
         readonly property int tabCount:(win.libraryOpen?1:0)+(win.theaterOnly?0:Number(win.voiceOpen||win.mode===3)+Number(win.roomOpen||win.mode===2)+win.addonPages.length)
@@ -260,18 +339,9 @@ ApplicationWindow {
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:17}
-                Tab {page:3;objectName:"voiceTab";symbol:win.shortHeader?"":"chat";text:"语音聊天";visible:!win.theaterOnly&&(win.voiceOpen||win.mode===3);Layout.alignment:Qt.AlignBottom}
-                Tab {page:2;objectName:"movieTab";symbol:win.shortHeader?"":"film";text:"同步观影";visible:!win.theaterOnly&&(win.roomOpen||win.mode===2);Layout.alignment:Qt.AlignBottom}
-                Tab {page:0;objectName:"libraryTab";symbol:win.shortHeader?"":"library";text:"影视库";visible:win.libraryOpen;Layout.alignment:Qt.AlignBottom}
-                Repeater {
-                    model:win.providers
-                    Tab {
-                        required property var modelData
-                        page:modelData.page;objectName:"addonTab-"+modelData.id
-                        text:modelData.plugin?.label||"";tip:text
-                        visible:win.addonPages.includes(page)&&!win.theaterOnly
-                        Layout.alignment:Qt.AlignBottom
-                    }
+                B.TabStrip {
+                    id:tabStrip;shell:win;visible:!win.theaterOnly&&win.openTabs.length>0
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true
                 }
                 B.Btn {
                     visible:win.room.online&&header.freeSpace>=115&&win.mode!==0
@@ -287,7 +357,7 @@ ApplicationWindow {
                     ink:B.Theme.accent;fill:B.Theme.selected
                     enabled:win.room.canControl;onClicked:win.schedule()
                 }
-                Item {Layout.fillWidth:true}
+                Item {visible:!tabStrip.visible;Layout.fillWidth:true}
                 B.Btn {symbol:"layout";objectName:"layoutButton";visible:win.room.online;size:19;tip:"布局与显示";onClicked:{win.openPage(2);screeningView.item.layoutMenu()}}
                 B.Btn {symbol:"settings";objectName:"headerSettings";size:19;tip:"设置";onClicked:win.preferences(0)}
                 Rectangle {color:B.Theme.edge;implicitWidth:1;implicitHeight:20;Layout.leftMargin:4}
@@ -333,57 +403,26 @@ ApplicationWindow {
         clip:true;visible:!win.compact;x:win.theaterOnly?0:side.width+9;y:61
         width:Math.max(0,parent.width-x);height:parent.height-y
         Page {
-            id:lib;page:0;source:desk.modulePage("library")
-            onStatusChanged:if(status===Loader.Error&&desk.libraryUpdate)desk.libraryUpdate.failed()
+            id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
+            readonly property bool keep:desk.workspace?.runMode==="resident"
+            property bool cached:false
+            property var snapshot:null
+            readonly property bool evictable:!!item&&typeof item.saveView==="function"&&typeof item.restoreView==="function"
+            active:win.hasLibrary&&(selected||keep||cached)
             onLoaded:{
-                item.closable=false
-                item.savedListWidth=Number(desk.preferenceText("layout/libraryList"))||0
-                item.downloadView=downloadComponent
-                item.day=Qt.binding(()=>desk.light)
-                item.downloadEnabled=desk.enabled
-                item.syncEnabled=desk.installed("sync")
-                item.searchEnabled=desk.installed("search")
-                item.canOrganize=desk.installed("organize")
-                item.aliases=desk.aliases
-                if("provider" in item)item.provider=desk
-                item.artwork=Qt.binding(()=>desk.artwork)
-                item.rows=Qt.binding(()=>desk.movies)
-                item.summary=Qt.binding(()=>item.rows.length+" 项资源")
-                item.posters=Qt.binding(()=>desk.posters)
-                item.filterName=Qt.binding(()=>desk.filter)
-                item.status=Qt.binding(()=>desk.status)
-                if(desk.libraryUpdate)desk.libraryUpdate.loaded()
+                cached=true
+                if(snapshot&&typeof item.restoreView==="function")item.restoreView(snapshot)
+                snapshot=null
             }
-            Connections {
-                target:lib.item;ignoreUnknownSignals:true
-                function onListResized(value){desk.layoutValue("libraryList",value)}
-                function onAction(key,ident){if(key==="downloads")win.openPage(1);else desk.action(key,ident)}
-                function onRequest(op,value,index){desk.request(op,value,index)}
+            function releaseView(){
+                if(keep||selected||!item||!evictable||item.canReleaseView===false)return
+                snapshot=item.saveView()
+                cached=false
             }
-        }
-        Component {
-            id:downloadComponent
-            Loader {
-            id:tasks;anchors.fill:parent;source:desk.modulePage("download")
-            onLoaded:{
-                item.downloads=true;item.closable=false;item.day=Qt.binding(()=>desk.light);item.rows=Qt.binding(()=>desk.jobs)
-                item.summary=Qt.binding(()=>item.rows.length+" 项")
-                item.setGroup(item.activeCount===0&&item.completedCount>0)
-                item.status="点击任务查看选项。仅下载有权获取和分享的内容。"
-            }
-            Connections {
-                target:desk
-                function onOpenDownloads(){if(tasks.item)tasks.item.setGroup(!tasks.item.activeCount&&tasks.item.completedCount>0)}
-            }
-            Connections {
-                target:tasks.item;ignoreUnknownSignals:true
-                function onSearch(query){desk.search(query,true)}
-                function onAction(key,ident){
-                    if(key==="close"){lib.item.switchPage(0)}
-                    else if(key==="manage")desk.action("limits")
-                    else desk.action("bt-"+key,ident)
-                }
-            }
+            Timer {
+                interval:60000
+                running:lib.cached&&!lib.keep&&!lib.selected&&lib.evictable&&lib.item?.canReleaseView!==false
+                onTriggered:lib.releaseView()
             }
         }
         Page {
@@ -391,8 +430,8 @@ ApplicationWindow {
             onLoaded:item.shell=win
             Connections {
                 target:screeningView.item;ignoreUnknownSignals:true
-                function onBrowse(){if(lib.item){lib.item.switchPage(1);win.openPage(0)}else desk.action("manual",0)}
-                function onDismiss(){win.openPage(lib.item?0:4);win.roomOpen=false}
+                function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
+                function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
             }
         }
         Page {page:3;source:desk.modulePage("voice")}

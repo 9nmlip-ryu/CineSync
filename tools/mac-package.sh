@@ -9,7 +9,7 @@ lib="$app/Contents/Frameworks"
 res="$app/Contents/Resources"
 mkdir -p "$lib" "$res/Licenses" CineSync.iconset
 cp ffmpeg "$mac/ffmpeg"
-cp "$root"/native/LICENSE-{Opus,libtorrent,FFmpeg}.txt "$root/LICENSE-Mumble.txt" "$res/Licenses/"
+cp "$root"/native/LICENSE-{Opus,FFmpeg}.txt "$root/LICENSE-Mumble.txt" "$res/Licenses/"
 if [[ "$(uname -m)" == x86_64 ]]; then
   cp "$HOME/cine-intel/LICENSE_1_0.txt" "$res/Licenses/Boost.txt"
 fi
@@ -25,7 +25,7 @@ for size in 16 32 128 256 512; do
   sips -z "$((size*2))" "$((size*2))" "$PWD/mark.png" --out "CineSync.iconset/icon${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns CineSync.iconset -o "$res/CineSync.icns"
-"$qt/bin/macdeployqt" "$app" -qmldir="$root/desktop" -executable="$mac/worker/CineSyncTransfer" -verbose=1
+"$qt/bin/macdeployqt" "$app" -qmldir="$root/desktop" -verbose=1
 # macdeployqt collects the full SQL driver set. The library uses SQLite only.
 mkdir -p unused-sql
 for driver in "$app"/Contents/PlugIns/sqldrivers/*.dylib; do
