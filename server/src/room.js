@@ -22,10 +22,20 @@ function diagnostics(m) {
   return out;
 }
 const OPEN = 1;
-const send = (ws, m) => {
+const sendText = (ws, data) => {
   try {
-    if (ws.readyState === OPEN) ws.send(JSON.stringify(m));
+    if (ws.readyState === OPEN) ws.send(data);
   } catch {}
+};
+const send = (ws, m) => {
+  try { sendText(ws, JSON.stringify(m)); } catch {}
+};
+// 群发时只序列化一次，所有接收者共用同一段文本。
+const sendAll = (list, m) => {
+  if (!list.length) return;
+  let data;
+  try { data = JSON.stringify(m); } catch { return; }
+  for (const w of list) sendText(w, data);
 };
 const projected = (s, now) => s.pos + (s.playing ? Math.max(0, now - s.at) * s.rate / 1000 : 0);
 const validPlay = b => b && typeof b.playing === 'boolean' && Number.isFinite(b.pos) &&
@@ -53,14 +63,14 @@ export class Room {
   member(w) { return this.members.get(w); }
 
   broadcast(msg, skip) {
-    for (const w of this.peers()) if (w !== skip) send(w, msg);
+    sendAll(this.peers().filter(w => w !== skip), msg);
   }
 
   desktop(m, skip, only) {
-    for (const p of this.peers()) {
+    sendAll(this.peers().filter(p => {
       const b = this.member(p);
-      if (p !== skip && b.pc && (!only || b.id === only)) send(p, m);
-    }
+      return p !== skip && b.pc && (!only || b.id === only);
+    }), m);
   }
 
   snapshot() {
