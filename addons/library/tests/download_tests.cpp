@@ -826,6 +826,7 @@ static int residualCacheTest(bool recycle=false){
 #include "search_cases.h"
 #include "identity_cases.h"
 #include "tracker_cases.h"
+#include "diary_cases.h"
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     const bool online = app.arguments().contains("--online-search");
@@ -840,6 +841,7 @@ int main(int argc, char **argv) {
     app.setProperty("offlineArtwork", !online);
     if(app.arguments().contains("--identity"))return identityCases();
     if(app.arguments().contains("--tracking"))return trackingCases();
+    if(app.arguments().contains("--diary"))return diaryCases();
     if(app.arguments().contains("--metadata"))return titleMetadataTest();
     if(app.arguments().contains("--residual"))return residualCacheTest();
     if(app.arguments().contains("--migration"))return migrationTest();

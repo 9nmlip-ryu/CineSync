@@ -1,0 +1,119 @@
+#include "diary.h"
+// 追番日历: parsers for every metadata source, then a scanned library that logs
+// a finished episode and reads air dates from a mocked Bangumi.
+class DiaryFailure final:public QNetworkReply {
+public:
+    DiaryFailure(const QNetworkRequest &request,QObject *parent):QNetworkReply(parent){
+        setRequest(request);setUrl(request.url());open(QIODevice::ReadOnly);
+        QTimer::singleShot(0,this,[this]{
+            setError(HostNotFoundError,"offline");setFinished(true);emit errorOccurred(HostNotFoundError);emit finished();
+        });
+    }
+    void abort()override{}
+    qint64 readData(char *,qint64)override{return -1;}
+};
+class DiaryTransport final:public QNetworkAccessManager {
+public:
+    QStringList paths;
+    bool offline=false;
+    QNetworkReply *createRequest(Operation,const QNetworkRequest &request,QIODevice *)override{
+        const auto url=request.url();
+        paths<<url.host()+url.path();
+        if(offline)return new DiaryFailure(request,this);
+        const auto day=[](int offset){return QDate::currentDate().addDays(offset).toString(Qt::ISODate).toUtf8();};
+        QByteArray data="{}";
+        if(url.host()=="api.bgm.tv"&&url.path()=="/v0/search/subjects")
+            data=R"({"data":[{"id":10,"name":"North Star","name_cn":"北极星"},{"id":11,"name":"North Star Movie","name_cn":""}]})";
+        else if(url.host()=="api.bgm.tv"&&url.path()=="/v0/episodes")
+            data="{\"data\":[{\"type\":0,\"ep\":1,\"sort\":1,\"airdate\":\""+day(-7)+"\"},"
+                 "{\"type\":0,\"ep\":2,\"sort\":2,\"airdate\":\""+day(0)+"\"},"
+                 "{\"type\":0,\"ep\":3,\"sort\":3,\"airdate\":\""+day(7)+"\"}]}";
+        else if(url.host()=="v3-cinemeta.strem.io"&&url.path().startsWith("/catalog/"))
+            data=R"({"metas":[{"id":"tt1234567","type":"series","name":"North Star"}]})";
+        else if(url.host()=="v3-cinemeta.strem.io")
+            data="{\"meta\":{\"videos\":[{\"season\":1,\"episode\":1,\"released\":\""+day(-7)+"T00:00:00.000Z\"},"
+                 "{\"season\":1,\"episode\":2,\"released\":\""+day(0)+"T00:00:00.000Z\"},"
+                 "{\"season\":1,\"episode\":3,\"released\":\""+day(7)+"T00:00:00.000Z\"}]}}";
+        return new SearchFixtureReply(request,data,this);
+    }
+};
+static int diaryCases(){
+    // Parsers
+    auto bgm=Diary::episodes("bangumi",R"({"data":[{"type":0,"ep":1,"sort":1,"airdate":"2026-12-05"},
+        {"type":1,"ep":1,"sort":1,"airdate":"2026-12-06"},{"type":0,"ep":0,"sort":2,"airdate":"2026-12-12"},
+        {"type":0,"ep":3,"sort":3,"airdate":""}]})",1);
+    CHECK(bgm.size()==2&&bgm[0].toMap()["date"]=="2026-12-05"&&bgm[1].toMap()["n"]==2);
+    auto ani=Diary::episodes("anilist",R"({"data":{"Media":{"airingSchedule":{"nodes":[{"episode":4,"airingAt":1797000000}]}}}})",1);
+    CHECK(ani.size()==1&&ani[0].toMap()["at"].toLongLong()==1797000000&&
+          ani[0].toMap()["date"]==QDateTime::fromSecsSinceEpoch(1797000000).date().toString(Qt::ISODate));
+    auto meta=Diary::episodes("cinemeta",R"({"meta":{"videos":[{"season":0,"episode":1,"released":"2026-01-01T00:00:00.000Z"},
+        {"season":2,"episode":1,"released":"2026-12-19T00:00:00.000Z"},{"season":1,"episode":9,"released":"2026-02-01T00:00:00.000Z"}]}})",2);
+    CHECK(meta.size()==1&&meta[0].toMap()["date"]=="2026-12-19");
+    auto tmdb=Diary::episodes("tmdb",R"({"episodes":[{"episode_number":1,"air_date":"2026-10-03"},{"episode_number":2,"air_date":null}]})",1);
+    CHECK(tmdb.size()==1&&tmdb[0].toMap()["n"]==1);
+    CHECK(Diary::episodes("bangumi","not json",1).isEmpty());
+    // Matching takes only a single exact name.
+    const QByteArray hits=R"({"data":[{"id":10,"name":"North Star","name_cn":"北极星"},{"id":11,"name":"North Star Movie"}]})";
+    CHECK(Diary::pick("bangumi",hits,{"北极星"},true)=="bangumi:10");
+    CHECK(Diary::pick("bangumi",hits,{"South Star"},true).isEmpty());
+    CHECK(Diary::pick("bangumi",R"({"data":[{"id":1,"name":"Twin"},{"id":2,"name":"Twin"}]})",{"Twin"},true).isEmpty());
+    CHECK(Diary::pick("anilist",R"({"data":{"Page":{"media":[{"id":5,"format":"MOVIE","title":{"romaji":"Hoshi"}},
+        {"id":6,"format":"TV","title":{"romaji":"Hoshi"},"synonyms":["Star"]}]}}})",{"Star"},true)=="anilist:6");
+    CHECK(Diary::pick("cinemeta",R"({"metas":[{"id":"tt7654321","type":"movie","name":"North Star"},
+        {"id":"tt1234567","type":"series","name":"North Star"}]})",{"North Star"},true)=="imdb:tt1234567");
+
+    // Library: finish an episode, then read the month.
+    QTemporaryDir home,media;CHECK(home.isValid()&&media.isValid());
+    const auto first=media.filePath("[Bird] North Star S01E01 1080p HEVC CHS.mkv");
+    CHECK(writeFile(first,"one")&&writeFile(media.filePath("[Bird] North Star S01E02 1080p HEVC CHS.mkv"),"two"));
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("roots",QStringList{media.path()});prefs.sync();
+    auto mock=std::make_unique<DiaryTransport>();auto network=mock.get();
+    Library desk(home.path(),home.filePath("no-worker"),nullptr,std::move(mock));
+    QSignalSpy scans(&desk,&Library::scanned);desk.action("scan");
+    CHECK(QTest::qWaitFor([&]{return !scans.isEmpty();},5000));
+    auto diary=qobject_cast<Diary*>(desk.diary());CHECK(diary);
+    desk.eventFromHost("media.position",{{"path",first},{"position",30.},{"duration",1440.}});
+    const auto today=QDate::currentDate();
+    auto month=diary->month(today.year(),today.month());
+    CHECK(month["days"].toMap().isEmpty()&&month["today"].toInt()==today.day());
+    desk.eventFromHost("media.position",{{"path",first},{"position",600.},{"duration",1440.}});
+    desk.eventFromHost("media.position",{{"path",first},{"position",1430.},{"duration",1440.}});
+    month=diary->month(today.year(),today.month());
+    auto watched=month["days"].toMap()[QString::number(today.day())].toMap()["watched"].toList();
+    CHECK(watched.size()==1&&watched[0].toMap()["done"].toBool()&&watched[0].toMap()["note"]=="看完");
+    CHECK(watched[0].toMap()["title"].toString().endsWith("第 1 集"));
+    auto follows=month["follows"].toList();
+    CHECK(follows.size()==1&&follows[0].toMap()["note"]=="正在获取更新日期");
+
+    // Offline: no dates, a failure flag and no update marks.
+    network->offline=true;
+    diary->start();diary->refresh(true);
+    CHECK(QTest::qWaitFor([&]{return !diary->status()["loading"].toBool();},5000));
+    CHECK(diary->status()["failed"].toBool());
+    month=diary->month(today.year(),today.month());
+    CHECK(month["follows"].toList()[0].toMap()["note"]=="更新日期暂不可用");
+    for(const auto &d:month["days"].toMap())CHECK(d.toMap()["updates"].toList().isEmpty());
+
+    // Online: matched once, dates cached, today's episode is in the library.
+    network->offline=false;network->paths.clear();
+    diary->refresh(true);
+    CHECK(QTest::qWaitFor([&]{return !diary->status()["loading"].toBool();},8000));
+    CHECK(!diary->status()["failed"].toBool());
+    month=diary->month(today.year(),today.month());
+    const auto todays=month["days"].toMap()[QString::number(today.day())].toMap()["updates"].toList();
+    CHECK(todays.size()==1&&todays[0].toMap()["act"]=="play"&&todays[0].toMap()["state"]=="已入库 · 还没看");
+    CHECK(month["follows"].toList()[0].toMap()["note"].toString().contains("下次更新"));
+    // Cached dates survive a later outage.
+    network->offline=true;
+    diary->refresh(true);
+    CHECK(QTest::qWaitFor([&]{return !diary->status()["loading"].toBool();},8000));
+    CHECK(!diary->status()["failed"].toBool());
+    month=diary->month(today.year(),today.month());
+    CHECK(month["days"].toMap()[QString::number(today.day())].toMap()["updates"].toList().size()==1);
+    // Clearing the play history also clears the diary log.
+    desk.eventFromHost("history.clear",{});
+    month=diary->month(today.year(),today.month());
+    CHECK(month["days"].toMap()[QString::number(today.day())].toMap()["watched"].toList().isEmpty());
+    return 0;
+}

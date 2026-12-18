@@ -2,6 +2,7 @@
 #include "platform_paths.h"
 #include "library.h"
 #include "tracker.h"
+#include "diary.h"
 #include "captions.h"
 
 #include "vault.h"
@@ -44,6 +45,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     QDir().mkpath(home+"/tasks");
     tracker=new Tracker(this);
     subs=new Captions(this);
+    journal=new Diary(this);
     changeDelay.setSingleShot(true);
     connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
         changedFolders.insert(dir);
@@ -101,12 +103,13 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
 }
 
 QObject *Library::tracking()const{return tracker;}
+QObject *Library::diary()const{return journal;}
 void Library::activate(bool offline){
     if(started||quitting)return;
     started=true;
     if(!offline&&runMode()!="demand"){listenBookmarks();listening=true;}
     offlineTransfers=offline;
-    if(!offline)tracker->start();
+    if(!offline){tracker->start();journal->start();}
     if(enabled()){
         // Older releases understand bt/resume. Park a suspended queue separately
         // so rollback cannot turn a group pause into a request to reconnect.
@@ -190,10 +193,12 @@ void Library::eventFromHost(QString topic,QVariantMap data){
             bool done=duration>0&&pos>=duration*.96;
             prefs.setValue(key+"position",done?0.:pos);
             if(done)prefs.setValue(key+"seen",true);
+            journal->record(decorate(v.toMap()),pos,duration,done);
             prefs.sync();break;
         }
     }else if(topic=="history.clear"){
         for(const auto &k:prefs.allKeys())if(k.startsWith("items/")&&k.endsWith("/position"))prefs.remove(k);
+        journal->clearLog();
         render();
     }else if(topic=="session.changed"){
         const bool busy=state("busy").toBool();
@@ -206,6 +211,7 @@ bool Library::quiesce(){
     if(filingActive||preparing.isRunning()||!cleaning.isEmpty()||!removals.isEmpty())return false;
     draining=true;checkpointFailed=false;
     tracker->cancel();
+    journal->stop();
     cancelSearch();
     emit railActivityChanged();
     saveTransferOrder();

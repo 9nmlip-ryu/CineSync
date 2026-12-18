@@ -50,7 +50,7 @@ Rectangle {
     readonly property bool narrow:width<665
     // Below this width the detail card takes the whole page instead of sitting beside the works.
     readonly property bool stacked:width<760
-    readonly property bool local:!online&&!downloading
+    readonly property bool local:!online&&!downloading&&!calendar
     // savedListWidth / listWidth now size the detail card on the right (pref layout/libraryList).
     property int savedListWidth:0
     readonly property int minListWidth:330
@@ -126,12 +126,18 @@ Rectangle {
     }
     property bool online:false
     property bool downloading:false
+    property bool calendar:false
+    readonly property var diary:provider&&provider.diary?provider.diary:null
+    readonly property bool canTrack:!!trackingPopup.service&&searchEnabled&&downloadEnabled
+    // 0 search, 1 local, 2 downloads, 3 calendar
+    readonly property int pageIndex:downloading?2:online?0:calendar?3:1
     property Component downloadView
     NumberAnimation {id:tabFade;target:page;property:"opacity";from:.83;to:1;duration:165;easing.type:Easing.OutCubic}
     function switchPage(index) {
-        if(index!==(downloading?2:online?0:1))tabFade.restart()
+        if(index!==pageIndex)tabFade.restart()
         downloading=index===2 && downloadEnabled
         online=index===0 && searchEnabled
+        calendar=index===3 && !!diary
         if(online)resourceSearch.focusTerm()
     }
     property bool home:false
@@ -143,7 +149,7 @@ Rectangle {
     // The host keeps this small, session-only state while the QML tree is idle.
     readonly property bool canReleaseView:!waiting
     function saveView(){
-        return {tab:downloading?2:online?0:1,query:query.text,home:home,work:chosen,season:seasonId,
+        return {tab:pageIndex,query:query.text,home:home,work:chosen,season:seasonId,
             file:fileId,episode:managedEpisode,y:shelf.contentY-shelf.originY,results:results,response:response,
             search:resourceSearch.saveSearch()}
     }
@@ -189,14 +195,14 @@ Rectangle {
                 day:page.day
                 // Order follows use: local first, then search and downloads. Indices map to switchPage().
                 readonly property var entries:[{label:"本地资源",name:"localTab",page:1},
+                    {label:"追番日历",name:"calendarTab",page:3,on:!!page.diary},
                     {label:"搜索资源",name:"searchTab",page:0,on:page.searchEnabled},
                     {label:"下载管理",name:"openDownloads",page:2,on:page.downloadEnabled,count:page.downloadCount}].filter(e=>e.on!==false)
                 model:entries
                 implicitWidth:entries.length*(page.narrow?82:96)+6
-                currentIndex:entries.findIndex(e=>e.page===(page.downloading?2:page.online?0:1))
-                onPicked:index=>{page.switchPage(entries[index].page);currentIndex=Qt.binding(()=>entries.findIndex(e=>e.page===(page.downloading?2:page.online?0:1)))}
+                currentIndex:entries.findIndex(e=>e.page===page.pageIndex)
+                onPicked:index=>{page.switchPage(entries[index].page);currentIndex=Qt.binding(()=>entries.findIndex(e=>e.page===page.pageIndex))}
             }
-            Btn {objectName:"trackingManager";visible:!!trackingPopup.service&&page.searchEnabled&&page.downloadEnabled;label:"追更";onGo:trackingPopup.present(0)}
             Item {Layout.fillWidth:true}
             Rectangle {
                 visible:page.local
@@ -237,6 +243,15 @@ Rectangle {
             Layout.fillWidth:true;Layout.fillHeight:true
             visible:page.downloading
             sourceComponent:page.downloadView
+        }
+        Loader {
+            // Built only while shown: the month is computed from the whole library.
+            Layout.fillWidth:true;Layout.fillHeight:true;visible:active
+            active:page.calendar&&!page.online&&!page.downloading
+            sourceComponent:Calendar {
+                library:page;service:page.diary;tracking:trackingPopup.service;canTrack:page.canTrack
+                onManageTracking:trackingPopup.present(0)
+            }
         }
         Search {
             id:resourceSearch;library:page
