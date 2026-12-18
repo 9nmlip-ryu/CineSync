@@ -78,7 +78,7 @@ public:
         if(QStringList{"tabs","pins","entries","entryHeight","entryFold"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
-    Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
+    Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
     Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge").toBool();}
     Room room;
     WebPlayer web{room};

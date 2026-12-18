@@ -48,7 +48,9 @@ Sheet {
         if(plan&&desk.installed("voice"))voice.joinChoice(plan.profile,plan.channel,plan.nick,plan.password)
     }
     onProfileChanged:if(secret){secret.clear();channel.currentIndex=restoreChannel()}
-    function openRoom(){
+    // viaChannel: preselect "Mumble 频道" to sync inside the current voice channel.
+    function openRoom(viaChannel){
+        if(viaChannel===true&&!connected){join=false;method.currentIndex=5}
         notice="";switching=false;waitReset();saved=voice.jointPreference()
         server.currentIndex=Qt.binding(()=>restoreServer())
         channel.currentIndex=restoreChannel()

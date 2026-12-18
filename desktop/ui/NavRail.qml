@@ -163,6 +163,14 @@ Rectangle {
     Column {
         id:tools;width:parent.width-1;anchors.bottom:parent.bottom;anchors.bottomMargin:10;spacing:6
         Entry {
+            id:channels;objectName:"channelsToggle";title:"频道";glyph:"sidebar"
+            selected:bar.shell.channelsShown
+            Accessible.role:Accessible.Button
+            Accessible.name:selected?"收起频道栏":"展开频道栏"
+            ToolTip.visible:hovered;ToolTip.text:Accessible.name;ToolTip.delay:550
+            MouseArea {anchors.fill:parent;onClicked:bar.shell.toggleChannels()}
+        }
+        Entry {
             id:settings;objectName:"settingsButton";title:"设置";glyph:"settings"
             selected:false
             Accessible.role:Accessible.Button

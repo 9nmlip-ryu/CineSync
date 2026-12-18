@@ -135,6 +135,17 @@ ApplicationWindow {
     }
     readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
     readonly property int navSize:compact||theaterOnly?0:78
+    // The channel column can be folded from the rail; remembered across runs.
+    property bool channelsFolded:desk.preferenceText("layout/channels")==="1"
+    readonly property bool channelsShown:compact||(!theaterOnly&&!channelsFolded)
+    function toggleChannels(){
+        channelsFolded=!channelsFolded
+        desk.layoutValue("channels",channelsFolded?1:0)
+    }
+    // 0 = folded, 1 = open. The column slides in under the rail.
+    property real channelsOpen:channelsShown?1:0
+    Behavior on channelsOpen {enabled:win.initialized&&!win.compact;NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    readonly property int sideSpace:compact?width:Math.round(leftSize*channelsOpen)
     readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554-navSize))
     readonly property string scene:"view-"+(voiceSession?1:0)+(movieSession?1:0)
     property bool closingConfirmed:false
@@ -226,7 +237,7 @@ ApplicationWindow {
         mode=n
         if(downloads&&lib.item)lib.item.switchPage(2)
     }
-    function connection(){if(hasSync)connectionWindow.openRoom()}
+    function connection(viaChannel){if(hasSync)connectionWindow.openRoom(viaChannel===true)}
     function schedule(){if(room.online)scheduleWindow.setup()}
     function preferences(n){
         options.go(Number(n)||0)
@@ -305,7 +316,7 @@ ApplicationWindow {
         id:header
         // Budget for the window buttons and schedule first. On narrower
         // windows the member and player shortcuts can be reached in the page.
-        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.leftSize+30)
+        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.sideSpace+30)
             -(win.shortHeader?240:260)-(win.showSchedule?150:0)-(pageTitle.visible?pageTitle.implicitWidth+12:0)
         height:61;width:parent.width;color:B.Theme.side
         MouseArea {
@@ -319,7 +330,7 @@ ApplicationWindow {
             anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
             B.Txt {text:"CineSync";font.pixelSize:22;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
-            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.leftSize-191,win.width-985));Layout.minimumWidth:0}
+            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.sideSpace-191,win.width-985));Layout.minimumWidth:0}
             B.Btn {objectName:"panelButton";visible:!win.theaterOnly;symbol:"sidebar";tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()}
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
@@ -363,16 +374,16 @@ ApplicationWindow {
         }
     }
     B.NavRail {
-        id:nav;objectName:"navRail"
+        id:nav;objectName:"navRail";z:5
         shell:win;x:0;y:61;height:parent.height-61;width:win.navSize;visible:win.navSize>0
     }
     B.Sidebar {
         id:side
-        shell:win;x:win.navSize;y:61;height:parent.height-61;width:win.leftSize;visible:!win.theaterOnly
+        shell:win;x:win.navSize-win.leftSize+win.sideSpace;y:61;height:parent.height-61;width:win.leftSize;visible:win.channelsOpen>0
     }
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
-        visible:!win.compact&&!win.theaterOnly
+        visible:!win.compact&&win.channelsShown
         x:side.x+side.width-2;y:61;height:side.height;width:12
         onMoved:delta=>win.rail=Math.max(205,Math.min(520,win.width-554-win.navSize,win.leftSize+delta))
         onFinished:desk.layoutValue("rail",win.rail)
@@ -389,7 +400,7 @@ ApplicationWindow {
     Item {
         id:pages
         NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.81;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-        clip:true;visible:!win.compact;x:win.theaterOnly?0:side.x+side.width+9;y:61
+        clip:true;visible:!win.compact;x:win.theaterOnly?0:win.navSize+win.sideSpace+Math.round(9*win.channelsOpen);y:61
         width:Math.max(0,parent.width-x);height:parent.height-y
         Page {
             id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
@@ -430,12 +441,9 @@ ApplicationWindow {
             readonly property var themeTokens:({theme:B.Theme.day?"light":"dark",accent:B.Theme.accent,
                 surface:B.Theme.card,text:B.Theme.ink,muted:B.Theme.dim,border:B.Theme.stroke})
         }
-        Item {
-            anchors.fill:parent;visible:win.mode===4
-            Image {
-                source:"qrc:/icon64.png";width:Math.min(164,Math.min(parent.width,parent.height)*.24);height:width
-                anchors.centerIn:parent;opacity:desk.light?.085:.14
-            }
+        B.Home {
+            id:homeView;objectName:"homeView";shell:win
+            anchors.fill:parent;visible:win.mode===4;enabled:visible
         }
     }
     B.RoomConnect {id:connectionWindow;shell:win}
