@@ -175,7 +175,7 @@
     }
   }
   function command(m){
-    if(m.t==='watchPulse'&&main){observe();return;}
+    if(m.t==='watchPulse'&&main){observe({pos:m.pos,dur:m.dur});return;}
     if(m.t==='frameVideo'&&main){frameSeen=Date.now();return;}
     if(m.t==='light'){light(bound && (m.online??m.state==='ok'));return;}
     if(m.t!=='cmd')return;
@@ -251,7 +251,8 @@
     if(box.width<180||box.height<90||box.bottom<=0||box.right<=0||box.top>=innerHeight||box.left>=innerWidth||
        getComputedStyle(v).visibility==='hidden')return;
     lastPulse=now;
-    if(main)observe();else post({t:'watchPulse'});
+    const progress={pos:v.currentTime,dur:v.duration};
+    if(main)observe(progress);else post({t:'watchPulse',...progress});
   }
   function identity(){
     const m=movie(location.href);

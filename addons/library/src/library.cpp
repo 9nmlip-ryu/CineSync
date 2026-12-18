@@ -181,8 +181,10 @@ void Library::eventFromHost(QString topic,QVariantMap data){
     }else if(topic=="media.opening")opening=data;
     else if(topic=="media.opened"){
         playingPath=data["path"].toString();opening.clear();
-        for(const auto &r:library)if(r.toMap()["path"]==data["path"]&&!setting("skipHistory"))
+        for(const auto &r:library)if(r.toMap()["path"]==data["path"]&&!setting("skipHistory")){
             prefs.setValue("items/"+r.toMap()["ident"].toString()+"/played",QDateTime::currentSecsSinceEpoch());
+            journal->opened(decorate(r.toMap()));
+        }
         render();
     }else if(topic=="media.closed"){playingPath.clear();opening.clear();render();}
     else if(topic=="media.failed"){opening.clear();notify(data["message"].toString());}
@@ -190,8 +192,11 @@ void Library::eventFromHost(QString topic,QVariantMap data){
         for(const auto &v:library)if(v.toMap()["path"]==data["path"]){
             const auto key="items/"+v.toMap()["ident"].toString()+"/";
             double pos=data["position"].toDouble(),duration=data["duration"].toDouble();
-            bool done=duration>0&&pos>=duration*.96;
-            prefs.setValue(key+"position",done?0.:pos);
+            // Credits are often skipped: the last 15% (at most 10 minutes) counts as
+            // watched. The resume point is kept until the very end.
+            const bool end=duration>0&&pos>=duration*.96;
+            const bool done=Diary::finished(pos,duration,0,false);
+            prefs.setValue(key+"position",end?0.:pos);
             if(done)prefs.setValue(key+"seen",true);
             journal->record(decorate(v.toMap()),pos,duration,done);
             prefs.sync();break;

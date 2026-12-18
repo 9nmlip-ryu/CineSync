@@ -18,6 +18,7 @@
 #include <QRegularExpression>
 #include <QCheckBox>
 #include "vault.h"
+#include "diary.h"
 
 namespace {
 bool safePage(const QString &text){
@@ -114,10 +115,24 @@ QJsonObject Library::bookmark(QJsonObject request){
         if(op=="track")render();
         return {{"ok",true},{"updated",true}};
     }
+    if(op=="watched"){
+        // The extension reports only that an episode was finished, never a position.
+        const int id=request["id"].toInt();
+        const auto item=links.value(id);
+        const auto episode=request["episode"].toString().simplified();
+        const int order=episodeOrder(episode);
+        if(id>=0||key.isEmpty()||item["key"]!=key||!item["tracking"].toBool(true)||episode.size()>36||order<=0||setting("skipHistory"))return {};
+        journal->recordWeb(id,order/10000,order%10000);
+        return {{"ok",true}};
+    }
     if(op=="lookup"){
-        for(auto it=links.cbegin();it!=links.cend();++it)if(!key.isEmpty()&&it->value("key")==key)
+        for(auto it=links.cbegin();it!=links.cend();++it)if(!key.isEmpty()&&it->value("key")==key){
+            // Online episode length lets the extension ignore clips appended after the episode.
+            const int order=episodeOrder(request["episode"].toString().simplified());
+            const int runtime=order>0?journal->runtime("web/"+QString::number(-it.key())+"#1",order%10000):0;
             return {{"id",it.key()},{"title",it->value("title")},{"category",it->value("category")},
-                    {"episode",it->value("episode")},{"tracking",it->value("tracking").toBool(true)}};
+                    {"episode",it->value("episode")},{"tracking",it->value("tracking").toBool(true)},{"runtime",runtime}};
+        }
         auto title=request["title"].toString().simplified();
         if(!title.isEmpty()&&title.size()<=160){
             const auto key=workKey(Titles::names(title).value(0,title),true);

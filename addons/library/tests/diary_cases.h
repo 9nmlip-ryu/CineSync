@@ -52,6 +52,11 @@ static int diaryCases(){
     auto tmdb=Diary::episodes("tmdb",R"({"episodes":[{"episode_number":1,"air_date":"2026-10-03"},{"episode_number":2,"air_date":null}]})",1);
     CHECK(tmdb.size()==1&&tmdb[0].toMap()["n"]==1);
     CHECK(Diary::episodes("bangumi","not json",1).isEmpty());
+    CHECK(Diary::episodes("bangumi",R"({"data":[{"type":0,"ep":1,"airdate":"2026-12-05","duration":"00:23:40"}]})",1)[0].toMap()["len"]==1420);
+    // Watched rule: credits skipped locally, padded web videos capped by the online runtime.
+    CHECK(Diary::finished(1300,1440,0,false)&&!Diary::finished(1000,1440,0,false));
+    CHECK(Diary::finished(6600,7200,0,false)&&!Diary::finished(6000,7200,0,false));
+    CHECK(!Diary::finished(1150,1800,0,true)&&Diary::finished(1150,1800,1420,true));
     // Matching takes only a single exact name.
     const QByteArray hits=R"({"data":[{"id":10,"name":"North Star","name_cn":"北极星"},{"id":11,"name":"North Star Movie"}]})";
     CHECK(Diary::pick("bangumi",hits,{"北极星"},true)=="bangumi:10");

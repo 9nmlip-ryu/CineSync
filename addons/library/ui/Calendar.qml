@@ -49,7 +49,7 @@ Item {
     }
     function goToday(){year=now.getFullYear();month=now.getMonth()+1;picked=now.getDate()}
     function run(item){
-        if(item.act==="play")library.action("play",item.ident)
+        if(item.act==="play"||item.act==="web")library.action("play",item.ident)
         else if(item.act==="downloads")library.switchPage(2)
     }
 
@@ -238,7 +238,7 @@ Item {
                             model:cal.updates
                             Entry {required property var modelData;Layout.fillWidth:true
                                 title:modelData.title;note:modelData.state;mark:cal.accent
-                                action:modelData.act==="play"?"播放":modelData.act==="downloads"?"查看下载":""
+                                action:modelData.act==="play"?"播放":modelData.act==="web"?"打开网页":modelData.act==="downloads"?"查看下载":""
                                 onGo:cal.run(modelData)}
                         }
                     }

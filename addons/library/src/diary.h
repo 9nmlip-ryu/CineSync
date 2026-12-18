@@ -23,6 +23,14 @@ public:
     // Called from media.position with a decorated library row.
     void record(const QVariantMap &row,double position,double duration,bool done);
     void clearLog();
+    // Opening episode N marks N-1 as watched when 70% of it was seen (skipped credits).
+    void opened(const QVariantMap &row);
+    // A saved web entry reported a finished episode (the extension decides, see finished()).
+    void recordWeb(int id,int season,int episode);
+    // Episode length from online metadata in seconds, 0 when unknown.
+    int runtime(const QString &key,int episode)const;
+    // Watched rule shared by local files and, mirrored in extension/watch.js, web pages.
+    static bool finished(double position,double duration,double runtime,bool web);
     Q_INVOKABLE QVariantMap month(int year,int month)const;
     // 继续观看 on the host's home page: one card per work, newest first.
     Q_INVOKABLE QVariantList recent(int count)const;

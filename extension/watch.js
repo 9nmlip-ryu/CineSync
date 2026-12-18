@@ -33,9 +33,37 @@ function watchMetadata(){
     series,episode,selected,heading,title:tag('og:title')||document.title.slice(0,250),site:tag('og:site_name'),href:location.href};
 }
 
+// Finished episodes of saved web entries: progress stays in the extension, the
+// library only hears "episode N finished" (see background.js finishEpisode).
+function watchProgress(){
+  let key='',item=null,furthest=0,watched=0,duration=0,lastPos=-1,reported=false,askAt=0;
+  function report(entry,next){
+    reported=true;
+    chrome.runtime.sendMessage({t:'episodeDone',title:entry.item.title,episode:entry.item.episode,href:entry.href,
+      furthest:entry.furthest,watched:entry.watched,duration:entry.duration,next}).then(r=>{if(!r?.done&&!next)reported=false;}).catch(()=>{});
+  }
+  return function(signature,entry,progress){
+    if(signature!==key){
+      // Moving on to the next episode counts the previous one at 70%.
+      if(key&&item&&!reported&&duration>60&&furthest>=duration*.7&&watched>=duration*.5)
+        report({item,href:item.href,furthest,watched,duration},true);
+      key=signature;item=entry;furthest=0;watched=0;duration=0;lastPos=-1;reported=false;askAt=0;
+    }
+    const pos=Number(progress?.pos),dur=Number(progress?.dur);
+    if(!Number.isFinite(pos)||!Number.isFinite(dur)||dur<=60||dur>6*3600||reported)return;
+    duration=dur;
+    const step=pos-lastPos;
+    // Only continuous playback counts; a seek moves the cursor without adding time.
+    if(lastPos>=0&&step>0&&step<=5){watched+=step;furthest=Math.max(furthest,pos);}
+    lastPos=pos;
+    const now=performance.now();
+    if(furthest>=dur*.5&&watched>=dur*.4&&now>=askAt){askAt=now+30000;report({item,href:item.href,furthest,watched,duration},false);}
+  };
+}
 function watchObserver(){
   let last=0,since=0,signature='',retryAt=0,inFlight=false;
-  return async function pulse(){
+  const progress=watchProgress();
+  return async function pulse(position){
     const now=performance.now();
     if(document.hidden||chrome.extension.inIncognitoContext||!/^https?:$/.test(location.protocol)||now-last<950)return;
     const gap=now-last;
@@ -47,12 +75,13 @@ function watchObserver(){
     const address=episodeAddress(location.href);
     if(!address){signature='';return;}
     const next=JSON.stringify([item.title,item.episode,address]);
+    progress(next,{title:item.title,episode:item.episode,href:address},position);
     if(next!==signature||gap>3200){
       if(next!==signature)retryAt=0;
       signature=next;since=now;return;
     }
-    // Wall-clock dwell filters previews and transient SPA labels. Never read or
-    // persist a playback position for the library.
+    // Wall-clock dwell filters previews and transient SPA labels. Playback
+    // positions never leave the extension.
     if(inFlight||now-since<6000||now<retryAt)return;
     inFlight=true;
     retryAt=now+30000;
