@@ -17,6 +17,7 @@ QJsonObject matchSignature(QString,int,double,QJsonObject);
 
 #define CHECK(expr) do { if (!(expr)) {std::cerr<<__LINE__<<" failed: "<<#expr<<"\n";return 1;} } while (false)
 template<class P> bool until(P test,int timeout=3500);
+#include "probe_fixture.h"
 static int testAlignment(){
     QTemporaryDir dir;
     QStringList files;
@@ -98,19 +99,39 @@ static int protocolCases(){
     auto first=QJsonDocument::fromJson(mediaData(roomId(),film(1,1,"sample")).toUtf8()).object();
     first["work"]=QJsonObject{{"names",QJsonArray{"unsafe/path"}},{"ids",QJsonArray{}}};
     send(a,{{"t","media"},{"data",QString::fromUtf8(QJsonDocument(first).toJson(QJsonDocument::Compact))}});
+    send(b,{{"t","align_probe"},{"run","observer"}});
+    send(a,{{"t","align_probe"},{"run","oversize"},{"points",QJsonArray{QString(14000,'x'),"y"}}});
+    send(a,{{"t","align_probe"},{"run","ok"},{"points",QJsonArray{"x","y"}}});
     send(b,{{"t","resource"},{"data","barrier"}});
-    bool movie=false,barrier=false;
+    QStringList seen;bool movie=false,barrier=false;
     CHECK(until([&]{
         for(auto *s:{&a,&b})while(s->canReadLine()){
             auto m=QJsonDocument::fromJson(s->readLine()).object();
+            if(m["t"]=="align_probe")seen<<m["run"].toString();
             if(s==&a&&m["t"]=="resource")barrier=true;
             if(s==&b&&m["t"]=="media"){
                 auto data=QJsonDocument::fromJson(m["data"].toString().toUtf8()).object();
                 movie=data["movie"]==first["movie"]&&!data.contains("work");
             }
         }
-        return movie&&barrier;
+        return movie&&barrier&&seen.contains("ok");
     }));
+    CHECK(seen==QStringList{"ok"});return 0;
+}
+static int lateProbe(){
+    QTemporaryDir dir;Room a,b;
+    auto source=probeFilm(dir,0),delay=probeFilm(dir,1);
+    a.host("A","127.0.0.1",0);CHECK(until([&]{return a.leading();}));
+    b.join("B",a.invitation());CHECK(until([&]{return b.online()&&a.info()["members"].toList().size()==2;}));
+    a.useSimulator({true,false,40,400});b.useSimulator({true,false,40,402});
+    int count=0;QObject::connect(&b,&Room::openLocal,&a,[&]{++count;});
+    b.catalogue({delay},true);a.opened(a.beginOpen(),source,1,true);
+    auto busy=[&]{return b.findChild<QFutureWatcherBase*>()!=nullptr;};
+    CHECK(until(busy,6000));
+    auto next=film(99,2,"new.mkv");next["title"]="换片";
+    a.opened(a.beginOpen(),next,1,true);
+    CHECK(until([&]{return !busy()&&b.info()["film"].toString().contains("换片");},7000));
+    CHECK(count==0&&b.candidates().isEmpty()&&b.info()["offset"].toDouble()==0);
     return 0;
 }
 // A browser follower catches up on small drift by playback speed and seeks only
@@ -207,6 +228,14 @@ int main(int argc,char **argv) {
     if (argc>1) return integration(app.arguments().contains("--host"));
     CHECK(testAlignment()==0);
     CHECK(protocolCases()==0);
+    CHECK(lateProbe()==0);
+    {
+        Room a,b;a.host("A","127.0.0.1",0);
+        CHECK(until([&]{return a.leading();}));
+        b.join("B",a.invitation());
+        CHECK(until([&]{return b.online()&&a.info()["members"].toList().size()==2;}));
+        CHECK(exerciseProbe(a,b,false)==0);
+    }
     CHECK(browserDrift()==0);
     CHECK(Room::origin("http://example.org").isEmpty());
     Room a,b,wrong;

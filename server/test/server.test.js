@@ -147,12 +147,18 @@ test('主控分享影片，桌面成员分享资源，网页端不接收本地�
     const b = connect(s.base,link);
     const browser = connect(s.base,link,hex(),'pc=0');
     await until(() => [b,browser].every(w => w.inbox.some(m => m.t === 'welcome')));
+    const probe = (run,size=8) => JSON.stringify({t:'align_probe',run,points:[{d:'z'.repeat(size)},{d:'x'}]});
+    b.send(probe('observer'));
+    a.send(probe('oversize',14000));
+    a.send(probe('ok'));
     b.send(JSON.stringify({t:'media', data:'forged'}));
     a.send(JSON.stringify({t:'media', data:'selected'}));
     b.send(JSON.stringify({t:'resource', data:'z'.repeat(20000)}));
     await until(() => b.inbox.some(m => m.t === 'media' && m.data === 'selected')
       && a.inbox.some(m => m.t === 'resource' && m.data.length === 20000));
-    assert.ok(!a.inbox.some(m => m.data === 'forged'));
+    assert.ok(!a.inbox.some(m => m.data === 'forged'||m.t==='align_probe'));
+    assert.deepEqual(b.inbox.filter(m => m.t==='align_probe').map(m => m.run),['ok']);
+    assert.ok(!browser.inbox.some(m => m.t==='align_probe'));
     assert.ok(!browser.inbox.some(m => ['media','resource'].includes(m.t)));
     a.close(); b.close(); browser.close();
   } finally { await s.stop(); }

@@ -167,7 +167,7 @@ bool Room::adopt(Room &c){
     members=c.members;chat=c.chat;originUrl=c.originUrl;routes=c.routes;port=c.port;
     welcomed=c.welcomed;lastSeq=c.lastSeq;locked=c.locked;notice=c.notice;
     snapshot=c.snapshot;schedule=c.schedule;scheduled=c.scheduled;deltaUtc=c.deltaUtc;clockSamples=c.clockSamples;
-    page=c.page;remoteId=c.remoteId;hint=c.hint;work=c.work;remote=c.remote;
+    page=c.page;remoteId=c.remoteId;hint=c.hint;work=c.work;probe=c.probe;remote=c.remote;
     remoteTime=clock.elapsed()-(c.clock.elapsed()-c.remoteTime);remoteTransit=c.remoteTransit;
     armSchedule();
     activeAddress=c.activeAddress;routeLabel=c.routeLabel;lastSeen=clock.elapsed();lastPing=-5000;
@@ -177,7 +177,7 @@ bool Room::adopt(Room &c){
         auto w=c.ws.data();c.ws.clear();w->disconnect(&c);w->setParent(this);ws=w;attachCloud(w);
     }
     c.link.clear();c.members.clear();c.tick.stop();
-    if(!hint.isEmpty())updateMatches(true);
+    if(!hint.isEmpty()){updateMatches(true);tryProbe();}
     emit changed();emit chatChanged();emit timeChanged();
     return true;
 }
@@ -283,7 +283,7 @@ void Room::process(const QJsonObject &o) {
                 // Same film, new controller. Retain the player, tab and calibration.
                 outbox.dropPlayback();resetFeatures();
                 remote={};pending={};runId.clear();lastOwn=0;lastBeat=-100000;
-                ownId.clear();remoteId.clear();hint={};work={};matches.clear();
+                clearProbe();ownId.clear();remoteId.clear();hint={};work={};matches.clear();
             }else invalidate();
             leader=o["leader"].toString();
             notice=leader==uid?"你是房间主控":"已加入观影房间";
@@ -300,6 +300,7 @@ void Room::process(const QJsonObject &o) {
         if (newPeer && leading() && viaMumble) lastBeat=-100000;
         if (newPeer && leading() && !ownId.isEmpty()) {
             write({{"t","media"},{"data",mediaData(ownId,local)}});
+            publishProbe();
         }
         emit changed();
         return;

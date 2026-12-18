@@ -204,6 +204,10 @@ export class Room {
           }
           return this.save();
         }
+        case 'align_probe':
+          if (!lead || Buffer.byteLength(data)>14000 || !Array.isArray(m.points) || m.points.length!==2) return;
+          this.desktop({t:'align_probe',run:m.run,points:m.points,from:a.id},w);
+          return;
         case 'align_feat': case 'align_back': case 'align_result': case 'align_report':
           if (data.length > 14000 || (m.t === 'align_feat' || m.t === 'align_result') && !lead) return;
           if (m.t === 'align_result' && (!validPos(m.value) || !Number.isFinite(m.conf))) return;

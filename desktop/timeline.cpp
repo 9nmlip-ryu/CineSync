@@ -81,7 +81,7 @@ void Room::catalogue(const QVariantList &rows,bool autoOpen) {
         library<<row;
     }
     automatic=autoOpen;
-    if (!hint.isEmpty()){updateMatches(false);}
+    if (!hint.isEmpty()){updateMatches(false);tryProbe();}
     emit changed();
 }
 void Room::updateMatches(bool allowAuto) {
@@ -117,20 +117,29 @@ void Room::updateMatches(bool allowAuto) {
         if (a&&b) bits|=qAbs(a-b)<=5?128:qAbs(a-b)>90?256:0;
         // An identical file is stronger evidence than inconsistent catalogue metadata.
         if((bits&96)==96)bits&=~(8192u|16u);
+        const auto checked=checkedAudio.value(row.value("ident").toInt());
+        if(checked.value("confirmed").toBool()&&checked["path"]==row.value("path")&&checked["sample"]==row.value("sample"))
+            bits|=512;
         evidence.append(bits);
     }
     int exact=cs_match(evidence.data(),int(library.size()),scores.data());
     QList<int> indices;
     for(int i=0;i<scores.size();i++)if(scores[i]){
+        const auto row=library[i].toMap();
+        const auto checked=checkedAudio.value(row["ident"].toInt());
+        if(scores[i]<100&&!checked.isEmpty()&&checked["path"]==row["path"]&&checked["sample"]==row["sample"]
+            &&!checked["confirmed"].toBool())scores[i]=qMin(scores[i],45);
         indices<<i;
     }
     std::stable_sort(indices.begin(),indices.end(),[&](int a,int b){if(scores[a]!=scores[b])return scores[a]>scores[b];
         return (evidence[a]&2048)>(evidence[b]&2048);});
     for (auto index:indices) {
         auto r=library[index].toMap();
+        const auto check=checkedAudio.value(r["ident"].toInt());
+        const auto why=check["path"]==r["path"]&&check["sample"]==r["sample"]?check["note"].toString():QString();
         matches<<QVariantMap{{"ident",r["ident"]},{"title",QFileInfo(r["path"].toString()).fileName()},
                             {"sub",r["sub"]},{"exact",index==exact},{"score",scores[index]},
-                            {"note",scores[index]==100?"文件指纹一致":evidence[index]&256?"时长不同":
+                            {"note",!why.isEmpty()?why:scores[index]==100?"文件指纹一致":evidence[index]&256?"时长不同":
                               evidence[index]&1024?"集数待核对":evidence[index]&2048?"编号一致":evidence[index]&4096?"年份差一年":"片名匹配"}};
         if (matches.size()==40) break;
     }
@@ -139,6 +148,7 @@ void Room::updateMatches(bool allowAuto) {
     if (allowAuto && automatic && exact>=0 && !(evidence[exact]&1024)){
         const auto row=library[exact].toMap();
         const int ident=row["ident"].toInt();
+        if(scores[exact]==110)pendingMatch=checkedAudio.value(ident);
         if(ident>0)emit openLocal(ident,true);
     }
 }
@@ -171,6 +181,7 @@ void Room::discover(){
     job->setFuture(QtConcurrent::run(openPlayers));
 }
 void Room::invalidate() {
+    clearProbe();
     pendingVolume=-1;
     if(ready)emit closingMedia();
     previousPlayer=0;opening=false;
@@ -188,6 +199,7 @@ void Room::invalidate() {
 quint64 Room::beginOpen() {
     pendingVolume=-1;
     if(ready)emit closingMedia();
+    if(leading())clearProbe();
     opening=true;
     stopLoopback(this);if(leading())page={};
     if(!holdReason.isEmpty())webHold({});
@@ -205,7 +217,7 @@ quint64 Room::beginOpen() {
     return ticket;
 }
 void Room::failed(quint64 ticket,const QString &why) {
-    if (ticket==epoch->load()) { opening=false;notice=why;emit changed(); }
+    if (ticket==epoch->load()) { opening=false;pendingMatch.clear();notice=why;emit changed(); }
 }
 void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce) {
     if (ticket!=epoch->load() || !online() || !window) return;
@@ -223,6 +235,15 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
         ownId=roomId();
         write({{"t","media"},{"data",mediaData(ownId,record)}});
         notice="已向房间分享当前影片信息";
+        publishProbe();
+    }
+    if(!pendingMatch.isEmpty()){
+        const auto candidate=pendingMatch;pendingMatch.clear();
+        if(!leading()&&candidate["run"]==remoteId&&candidate["ident"]==record.value("ident")
+           &&candidate["path"]==record.value("path")&&candidate["sample"]==record.value("sample")){
+            const auto v=candidate["offset"].toDouble();
+            offset(v);notice=QString("已用声音确认片源，偏移 %1 秒").arg(v,0,'f',3);
+        }
     }
     if(loopbackEnabled&&!simulated&&!startLoopback(this))notice+=" · 无法读取系统输出";
     if (!leading()) follow(true);

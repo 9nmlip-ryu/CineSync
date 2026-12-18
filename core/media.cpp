@@ -1,4 +1,4 @@
-// Only a unique identical file may open automatically.
+// Only a unique identical file or two consistent local audio matches may open it.
 // A shared title, identifier or a score sent by another peer never suffices.
 using uint32_t = unsigned int;
 static_assert(sizeof(uint32_t)==4);
@@ -14,6 +14,7 @@ int rank(uint32_t bits) noexcept {
         return (bits & durationConflict) ? 65 : 100;
     if (!(bits & (sameTitle | sameWork))) return 0;
     if (bits & (durationConflict | missingEpisode)) return 35;
+    if (bits & confirmed) return 110;
     const int score=55 + ((bits & sameEpisode) ? 20 : 0) + ((bits & sameYear) ? 10 : 0)
               + ((bits & sameDuration) ? 10 : 0) + ((bits & sameWork) ? 5 : 0)
               + ((bits & nearYear) ? 5 : 0);

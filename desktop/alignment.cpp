@@ -2,6 +2,7 @@
 #include "room.h"
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QProcess>
 #include <QtConcurrentRun>
 #include <QFloat16>
@@ -175,7 +176,7 @@ QJsonObject audioSignature(QString src,int track,double pos){
     }
     return {};
 }
-static QJsonObject matchBytes(QString src,int track,double pos,QJsonObject signature,QByteArray samples={},double stamp=0){
+static QJsonObject matchBytes(QString src,int track,double pos,QJsonObject signature,QByteArray samples={},double stamp=0,double radius=60){
     auto d=signature["d"].toString();
     if(d.size()>6200||!signature["t0"].isDouble())return {};
     auto raw=QByteArray::fromBase64(d.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
@@ -188,12 +189,12 @@ static QJsonObject matchBytes(QString src,int track,double pos,QJsonObject signa
     }
     auto needle=novelty(query);auto mid=query.begin()+query.size()/2;
     auto first=novelty(Features(query.begin(),mid)),second=novelty(Features(mid,query.end()));
-    const double start=samples.isEmpty()?qMax(0.,pos-60.):stamp;
+    const double start=samples.isEmpty()?qMax(0.,pos-radius):stamp;
     Hit best;
     QElapsedTimer budget;budget.start();
     for(int k:trackOrder(src,track)){
         if(budget.elapsed()>30000)break;
-        auto pcm=samples.isEmpty()?readTrack(src,k,start,pos+60-start):samples;
+        auto pcm=samples.isEmpty()?readTrack(src,k,start,pos+radius-start):samples;
         if(pcm.isEmpty())continue;
         auto local=novelty(spectrum(pcm));auto peak=search(local,needle);
         auto gap=peak.peak-peak.second;
@@ -211,12 +212,14 @@ QJsonObject matchSignature(QString src,int track,double pos,QJsonObject signatur
 }
 void Room::configureAudio(bool loopback,bool file){
     loopbackEnabled=loopback;autoFile=file;runId.clear();
+    if(!file||loopback)clearProbe();
     if(!loopback){
         if(alignFile=="loopback")alignFile.clear();
         stopLoopback(this);
     }else if(online()&&ready&&!simulated&&!startLoopback(this))dialogMessage("无法读取系统输出");
 }
 void Room::setAlignmentSource(QString file,int track){
+    clearProbe();
     stopLoopback(this);
     if((file=="loopback"||loopbackEnabled)&&!startLoopback(this)){dialogMessage("无法读取系统输出");return;}
     alignFile=file;alignTrack=track;runId.clear();
@@ -226,12 +229,13 @@ void Room::align(){
     if(!leading()||!ready||!state.valid)return dialogMessage("请由主控选片后发起");
     if(viaMumble&&members.size()<2)return dialogMessage("请等待其他成员加入后再对齐");
     if(viaMumble)resetFeatures();
-    runId=roomId();
+    clearProbe();runId=roomId();
     autoSync({{"t","begin"},{"run",runId}});
 }
 void Room::autoSync(const QJsonObject &o){
     const auto t=o["t"].toString(),sender=o["from"].toString(),run=o["run"].toString();
     if(run.isEmpty()||run.size()>80||!online())return;
+    if(t=="align_probe"){acceptProbe(o);return;}
     bool reverse=t=="align_back";
     if(t=="align_report"){
         if(run==runId)dialogMessage(o["text"].toString().left(150));return;
@@ -292,4 +296,135 @@ void Room::autoSync(const QJsonObject &o){
         return signatureBytes(excerpt,start+(samples.size()-excerpt.size())/16000.);
     }));
     dialogMessage("正在比对音轨…");
+}
+
+// Two independent audio landmarks. Never send source paths, track names or PCM.
+namespace {
+QList<double> landmarks(double duration){
+    if(duration<250||duration>=10000000)return {};
+    return {std::max(120.,duration*.30),std::min(duration-120.,duration*.70)};
+}
+bool safeProbe(const QJsonObject &o,double duration){
+    const auto coords=landmarks(duration);
+    const auto points=o["points"].toArray();
+    if(coords.size()!=2||points.size()!=2||QJsonDocument(o).toJson(QJsonDocument::Compact).size()>14000)return false;
+    double shift=0;
+    for(int i=0;i<2;++i){
+        auto v=points[i].toObject();
+        if(v.size()!=3||!v["at"].isDouble()||!v["t0"].isDouble()||
+           qAbs(v["at"].toDouble()-coords[i])>.01||qAbs(v["t0"].toDouble()-coords[i])>3602)return false;
+        double delta=v["t0"].toDouble()-coords[i];
+        if(i&&qAbs(delta-shift)>.05)return false;
+        shift=delta;
+        const auto payload=v["d"].toString();
+        if(payload.size()>6200)return false;
+        auto raw=QByteArray::fromBase64(payload.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+        if(raw.size()%32||raw.size()<97*32||raw.size()>125*32)return false;
+    }
+    return true;
+}
+}
+void Room::clearProbe(){
+    probe={};checkedRun.clear();checkedAudio.clear();probing.clear();pendingMatch.clear();
+    if(featureTx.probe)resetFeatures();
+}
+void Room::publishProbe(){
+    if(!online()||!leading()||ownId.isEmpty()||members.size()<2||!ready||browser||
+       !autoFile||loopbackEnabled||!alignFile.isEmpty()||!runId.isEmpty()||probing==ownId)return;
+    if(!probe.isEmpty()&&probe["run"]==ownId){write(probe);return;}
+    const auto times=landmarks(local.value("duration").toDouble());
+    const auto path=target.path;
+    if(times.isEmpty()||!QFileInfo(path).isFile()||findChildren<QFutureWatcherBase*>().size()>=8)return;
+    const auto run=ownId;probing=run;
+    const auto counter=epoch;const auto stamp=counter->load();
+    auto *job=new QFutureWatcher<QJsonArray>(this);
+    connect(job,&QFutureWatcherBase::finished,this,[=,this]{
+        job->deleteLater();
+        if(probing!=run||ownId!=run||!leading()||stamp!=counter->load())return;
+        probing.clear();
+        QJsonArray points=job->result();
+        if(points.size()!=2||!autoFile||loopbackEnabled||!runId.isEmpty())return;
+        for(int i=0;i<2;++i){
+            auto part=points[i].toObject();part["t0"]=part["t0"].toDouble()-adjust;points[i]=part;
+        }
+        probe={{"t","align_probe"},{"run",run},{"points",points}};
+        write(probe);
+    });
+    job->setFuture(QtConcurrent::run([=]{
+        QJsonArray result;
+        for(auto at:times){
+            if(counter->load()!=stamp)return QJsonArray{};
+            auto part=audioSignature(path,-1,at);
+            if(part.isEmpty())return QJsonArray{};
+            part["at"]=at;result.append(part);
+        }
+        return result;
+    }));
+}
+void Room::acceptProbe(const QJsonObject &o){
+    if(leading()||o["from"]!=leader||remoteId.isEmpty()||o["run"]!=remoteId||browser||ready||opening||
+       !autoFile||loopbackEnabled||!runId.isEmpty()||!safeProbe(o,hint["duration"].toDouble()))return;
+    probe=o;tryProbe();
+}
+void Room::tryProbe(){
+    // Manual choices, exact matches (including ambiguous duplicates), and
+    // untrusted messages never trigger an automatic audio-based selection.
+    if(leading()||remoteId.isEmpty()||probe["run"]!=remoteId||checkedRun==remoteId||
+       !probing.isEmpty()||!autoFile||loopbackEnabled||ready||opening||browser||
+       !runId.isEmpty()||!online()||findChildren<QFutureWatcherBase*>().size()>=8)return;
+    QVariantList rows;
+    for(const auto &m:matches){
+        const auto hit=m.toMap();int score=hit["score"].toInt();
+        if(score>=100)return;
+        if(score<55||rows.size()==3)break;
+        for(const auto &v:library){
+            const auto row=v.toMap();
+            if(row["ident"]==hit["ident"]&&QFileInfo(row["path"].toString()).isFile()){
+                rows.append(row);break;
+            }
+        }
+    }
+    if(rows.isEmpty()||clock.elapsed()-lastProbeAt<2500)return;
+    lastProbeAt=clock.elapsed();
+    const auto run=remoteId;probing=run;
+    const auto points=probe["points"].toArray();
+    const auto counter=epoch;const auto stamp=counter->load();
+    auto *job=new QFutureWatcher<QVariantList>(this);
+    connect(job,&QFutureWatcherBase::finished,this,[=,this]{
+        job->deleteLater();
+        if(run!=remoteId||run!=probing||counter->load()!=stamp||!online()||leading()||opening||ready)return;
+        probing.clear();checkedRun=run;
+        if(!autoFile||loopbackEnabled||!runId.isEmpty())return;
+        for(const auto &v:job->result()){
+            const auto r=v.toMap();checkedAudio.insert(r["ident"].toInt(),r);
+        }
+        updateMatches(true);
+        if(!matches.isEmpty()&&!opening&&!ready){
+            const auto best=matches.first().toMap();
+            if(best["score"].toInt()==110&&!best["exact"].toBool())notice="多个片源的声音均匹配，请手动选择";
+            else if(best["score"].toInt()<100)notice=best["note"].toString()+"，请手动选择";
+        }
+        emit changed();
+    });
+    job->setFuture(QtConcurrent::run([=]{
+        QVariantList results;
+        for(const auto &entry:rows){
+            auto row=entry.toMap();
+            const auto path=row["path"].toString();
+            QJsonObject hits[2];
+            for(int i=0;i<2;++i){
+                if(counter->load()!=stamp)return QVariantList{};
+                const auto point=points[i].toObject();
+                hits[i]=matchBytes(path,i?hits[0]["track"].toInt(-1):-1,point["at"].toDouble(),point,{},0,120.);
+                if(hits[i]["conf"].toDouble()<.5)break;
+            }
+            double a=hits[0]["value"].toDouble(),b=hits[1]["value"].toDouble();
+            bool both=hits[0]["conf"].toDouble()>=.5&&hits[1]["conf"].toDouble()>=.5;
+            bool ok=both&&qAbs(a-b)<=.25&&qAbs(a+b)<=7200;
+            row["run"]=run;row["offset"]=(a+b)/2;row["confirmed"]=ok;
+            row["note"]=ok?"声音已确认":!both?"声音不一致":qAbs(a-b)>1?"片源剪辑不同":"声音偏移不稳定";
+            results<<row;
+        }
+        return results;
+    }));
 }

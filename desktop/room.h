@@ -253,6 +253,7 @@ private:
     // At most one short feature transfer per participant. Audio never enters this channel.
     struct FeatureParts {
         QString run,hash;
+        bool probe=false;
         double start=0;
         QStringList chunks;
         int received=0;
@@ -295,6 +296,15 @@ private:
     int port=0,route=0;
     QVariantList members,chat,matches,library;
     QJsonObject hint,work;
+    void publishProbe();
+    void acceptProbe(const QJsonObject &o);
+    void tryProbe();
+    void clearProbe();
+    QJsonObject probe;
+    QMap<int,QVariantMap> checkedAudio;
+    QString probing,checkedRun;
+    QVariantMap pendingMatch;
+    qint64 lastProbeAt=-10000;
     bool locked=false,automatic=false,simulated=false,ready=false,welcomed=false;
     double adjust=0,rtt=0;
     qint64 lastPing=-5000,lastSeen=0,lastBeat=-1000,lastSample=0,lastSeq=-1;

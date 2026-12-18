@@ -267,6 +267,20 @@ static int simultaneousEight(){
     std::cout<<"eight simultaneous joins and coalesced seeks OK\n";
     return 0;
 }
+QJsonObject audioSignature(QString,int,double);
+QJsonObject matchSignature(QString,int,double,QJsonObject);
+#include "probe_fixture.h"
+static int probeWithLoss(){
+    Hub hub;hub.skipPart=2;
+    auto *ba=hub.join("A"),*bb=hub.join("B");
+    Room a,b;
+    a.useMumble(ba);b.useMumble(bb);
+    a.mumble("A");b.mumble("B");
+    CHECK(until([&]{return a.leading()&&b.online()&&a.info()["members"].toList().size()==2;},5000));
+    CHECK(exerciseProbe(a,b,true)==0);
+    CHECK(hub.skipped==1&&hub.oversize==0);
+    return 0;
+}
 static int alignWithLoss(){
     Hub hub;hub.skipPart=2;
     auto *ba=hub.join("A"),*bb=hub.join("B");
@@ -336,6 +350,7 @@ int main(int argc,char **argv){
     CHECK(election()==0);
     CHECK(simultaneousEight()==0);
     CHECK(alignWithLoss()==0);
+    CHECK(probeWithLoss()==0);
     if(!app.arguments().contains("--fast"))CHECK(quiet()==0);
     std::cout<<"mumble sync tests OK\n";
     return 0;

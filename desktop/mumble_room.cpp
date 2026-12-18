@@ -183,6 +183,10 @@ void Room::toMumble(QJsonObject o){
     const int me=bus->self();
     auto others=roomSessions();
     others.removeAll(me);
+    if(t=="align_probe"){
+        if(leading()&&!ownId.isEmpty()&&o["run"]==ownId&&runId.isEmpty())sendFeature(o,others);
+        return;
+    }
     if(t=="align_feat"||t=="align_back"){
         if((t=="align_feat")==leading())sendFeature(o,leading()?others:QList<int>{sessionOf(leader)});
         return;
@@ -438,11 +442,14 @@ void Room::resetFeatures(){
     featureTx={};featureRx.clear();featureSent.clear();featureAcks.clear();
 }
 void Room::sendFeature(const QJsonObject &o,const QList<int> &peers){
-    const auto encoded=o["d"].toString();
-    if(encoded.isEmpty()||encoded.size()>6200||peers.isEmpty()||runId.isEmpty())return;
+    const bool isProbe=o["t"]=="align_probe";
+    const QString run=isProbe?ownId:runId;
+    // Probe point objects contain only ASCII numbers and Base64 descriptors.
+    const auto encoded=isProbe?QString::fromLatin1(QJsonDocument(o["points"].toArray()).toJson(QJsonDocument::Compact)):o["d"].toString();
+    if(encoded.isEmpty()||encoded.size()>(isProbe?13800:6200)||peers.isEmpty()||run.isEmpty())return;
     featureTx={};featureSent.clear();featureAcks.clear();
-    featureTx.run=runId;featureTx.start=o["t0"].toDouble();
-    featureTx.hash=featureDigest(runId,featureTx.start,encoded);
+    featureTx.probe=isProbe;featureTx.run=run;featureTx.start=o["t0"].toDouble();
+    featureTx.hash=featureDigest(isProbe?run+"-probe":run,featureTx.start,encoded);
     featureTx.expires=clock.elapsed()+30000;
     for(int k=0;k<encoded.size();k+=featureChunk){
         featureTx.chunks<<encoded.mid(k,featureChunk);featureSent<<-1;
@@ -457,8 +464,8 @@ void Room::featureTick(qint64 now){
     }
     if(featureAcks.isEmpty())return;
     auto &tx=featureTx;
-    if(tx.run!=runId||now>=tx.expires){
-        if(tx.run==runId)dialogMessage("部分成员未收到完整声音特征，请重试或手动校准");
+    if(tx.run!=(tx.probe?ownId:runId)||now>=tx.expires){
+        if(!tx.probe&&tx.run==runId)dialogMessage("部分成员未收到完整声音特征，请重试或手动校准");
         featureAcks.clear();featureTx={};featureSent.clear();return;
     }
     for(auto it=featureAcks.begin();it!=featureAcks.end();){
@@ -480,6 +487,7 @@ void Room::featureTick(qint64 now){
     if(index<0)return;
     QJsonObject msg{{"t","align_part"},{"run",tx.run},{"h",tx.hash},{"t0",tx.start},
                     {"i",index},{"n",int(tx.chunks.size())},{"d",tx.chunks[index]}};
+    if(tx.probe)msg["probe"]=true;
     const auto wire=QJsonDocument(msg).toJson(QJsonDocument::Compact);
     if(wire.size()>1000||!limiter.take(now))return;
     featureSent[index]=now;
@@ -510,24 +518,26 @@ void Room::featurePacket(int sender,const QJsonObject &o){
         auto msg=o;msg["from"]=from;autoSync(msg);return;
     }
     if(type!="align_part")return;
+    const bool isProbe=o["probe"].toBool();
+    if(isProbe&&(lead||run!=remoteId||!runId.isEmpty()))return;
     const auto hash=o["h"].toString(),part=o["d"].toString();
     const int i=o["i"].toInt(-1),n=o["n"].toInt();
     if(hash.size()!=64||!o["t0"].isDouble()||std::abs(o["t0"].toDouble())>1e7||
-       n<1||n>maxFeatureChunks||i<0||i>=n||part.isEmpty()||part.size()>featureChunk||
+       n<1||n>(isProbe?19:maxFeatureChunks)||i<0||i>=n||part.isEmpty()||part.size()>featureChunk||
        (i<n-1&&part.size()!=featureChunk))return;
     auto &rx=featureRx[sender];
     if(rx.run!=run){
-        rx={};rx.run=run;rx.start=o["t0"].toDouble();rx.hash=hash;
+        rx={};rx.probe=isProbe;rx.run=run;rx.start=o["t0"].toDouble();rx.hash=hash;
         rx.chunks.resize(n);rx.expires=clock.elapsed()+35000;
     }
-    if(rx.hash!=hash||rx.start!=o["t0"].toDouble()||rx.chunks.size()!=n)return;
+    if(rx.probe!=isProbe||rx.hash!=hash||rx.start!=o["t0"].toDouble()||rx.chunks.size()!=n)return;
     const bool duplicate=rx.received&(1<<i);
     if(!duplicate){rx.chunks[i]=part;rx.received|=1<<i;}
     const bool complete=rx.received==rx.full();
     QString encoded;
     if(!duplicate&&complete){
         encoded=rx.chunks.join(QString());
-        if(encoded.size()>6200||featureDigest(run,rx.start,encoded)!=hash){
+        if(encoded.size()>(isProbe?13800:6200)||featureDigest(isProbe?run+"-probe":run,rx.start,encoded)!=hash){
             rx.chunks.fill(QString());rx.received=0;
             queueMumble({sender},{{"t","align_retry"},{"run",run},{"h",hash}});
             return;
@@ -535,6 +545,11 @@ void Room::featurePacket(int sender,const QJsonObject &o){
     }
     queueMumble({sender},{{"t","align_ack"},{"run",run},{"h",hash},{"mask",rx.received}});
     if(duplicate||!complete)return;
+    if(isProbe){
+        auto points=QJsonDocument::fromJson(encoded.toLatin1()).array();
+        autoSync({{"t","align_probe"},{"run",run},{"from",from},{"points",points}});
+        return;
+    }
     autoSync({{"t",lead?"align_back":"align_feat"},{"run",run},{"from",from},
               {"t0",rx.start},{"d",encoded}});
 }

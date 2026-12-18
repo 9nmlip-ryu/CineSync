@@ -321,7 +321,7 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
     if(t.startsWith("align_")){
         if(QJsonDocument(o).toJson(QJsonDocument::Compact).size()>14000)return;
         o["from"]=p.uid;
-        if((lead&&t=="align_feat")||t=="align_report")sendAll(o,s);
+        if((lead&&(t=="align_feat"||t=="align_probe"))||t=="align_report")sendAll(o,s);
         if((lead&&t=="align_result")||(!lead&&t=="align_back")){
             auto to=lead?o["to"].toString():leader;
             for(auto peer:peers.keys())if(peers[peer].ready&&peers[peer].uid==to)send(peer,o);
