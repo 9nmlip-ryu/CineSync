@@ -545,6 +545,21 @@ Item {
                         }
                     }
                 }
+                // Panels above, the page's own switch at the bottom, like the left rail's tools.
+                Column {
+                    anchors.bottom:parent.bottom;anchors.bottomMargin:8;width:parent.width;spacing:6
+                    visible:roomPage.canEmbed
+                    Rectangle {x:14;width:parent.width-28;height:1;color:B.Theme.line}
+                    B.RailEntry {
+                        id:embedEntry;objectName:"embedToggle"
+                        width:strip.width;height:58
+                        title:"嵌入画面";glyph:"film"
+                        selected:roomPage.embedded;barRight:!stage.flip
+                        MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.toggle("embedPlayer")}
+                        Accessible.role:Accessible.CheckBox;Accessible.checked:roomPage.embedded
+                        Accessible.onPressAction:roomPage.toggle("embedPlayer")
+                    }
+                }
             }
             // Keep PotPlayer on the picture area. The C++ side also follows window moves itself.
             Timer {

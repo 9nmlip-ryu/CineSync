@@ -340,7 +340,7 @@ ApplicationWindow {
         // Budget for the window buttons and schedule first. On narrower
         // windows the member and player shortcuts can be reached in the page.
         readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.sideSpace+30)
-            -(win.shortHeader?240:260)-(win.showSchedule?150:0)-(win.mode===2&&win.room.online&&!win.settingsShown?(win.shortHeader?80:230):0)-(pageTitle.visible?pageTitle.implicitWidth+12:0)
+            -(win.shortHeader?240:260)-(win.showSchedule?150:0)-(win.mode===2&&win.room.online&&!win.settingsShown?(win.shortHeader?40:120):0)-(pageTitle.visible?pageTitle.implicitWidth+12:0)
         height:61;width:parent.width;color:B.Theme.side
         MouseArea {
             anchors.fill:parent
@@ -377,16 +377,7 @@ ApplicationWindow {
                     enabled:win.room.canControl;onClicked:win.schedule()
                 }
                 Item {Layout.fillWidth:true}
-                // Page-level switches of the room page: they change the layout, not the film.
-                B.Btn {
-                    objectName:"embedToggle"
-                    readonly property var hall:screeningView.item
-                    visible:win.mode===2&&!win.settingsShown&&win.room.online&&!!hall&&!!hall.canEmbed
-                    symbol:"film";size:16;pixels:13;text:win.shortHeader?"":"嵌入画面";tip:"嵌入 PotPlayer 画面"
-                    checked:!!hall&&!!hall.embedded
-                    fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
-                    onClicked:hall.toggle("embedPlayer")
-                }
+                // The room page's theatre switch: it changes the whole window, not the film.
                 B.Btn {
                     objectName:"theaterToggle"
                     visible:win.mode===2&&!win.settingsShown&&win.room.online
