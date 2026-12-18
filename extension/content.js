@@ -9,7 +9,7 @@
   });
   let port,bound=false,desktop=false,vid=null,connected=false,corner,button,box,refresh,open=false;
   let lastId='',lastPage='',lastUser=0,expected={},lastEvent='',timer,calib=false;
-  let base=1,tuning=0,releaseTimer,ac=null,track=null,attempt=0,bufferStart=0,ad=false;
+  let base=1,tuning=0,releaseTimer,ac=null,track=null,attempt=0,bufferStart=0,ad=false,rateRefused=0;
   function post(m){if(connected)try{port.postMessage(m);}catch{}}
   function connect(){
     if(!chrome.runtime?.id)return;
@@ -199,9 +199,15 @@
     const diff=Number.isFinite(pos)?pos-v.currentTime:0;
     if(sync&&s.rate){
       if(base!==s.rate){restore();base=s.rate;setRate(base);}
-      if(!s.force&&play&&!v.paused&&Math.abs(diff)>.3&&Math.abs(diff)<.8){
-        tuning=base*(1+Math.sign(diff)*.04);setRate(tuning);
-        clearTimeout(releaseTimer);releaseTimer=setTimeout(restore,1800);return;
+      // Catch up on small drift by speed, in proportion to the error and for as
+      // long as the error should take to close; the next sync re-plans. Seeking
+      // makes many streaming players rebuffer. Pages that keep resetting the
+      // speed fall back to the seek below.
+      if(!s.force&&play&&!v.paused&&Math.abs(diff)<.8&&rateRefused<2){
+        if(Math.abs(diff)<.04){restore();return;}
+        const step=Math.max(-.05,Math.min(.05,diff*.5));
+        tuning=base*(1+step);setRate(tuning);
+        clearTimeout(releaseTimer);releaseTimer=setTimeout(restore,Math.min(2500,diff/step*1000));return;
       }
       if(tuning&&(s.force||!play||Math.abs(diff)<.10))restore();
     }
@@ -222,6 +228,7 @@
     let op=e.type;
     if(op==='ratechange'){
       if(Math.abs(v.playbackRate-expected.rate)<.001)return;
+      if(tuning&&!user)rateRefused++;
       tuning=0;base=v.playbackRate;
     }else if(op==='seeked'){
       if(Math.abs(v.currentTime-expected.seek)<.35){delete expected.seek;return;}
@@ -309,7 +316,7 @@
       if(vid&&bound)post({t:'gone'});
       for(const k of videoEvents)vid?.removeEventListener(k,event);
       vid?.removeEventListener('timeupdate',onTimeUpdate);
-      restore();stopSample();vid=choice;ad=false;expected={};lastEvent='';base=vid?.playbackRate||1;
+      restore();stopSample();vid=choice;ad=false;expected={};lastEvent='';base=vid?.playbackRate||1;rateRefused=0;
       for(const k of videoEvents)vid?.addEventListener(k,event);
       vid?.addEventListener('timeupdate',onTimeUpdate);
     }
@@ -328,7 +335,11 @@
     }
     report();
   }
-  connect();scan();setInterval(scan,300);
+  // A bound tab follows its video closely. Elsewhere a slower scan still notices
+  // new players, at a fraction of the cost on every page and frame.
+  function loop(){scan();setTimeout(loop,bound?300:document.hidden?2500:1000);}
+  document.addEventListener('fullscreenchange',()=>{if(corner)scan();});
+  connect();loop();
   if(main && location.pathname==='/join' && /^#[a-f0-9]{32}\.[a-f0-9]{32}$/.test(location.hash)){
     const note=document.querySelector('#note'), info=document.querySelector('#info');
     if(!note||!info)return;

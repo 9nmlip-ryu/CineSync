@@ -76,6 +76,8 @@ struct Transport {
     bool valid=false,playing=false;
     double position=0,duration=0;
     int localVolume=-1;
+    // Monotonic time of the position read (QElapsedTimer reference ms), 0 if unknown.
+    qint64 sampled=0;
 };
 struct PotTarget {
     quintptr window=0;
@@ -93,6 +95,10 @@ struct Command {
     bool active=false,playing=false;
     double position=0;
     int localVolume=-1; // Only populated at the final handoff to the local player.
+    // Drift correction that a browser video may apply by playback speed.
+    bool soft=false;
+    // Monotonic time (QElapsedTimer reference ms) at which position was computed.
+    qint64 issued=0;
 };
 using Epoch=std::shared_ptr<std::atomic_uint64_t>;
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation);
@@ -186,7 +192,7 @@ signals:
     void event(QString message);
     void navigate(QString url);
     void resource(QString who,QString data);
-    void webCommand(double position,bool playing);
+    void webCommand(double position,bool playing,bool soft);
     void webVolume(int percent);
     void changed();
     void timeChanged();
@@ -198,6 +204,8 @@ private:
     double rememberedOffset=0,jitter=0;
     int reconnects=0;
     bool clockSynced=false;
+    // Recent (round trip, clock offset) pairs; the offset of the fastest one is used.
+    QList<std::pair<double,double>> clockSamples;
     struct PeerState {
         qint64 stamp=0;double position=0,lag=0;bool playing=false;
         double duration=0,noise=0;
@@ -299,7 +307,7 @@ private:
     qint64 queuedAt=0;
     double remoteTransit=0;
     double currentPosition()const;
-    void enqueue(bool playing,double position);
+    void enqueue(bool playing,double position,bool soft=false);
     void dispatch();
     void armSchedule();
     qint64 remoteTime=0,modelTime=0;

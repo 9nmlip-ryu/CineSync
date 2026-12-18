@@ -5,6 +5,7 @@
 #include <QAudioOutput>
 #include <QAudioDevice>
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QBoxLayout>
 #include <QComboBox>
 #include <QFileInfo>
@@ -125,15 +126,20 @@ Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,
         if(epoch->load()!=generation||!current||current->id!=target.window||current->path!=target.path||!current->isVisible())return {};
         auto &p=current->player;
         if(p.error()!=QMediaPlayer::NoError)return {};
+        // As with PotPlayer: stamp the read, and advance a playing target by the
+        // time it took to reach the player.
+        QElapsedTimer read;read.start();
+        double at=cmd.position;
         if(cmd.active){
+            if(cmd.playing&&cmd.issued>0)at+=qBound(qint64(0),read.msecsSinceReference()-cmd.issued,qint64(1000))/1000.;
             if(!cmd.playing)p.pause();
-            auto pos=qRound64(cmd.position*1000);
+            auto pos=qRound64(at*1000);
             if(qAbs(p.position()-pos)>40)p.setPosition(pos);
             if(cmd.playing)p.play();
         }
         if(cmd.localVolume>=0)current->audio.setVolume(qBound(0,cmd.localVolume,100)/100.f);
-        return {true,cmd.active?cmd.playing:p.isPlaying(),cmd.active?cmd.position:p.position()/1000.,
-            p.duration()/1000.,qRound(current->audio.volume()*100)};
+        return {true,cmd.active?cmd.playing:p.isPlaying(),cmd.active?at:p.position()/1000.,
+            p.duration()/1000.,qRound(current->audio.volume()*100),read.msecsSinceReference()};
     });
 }
 // System loopback is intentionally unavailable until ScreenCaptureKit permission is supported.

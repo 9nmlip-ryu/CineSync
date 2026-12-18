@@ -11,6 +11,7 @@
 #include <QUrlQuery>
 #include <QtConcurrentRun>
 #include <QFileInfo>
+#include <algorithm>
 #include <cmath>
 
 QString checkedImage(QString);
@@ -165,7 +166,7 @@ bool Room::adopt(Room &c){
     uid=c.uid;token=c.token;nickname=c.nickname;link=c.link;key=c.key;leader=c.leader;
     members=c.members;chat=c.chat;originUrl=c.originUrl;routes=c.routes;port=c.port;
     welcomed=c.welcomed;lastSeq=c.lastSeq;locked=c.locked;notice=c.notice;
-    snapshot=c.snapshot;schedule=c.schedule;scheduled=c.scheduled;deltaUtc=c.deltaUtc;
+    snapshot=c.snapshot;schedule=c.schedule;scheduled=c.scheduled;deltaUtc=c.deltaUtc;clockSamples=c.clockSamples;
     page=c.page;remoteId=c.remoteId;hint=c.hint;remote=c.remote;
     remoteTime=clock.elapsed()-(c.clock.elapsed()-c.remoteTime);remoteTransit=c.remoteTransit;
     armSchedule();
@@ -203,7 +204,7 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
 }
 void Room::lost() {
     emit event("房间连接中断");
-    ++reconnects;clockSynced=false;peerState.clear();
+    ++reconnects;clockSynced=false;clockSamples.clear();peerState.clear();
     disconnectClient();
     invalidate();
     members.clear(); leader.clear();
@@ -228,7 +229,7 @@ void Room::stop(const QString &why) {
     members.clear(); chat.clear(); leader.clear(); routes.clear();
     locked=welcomed=calibrating=waiting=resume=simulated=false;
     scheduledWake.stop();scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
-    rtt=jitter=deltaUtc=0;clockSynced=false;reconnects=0;peerState.clear();
+    rtt=jitter=deltaUtc=0;clockSynced=false;clockSamples.clear();reconnects=0;peerState.clear();
     viaMumble=false;authority=-1;term=0;joinedChannel=-1;knocking.clear();nudged.clear();lastRoom={};outbox.clear();
     resetFeatures();
     notice=why;
@@ -319,8 +320,15 @@ void Room::process(const QJsonObject &o) {
         if(stamp>0&&!clockSynced)emit event(QString("房间校时完成 · 往返 %1 ms").arg(qRound(sample*1000)));
         if((sample>.35&&rtt<=.35)||(sample<=.35&&rtt>.35))
             emit event(QString("房间往返延迟 %1 ms").arg(qRound(sample*1000)));
-        if(stamp>0)clockSynced=true;
-        if(stamp>0)deltaUtc=qBound(-300.,stamp-QDateTime::currentMSecsSinceEpoch()/1000.+sample*.5,300.);
+        if(stamp>0){
+            clockSynced=true;
+            // Use the offset of the fastest recent exchange (NTP style): its
+            // midpoint is the least distorted by queueing on either leg.
+            clockSamples.append({sample,stamp-QDateTime::currentMSecsSinceEpoch()/1000.+sample*.5});
+            while(clockSamples.size()>8)clockSamples.removeFirst();
+            const auto best=std::min_element(clockSamples.cbegin(),clockSamples.cend(),[](const auto &a,const auto &b){return a.first<b.first;});
+            deltaUtc=qBound(-300.,best->second,300.);
+        }
         if(stamp>0&&!schedule.isEmpty())armSchedule();
         if (sample>=0 && sample<15) {if(rtt)jitter=.75*jitter+.25*qAbs(sample-rtt);rtt=rtt?rtt*.7+sample*.3:sample;emit changed();}
     } else if (type=="chat") {

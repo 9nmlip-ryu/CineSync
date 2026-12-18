@@ -83,6 +83,36 @@ static QVariantMap film(int index,int ep,const QString &path) {
     return {{"ident",index},{"title","春日"},{"ep",QString("S01E0%1").arg(ep)},{"year","2026"},
             {"duration",500},{"bytes",520000},{"sample",QString(64,ep==1?'a':'b')},{"path",path}};
 }
+// A browser follower catches up on small drift by playback speed and seeks only
+// for large errors, so streaming sites are not made to rebuffer.
+static int browserDrift(){
+    Room lead,web;
+    lead.host("主控","127.0.0.1",0);
+    CHECK(until([&]{return lead.leading();}));
+    web.join("网页",lead.invitation());
+    CHECK(until([&]{return web.online();}));
+    lead.setLocked(true);
+    CHECK(until([&]{return web.info()["locked"].toBool();}));
+    lead.useSimulator({true,true,100,600});
+    lead.opened(lead.beginOpen(),film(1,1,"E:/A/第一集.mkv"),1,true);
+    CHECK(until([&]{return !web.info()["film"].toString().isEmpty();}));
+    double offset=-2; // Follower video relative to the room. Only a hard command moves it.
+    QList<bool> soft;
+    QObject::connect(&web,&Room::webCommand,[&](double,bool,bool gentle){soft<<gentle;if(!gentle)offset=0;});
+    web.useWeb(true);
+    QTimer report;
+    QObject::connect(&report,&QTimer::timeout,[&]{web.webState({true,true,lead.timeline()["position"].toDouble()+offset,600});});
+    report.start(300);
+    CHECK(until([&]{return !soft.isEmpty()&&offset==0;},5000));
+    soft.clear();offset=-.5;
+    CHECK(until([&]{return !soft.isEmpty();},5000));
+    CHECK(soft.first()&&offset==-.5);
+    soft.clear();offset=-2;
+    CHECK(until([&]{return !soft.isEmpty()&&offset==0;},5000));
+    CHECK(!soft.first());
+    std::cout<<"browser drift by speed, large errors by seek OK"<<std::endl;
+    return 0;
+}
 static int integration(bool serving) {
     Room client;
     if (serving) {
@@ -146,6 +176,7 @@ int main(int argc,char **argv) {
     if(app.arguments().contains("--cloud"))return cloudTest(app.arguments().last());
     if (argc>1) return integration(app.arguments().contains("--host"));
     CHECK(testAlignment()==0);
+    CHECK(browserDrift()==0);
     CHECK(Room::origin("http://example.org").isEmpty());
     Room a,b,wrong;
     a.host("甲","127.0.0.1",0);

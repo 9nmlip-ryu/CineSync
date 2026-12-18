@@ -3,6 +3,10 @@ let joiningNow=false;
 const ports=new Map(), requests=new Map();
 let mode=null,bound=null,desktop=null,ds={},active=null,ws=null,room=null,me=null,lastError='',rtt=0,delta=0;
 let serial=0,page=null,local=null,lastSend=0,lastNav='',lastNavAt=0,lastHold='',pending=0,lastMsg=0;
+// Recent [round trip, server clock offset] pairs. The fastest one gives the offset.
+let clock=[];
+// Half the leader's round trip: its positions reach the server this much late.
+let leadLag=0;
 let manualRequested=0;
 const random=()=>crypto.randomUUID().replaceAll('-','');
 // ---- 可信同步服务器与建房码（建房码用不可导出的 AES-GCM 密钥加密后保存）
@@ -154,7 +158,7 @@ function invite(link){
 function leaveCloud(error=''){
   const old=ws;
   send(old,{t:'leave'});ws=null;old?.close();
-  room=me=active=mode=null;delta=rtt=pending=0;lastError=error;
+  room=me=active=mode=null;delta=rtt=pending=leadLag=0;clock=[];lastError=error;
   session.remove('cloud');bind(null);connectDesktop();
 }
 function pushPage(){
@@ -182,7 +186,7 @@ function apply(force=false){
     return;
   }
   if(!s||!local||(room.page.id!=='local'&&local.pageId!==room.page.id)||local.ad||local.buffering||local.seeking||pending>Date.now())return;
-  const pos=s.pos+(s.playing?Math.max(0,Date.now()+delta-s.at)*s.rate/1000:0);
+  const pos=s.pos+(s.playing?(Math.max(0,Date.now()+delta-s.at)/1000+leadLag)*s.rate:0);
   ports.get(local.tab)?.postMessage({t:'cmd',op:'sync',value:{...s,pos,force}});
 }
 function roomMessage(m){
@@ -191,13 +195,16 @@ function roomMessage(m){
   if(m.t==='welcome'){me=m.id;return;}
   if(m.t==='pong'){
     const dt=Date.now()-m.ts;rtt=Math.round(rtt?0.75*rtt+0.25*dt:dt);
-    delta=m.at-Date.now()+dt/2;return;
+    // NTP style: the fastest recent exchange is the least distorted by queueing.
+    clock.push([dt,m.at-Date.now()+dt/2]);if(clock.length>8)clock.shift();
+    delta=clock.reduce((a,b)=>b[0]<a[0]?b:a)[1];return;
   }
   if(m.t==='room'){
     const before=room;
     room=m;
-    if(!before){delta=m.at-Date.now();lastError='';}
+    if(!before){if(!clock.length)delta=m.at-Date.now();lastError='';}
     if(!before||before.revision!==room.revision){lastHold='';lastSend=pending=0;}
+    if(before?.leader!==room.leader)leadLag=0;
     if(me===room.leader&&before?.leader!==me&&before&&room.page?.url&&room.page.id!==page?.id)navigate(room.page.url);
     else pushPage();
     if(!before || before.waiting!==room.waiting || before.leader!==room.leader || before.all!==room.all || before.seq!==room.seq){
@@ -207,6 +214,7 @@ function roomMessage(m){
   }
   if((m.t==='state'||m.t==='hb')&&room&&m.rev===room.revision&&m.seq>=room.seq){
     room.state=m.state;room.seq=m.seq;
+    if(m.t==='hb'&&m.from===room.leader&&Number.isFinite(m.rtt))leadLag=Math.min(Math.max(m.rtt,0),2)/2;
     if(m.from===me){pending=0;return;}
     apply(m.t==='state');
   }
@@ -230,8 +238,9 @@ function connectCloud(){
   const u=invite(active.link),[id,key]=u.hash.slice(1).split('.');
   const sock=ws=new WebSocket(u.origin.replace(/^http/,'ws')+'/ws/'+id+'?tz='+(-new Date().getTimezoneOffset())+'&n='+encodeURIComponent(active.name),
     ['cinesync',key,active.token]);
-  lastMsg=Date.now();
-  sock.onopen=()=>send(sock,{t:'ping',ts:Date.now()});
+  lastMsg=Date.now();clock=[];
+  // A few quick pings give the clock offset a minimum round trip to choose from.
+  sock.onopen=()=>{for(const wait of [0,700,1600])setTimeout(()=>{if(sock===ws)send(sock,{t:'ping',ts:Date.now()});},wait);};
   sock.onmessage=e=>{if(sock===ws)roomMessage(JSON.parse(e.data));};
   sock.onclose=e=>{
     if(sock!==ws)return;
@@ -324,7 +333,7 @@ function fromPage(p,msg,tab,key){
           if(user)pending=Date.now()+1800;
           lastSend=Date.now();
           send(ws,{t:user?'state':'hb',seq:room.seq,rev:room.revision,pageId:room.page.id,
-            playing:msg.playing,rate:msg.rate,pos:msg.pos,action:msg.action});
+            playing:msg.playing,rate:msg.rate,pos:msg.pos,action:msg.action,rtt:rtt/1000});
         }else if(initial)apply(true);
       }
     }

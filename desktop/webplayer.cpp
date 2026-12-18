@@ -17,9 +17,10 @@ WebPlayer::WebPlayer(Room &r):room(r){
     connect(&room,&Room::navigate,this,[this](const QString &url){
         if(!bound.isEmpty())send({{"t","cmd"},{"op","navigate"},{"tab",bound},{"value",url}});
     });
-    connect(&room,&Room::webCommand,this,[this](double pos,bool playing){
+    // Soft commands let the extension catch up by playback speed instead of seeking.
+    connect(&room,&Room::webCommand,this,[this](double pos,bool playing,bool soft){
         if(!frame.isEmpty())send({{"t","cmd"},{"tab",frame},{"op","sync"},
-            {"value",QJsonObject{{"pos",pos},{"playing",playing},{"rate",1},{"force",true}}}});
+            {"value",QJsonObject{{"pos",pos},{"playing",playing},{"rate",1},{"force",!soft}}}});
     });
 }
 WebPlayer::~WebPlayer(){

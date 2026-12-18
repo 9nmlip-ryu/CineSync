@@ -170,16 +170,25 @@ Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,
     };
     auto status=message(0x5006);
     if (!ok || (status!=1 && status!=2)) return {};
-    double current=message(0x5004)/1000.,duration=message(0x5002)/1000.;
+    // Stamp the position read itself. The room extrapolates from this moment,
+    // not from when the result reaches the UI thread.
+    QElapsedTimer read;read.start();
+    double current=message(0x5004)/1000.;
+    qint64 sampled=read.msecsSinceReference()+read.elapsed()/2;
+    double duration=message(0x5002)/1000.;
     if (cmd.active && ok) {
+        // A playing target was computed on the UI thread; advance it by the
+        // time spent getting here so the seek lands where the room is now.
+        QElapsedTimer now;now.start();
+        if (cmd.playing && cmd.issued>0) cmd.position+=qBound(qint64(0),now.msecsSinceReference()-cmd.issued,qint64(1000))/1000.;
         if (!cmd.playing && status==2) message(0x5007,1);
         if (qAbs(current-cmd.position)>.04) message(0x5005,qRound64(cmd.position*1000));
         if (cmd.playing && status==1) message(0x5007,2);
-        status=cmd.playing?2:1;current=cmd.position;
+        status=cmd.playing?2:1;current=cmd.position;sampled=now.msecsSinceReference();
     }
     // Volume support is optional. A failed query must not disconnect the timeline.
     const bool valid=ok;
     if(cmd.localVolume>=0)message(0x5001,qBound(0,cmd.localVolume,100));
     const auto volume=message(0x5000);
-    return {valid,status==2,current,duration,ok&&volume>=0&&volume<=100?int(volume):-1};
+    return {valid,status==2,current,duration,ok&&volume>=0&&volume<=100?int(volume):-1,valid?sampled:0};
 }

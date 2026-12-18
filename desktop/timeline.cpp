@@ -213,11 +213,13 @@ double Room::currentPosition()const{
         position+=qMax<qint64>(0,clock.elapsed()-(pending.active?queuedAt:lastSample))/1000.;
     return qBound(0.,position,state.duration>0?state.duration:1e7);
 }
-void Room::enqueue(bool playing,double position){
+void Room::enqueue(bool playing,double position,bool soft){
     // Coalesce same-turn changes. If a PotPlayer read is in flight its completion
     // drains this slot instead of making the command wait for another poll.
     bool posted=pending.active;
-    pending={true,playing,position};queuedAt=clock.elapsed();
+    // Drift folded into a queued seek or play/pause keeps it a hard command.
+    soft=soft&&(!posted||pending.soft);
+    pending={true,playing,position};pending.soft=soft;queuedAt=clock.elapsed();
     if(!posted)QTimer::singleShot(0,this,[this]{if(pending.active)dispatch();});
 }
 void Room::seek(double seconds) {
@@ -253,7 +255,10 @@ void Room::follow(bool exact) {
             emit event(QString("跟随主控 · 校正 %1 ms").arg(qRound((position-currentPosition())*1000)));
             lastCorrection=clock.elapsed();
         }
-        enqueue(remote.playing,position);
+        // A browser video can catch up on small drift by playback speed. Seeking
+        // makes many streaming sites rebuffer, which causes new drift.
+        const bool soft=browser&&!exact&&state.valid&&state.playing&&remote.playing&&qAbs(error)<.8;
+        enqueue(remote.playing,position,soft);
     }
 }
 void Room::pulse() {
@@ -288,8 +293,9 @@ void Room::dispatch(){
         if(now-webAt>3800){ready=false;state={};notice="网页视频暂不可用";emit changed();emit timeChanged();return;}
         auto current=model;if(current.playing)current.position+=(now-webAt)/1000.;
         if(cmd.active){
-            emit webCommand(cmd.position,cmd.playing);current.position=cmd.position;current.playing=cmd.playing;
-            webAt=now;model=current;
+            emit webCommand(cmd.position,cmd.playing,cmd.soft);
+            // A speed correction does not move the video; keep the reported position.
+            if(!cmd.soft){current.position=cmd.position;current.playing=cmd.playing;webAt=now;model=current;}
         }
         ingest(current,cmd.active);
     } else if (simulated) {
@@ -300,6 +306,7 @@ void Room::dispatch(){
     } else {
         applying=cmd.active;
         cmd.localVolume=pendingVolume;pendingVolume=-1;
+        cmd.issued=clock.msecsSinceReference()+now;
         pollTicket=epoch->load();
         poller.setFuture(QtConcurrent::run(exchangePlayer,target,cmd,epoch,pollTicket));
     }
@@ -312,16 +319,19 @@ void Room::ingest(Transport st,bool applied) {
         return;
     }
     const auto now=clock.elapsed();
-    const double expected=state.position+(state.playing?(now-lastSample)/1000.:0);
+    // PotPlayer reads carry the moment the position was taken on the worker
+    // thread, before the remaining queries and the hop back to this thread.
+    const qint64 at=st.sampled>0?qBound(now-1000,st.sampled-clock.msecsSinceReference(),now):now;
+    const double expected=state.position+(state.playing?(at-lastSample)/1000.:0);
     const bool change=state.playing!=st.playing,seeked=qAbs(st.position-expected)>.55;
     if(!seeked&&!simulated&&!browser&&state.valid&&!applied&&!pending.active&&!calibrating&&!waiting&&state.playing&&st.playing)
         st.position=qBound(0.,filteredPosition(expected,st.position),qMax(st.position,st.duration));
-    if(calibrating||waiting){state=st;lastSample=now;emit timeChanged();return;}
+    if(calibrating||waiting){state=st;lastSample=at;emit timeChanged();return;}
     if (state.valid && !applied && !pending.active && now-commandAt>550 && (change||seeked)) {
         if (leading()||!locked) push(st.position,st.playing,change?(st.playing?"play":"pause"):"seek");
         else follow(true);
     }
-    state=st;lastSample=now;
+    state=st;lastSample=at;
     // Mumble plugin data is limited to about 4 messages per second per user.
     if (!pending.active&&now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
         QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
