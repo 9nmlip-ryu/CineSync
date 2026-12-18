@@ -457,7 +457,7 @@ ApplicationWindow {
                 function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
             }
         }
-        Page {page:3;source:desk.modulePage("voice")}
+        Page {page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
         Item {
             id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
             Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)

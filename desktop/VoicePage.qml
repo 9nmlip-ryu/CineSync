@@ -4,15 +4,19 @@ import QtQuick.Controls.Basic
 import "qrc:/ui" as B
 Item {
     id:page
+    property var shell:null
     readonly property var stateInfo:voice.info
     readonly property bool readingNow:visible&&enabled&&Window.active
     onReadingNowChanged:voice.reading(readingNow)
     Component.onCompleted:voice.reading(readingNow)
-    function badge(n){return n?"   ("+n+")":""}
-    readonly property var audience:[{name:"频道 · "+stateInfo.room+badge(stateInfo.channelBadge),id:-1}].concat(
-        stateInfo.offlineDM?[{name:"离线私信 · 只读"+badge(stateInfo.offlineBadge),id:-2}]:[],
+    // Conversations shown as tabs: the channel, read-only offline messages,
+    // then private chats with people here or with unread messages.
+    readonly property var audience:[{name:stateInfo.room||"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
+        stateInfo.offlineDM?[{name:"离线私信",id:-2,badge:stateInfo.offlineBadge||0,icon:"bell"}]:[],
         stateInfo.all.filter(u=>u.id!==stateInfo.session&&(u.channel===stateInfo.channel||u.badge||u.id===stateInfo.peer))
-                     .map(u=>({name:"私信 · "+u.name+badge(u.badge),id:u.id})))
+                     .map(u=>({name:u.name,id:u.id,badge:u.badge||0,icon:"chat"})))
+    function flag(key,fallback){const v=voice.audio[key];return v===undefined?fallback:v===true||v==="true"}
+    readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
     Window {
         id:talkers
         readonly property var activeNames:page.stateInfo.all.filter(m=>m.talking&&!m.muted).slice(0,8)
@@ -39,54 +43,91 @@ Item {
         }
     }
     B.Card {
-        anchors.fill:parent;anchors.margins:16;anchors.topMargin:12
+        anchors.fill:parent;anchors.margins:16;anchors.leftMargin:20;anchors.rightMargin:20;anchors.bottomMargin:20
+        radius:18;border.color:B.Theme.line
         ColumnLayout {
-            anchors.fill:parent;anchors.margins:16;spacing:10
+            anchors.fill:parent;anchors.margins:1;spacing:0
             RowLayout {
-                Layout.fillWidth:true
-                B.Combo {
+                Layout.fillWidth:true;Layout.margins:10;Layout.leftMargin:12;Layout.rightMargin:12;spacing:8
+                Flow {
                     id:target;objectName:"chatTarget";visible:page.stateInfo.online
-                    Layout.preferredWidth:270;Layout.minimumWidth:110;Layout.maximumWidth:413;Layout.fillWidth:true
-                    model:B.StableRows {entries:page.audience;labels:true}
-                    textRole:"label";valueRole:"rowKey"
-                    currentIndex:Math.max(0,page.audience.findIndex(m=>m.id===page.stateInfo.peer))
-                    onActivated:if(currentIndex>=0)voice.privateChat(Number(currentValue))
+                    Layout.fillWidth:true;Layout.minimumWidth:110;spacing:4
+                    property B.StableRows model:B.StableRows {id:conversations;entries:page.audience;labels:true}
+                    readonly property int currentValue:page.audience.some(m=>m.id===page.stateInfo.peer)?page.stateInfo.peer:-1
+                    Accessible.role:Accessible.PageTabList;Accessible.name:"聊天对象"
+                    Repeater {
+                        model:target.model
+                        B.Btn {
+                            required property string rowKey
+                            readonly property var row:conversations.byKey[rowKey]||{name:"",id:-1,badge:0}
+                            objectName:"chatTab"+row.id
+                            checked:row.id===target.currentValue
+                            implicitHeight:34;pixels:B.Theme.textSmall;symbol:row.icon||"";size:15
+                            text:row.name+(row.badge?"      ":"")
+                            Accessible.role:Accessible.PageTab
+                            onClicked:voice.privateChat(row.id)
+                            Rectangle {
+                                visible:!!parent.row.badge;anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
+                                height:18;width:Math.max(18,count.implicitWidth+10);radius:9;color:B.Theme.brand
+                                B.Txt {id:count;anchors.centerIn:parent;text:parent.parent.row.badge;font.pixelSize:11;font.bold:true;color:B.Theme.onBrand}
+                            }
+                        }
+                    }
                 }
-                B.Txt {text:"语音聊天";visible:!page.stateInfo.online;font.pixelSize:22}
-                Item {Layout.fillWidth:true}
-                B.Btn {visible:page.stateInfo.online;text:"更多";onClicked:actions.popup()
+                B.Txt {text:"语音聊天";visible:!page.stateInfo.online;font.pixelSize:B.Theme.textHeading;Layout.fillWidth:true}
+                B.Btn {
+                    objectName:"listenChip"
+                    visible:page.stateInfo.online&&(page.stateInfo.listeners.length>0||page.stateInfo.listenCount>0)
+                    implicitHeight:30;rounding:15;kind:"normal";ink:B.Theme.dim;pixels:B.Theme.textCaption
+                    text:[page.stateInfo.listeners.length?"旁听 "+page.stateInfo.listeners.length:"",page.stateInfo.listenCount?"监听 "+page.stateInfo.listenCount:""].filter(t=>t).join(" · ")
+                    tip:(page.stateInfo.listeners.length?"旁听本频道  "+page.stateInfo.listeners.map(u=>u.name).join("、"):"")
+                        +(page.stateInfo.listenCount?"\n正在监听  "+page.stateInfo.channels.filter(c=>c.listening).map(c=>c.name).join("、"):"")
+                }
+                B.Btn {
+                    objectName:"voiceSyncHere";visible:page.stateInfo.online&&!!page.shell&&page.shell.hasSync&&!page.shell.room.online
+                    implicitHeight:34;kind:"outline";fill:"transparent";symbol:"film";size:15;pixels:B.Theme.textSmall;text:"在当前频道同步"
+                    onClicked:page.shell.connection(true)
+                }
+                B.Btn {
+                    visible:page.stateInfo.online&&!!page.shell&&page.shell.room.online
+                    implicitHeight:34;kind:"normal";symbol:"film";size:15;pixels:B.Theme.textSmall;text:"打开同步观影"
+                    onClicked:page.shell.openPage(2)
+                }
+                B.Btn {
+                    visible:page.stateInfo.online;implicitHeight:34;kind:"normal";ink:B.Theme.dim;pixels:B.Theme.textCaption
+                    text:page.stateInfo.demo?"本地演示":(page.stateInfo.udp?"UDP":"TLS")+" · "+Math.max(0,page.stateInfo.rtt)+" ms"
+                    tip:"连接统计";onClicked:voice.options("stats")
+                }
+                B.Btn {visible:page.stateInfo.online;implicitHeight:34;kind:"normal";text:"更多";pixels:B.Theme.textSmall;onClicked:actions.popup()
                     B.ActionMenu {
                         id:actions
+                        MenuItem {text:"说话方式";enabled:false}
+                        MenuItem {text:(page.speech==="gate"?"✓  ":"     ")+"语音激活";onTriggered:{voice.option("ptt",false);voice.option("gate",true)}}
+                        MenuItem {text:(page.speech==="ptt"?"✓  ":"     ")+"按键说话";onTriggered:voice.option("ptt",true)}
+                        MenuItem {text:(page.speech==="open"?"✓  ":"     ")+"持续发言";onTriggered:{voice.option("ptt",false);voice.option("gate",false)}}
+                        MenuSeparator {}
                         MenuItem {text:"服务器与个人资料…";onTriggered:voice.action("server")}
                         MenuItem {text:"当前频道详情…";onTriggered:voice.action("channel",page.stateInfo.channel)}
                         MenuItem {text:"访问令牌…";onTriggered:voice.action("token")}
                         MenuItem {text:page.stateInfo.monitoring?"关闭耳返":"本地耳返（请佩戴耳机）";enabled:!page.stateInfo.deaf&&!page.stateInfo.demo;onTriggered:voice.action("monitor")}
                         MenuItem {text:"服务器回环试音";enabled:!page.stateInfo.guard;onTriggered:voice.action("loop")}
-                        MenuItem {text:"语音激活";onTriggered:{voice.option("ptt",false);voice.option("gate",true)}}
-                        MenuItem {text:"按键说话";onTriggered:voice.option("ptt",true)}
-                        MenuItem {text:"持续发言";onTriggered:{voice.option("ptt",false);voice.option("gate",false)}}
                     }
                 }
-                B.Btn {visible:page.stateInfo.online;ink:B.Theme.dim;pixels:13;text:page.stateInfo.demo?"本地演示":(page.stateInfo.udp?"UDP":"TLS")+"    "+Math.max(0,page.stateInfo.rtt)+" ms";onClicked:voice.options("stats")}
                 B.Btn {visible:!page.stateInfo.online;text:"服务器";onClicked:voice.options("servers")}
                 B.Btn {visible:page.stateInfo.retrying;text:"立即重试";onClicked:voice.retryNow()}
                 B.Btn {visible:page.stateInfo.passwordNeeded;text:"取消重试";onClicked:{secret.clear();voice.leave()}}
                 B.Btn {visible:!page.stateInfo.connected&&page.stateInfo.busy;text:"取消";onClicked:voice.leave()}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line}
-            B.Txt {visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;color:B.Theme.dim;text:page.stateInfo.notice}
-            B.Txt {
-                visible:page.stateInfo.online;Layout.fillWidth:true;color:B.Theme.dim;font.pixelSize:13
-                text:(!page.stateInfo.canListen?"服务器未确认监听名单":page.stateInfo.listeners.length?"旁听本频道  "+page.stateInfo.listeners.map(u=>u.name).join("、"):"暂无旁听者")
-                    +(page.stateInfo.listenCount?"    正在监听  "+page.stateInfo.channels.filter(c=>c.listening).map(c=>c.name).join("、"):"")
-            }
+            B.Txt {visible:!!text;Layout.fillWidth:true;Layout.margins:12;Layout.leftMargin:22;wrapMode:Text.Wrap;color:B.Theme.dim;text:page.stateInfo.notice}
             RowLayout {
+                Layout.margins:10;Layout.leftMargin:22;Layout.rightMargin:16
                 visible:page.stateInfo.online&&!!page.stateInfo.focus
                 B.Txt {text:page.stateInfo.focus;Layout.fillWidth:true;color:B.Theme.edge}
                 B.Btn {text:"停止并恢复频道";kind:"outline";onClicked:voice.action("normal")}
             }
-            B.Btn {visible:page.stateInfo.online&&page.stateInfo.guard;enabled:!page.stateInfo.moving;kind:"outline";text:"确认当前频道并保持闭麦";onClicked:voice.action("confirm")}
-        B.Btn {visible:page.stateInfo.connected&&page.stateInfo.syncOnly;kind:"primary";Layout.fillWidth:true
+            B.Btn {Layout.margins:10;Layout.leftMargin:22;visible:page.stateInfo.online&&page.stateInfo.guard;enabled:!page.stateInfo.moving;kind:"outline";text:"确认当前频道并保持闭麦";onClicked:voice.action("confirm")}
+        B.Btn {visible:page.stateInfo.connected&&page.stateInfo.syncOnly;kind:"primary";Layout.fillWidth:true;Layout.margins:12
             text:"在当前同步频道加入语音（默认闭麦）";onClicked:voice.setAudioEnabled(true)}
         ColumnLayout {
             Layout.alignment:Qt.AlignHCenter|Qt.AlignVCenter
@@ -112,9 +153,12 @@ Item {
         }
 
             B.Messages {id:msgs;objectName:"voiceFeed";visible:page.stateInfo.online;Layout.fillWidth:true;Layout.fillHeight:true
+                Layout.leftMargin:22;Layout.rightMargin:18;Layout.topMargin:12
                 entries:voice.messages;conversation:page.stateInfo.destination}
+            Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line;visible:compose.visible}
             B.Composer {
                 id:compose;visible:page.stateInfo.online&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
+                Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 targetKey:page.stateInfo.online?page.stateInfo.destination:""
                 placeholder:"发送到"+page.stateInfo.recipient
                 onSubmitted:msgs.positionViewAtEnd()
