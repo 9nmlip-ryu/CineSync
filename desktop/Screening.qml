@@ -24,7 +24,7 @@ Item {
             const rows=screening.messages
             if(!rows.length){roomPage.bubbles={};return}
             let msg=rows[rows.length-1]
-            if(chatMode)unread=0
+            if(chatMode||panel==="chat")unread=0
             else if(!msg.mine)unread++
             if(!msg.sender||desk.setting("noBubbles"))return
             const text=msg.text || "［图片］"
@@ -50,6 +50,13 @@ Item {
     readonly property bool folded:saved("hallPlayerFold")
     readonly property bool flipped:saved("hallFlip")
     readonly property bool small:width<665
+    readonly property bool still:desk.reduceMotion()
+    readonly property bool canEmbed:Qt.platform.os==="windows"&&!webPlayer.selected
+    readonly property bool embedded:info.online&&canEmbed&&saved("embedPlayer")
+    readonly property var embedState:desk.embedding
+    property string panel:""
+    onEmbeddedChanged:if(!embedded){desk.releasePlayer();panel=""}
+    Component.onDestruction:desk.releasePlayer()
     readonly property bool allow:time.ready&&info.canControl
     readonly property bool request:info.members.some(m=>m.uid===info.me&&m.requesting)
     readonly property bool showGrid:info.online&&!chatMode&&!saved("hallMessagesFold")
@@ -138,6 +145,175 @@ Item {
         }
         B.Btn {symbol:caption.expanded?"down":"right";size:15;ink:B.Theme.dim;tip:caption.expanded?"收起":"展开";onClicked:roomPage.toggle(caption.key)}
     }
+    component SeatGrid: Item {
+        id:seats
+        property bool screen:true
+        B.ScreenLight {
+            visible:seats.screen&&!roomPage.saved("hallNoScreen")&&seats.height>175
+            id:screenGlow;width:parent.width;height:60;playing:roomPage.time.playing
+        }
+        Item {
+            id:grid
+            readonly property real topSpace:screenGlow.visible?56:0
+            readonly property real available:Math.max(60,seats.height-topSpace-30)
+            readonly property real stepX:Math.max(1,Math.min(width*.142,available*.385))
+            readonly property real stepY:Math.min(available/4,stepX*.75)
+            width:parent.width;height:stepY*4
+            y:topSpace+20+Math.max(0,(available-height)/2)
+            Repeater {
+                model:6
+                delegate:B.Txt {
+                    required property int index
+                    objectName:"seatNumber"+(index+1)
+                    text:index+1;color:B.Theme.dim;font.pixelSize:12
+                    x:grid.width/2+(index-2.5)*grid.stepX-width/2;y:-15
+                }
+            }
+            Repeater {
+                model:8
+                delegate:B.Txt {
+                    required property int index
+                    text:"ABCD"[index%4];color:B.Theme.dim;font.pixelSize:13
+                    x:grid.width/2+(index<4?-3.27:3.27)*grid.stepX-width/2;y:(index%4+.5)*grid.stepY-height/2
+                }
+            }
+            Repeater {
+                model:roomPage.info.seats
+                delegate:B.Seat {
+                    id:seat
+                    required property int index
+                    required property var modelData
+                    mine:modelData.uid===roomPage.info.me
+                    property string bubble:(roomPage.bubbles["@"+modelData.uid]||{}).body||""
+                    x:grid.width/2+(index%6-2.5)*grid.stepX-width/2;y:(Math.floor(index/6)+.5)*grid.stepY-height/2
+                    width:grid.stepX*.85;height:Math.min(width*.6,grid.stepY*.72);z:bubble?5:0
+                    hovered:hit.containsMouse
+                    objectName:"seat"+modelData.seat
+                    nickname:roomPage.saved("hallNoNames")&&seat.modelData.uid?seat.modelData.seat:seat.modelData.name
+                    MouseArea {
+                        id:hit;anchors.fill:parent;cursorShape:Qt.PointingHandCursor;hoverEnabled:true
+                        onClicked:roomPage.takeSeat(seat.modelData)
+                        ToolTip.visible:containsMouse;ToolTip.delay:520;ToolTip.text:seat.modelData.seat+"  "+(seat.modelData.name||"换到这里")
+                    }
+                    Rectangle {
+                        visible:!!seat.bubble;radius:10;color:"#edf0f5";height:words.height+14
+                        width:Math.min(grid.width*.64,words.implicitWidth+22)
+                        x:Math.min(grid.width-seat.x-width,Math.max(-seat.x,(seat.width-width)/2));y:-height-7
+                        B.Txt {id:words;x:11;y:7;width:parent.width-22;text:seat.bubble;color:"#15191f";font.pixelSize:13;wrapMode:Text.WrapAnywhere;maximumLineCount:3}
+                        Rectangle {width:8;height:8;rotation:45;color:parent.color;x:seat.width/2-parent.x-4;y:parent.height-5;z:-1}
+                    }
+                }
+            }
+        }
+    }
+    component SpatialRow: RowLayout {
+        spacing:5
+        B.Btn {symbol:"head";size:15;implicitHeight:28;rounding:14;pixels:12;text:"空间音效"
+            checked:voice.audio.spatial===true||voice.audio.spatial==="true";fill:checked?B.Theme.selected:B.Theme.bubble;ink:checked?B.Theme.accent:B.Theme.dim;onClicked:voice.option("spatial",!checked)}
+        B.Btn {symbol:"talk";size:15;implicitHeight:28;rounding:14;pixels:12;text:"影厅混响"
+            checked:voice.audio.reverb===true||voice.audio.reverb==="true";fill:checked?B.Theme.selected:B.Theme.bubble;ink:checked?B.Theme.accent:B.Theme.dim;onClicked:voice.option("reverb",!checked)}
+        B.Btn {symbol:"settings";size:16;tip:"影厅音效";onClicked:roomPage.shell.preferences(4)}
+    }
+    component Roster: Column {
+        id:people
+        property bool details:false
+        Repeater {
+            model:B.StableRows {
+                id:roster;keyField:"uid"
+                entries:roomPage.info.members.slice().sort((a,b)=>Number(b.host)-Number(a.host)||Number(b.uid===roomPage.info.leader)-Number(a.uid===roomPage.info.leader))
+            }
+            delegate:Column {
+                id:memberView
+                required property string rowKey
+                readonly property var modelData:roster.byKey[rowKey]||{name:"",uid:"",seat:""}
+                width:people.width
+                RowLayout {
+                readonly property var modelData:memberView.modelData
+                readonly property bool mine:modelData.uid===roomPage.info.me
+                readonly property bool lead:modelData.uid===roomPage.info.leader
+                width:people.width;height:36;spacing:7
+                Rectangle {
+                    implicitWidth:28;implicitHeight:28;radius:14;color:parent.mine?B.Theme.deep:"#155c5d"
+                    B.Txt {anchors.centerIn:parent;text:parent.parent.modelData.name.slice(0,1);color:"white"}
+                }
+                B.Txt {text:parent.modelData.name;Layout.fillWidth:true
+                    HoverHandler {id:memberHover}
+                    ToolTip.visible:memberHover.hovered
+                    ToolTip.text:parent.modelData.name+"  ·  "+(parent.modelData.ready?
+                        (parent.modelData.playing?"播放中":"已暂停")+"  "+parent.modelData.delay+" ms":"等待片源")
+                }
+                Badge {visible:parent.modelData.host&&people.width>228;label:"房主"}
+                Badge {visible:parent.lead;label:"主控"}
+                B.Txt {visible:people.width>205;text:parent.mine?"本机":parent.modelData.requesting?"申请中":parent.modelData.seat;color:B.Theme.dim;font.pixelSize:13}
+                B.Btn {
+                    objectName:"roomMemberActions"
+                    visible:!parent.mine;symbol:"more";ink:B.Theme.dim;tip:roomPage.info.leading?"转交主控":"成员信息"
+                    onClicked:if(roomPage.info.leading)memberActions.popup();else desk.roomMenu("tools")
+                    TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(parent.parent.modelData.requesting&&roomPage.info.leading)memberActions.popup()}
+                    B.ActionMenu {
+                        id:memberActions
+                        enabled:!!member.uid&&roomPage.info.leading
+                        readonly property var member:parent.parent.modelData
+                        MenuItem {text:memberActions.member.requesting?"同意申请":"转交主控";onTriggered:roomPage.takeSeat(memberActions.member)}
+                        MenuItem {text:"拒绝申请";visible:!!memberActions.member.requesting;onTriggered:screening.deny(memberActions.member.uid)}
+                    }
+                }
+                }
+                B.Txt {
+                    visible:people.details||!!memberView.modelData.sourceWarning
+                    width:parent.width;leftPadding:4;bottomPadding:5;font.pixelSize:12
+                    wrapMode:Text.Wrap;elide:Text.ElideNone
+                    color:memberView.modelData.sourceWarning?B.Theme.red:B.Theme.dim
+                    text:(people.details?(memberView.modelData.syncText||"等待数据")+
+                        (memberView.modelData.ready?" · 往返 "+memberView.modelData.delay+" ms":""):"")+
+                        ((people.details&&memberView.modelData.sourceInfo?"\n":"")+
+                        (people.details?memberView.modelData.sourceInfo||"":memberView.modelData.sourceWarning||""))
+                }
+            }
+        }
+        B.Txt {
+            visible:people.details;width:parent.width;font.pixelSize:12;color:B.Theme.dim
+            wrapMode:Text.Wrap;elide:Text.ElideNone;topPadding:4
+            text:"相对主控估算，已扣除手动偏移。\n本机纠偏阈值 "+(roomPage.info.health?.thresholdMs||0)+" ms · 往返抖动 "+roomPage.info.jitter+" ms"
+        }
+    }
+    component TimerBody: Item {
+        B.Txt {text:"距离开播";color:B.Theme.dim;font.pixelSize:13}
+        B.Txt {y:21;height:46;text:roomPage.remaining;color:B.Theme.day?B.Theme.accent:B.Theme.bright;font.pixelSize:34;font.letterSpacing:3}
+        B.Txt {y:72;font.pixelSize:13;color:B.Theme.dim;text:roomPage.info.schedule?"本机时间  "+roomPage.info.schedule:"正在使用本机时间"}
+        Flow {
+            y:97;width:parent.width;spacing:4
+            B.Btn {kind:"outline";text:"设置时间";pixels:13;enabled:roomPage.info.canControl;onClicked:roomPage.shell.schedule()
+                TapHandler {acceptedButtons:Qt.RightButton;onTapped:desk.roomMenu("code")}}
+            B.Btn {text:"复制约定码";pixels:13;enabled:!!roomPage.info.utc;onClicked:desk.roomMenu("copyTime")}
+            B.Btn {text:"取消定时";pixels:13;enabled:!!roomPage.info.utc&&roomPage.info.canControl;onClicked:desk.roomMenu("cancel")}
+        }
+    }
+    component AlignBody: ColumnLayout {
+        spacing:7
+        B.Combo {id:versions;visible:screening.candidates.length>0;Layout.fillWidth:true;model:screening.candidates;textRole:"title";valueRole:"ident"}
+        B.Btn {visible:versions.visible;text:"打开匹配";kind:"outline";Layout.fillWidth:true;onClicked:screening.choose(versions.currentValue)}
+        Flow {
+            Layout.fillWidth:true;spacing:5
+            B.Btn {kind:"outline";text:"自动对齐";enabled:roomPage.info.leading&&!roomPage.info.calibrating;onClicked:screening.align()}
+            B.Btn {text:roomPage.info.calibrating?"取消对齐":"手动对齐";enabled:roomPage.info.leading;onClicked:desk.roomMenu("manualAlign")}
+            B.Btn {visible:roomPage.info.calibrating;text:"确认画面";kind:"primary";onClicked:screening.calibrate("ready")}
+        }
+        RowLayout {
+            Layout.fillWidth:true
+            B.Btn {kind:"normal";Layout.fillWidth:true;text:"本机偏移  "+roomPage.info.offsetValue.toFixed(2)+" 秒"
+                onClicked:{offsetValue.text=roomPage.info.offsetValue.toFixed(2);adjust.open();offsetValue.selectAll();offsetValue.forceActiveFocus()}}
+            B.SwitchBar {checked:roomPage.info.offsetEnabled;enabled:!!roomPage.info.offsetValue;onClicked:screening.enableOffset(checked)}
+        }
+        RowLayout {
+            Layout.fillWidth:true
+            Repeater {
+                model:[-1,-.1,.1,1]
+                B.Btn {required property real modelData;kind:"normal";text:(modelData>0?"+":"")+modelData+"s"
+                    pixels:13;Layout.fillWidth:true;onClicked:screening.nudge(modelData)}
+            }
+        }
+    }
     component Badge: Rectangle {
         id:tag
         property string label
@@ -210,6 +386,13 @@ Item {
                     text:roomPage.folded&&!roomPage.small?player.titleText:""
                 }
                 B.Btn {
+                    objectName:"embedToggle";visible:roomPage.canEmbed
+                    symbol:"film";size:16;pixels:13;text:roomPage.small?"":"嵌入画面"
+                    tip:"嵌入画面";checked:roomPage.embedded
+                    fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
+                    onClicked:roomPage.toggle("embedPlayer")
+                }
+                B.Btn {
                     text:roomPage.info.leading?"●  主控":roomPage.request?"取消申请":"申请主控";pixels:13
                     ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
                     onClicked:if(roomPage.info.leading)desk.roomMenu("tools");else screening.requestLead(!roomPage.request)
@@ -275,8 +458,95 @@ Item {
                 }
             }
         }
+        Item {
+            id:stage;objectName:"embedStage"
+            visible:roomPage.embedded
+            x:1;width:parent.width-2;height:board.height
+            readonly property int strip:62
+            readonly property int panelWidth:Math.round(Math.min(380,Math.max(300,width*.28)))
+            readonly property bool open:roomPage.panel!==""
+            B.Card {
+                id:pictureCard;objectName:"pictureCard"
+                width:Math.max(220,stage.width-stage.strip-10-(stage.open?stage.panelWidth+10:0));height:parent.height
+                Behavior on width {enabled:!roomPage.still;NumberAnimation{duration:B.Theme.motion;easing.type:Easing.OutCubic}}
+                color:"#07090c"
+                Item {id:picture;objectName:"embedPicture";anchors.fill:parent;anchors.margins:6}
+                Column {
+                    anchors.centerIn:parent;spacing:12
+                    visible:!roomPage.embedState.active||!roomPage.embedState.shown
+                    B.Icon {name:"film";size:34;tint:B.Theme.dim;anchors.horizontalCenter:parent.horizontalCenter}
+                    B.Txt {
+                        anchors.horizontalCenter:parent.horizontalCenter;color:B.Theme.dim;font.pixelSize:14
+                        text:roomPage.embedState.available?"":"未接管 PotPlayer"
+                        visible:!!text
+                    }
+                    Row {
+                        anchors.horizontalCenter:parent.horizontalCenter;spacing:8
+                        visible:!roomPage.embedState.available
+                        B.Btn {kind:"normal";text:"选择片源";onClicked:desk.action("manual",0)}
+                        B.Btn {kind:"normal";text:"接管播放器";onClicked:desk.roomMenu("bind")}
+                    }
+                }
+            }
+            B.Card {
+                id:sidePanel;objectName:"embedPanel"
+                visible:stage.open;clip:true
+                x:pictureCard.width+10;width:stage.panelWidth;height:parent.height
+                B.Txt {x:18;y:10;height:32;font.pixelSize:18;text:({hall:"影厅",chat:"观影聊天",timer:"定时与对齐"})[roomPage.panel]||""}
+                B.Btn {x:parent.width-width-10;y:10;symbol:"close";size:15;ink:B.Theme.dim;tip:"收起";onClicked:roomPage.panel=""}
+                Loader {
+                    x:0;y:48;width:parent.width;height:parent.height-48
+                    active:stage.open&&roomPage.embedded
+                    sourceComponent:roomPage.panel==="chat"?chatPanel:roomPage.panel==="timer"?timerPanel:hallPanel
+                }
+            }
+            B.Card {
+                id:strip;objectName:"embedStrip"
+                x:parent.width-width;width:stage.strip;height:parent.height
+                Column {
+                    y:8;width:parent.width;spacing:4
+                    Repeater {
+                        model:[{key:"hall",label:"影厅",icon:"users"},{key:"chat",label:"聊天",icon:"chat"},{key:"timer",label:"定时对齐",icon:"clock"}]
+                        delegate:Item {
+                            id:stripEntry
+                            required property var modelData
+                            readonly property bool current:roomPage.panel===modelData.key
+                            objectName:"embedTab-"+modelData.key
+                            width:strip.width;height:58
+                            Rectangle {anchors.fill:parent;anchors.margins:5;radius:10;color:stripEntry.current?B.Theme.selected:stripHit.containsMouse?B.Theme.bubble:"transparent"}
+                            B.Icon {id:stripIcon;name:stripEntry.modelData.icon;size:20;tint:stripEntry.current?B.Theme.accent:B.Theme.dim;anchors.horizontalCenter:parent.horizontalCenter;y:10}
+                            Rectangle {
+                                visible:stripEntry.modelData.key==="chat"&&roomPage.unread>0
+                                width:Math.max(16,count.implicitWidth+8);height:16;radius:8;color:B.Theme.red
+                                x:stripIcon.x+stripIcon.width-6;y:stripIcon.y-6
+                                B.Txt {id:count;anchors.centerIn:parent;text:roomPage.unread>99?"99+":roomPage.unread;color:"white";font.pixelSize:10}
+                            }
+                            B.Txt {anchors.horizontalCenter:parent.horizontalCenter;y:34;text:stripEntry.modelData.label;font.pixelSize:11;color:stripEntry.current?B.Theme.accent:B.Theme.dim}
+                            MouseArea {
+                                id:stripHit;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor
+                                onClicked:{
+                                    roomPage.panel=stripEntry.current?"":stripEntry.modelData.key
+                                    if(roomPage.panel==="chat")roomPage.unread=0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Keep PotPlayer on the picture area. The C++ side also follows window moves itself.
+            Timer {
+                interval:100;repeat:true;triggeredOnStart:true
+                running:roomPage.embedded&&roomPage.embedState.available
+                onTriggered:{
+                    if(!picture.visible||!roomPage.shell||roomPage.shell.mode!==2){desk.embedPlayer(0,0,0,0);return}
+                    const at=picture.mapToItem(null,0,0)
+                    desk.embedPlayer(at.x,at.y,picture.width,picture.height)
+                }
+                onRunningChanged:if(!running)desk.releasePlayer()
+            }
+        }
         B.Board {
-            id:board;objectName:"hallBoard"
+            id:board;objectName:"hallBoard";visible:!roomPage.embedded
             reverse:roomPage.flipped
             tiles:[cinema,membersCard,timerCard,alignCard]
             excluded:[false,roomPage.saved("hallNoMembers"),roomPage.saved("hallNoTimer"),roomPage.saved("hallNoAlign")]
@@ -309,75 +579,13 @@ Item {
                     visible:roomPage.chatMode&&!roomPage.saved("hallMessagesFold");entries:screening.messages
                     conversation:roomPage.info.me
                 }
-                Item {
+                SeatGrid {
                     id:seats;visible:roomPage.showGrid
                     x:17;y:47;width:parent.width-34;height:Math.max(100,parent.height-140)
-                    B.ScreenLight {
-                        visible:!roomPage.saved("hallNoScreen")&&seats.height>175
-                        id:screenGlow;width:parent.width;height:60;playing:roomPage.time.playing
-                    }
-                    Item {
-                        id:grid
-                        readonly property real topSpace:screenGlow.visible?56:0
-                        readonly property real available:Math.max(60,seats.height-topSpace-30)
-                        readonly property real stepX:Math.max(1,Math.min(width*.142,available*.385))
-                        readonly property real stepY:Math.min(available/4,stepX*.75)
-                        width:parent.width;height:stepY*4
-                        y:topSpace+20+Math.max(0,(available-height)/2)
-                        Repeater {
-                            model:6
-                            delegate:B.Txt {
-                                required property int index
-                                objectName:"seatNumber"+(index+1)
-                                text:index+1;color:B.Theme.dim;font.pixelSize:12
-                                x:grid.width/2+(index-2.5)*grid.stepX-width/2;y:-15
-                            }
-                        }
-                        Repeater {
-                            model:8
-                            delegate:B.Txt {
-                                required property int index
-                                text:"ABCD"[index%4];color:B.Theme.dim;font.pixelSize:13
-                                x:grid.width/2+(index<4?-3.27:3.27)*grid.stepX-width/2;y:(index%4+.5)*grid.stepY-height/2
-                            }
-                        }
-                        Repeater {
-                            model:roomPage.info.seats
-                            delegate:B.Seat {
-                                id:seat
-                                required property int index
-                                required property var modelData
-                                mine:modelData.uid===roomPage.info.me
-                                property string bubble:(roomPage.bubbles["@"+modelData.uid]||{}).body||""
-                                x:grid.width/2+(index%6-2.5)*grid.stepX-width/2;y:(Math.floor(index/6)+.5)*grid.stepY-height/2
-                                width:grid.stepX*.85;height:Math.min(width*.6,grid.stepY*.72);z:bubble?5:0
-                                hovered:hit.containsMouse
-                                objectName:"seat"+modelData.seat
-                                nickname:roomPage.saved("hallNoNames")&&seat.modelData.uid?seat.modelData.seat:seat.modelData.name
-                                MouseArea {
-                                    id:hit;anchors.fill:parent;cursorShape:Qt.PointingHandCursor;hoverEnabled:true
-                                    onClicked:roomPage.takeSeat(seat.modelData)
-                                    ToolTip.visible:containsMouse;ToolTip.delay:520;ToolTip.text:seat.modelData.seat+"  "+(seat.modelData.name||"换到这里")
-                                }
-                                Rectangle {
-                                    visible:!!seat.bubble;radius:10;color:"#edf0f5";height:words.height+14
-                                    width:Math.min(grid.width*.64,words.implicitWidth+22)
-                                    x:Math.min(grid.width-seat.x-width,Math.max(-seat.x,(seat.width-width)/2));y:-height-7
-                                    B.Txt {id:words;x:11;y:7;width:parent.width-22;text:seat.bubble;color:"#15191f";font.pixelSize:13;wrapMode:Text.WrapAnywhere;maximumLineCount:3}
-                                    Rectangle {width:8;height:8;rotation:45;color:parent.color;x:seat.width/2-parent.x-4;y:parent.height-5;z:-1}
-                                }
-                            }
-                        }
-                    }
                 }
-                RowLayout {
+                SpatialRow {
                     visible:roomPage.showGrid&&desk.installed("voice")
-                    anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-87;spacing:5
-                    B.Btn {symbol:"head";size:15;implicitHeight:28;rounding:14;pixels:12;text:"空间音效"
-                        checked:voice.audio.spatial===true||voice.audio.spatial==="true";fill:checked?B.Theme.selected:B.Theme.bubble;ink:checked?B.Theme.accent:B.Theme.dim;onClicked:voice.option("spatial",!checked)}
-                    B.Btn {symbol:"talk";size:15;implicitHeight:28;rounding:14;pixels:12;text:"影厅混响"
-                        checked:voice.audio.reverb===true||voice.audio.reverb==="true";fill:checked?B.Theme.selected:B.Theme.bubble;ink:checked?B.Theme.accent:B.Theme.dim;onClicked:voice.option("reverb",!checked)}
-                    B.Btn {symbol:"settings";size:16;tip:"影厅音效";onClicked:roomPage.shell.preferences(4)}
+                    anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-87
                 }
                 B.Composer {
                     visible:!roomPage.saved("hallMessagesFold")
@@ -390,68 +598,9 @@ Item {
                         property bool details:false
                         id:membersCard;board:roomPage.boardView;slot:2;collapsed:!memberTitle.expanded;natural:95+people.height
                         Caption {id:memberTitle;x:18;y:5;width:parent.width-32;label:"成员";key:"hallMembersFold"}
-                        Column {
-                            id:people;visible:memberTitle.expanded
+                        Roster {
+                            id:people;visible:memberTitle.expanded;details:membersCard.details
                             x:18;y:40;width:parent.width-36
-                            Repeater {
-                                model:B.StableRows {
-                                    id:roster;keyField:"uid"
-                                    entries:roomPage.info.members.slice().sort((a,b)=>Number(b.host)-Number(a.host)||Number(b.uid===roomPage.info.leader)-Number(a.uid===roomPage.info.leader))
-                                }
-                                delegate:Column {
-                                    id:memberView
-                                    required property string rowKey
-                                    readonly property var modelData:roster.byKey[rowKey]||{name:"",uid:"",seat:""}
-                                    width:people.width
-                                    RowLayout {
-                                    readonly property var modelData:memberView.modelData
-                                    readonly property bool mine:modelData.uid===roomPage.info.me
-                                    readonly property bool lead:modelData.uid===roomPage.info.leader
-                                    width:people.width;height:36;spacing:7
-                                    Rectangle {
-                                        implicitWidth:28;implicitHeight:28;radius:14;color:parent.mine?B.Theme.deep:"#155c5d"
-                                        B.Txt {anchors.centerIn:parent;text:parent.parent.modelData.name.slice(0,1);color:"white"}
-                                    }
-                                    B.Txt {text:parent.modelData.name;Layout.fillWidth:true
-                                        HoverHandler {id:memberHover}
-                                        ToolTip.visible:memberHover.hovered
-                                        ToolTip.text:parent.modelData.name+"  ·  "+(parent.modelData.ready?
-                                            (parent.modelData.playing?"播放中":"已暂停")+"  "+parent.modelData.delay+" ms":"等待片源")
-                                    }
-                                    Badge {visible:parent.modelData.host&&people.width>228;label:"房主"}
-                                    Badge {visible:parent.lead;label:"主控"}
-                                    B.Txt {visible:people.width>205;text:parent.mine?"本机":parent.modelData.requesting?"申请中":parent.modelData.seat;color:B.Theme.dim;font.pixelSize:13}
-                                    B.Btn {
-                                        objectName:"roomMemberActions"
-                                        visible:!parent.mine;symbol:"more";ink:B.Theme.dim;tip:roomPage.info.leading?"转交主控":"成员信息"
-                                        onClicked:if(roomPage.info.leading)memberActions.popup();else desk.roomMenu("tools")
-                                        TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(parent.parent.modelData.requesting&&roomPage.info.leading)memberActions.popup()}
-                                        B.ActionMenu {
-                                            id:memberActions
-                                            enabled:!!member.uid&&roomPage.info.leading
-                                            readonly property var member:parent.parent.modelData
-                                            MenuItem {text:memberActions.member.requesting?"同意申请":"转交主控";onTriggered:roomPage.takeSeat(memberActions.member)}
-                                            MenuItem {text:"拒绝申请";visible:!!memberActions.member.requesting;onTriggered:screening.deny(memberActions.member.uid)}
-                                        }
-                                    }
-                                    }
-                                    B.Txt {
-                                        visible:membersCard.details||!!memberView.modelData.sourceWarning
-                                        width:parent.width;leftPadding:4;bottomPadding:5;font.pixelSize:12
-                                        wrapMode:Text.Wrap;elide:Text.ElideNone
-                                        color:memberView.modelData.sourceWarning?B.Theme.red:B.Theme.dim
-                                        text:(membersCard.details?(memberView.modelData.syncText||"等待数据")+
-                                            (memberView.modelData.ready?" · 往返 "+memberView.modelData.delay+" ms":""):"")+
-                                            ((membersCard.details&&memberView.modelData.sourceInfo?"\n":"")+
-                                            (membersCard.details?memberView.modelData.sourceInfo||"":memberView.modelData.sourceWarning||""))
-                                    }
-                                }
-                            }
-                            B.Txt {
-                                visible:membersCard.details;width:parent.width;font.pixelSize:12;color:B.Theme.dim
-                                wrapMode:Text.Wrap;elide:Text.ElideNone;topPadding:4
-                                text:"相对主控估算，已扣除手动偏移。\n本机纠偏阈值 "+(roomPage.info.health?.thresholdMs||0)+" ms · 往返抖动 "+roomPage.info.jitter+" ms"
-                            }
                         }
                         B.Btn {
                             y:people.y+people.height+8;x:18;width:parent.width-36;height:34;visible:memberTitle.expanded
@@ -470,49 +619,12 @@ Item {
                     B.Tile {
                         id:timerCard;board:roomPage.boardView;slot:3;collapsed:!timerTitle.expanded;natural:width<268?218:183
                         Caption {id:timerTitle;x:18;y:5;width:parent.width-32;label:"定时播放";symbol:"clock";key:"hallTimerFold"}
-                        Item {
-                            visible:timerTitle.expanded;x:18;y:40;width:parent.width-33;height:parent.height-48
-                            B.Txt {text:"距离开播";color:B.Theme.dim;font.pixelSize:13}
-                            B.Txt {y:21;height:46;text:roomPage.remaining;color:B.Theme.day?B.Theme.accent:B.Theme.bright;font.pixelSize:34;font.letterSpacing:3}
-                            B.Txt {y:72;font.pixelSize:13;color:B.Theme.dim;text:roomPage.info.schedule?"本机时间  "+roomPage.info.schedule:"正在使用本机时间"}
-                            Flow {
-                                y:97;width:parent.width;spacing:4
-                                B.Btn {kind:"outline";text:"设置时间";pixels:13;enabled:roomPage.info.canControl;onClicked:roomPage.shell.schedule()
-                                    TapHandler {acceptedButtons:Qt.RightButton;onTapped:desk.roomMenu("code")}}
-                                B.Btn {text:"复制约定码";pixels:13;enabled:!!roomPage.info.utc;onClicked:desk.roomMenu("copyTime")}
-                                B.Btn {text:"取消定时";pixels:13;enabled:!!roomPage.info.utc&&roomPage.info.canControl;onClicked:desk.roomMenu("cancel")}
-                            }
-                        }
+                        TimerBody {visible:timerTitle.expanded;x:18;y:40;width:parent.width-33;height:parent.height-48}
                     }
                     B.Tile {
                         id:alignCard;board:roomPage.boardView;slot:4;collapsed:!alignTitle.expanded;natural:alignTools.implicitHeight+60
                         Caption {id:alignTitle;x:18;y:8;width:parent.width-32;label:"片源对齐";symbol:"align";key:"hallAlign";expanded:roomPage.saved("hallAlign")}
-                        ColumnLayout {
-                            id:alignTools;visible:alignTitle.expanded
-                            x:16;y:46;width:parent.width-32;spacing:7
-                            B.Combo {id:versions;visible:screening.candidates.length>0;Layout.fillWidth:true;model:screening.candidates;textRole:"title";valueRole:"ident"}
-                            B.Btn {visible:versions.visible;text:"打开匹配";kind:"outline";Layout.fillWidth:true;onClicked:screening.choose(versions.currentValue)}
-                            Flow {
-                                Layout.fillWidth:true;spacing:5
-                                B.Btn {kind:"outline";text:"自动对齐";enabled:roomPage.info.leading&&!roomPage.info.calibrating;onClicked:screening.align()}
-                                B.Btn {text:roomPage.info.calibrating?"取消对齐":"手动对齐";enabled:roomPage.info.leading;onClicked:desk.roomMenu("manualAlign")}
-                                B.Btn {visible:roomPage.info.calibrating;text:"确认画面";kind:"primary";onClicked:screening.calibrate("ready")}
-                            }
-                            RowLayout {
-                                Layout.fillWidth:true
-                                B.Btn {kind:"normal";Layout.fillWidth:true;text:"本机偏移  "+roomPage.info.offsetValue.toFixed(2)+" 秒"
-                                    onClicked:{offsetValue.text=roomPage.info.offsetValue.toFixed(2);adjust.open();offsetValue.selectAll();offsetValue.forceActiveFocus()}}
-                                B.SwitchBar {checked:roomPage.info.offsetEnabled;enabled:!!roomPage.info.offsetValue;onClicked:screening.enableOffset(checked)}
-                            }
-                            RowLayout {
-                                Layout.fillWidth:true
-                                Repeater {
-                                    model:[-1,-.1,.1,1]
-                                    B.Btn {required property real modelData;kind:"normal";text:(modelData>0?"+":"")+modelData+"s"
-                                        pixels:13;Layout.fillWidth:true;onClicked:screening.nudge(modelData)}
-                                }
-                            }
-                        }
+                        AlignBody {id:alignTools;visible:alignTitle.expanded;x:16;y:46;width:parent.width-32}
                     }
         }
         RowLayout {
@@ -521,6 +633,47 @@ Item {
             B.Txt {text:roomPage.info.status;Layout.fillWidth:true;color:B.Theme.dim;font.pixelSize:13}
             B.Btn {visible:board.editing;text:"完成编辑";ink:B.Theme.accent;implicitHeight:26;onClicked:board.editing=false}
             B.Btn {text:"查看日志";pixels:13;implicitHeight:26;objectName:"openLogs";onClicked:roomPage.shell.logs()}
+        }
+    }
+    Component {
+        id:hallPanel
+        Flickable {
+            contentHeight:hallColumn.height+20;clip:true;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:B.Scroll {}
+            Column {
+                id:hallColumn;x:16;width:parent.width-32;spacing:12
+                SeatGrid {width:parent.width;height:Math.round(width*.62);screen:false}
+                SpatialRow {visible:desk.installed("voice");anchors.horizontalCenter:parent.horizontalCenter}
+                Rectangle {width:parent.width;height:1;color:B.Theme.stroke}
+                B.Txt {text:"成员  "+roomPage.info.members.length+" / 8";color:B.Theme.dim;font.pixelSize:13}
+                Roster {width:parent.width}
+                B.Btn {width:parent.width;height:34;kind:"outline";text:"邀请成员";onClicked:desk.roomMenu("invite")}
+            }
+        }
+    }
+    Component {
+        id:chatPanel
+        Item {
+            B.Messages {id:panelChat;x:12;y:0;width:parent.width-24;height:parent.height-64;entries:screening.messages;conversation:roomPage.info.me}
+            B.Composer {
+                x:14;y:parent.height-56;width:parent.width-28
+                placeholder:"发送消息…";targetKey:roomPage.info.online?"room":""
+                onSubmitted:panelChat.positionViewAtEnd()
+            }
+        }
+    }
+    Component {
+        id:timerPanel
+        Flickable {
+            contentHeight:timerColumn.height+20;clip:true;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:B.Scroll {}
+            Column {
+                id:timerColumn;x:18;width:parent.width-36;spacing:14
+                TimerBody {width:parent.width;height:140}
+                Rectangle {width:parent.width;height:1;color:B.Theme.stroke}
+                B.Txt {text:"片源对齐";color:B.Theme.dim;font.pixelSize:13}
+                AlignBody {width:parent.width}
+            }
         }
     }
     B.Decision {

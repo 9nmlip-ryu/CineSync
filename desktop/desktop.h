@@ -30,6 +30,7 @@ class Desktop final : public QObject {
     Q_PROPERTY(QVariantList modules READ modules NOTIFY modulesChanged)
     Q_PROPERTY(bool betaBuild READ betaBuild CONSTANT)
     Q_PROPERTY(QString extensionStatus READ extensionStatus NOTIFY extensionChanged)
+    Q_PROPERTY(QVariantMap embedding READ embedding NOTIFY embeddingChanged)
 public:
     explicit Desktop(const QString &directory);
     ~Desktop() override;
@@ -49,6 +50,12 @@ public:
     Q_INVOKABLE QUrl modulePage(const QString &key) const;
     // System "reduce motion" / "show animations" preference.
     Q_INVOKABLE bool reduceMotion() const;
+    // PotPlayer picture snapped onto an area of the main window (Windows only).
+    // PotPlayer stays its own top-level window: borderless, hidden from the taskbar,
+    // kept directly above CineSync in z-order and moved with the area. Never reparented.
+    QVariantMap embedding() const;
+    Q_INVOKABLE void embedPlayer(qreal x,qreal y,qreal width,qreal height);
+    Q_INVOKABLE void releasePlayer();
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;
@@ -96,7 +103,20 @@ signals:
     void modulesChanged();
     void updated();
     void showRoom();
+    void embeddingChanged();
 private:
+    struct Snap {
+        quintptr window=0;
+        qintptr style=0,exStyle=0;
+        QByteArray placement;
+        QRectF area;
+        QRect placed;
+        bool held=false,full=false,shown=false;
+    } snap;
+    QTimer *snapTimer=nullptr;
+    void placePlayer();
+    void freePlayer();
+    bool snapAvailable() const;
     QPointer<QWindow> primary;
     QObject *hotkeys=nullptr;
     QVariantList lastVoice,lastRoom;

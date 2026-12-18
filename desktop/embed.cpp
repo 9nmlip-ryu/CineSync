@@ -1,0 +1,144 @@
+#include "desktop.h"
+
+#include <QCoreApplication>
+#include <QQuickWindow>
+#include <QQuickItem>
+#include <QTimer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+// "嵌入画面": PotPlayer keeps its own process, window, input queue, renderer and audio path.
+// CineSync only strips its frame, hides it from the taskbar and keeps it on the picture area,
+// directly above the main window. No SetParent and no owner window: both attach the two
+// processes' input queues, so a busy PotPlayer would freeze CineSync's input.
+
+bool Desktop::snapAvailable() const {
+#ifdef Q_OS_WIN
+    return primary&&room.activePlayer().window&&qApp->platformName()=="windows";
+#else
+    return false;
+#endif
+}
+
+QVariantMap Desktop::embedding() const {
+    return {{"available",snapAvailable()},{"active",snap.held&&snap.window!=0},
+            {"shown",snap.shown},{"fullscreen",snap.full}};
+}
+
+void Desktop::embedPlayer(qreal x,qreal y,qreal width,qreal height) {
+    if(!snapTimer){
+        snapTimer=new QTimer(this);
+        snapTimer->setInterval(60);
+        connect(snapTimer,&QTimer::timeout,this,&Desktop::placePlayer);
+        connect(&room,&Room::changed,this,[this]{if(snap.held)placePlayer();else emit embeddingChanged();});
+        connect(qApp,&QCoreApplication::aboutToQuit,this,&Desktop::releasePlayer);
+        if(primary){
+            for(auto signal:{&QWindow::xChanged,&QWindow::yChanged,&QWindow::widthChanged,&QWindow::heightChanged})
+                connect(primary,signal,this,[this]{if(snap.held)placePlayer();});
+            connect(primary,&QWindow::visibilityChanged,this,[this]{if(snap.held)placePlayer();});
+            connect(primary,&QWindow::activeChanged,this,[this]{if(snap.held)placePlayer();});
+        }
+    }
+    snap.area=QRectF(x,y,width,height);
+    if(!snap.held){snap.held=true;snapTimer->start();}
+    placePlayer();
+}
+
+void Desktop::releasePlayer() {
+    if(snapTimer)snapTimer->stop();
+    const bool was=snap.held||snap.window;
+    freePlayer();
+    snap.held=false;snap.area={};
+    if(was)emit embeddingChanged();
+}
+
+void Desktop::freePlayer() {
+#ifdef Q_OS_WIN
+    auto pot=reinterpret_cast<HWND>(snap.window);
+    if(pot&&IsWindow(pot)){
+        SetWindowLongPtrW(pot,GWL_STYLE,snap.style);
+        SetWindowLongPtrW(pot,GWL_EXSTYLE,snap.exStyle);
+        SetWindowPos(pot,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_SHOWWINDOW|SWP_ASYNCWINDOWPOS);
+        if(snap.placement.size()==int(sizeof(WINDOWPLACEMENT))){
+            WINDOWPLACEMENT wp;memcpy(&wp,snap.placement.constData(),sizeof(wp));
+            if(wp.showCmd==SW_SHOWMINIMIZED||wp.showCmd==SW_MINIMIZE||wp.showCmd==SW_HIDE)wp.showCmd=SW_SHOWNOACTIVATE;
+            wp.flags=0;
+            SetWindowPlacement(pot,&wp);
+        }
+    }
+#endif
+    snap.window=0;snap.placement.clear();snap.placed={};snap.full=false;snap.shown=false;
+}
+
+#ifdef Q_OS_WIN
+// A menu, dialog or other popup of the main window that overlaps the picture.
+// PotPlayer sits above the whole main window, so it would hide them; step aside instead.
+static bool covered(QWindow *window,const QRectF &area) {
+    auto quick=qobject_cast<QQuickWindow*>(window);
+    if(!quick||!quick->contentItem())return false;
+    for(auto layer:quick->contentItem()->childItems()){
+        if(qstrcmp(layer->metaObject()->className(),"QQuickOverlay")!=0)continue;
+        for(auto item:layer->childItems()){
+            if(!item->isVisible()||item->opacity()<=0.01)continue;
+            auto popup=item->parent();
+            if(popup&&popup->inherits("QQuickToolTip"))continue;
+            if(item->mapRectToScene(item->boundingRect()).intersects(area))return true;
+        }
+    }
+    return false;
+}
+#endif
+
+void Desktop::placePlayer() {
+#ifdef Q_OS_WIN
+    const auto before=embedding();
+    auto finish=[&]{if(before!=embedding())emit embeddingChanged();};
+    const auto target=snapAvailable()?room.activePlayer().window:0;
+    if(snap.window&&snap.window!=target)freePlayer();
+    auto pot=reinterpret_cast<HWND>(target);
+    if(!snap.held||!pot||!IsWindow(pot)){if(snap.window&&!IsWindow(pot))snap.window=0;finish();return;}
+    auto main=reinterpret_cast<HWND>(primary->winId());
+    if(!snap.window){
+        WINDOWPLACEMENT wp{};wp.length=sizeof(wp);
+        if(!GetWindowPlacement(pot,&wp)){finish();return;}
+        snap.placement=QByteArray(reinterpret_cast<const char*>(&wp),sizeof(wp));
+        snap.style=GetWindowLongPtrW(pot,GWL_STYLE);
+        snap.exStyle=GetWindowLongPtrW(pot,GWL_EXSTYLE);
+        if(IsIconic(pot)||IsZoomed(pot))ShowWindowAsync(pot,SW_SHOWNOACTIVATE);
+        SetWindowLongPtrW(pot,GWL_STYLE,snap.style&~qintptr(WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX));
+        SetWindowLongPtrW(pot,GWL_EXSTYLE,(snap.exStyle|WS_EX_TOOLWINDOW)&~qintptr(WS_EX_APPWINDOW));
+        snap.window=target;snap.placed={};
+    }
+    const qreal ratio=primary->devicePixelRatio();
+    POINT corner{LONG(qRound(snap.area.x()*ratio)),LONG(qRound(snap.area.y()*ratio))};
+    ClientToScreen(main,&corner);
+    const QRect wanted(corner.x,corner.y,qRound(snap.area.width()*ratio),qRound(snap.area.height()*ratio));
+    RECT now{};GetWindowRect(pot,&now);
+    const QRect current(now.left,now.top,now.right-now.left,now.bottom-now.top);
+    // PotPlayer's own fullscreen or maximize: leave it alone until it comes back.
+    MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
+    GetMonitorInfoW(MonitorFromWindow(pot,MONITOR_DEFAULTTONEAREST),&monitor);
+    const auto &m=monitor.rcMonitor;
+    snap.full=IsZoomed(pot)||(current!=snap.placed&&now.left<=m.left&&now.top<=m.top&&now.right>=m.right&&now.bottom>=m.bottom);
+    if(snap.full){snap.shown=true;finish();return;}
+    const bool show=wanted.width()>=8&&wanted.height()>=8&&primary->isVisible()&&
+                    primary->visibility()!=QWindow::Minimized&&primary->visibility()!=QWindow::Hidden&&!covered(primary,snap.area);
+    if(!show){
+        if(IsWindowVisible(pot))SetWindowPos(pot,nullptr,0,0,0,0,SWP_HIDEWINDOW|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
+        snap.shown=false;finish();return;
+    }
+    // Keep PotPlayer directly above the main window and below anything that is above both,
+    // including CineSync's own dialogs.
+    HWND above=GetWindow(main,GW_HWNDPREV);
+    const bool reorder=above!=pot;
+    UINT flags=SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS|SWP_NOOWNERZORDER;
+    if(!reorder)flags|=SWP_NOZORDER;
+    if(!IsWindowVisible(pot))flags|=SWP_SHOWWINDOW;
+    if(snap.placed.isNull())flags|=SWP_FRAMECHANGED;
+    if(reorder||current!=wanted||(flags&(SWP_SHOWWINDOW|SWP_FRAMECHANGED)))
+        SetWindowPos(pot,reorder?(above?above:HWND_TOP):nullptr,wanted.x(),wanted.y(),wanted.width(),wanted.height(),flags);
+    snap.placed=wanted;snap.shown=true;
+    finish();
+#endif
+}
