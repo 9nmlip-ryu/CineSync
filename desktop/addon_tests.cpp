@@ -363,7 +363,7 @@ static int workspaceUpdates(QApplication &app,const QString &home,const QString 
         qml.load(QUrl("qrc:/Main.qml"));CHECK(!qml.rootObjects().isEmpty());
         auto w=qobject_cast<QQuickWindow*>(qml.rootObjects().first());CHECK(w);
         w->show();manager.attach(w,nullptr);QTest::qWait(60);
-        CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
+        CHECK(QMetaObject::invokeMethod(w,"preferencesWindow",Q_ARG(QVariant,QVariant(11))));
         auto prefs=w->findChild<QQuickWindow*>("optionsWindow");
         CHECK(prefs&&prefs->isVisible()&&prefs->property("page").toInt()==11);
         // Repeater delegates are visual children, not owned by the window.

@@ -176,7 +176,7 @@ int main(int argc,char **argv){
     CHECK(item("confirmSubtitles")&&item("confirmSubtitles")->isVisible());
     if(app.arguments().contains("--snapshot"))win->grabWindow().save("subtitle-preview.png");
     CHECK(click("closeSubtitles"));
-    CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(11))));
+    CHECK(QMetaObject::invokeMethod(win,"preferencesWindow",Q_ARG(QVariant,QVariant(11))));
     auto settings=win->findChild<QQuickWindow*>("optionsWindow");
     CHECK(settings&&settings->isVisible());QTest::qWait(300);
     auto button=[&](QString name)->QQuickItem*{

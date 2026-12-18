@@ -216,8 +216,8 @@ ApplicationWindow {
         x=Math.max(screen.virtualX,Math.min(sw-width,fixed?sw-width:gx));y=gy
     }
     NumberAnimation {id:resizeFade;target:win.contentItem;property:"opacity";from:.8;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-    onTheaterOnlyChanged:if(initialized&&visible)resizeFade.restart()
-    onCompactChanged:if(initialized&&visible)resizeFade.restart()
+    onTheaterOnlyChanged:{if(theaterOnly)settingsShown=false;if(initialized&&visible)resizeFade.restart()}
+    onCompactChanged:{if(compact)settingsShown=false;if(initialized&&visible)resizeFade.restart()}
     function maximize(){if(maxed)showNormal();else showMaximized()}
     function openPage(n){
         if(n>=5){
@@ -226,6 +226,7 @@ ApplicationWindow {
             if(!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
         }
         if((n===0||n===1)&&!hasLibrary)return
+        if(settingsShown){settingsShown=false;if(!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()}
         if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()
         if(n!==2)theater=false
         if(compact)resizePanel()
@@ -239,7 +240,20 @@ ApplicationWindow {
     }
     function connection(viaChannel){if(hasSync)connectionWindow.openRoom(viaChannel===true)}
     function schedule(){if(room.online)scheduleWindow.setup()}
+    // Settings: a page in the full window, its own window in the compact modes.
+    property bool settingsShown:false
     function preferences(n){
+        if(compact||theaterOnly||!visible){preferencesWindow(n);return}
+        if(options.visible)options.close()
+        optionsPage.go(Number(n)||0)
+        if(!settingsShown&&initialized)pageTransition.restart()
+        settingsShown=true
+    }
+    function closePreferences(){
+        if(settingsShown&&initialized)pageTransition.restart()
+        settingsShown=false
+    }
+    function preferencesWindow(n){
         options.go(Number(n)||0)
         if(!options.visible){
             options.x=Math.max(screen.virtualX,Math.min(screen.virtualX+screen.width-options.width,x+(width-options.width)/2))
@@ -338,7 +352,7 @@ ApplicationWindow {
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:18}
                 B.Txt {
                     id:pageTitle;objectName:"pageTitle";visible:!win.theaterOnly&&text.length>0
-                    text:win.mode===4?"首页":win.pageName(win.mode);font.pixelSize:B.Theme.textTitle
+                    text:win.settingsShown?"设置":win.mode===4?"首页":win.pageName(win.mode);font.pixelSize:B.Theme.textTitle
                     elide:Text.ElideRight;Layout.maximumWidth:260
                 }
                 B.Btn {
@@ -468,11 +482,17 @@ ApplicationWindow {
             id:homeView;objectName:"homeView";shell:win
             anchors.fill:parent;visible:win.mode===4;enabled:visible
         }
+        // Covers the current page while open; any rail entry returns to a page.
+        B.Preferences {
+            id:optionsPage;shell:win;z:2
+            anchors.fill:parent;visible:win.settingsShown;enabled:visible
+            onDone:win.closePreferences()
+        }
     }
     B.RoomConnect {id:connectionWindow;shell:win}
     B.Schedule {id:scheduleWindow;shell:win}
     B.ResizeFrame {}
-    B.Preferences {id:options;shell:win}
+    B.PreferencesWindow {id:options;shell:win}
     Window {
         id:mini;transientParent:null;visible:win.floating&&!win.closingConfirmed&&(win.talk.online||win.room.online)
         flags:Qt.FramelessWindowHint|Qt.Tool|Qt.WindowStaysOnTopHint

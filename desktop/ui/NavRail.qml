@@ -26,7 +26,8 @@ Rectangle {
     // channel column, like an activity bar.
     function go(page){
         const room=shell.room
-        if(page===shell.mode){shell.toggleChannels();return}
+        if(page===shell.mode&&!shell.settingsShown){shell.toggleChannels();return}
+        if(page===shell.mode){shell.openPage(page);return}
         if(page===2&&!room.online&&!room.connecting&&shell.mode!==2)shell.connection()
         else shell.openPage(page)
     }
@@ -48,7 +49,7 @@ Rectangle {
 
     Entry {
         id:home;objectName:"homeTab";y:10;page:4;title:"首页";glyph:"home"
-        selected:bar.shell.mode===4
+        selected:bar.shell.mode===4&&!bar.shell.settingsShown
         MouseArea {anchors.fill:parent;onClicked:bar.go(4)}
     }
     Rectangle {id:rule;y:home.y+home.height+7;width:40;height:1;anchors.horizontalCenter:parent.horizontalCenter;color:Theme.line}
@@ -80,7 +81,7 @@ Rectangle {
                 readonly property bool live:page===3?!!bar.shell.talk.online:page===2?!!bar.shell.room.online:false
                 onHoveredChanged:if(live){if(hovered)card.offer(tab);else card.later()}
                 logo:provider?.logo||""
-                selected:bar.shell.mode===page
+                selected:bar.shell.mode===page&&!bar.shell.settingsShown
                 objectName:page===0?"libraryTab":page===2?"movieTab":page===3?"voiceTab":"addonTab-"+bar.shell.pageKey(page)
                 y:index*bar.step
                 Accessible.onPressAction:bar.go(page)
@@ -135,10 +136,10 @@ Rectangle {
         id:tools;width:parent.width-1;anchors.bottom:parent.bottom;anchors.bottomMargin:10;spacing:6
         Entry {
             id:settings;objectName:"settingsButton";title:"设置";glyph:"settings"
-            selected:false
+            selected:!!bar.shell.settingsShown
             Accessible.role:Accessible.Button
             Accessible.name:updateBadge.visible?"设置，模组有更新":"设置"
-            MouseArea {anchors.fill:parent;onClicked:bar.shell.preferences(updateBadge.visible?11:0)}
+            MouseArea {anchors.fill:parent;onClicked:if(bar.shell.settingsShown)bar.shell.closePreferences();else bar.shell.preferences(updateBadge.visible?11:0)}
             Rectangle {
                 id:updateBadge;objectName:"updatesBadge";width:9;height:9;radius:4.5;color:Theme.brand
                 border.width:2;border.color:Theme.side

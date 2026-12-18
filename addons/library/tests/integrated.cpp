@@ -595,11 +595,10 @@ int main(int argc,char **argv){
     win->resize(before);QTest::qWait(230);ENSURE(!stage->property("narrow").toBool());
     openHall();
     click(item("settingsButton"));
-    QQuickWindow *options=nullptr;
-    for(auto window:app.allWindows())if(window->objectName()=="optionsWindow")options=qobject_cast<QQuickWindow*>(window);
-    ENSURE(options&&options->isVisible());
+    // The full window shows settings as a page over the current one.
+    auto options=item("optionsPage");
+    ENSURE(options->isVisible()&&win->property("settingsShown").toBool()&&item("settingsButton")->property("selected").toBool());
     {
-        auto mainWindow=win;win=options;
         QTest::qWait(180);
         click(item("preset3"));ENSURE(desk.themeColors()["base"]=="#a38aff");
         ENSURE(lib->property("accent").value<QColor>()==QColor(desk.themeColors()["accent"].toString()));
@@ -617,10 +616,8 @@ int main(int argc,char **argv){
         desk.preference("light",true);ENSURE(desk.themeColors()["accent"]!=darkAccent);
         desk.preference("light",false);
         click(item("resetAccent"));ENSURE(desk.themeColors()["brand"]=="#5aa7ff");
-        win=mainWindow;
     }
     {
-        auto previous=win;win=options;
         for(int i:{0,1,2,3,5,6,7,4,12,13,11,8,9,10}){
 #ifdef Q_OS_MACOS
             if(i==5)continue;
@@ -632,12 +629,12 @@ int main(int argc,char **argv){
             ENSURE(options->property("page").toInt()==i);
             if(app.arguments().contains("--snapshot")){
                 QTest::qWait(180);
-                options->grabWindow().save(QString("settings-%1.png").arg(i));
+                win->grabWindow().save(QString("settings-%1.png").arg(i));
             }
         }
-        win=previous;
     }
-    options->close();QTest::qWait(100);
+    click(item("settingsButton"));QTest::qWait(100);
+    ENSURE(!options->isVisible()&&!win->property("settingsShown").toBool()&&win->property("mode").toInt()==2);
     QMetaObject::invokeMethod(win,"connection");QTest::qWait(80);
     bool connectionOpen=false;
     auto invitation=desk.room.invitation();

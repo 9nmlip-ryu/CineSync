@@ -31,6 +31,7 @@ RoomConnect 1.0 RoomConnect.qml
 ResizeFrame 1.0 Frame.qml
 Sidebar 1.0 Sidebar.qml
 Preferences 1.0 Preferences.qml
+PreferencesWindow 1.0 PreferencesWindow.qml
 ExtensionManager 1.0 ExtensionManager.qml
 Decision 1.0 Decision.qml
 LogBook 1.0 LogBook.qml

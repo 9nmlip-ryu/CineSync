@@ -195,7 +195,7 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
     auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     CHECK(win);
     win->show();
-    CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(12))));
+    CHECK(QMetaObject::invokeMethod(win,"preferencesWindow",Q_ARG(QVariant,QVariant(12))));
     auto prefs=win->findChild<QQuickWindow*>("optionsWindow");
     CHECK(prefs&&prefs->isVisible()&&prefs->property("page").toInt()==(library?12:0));
     auto get=[&](QString name){return findVisible(prefs->contentItem(),name);};
@@ -242,6 +242,11 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
     CHECK(has("preference6")==sync&&has("preference12")==library);
     CHECK(desk.modules().last().toMap()["pending"].toBool());
     prefs->close();
+    // In the full window, settings open as a page over the current one.
+    CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(10))));
+    auto page=findVisible(win->contentItem(),"optionsPage");
+    CHECK(page&&!prefs->isVisible()&&win->property("settingsShown").toBool()&&page->property("page").toInt()==10);
+    CHECK(QMetaObject::invokeMethod(win,"closePreferences")&&!page->isVisible());
     CHECK(warnings.isEmpty());
     return true;
 }
