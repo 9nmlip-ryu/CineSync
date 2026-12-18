@@ -94,6 +94,7 @@ QtObject {
     "play": "M7 4l13 8-13 8z",
     "down": "M6 9l6 6 6-6",
     "right": "M9 6l6 6-6 6",
+    "left": "M15 6l-6 6 6 6",
     "close": "M6 6l12 12 M6 18L18 6",
     "drag": "M4 6h16 M4 12h16 M4 18h16",
     "more": "M4 12h1 M11 12h1 M18 12h1",

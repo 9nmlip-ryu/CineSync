@@ -265,6 +265,7 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
+    Shortcut {sequence:"Ctrl+B";enabled:!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     Connections {
         target:desk
         function onToast(text,joined){if(win.room.demo||win.talk.demo)return;popupText.text=text;popupText.color=joined?B.Theme.green:B.Theme.accent;toast.open();expire.restart()}
@@ -388,6 +389,17 @@ ApplicationWindow {
         onMoved:delta=>win.rail=Math.max(205,Math.min(520,win.width-554-win.navSize,win.leftSize+delta))
         onFinished:desk.layoutValue("rail",win.rail)
         onReset:{win.rail=306;desk.layoutValue("rail",306)}
+    }
+    // Fold handle on the channel column's right edge; when folded it stays
+    // at the rail's edge to bring the column back.
+    B.Btn {
+        id:channelsEdge;objectName:"channelsEdge";z:11
+        visible:!win.compact&&!win.theaterOnly
+        x:win.navSize+win.sideSpace-width/2;y:61+(win.height-61-height)/2
+        width:16;height:44;rounding:8;kind:"normal";fill:B.Theme.side
+        symbol:win.channelsFolded?"right":"left";size:12;iconColor:B.Theme.dim
+        tip:win.channelsFolded?"展开频道栏  Ctrl+B":"收起频道栏  Ctrl+B"
+        onClicked:win.toggleChannels()
     }
     component Page:Loader {
         id:view

@@ -22,11 +22,16 @@ Rectangle {
         track.contentY=limit(Math.min(top,Math.max(track.contentY,bottom-track.height)))
     }
     // An offline room opens the connect dialog, like the side panel's button.
+    // Clicking the entry of the page already shown folds or unfolds the
+    // channel column, like an activity bar.
     function go(page){
         const room=shell.room
+        if(page===shell.mode){shell.toggleChannels();return}
         if(page===2&&!room.online&&!room.connecting&&shell.mode!==2)shell.connection()
         else shell.openPage(page)
     }
+    readonly property bool talking:!!shell.talk.online&&shell.talk.all.some(u=>u.channel===shell.talk.channel&&u.talking&&!u.mute&&!u.deaf)
+    readonly property var speakers:shell.talk.online?shell.talk.all.filter(u=>u.channel===shell.talk.channel&&u.talking).map(u=>u.name):[]
     function row(page){return shell.providers.find(p=>p.page===page)}
     onPagesChanged:Qt.callLater(reveal)
     onStepChanged:Qt.callLater(reveal)
@@ -42,6 +47,7 @@ Rectangle {
         property string glyph
         property string logo
         property bool selected
+        property color tint:selected?Theme.accent:Theme.dim
         readonly property alias hovered:hot.hovered
         width:bar.width-1;height:bar.step-bar.gap
         Accessible.role:Accessible.PageTab;Accessible.name:title;Accessible.selected:selected
@@ -62,7 +68,7 @@ Rectangle {
             Icon {
                 visible:picture.status!==Image.Ready&&!!entry.glyph
                 anchors.centerIn:parent;size:22;name:entry.glyph
-                tint:entry.selected?Theme.accent:Theme.dim
+                tint:entry.tint
             }
             Txt {
                 anchors.centerIn:parent;visible:picture.status!==Image.Ready&&!entry.glyph
@@ -75,14 +81,14 @@ Rectangle {
             horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight
             text:entry.title;font.pixelSize:Theme.textCaption;color:entry.selected?Theme.ink:Theme.dim
         }
-        ToolTip.visible:hot.hovered&&(bar.tight||entry.title.length>5)
+        ToolTip.visible:hot.hovered&&!card.visible&&(bar.tight||entry.title.length>5)
         ToolTip.text:entry.title;ToolTip.delay:550
     }
 
     Entry {
         id:home;objectName:"homeTab";y:10;page:4;title:"首页";glyph:"home"
         selected:bar.shell.mode===4
-        MouseArea {anchors.fill:parent;onClicked:bar.shell.openPage(4)}
+        MouseArea {anchors.fill:parent;onClicked:bar.go(4)}
     }
     Rectangle {id:rule;y:home.y+home.height+7;width:40;height:1;anchors.horizontalCenter:parent.horizontalCenter;color:Theme.line}
 
@@ -108,7 +114,10 @@ Rectangle {
                 readonly property var provider:page>=5?bar.row(page):null
                 page:modelData
                 title:bar.shell.pageName(page)
-                glyph:page===0?"library":page===2?"film":page===3?"chat":provider?.glyph||""
+                glyph:page===0?"library":page===2?"film":page===3?(bar.talking?"talk":"chat"):provider?.glyph||""
+                tint:page===3&&bar.talking?Theme.green:selected?Theme.accent:Theme.dim
+                readonly property bool live:page===3?!!bar.shell.talk.online:page===2?!!bar.shell.room.online:false
+                onHoveredChanged:if(live){if(hovered)card.offer(tab);else card.later()}
                 logo:provider?.logo||""
                 selected:bar.shell.mode===page
                 objectName:page===0?"libraryTab":page===2?"movieTab":page===3?"voiceTab":"addonTab-"+bar.shell.pageKey(page)
@@ -116,18 +125,19 @@ Rectangle {
                 Accessible.onPressAction:bar.go(page)
                 Rectangle {
                     // Connected voice channel or room: green dot at the icon's top-right.
-                    visible:tab.page===3?!!bar.shell.talk.online:tab.page===2?!!bar.shell.room.online:false
+                    visible:tab.live
                     width:9;height:9;radius:4.5;color:Theme.green;border.width:2;border.color:Theme.side
                     x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
                 }
                 MouseArea {
-                    id:hit;anchors.fill:parent;acceptedButtons:Qt.LeftButton
+                    id:hit;anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
                     cursorShape:dragging?Qt.ClosedHandCursor:Qt.PointingHandCursor
                     property real origin
                     property bool dragging:false
                     onPressed:e=>{
                         origin=mapToItem(track,e.x,e.y).y
                         dragging=false
+                        if(e.button===Qt.RightButton&&tab.live)card.show(tab)
                     }
                     onPositionChanged:e=>{
                         const y=mapToItem(track,e.x,e.y).y
@@ -142,7 +152,7 @@ Rectangle {
                         const to=bar.dragTarget,dragged=dragging
                         dragging=false;bar.dragTarget=-1
                         if(dragged){if(to>=0)bar.shell.reorder(bar.pages,tab.index,to,false);return}
-                        if(!containsMouse)return
+                        if(!containsMouse||e.button!==Qt.LeftButton)return
                         bar.go(tab.page)
                     }
                 }
@@ -162,14 +172,6 @@ Rectangle {
     }
     Column {
         id:tools;width:parent.width-1;anchors.bottom:parent.bottom;anchors.bottomMargin:10;spacing:6
-        Entry {
-            id:channels;objectName:"channelsToggle";title:"频道";glyph:"sidebar"
-            selected:bar.shell.channelsShown
-            Accessible.role:Accessible.Button
-            Accessible.name:selected?"收起频道栏":"展开频道栏"
-            ToolTip.visible:hovered;ToolTip.text:Accessible.name;ToolTip.delay:550
-            MouseArea {anchors.fill:parent;onClicked:bar.shell.toggleChannels()}
-        }
         Entry {
             id:settings;objectName:"settingsButton";title:"设置";glyph:"settings"
             selected:false
@@ -193,6 +195,56 @@ Rectangle {
             objectName:"gainOutput";shell:bar.shell;visible:bar.shell.hasVoice
             anchors.horizontalCenter:parent.horizontalCenter
             implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
+        }
+    }
+    // Status card for a live voice or room entry: what it is connected to,
+    // who is talking, and an exit that names the connection.
+    Popup {
+        id:card;objectName:"connectionCard"
+        property int page:-1
+        property var anchorItem:null
+        readonly property bool movie:page===2
+        readonly property bool viaChannel:!movie&&!!bar.shell.room.mumble&&!!bar.shell.room.online
+        function offer(item){if(!visible){anchorItem=item;page=item.page;delay.restart()}else if(page===item.page)hide.stop();else show(item)}
+        function show(item){delay.stop();anchorItem=item;page=item.page;y=Math.max(0,Math.min(bar.height-height,item.mapToItem(bar,0,0).y-6));open();hide.stop()}
+        function later(){delay.stop();hide.restart()}
+        x:bar.width+6;width:248;padding:14
+        background:Card{}
+        Timer {id:delay;interval:380;onTriggered:if(card.anchorItem?.hovered)card.show(card.anchorItem)}
+        Timer {id:hide;interval:280;onTriggered:if(cardHover.hovered||card.anchorItem?.hovered)restart();else card.close()}
+        contentItem:Column {
+            spacing:6
+            HoverHandler {id:cardHover}
+            Txt {
+                width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textBody;font.bold:true
+                text:card.movie?(bar.shell.room.demo?"周末放映室":"观影房间"):(bar.shell.talk.title||bar.shell.talk.host||"")+" / "+(bar.shell.talk.room||"")
+            }
+            Txt {
+                width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textCaption;color:Theme.dim
+                text:card.movie?(bar.shell.room.members?.length||0)+" / 8 人 · "+(bar.shell.room.route||"")+" · "+Math.max(0,bar.shell.room.rtt||0)+" ms"
+                    :(bar.shell.talk.udp?"UDP":"TCP")+" · "+Math.max(0,bar.shell.talk.rtt||0)+" ms"
+            }
+            Txt {
+                visible:!card.movie&&bar.speakers.length>0;width:parent.width;wrapMode:Text.Wrap
+                font.pixelSize:Theme.textSmall;color:Theme.green
+                text:"正在说话：" + bar.speakers.join("、")
+            }
+            Txt {
+                visible:card.movie&&!!bar.shell.room.film;width:parent.width;elide:Text.ElideRight
+                font.pixelSize:Theme.textSmall;text:"《"+(bar.shell.room.film||"")+"》"
+            }
+            Item {width:1;height:4}
+            Btn {
+                objectName:"cardLeave";width:parent.width;implicitHeight:Theme.controlRegular
+                kind:"danger";symbol:"leave";size:15;pixels:Theme.textSmall
+                text:card.movie?"退出观影房间":card.viaChannel?"关闭语音，保留同步":"退出语音"
+                onClicked:{
+                    card.close()
+                    if(card.movie)desk.roomMenu("leave")
+                    else if(card.viaChannel)voice.setAudioEnabled(false)
+                    else voice.leave()
+                }
+            }
         }
     }
     Popup {

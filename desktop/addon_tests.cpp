@@ -175,6 +175,13 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         };
         CHECK(invoke("openPage",14));QTest::qWait(100);
         CHECK(w->property("mode")==14);
+        // Clicking the active entry again folds the channel column, and back.
+        auto folded=w->property("channelsFolded").toBool();
+        auto activeEntry=viewport->mapToScene({viewport->width()/2,viewport->height()-step-22}).toPoint();
+        QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,activeEntry);QTest::qWait(300);
+        CHECK(w->property("channelsFolded").toBool()!=folded&&w->property("mode")==14);
+        QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,activeEntry);QTest::qWait(300);
+        CHECK(w->property("channelsFolded").toBool()==folded);
         auto active=manager.providers().last().toMap()["plugin"].value<QObject*>();
         auto stillLoaded=panel(active);
         w->requestActivate();CHECK(QTest::qWaitFor([&]{return w->isActive();},800));

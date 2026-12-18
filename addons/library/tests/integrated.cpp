@@ -487,7 +487,9 @@ int main(int argc,char **argv){
     desk.voice.preview();desk.room.demo();
     ENSURE(QTest::qWaitFor([&]{return desk.room.messages().size()>=1&&desk.room.info()["members"].toList().size()==2;},3200));
     QTest::qWait(260);
-    click(item("movieTab"));click(item("seatsTab"));
+    // A click on the entry of the page already shown folds the channel column.
+    if(win->property("mode")!=2)click(item("movieTab"));
+    click(item("seatsTab"));
     ENSURE(item("seatD5")->isVisible());
     click(item("seatD5"));
     ENSURE(QTest::qWaitFor([&]{return desk.room.info()["seats"].toList()[22].toMap()["name"]=="我";},1500));
