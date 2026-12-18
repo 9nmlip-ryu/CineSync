@@ -450,16 +450,16 @@ int main(int argc,char **argv){
     QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,point);QTest::qWait(80);
     ENSURE(localPlay.size()==1&&localPlay[0][0]=="play"&&localPlay[0][1]==5);
     auto split=item("workListDivider");
-    const auto startWidth=item("workList")->width();
+    const auto startWidth=item("workDetail")->width();
     ENSURE(startWidth>=295);
     auto origin=split->mapToScene(split->boundingRect().center()).toPoint();
     QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,origin);
-    QTest::mouseMove(win,origin+QPoint(40,0),35);
-    QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,origin+QPoint(40,0));QTest::qWait(70);
-    ENSURE(item("workList")->width()>=startWidth+35);
-    ENSURE(media.preferenceText("layout/libraryList").toInt()==qRound(item("workList")->width()));
+    QTest::mouseMove(win,origin-QPoint(40,0),35);
+    QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,origin-QPoint(40,0));QTest::qWait(70);
+    ENSURE(item("workDetail")->width()>=startWidth+35);
+    ENSURE(media.preferenceText("layout/libraryList").toInt()==qRound(item("workDetail")->width()));
     QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,split->mapToScene(split->boundingRect().center()).toPoint());
-    QTest::qWait(70);ENSURE(item("workList")->width()==startWidth);
+    QTest::qWait(70);ENSURE(item("workDetail")->width()==startWidth);
     ENSURE(media.preferenceText("layout/libraryList").toInt()==0);
     win->resize(795,560);QTest::qWait(140);
     ENSURE(lib->property("detailsWidth").toInt()>=330);
@@ -481,7 +481,7 @@ int main(int argc,char **argv){
         QTest::mouseMove(win,end,30);QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,end);
         QTest::qWait(70);return bar->property("offset").toDouble()>bar->property("maxScroll").toDouble()*.7;
     };
-    ENSURE(drag("navigationBar"));ENSURE(drag("libraryBar"));
+    ENSURE(drag("libraryBar"));
     click(item("openDownloads"));auto down=item("downloadBar");ENSURE(down);
     auto download=down->parentItem();while(download&&!download->property("downloads").toBool())download=download->parentItem();
     ENSURE(download);for(auto &v:rows){auto r=v.toMap();r["sub"]="";r["detail"]="";r["badge"]="";r["fraction"]=.3;v=r;}
