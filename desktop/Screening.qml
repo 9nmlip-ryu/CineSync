@@ -124,7 +124,7 @@ Item {
         property bool expanded:!roomPage.saved(key)
         spacing:5;height:34
         B.Icon {name:caption.symbol;visible:!!name;size:19}
-        B.Txt {text:caption.label;font.pixelSize:17}
+        B.Txt {text:caption.label;font.pixelSize:18}
         B.Txt {text:caption.key==="hallMembersFold"?"  "+roomPage.info.members.length+" / 8":
               caption.key==="hallTimerFold"&&!caption.expanded&&roomPage.info.utc?"  "+roomPage.remaining:""
               color:caption.key==="hallTimerFold"?B.Theme.accent:B.Theme.dim;Layout.fillWidth:true}
@@ -288,7 +288,7 @@ Item {
                 collapsed:roomPage.saved("hallMessagesFold")
                 RowLayout {
                     x:17;y:6;height:35;width:parent.width-31;spacing:5
-                    B.Txt {text:roomPage.chatMode?"观影聊天":"影厅";font.pixelSize:17;Layout.fillWidth:true}
+                    B.Txt {text:roomPage.chatMode?"观影聊天":"影厅";font.pixelSize:18;Layout.fillWidth:true}
                     Repeater {
                         model:["影厅","聊天"]
                         delegate:B.Btn {
@@ -373,9 +373,9 @@ Item {
                 RowLayout {
                     visible:roomPage.showGrid&&desk.installed("voice")
                     anchors.horizontalCenter:parent.horizontalCenter;y:parent.height-87;spacing:5
-                    B.Btn {symbol:"head";size:15;implicitHeight:28;rounding:13;pixels:12;text:"空间音效"
+                    B.Btn {symbol:"head";size:15;implicitHeight:28;rounding:14;pixels:12;text:"空间音效"
                         checked:voice.audio.spatial===true||voice.audio.spatial==="true";fill:checked?B.Theme.selected:B.Theme.bubble;ink:checked?B.Theme.accent:B.Theme.dim;onClicked:voice.option("spatial",!checked)}
-                    B.Btn {symbol:"talk";size:15;implicitHeight:28;rounding:13;pixels:12;text:"影厅混响"
+                    B.Btn {symbol:"talk";size:15;implicitHeight:28;rounding:14;pixels:12;text:"影厅混响"
                         checked:voice.audio.reverb===true||voice.audio.reverb==="true";fill:checked?B.Theme.selected:B.Theme.bubble;ink:checked?B.Theme.accent:B.Theme.dim;onClicked:voice.option("reverb",!checked)}
                     B.Btn {symbol:"settings";size:16;tip:"影厅音效";onClicked:roomPage.shell.preferences(4)}
                 }

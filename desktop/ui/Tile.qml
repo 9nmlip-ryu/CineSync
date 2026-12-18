@@ -26,7 +26,7 @@ Card {
         visible:tile.board.editing&&!tile.board.single
         preventStealing:true;cursorShape:Qt.SizeAllCursor
         Rectangle {
-            anchors.centerIn:parent;width:34;height:27;color:Theme.selected;radius:7
+            anchors.centerIn:parent;width:34;height:27;color:Theme.selected;radius:6
             Icon {name:"drag";anchors.centerIn:parent;tint:Theme.accent}
         }
         onPressed:m=>{

@@ -52,7 +52,7 @@ Item {
                     currentIndex:Math.max(0,page.audience.findIndex(m=>m.id===page.stateInfo.peer))
                     onActivated:if(currentIndex>=0)voice.privateChat(Number(currentValue))
                 }
-                B.Txt {text:"语音聊天";visible:!page.stateInfo.online;font.pixelSize:20}
+                B.Txt {text:"语音聊天";visible:!page.stateInfo.online;font.pixelSize:22}
                 Item {Layout.fillWidth:true}
                 B.Btn {visible:page.stateInfo.online;text:"更多";onClicked:actions.popup()
                     B.ActionMenu {

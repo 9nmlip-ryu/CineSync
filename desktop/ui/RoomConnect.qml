@@ -122,7 +122,7 @@ Sheet {
     ColumnLayout {
         visible:!dialog.connected&&!dialog.state.connecting;spacing:10;Layout.fillWidth:true
         Rectangle {
-            Layout.fillWidth:true;implicitHeight:40;radius:11;color:Theme.segment;border.color:Theme.line
+            Layout.fillWidth:true;implicitHeight:40;radius:10;color:Theme.segment;border.color:Theme.line
             Row {
                 x:4;y:4;spacing:3
                 Repeater {

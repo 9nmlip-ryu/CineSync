@@ -62,7 +62,7 @@ set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/check.svg
     ui/TabStrip.qml ui/AddonRail.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
-    ui/RangeBar.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
+    ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
     ui/Tile.qml ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/Board.qml ui/ThemePicker.qml
     ui/Sheet.qml ui/Schedule.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
 )

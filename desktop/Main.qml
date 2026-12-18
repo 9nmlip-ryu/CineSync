@@ -333,12 +333,12 @@ ApplicationWindow {
             anchors.fill:parent;anchors.bottomMargin:1;anchors.leftMargin:win.compact?Math.max(8,(win.width-252)/2):16
             anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
-            B.Txt {text:"CineSync";font.pixelSize:20;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
+            B.Txt {text:"CineSync";font.pixelSize:22;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
             Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.leftSize-191,win.width-985));Layout.minimumWidth:0}
             B.Btn {objectName:"panelButton";visible:!win.theaterOnly;symbol:"sidebar";tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()}
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
-                B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:17}
+                B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:18}
                 B.TabStrip {
                     id:tabStrip;shell:win;visible:!win.theaterOnly&&win.openTabs.length>0
                     Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true

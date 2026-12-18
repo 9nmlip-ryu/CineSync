@@ -81,7 +81,7 @@ Item {
         height:board.height;contentWidth:width
         contentHeight:Math.max(height,board.extent(ids,-1)-10)
         clip:true;boundsBehavior:Flickable.StopAtBounds
-        ScrollBar.vertical:ScrollBar {interactive:true;width:7}
+        ScrollBar.vertical:Scroll {interactive:true;width:7}
         Txt {visible:!lane.ids.length&&board.editing;anchors.centerIn:parent;text:"拖动卡片到此处";color:Theme.dim}
     }
     Lane {

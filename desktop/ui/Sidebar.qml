@@ -217,12 +217,12 @@ Rectangle {
                 // Never replace the ListView model on a ping or a speaking change.
                 // Only structural edits touch the keys, preserving delegates and the viewport.
                 model:StableRows {id:treeKeys;entries:rail.tree();keyField:"key"}
-                ScrollBar.vertical:ScrollBar{interactive:true}
+                ScrollBar.vertical:Scroll {interactive:true}
                 delegate:Rectangle {
                     required property string rowKey
                     readonly property var row:treeKeys.byKey[rowKey]||{level:0,name:""}
                     objectName:row.channel?"voiceChannelRow"+row.id:row.person?"voiceMemberRow"+row.id:""
-                    width:treeView.width;height:35;radius:7
+                    width:treeView.width;height:35;radius:6
                     color:mouse.containsMouse?Theme.hover:"transparent"
                     RowLayout {
                         anchors.fill:parent;anchors.leftMargin:Math.min(90,row.level*15)

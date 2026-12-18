@@ -130,7 +130,7 @@ Item {
         background:Rectangle {radius:10;color:Theme.card;border.color:Theme.edge}
         contentItem:ListView {
             id:list;clip:true;model:bar.pages;boundsBehavior:Flickable.StopAtBounds
-            ScrollBar.vertical:ScrollBar {interactive:true}
+            ScrollBar.vertical:Scroll {interactive:true}
             delegate:Btn {
                 required property int modelData
                 width:list.width-9;height:37;alignLeft:true;text:bar.shell.pageName(modelData)

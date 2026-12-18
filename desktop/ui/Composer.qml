@@ -11,7 +11,7 @@ Rectangle {
     property alias input:entry
     signal submitted()
     implicitHeight:channel?47:38
-    radius:11;color:Theme.field;border.color:entry.activeFocus?Theme.edge:Theme.stroke
+    radius:10;color:Theme.field;border.color:entry.activeFocus?Theme.edge:Theme.stroke
     function send(){
         if(!entry.text.trim())return
         if(channel){if(!voice.submit(entry.text))return}

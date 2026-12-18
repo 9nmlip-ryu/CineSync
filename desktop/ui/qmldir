@@ -8,6 +8,7 @@ Marquee 1.0 Marquee.qml
 Btn 1.0 Btn.qml
 Field 1.0 Field.qml
 SwitchBar 1.0 SwitchBar.qml
+Scroll 1.0 Scroll.qml
 RangeBar 1.0 RangeBar.qml
 Card 1.0 Card.qml
 Combo 1.0 Combo.qml

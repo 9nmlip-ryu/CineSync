@@ -29,25 +29,38 @@ QtObject {
     readonly property color deep:colors.deep
     readonly property bool day: desk.light
     readonly property color brand: colors.brand
-    readonly property color bg: day ? "#dfe3e9" : "#101216"
-    readonly property color side: day ? "#e4e8ee" : "#12151b"
-    readonly property color card: day ? "#eaeef3" : "#181b22"
-    readonly property color stroke: day ? "#c6ced9" : "#303441"
-    readonly property color field: day ? "#f1f3f6" : "#111318"
-    readonly property color line: day ? "#cdd4de" : "#2b2e37"
-    readonly property color btn: day ? "#dde3eb" : "#292d35"
-    readonly property color edge: day ? "#bfc9d6" : "#383d47"
-    readonly property color hover: day ? "#d4dce7" : "#303541"
+    readonly property color bg: day ? "#f3f5f8" : "#0e1014"
+    readonly property color side: day ? "#eceff3" : "#121419"
+    readonly property color card: day ? "#ffffff" : "#161920"
+    readonly property color stroke: day ? "#d3dae3" : "#2a2f3a"
+    readonly property color field: day ? "#f1f4f7" : "#0b0d11"
+    readonly property color line: day ? "#d8dee6" : "#232833"
+    readonly property color btn: day ? "#e9edf2" : "#1f232c"
+    readonly property color edge: day ? "#c9d1dc" : "#343a46"
+    readonly property color hover: day ? "#e1e6ed" : "#272c36"
     readonly property color selected: colors.selected
     readonly property color accent: colors.accent
-    readonly property color ink: day ? "#1d2736" : "#edf0f5"
-    readonly property color dim: day ? "#4e5b70" : "#a9b0bd"
-    readonly property color green: day ? "#08784d" : "#68dea1"
+    readonly property color ink: day ? "#1c2534" : "#eef1f6"
+    readonly property color dim: day ? "#536073" : "#9aa3b2"
+    readonly property color green: day ? "#08784d" : "#5fd69a"
     readonly property color red: day ? "#b5323e" : "#ff9386"
     readonly property color outline: colors.outline
-    readonly property color bubble: day ? "#dce2eb" : "#22262e"
-    readonly property color segment: day ? "#d5dce6" : "#0e1014"
-    readonly property color checked: day ? "#e9edf3" : "#2b303a"
+    readonly property color bubble: day ? "#e9edf2" : "#1f232c"
+    readonly property color segment: day ? "#e6eaf0" : "#0b0d11"
+    readonly property color checked: day ? "#ffffff" : "#262b35"
+    // Shared scale for the whole interface: use these instead of new literal values.
+    readonly property int textCaption:12
+    readonly property int textSmall:13
+    readonly property int textBody:14
+    readonly property int textSubtitle:15
+    readonly property int textTitle:18
+    readonly property int textHeading:22
+    readonly property int cornerSmall:6
+    readonly property int cornerControl:10
+    readonly property int cornerCard:16
+    readonly property int controlSmall:28
+    readonly property int controlRegular:32
+    readonly property int controlLarge:40
     readonly property var paths: ({
     "leave": "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M10 12h11 M16 7l5 5-5 5",
     "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",

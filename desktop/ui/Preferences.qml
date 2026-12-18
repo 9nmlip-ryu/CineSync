@@ -139,7 +139,7 @@ Window {
         }
     }
     Btn {x:sidebar.x;y:parent.height-47;width:sidebar.width;height:34;kind:"primary";text:"完成";objectName:"finishOptions";onClicked:prefs.close()}
-    Txt {x:201;y:15;height:30;font.pixelSize:21;font.weight:Font.DemiBold;text:prefs.currentEntry.name}
+    Txt {x:201;y:15;height:30;font.pixelSize:22;font.weight:Font.DemiBold;text:prefs.currentEntry.name}
     Rectangle {
         visible:tabs.count>0
         x:parent.width-width-25;y:12;width:tabRow.width+6;height:36
@@ -151,7 +151,7 @@ Window {
                 Btn {
                     required property var modelData
                     objectName:"settingsTab"+modelData.page
-                    height:30;pixels:13;rounding:7;text:modelData.name
+                    height:30;pixels:13;rounding:6;text:modelData.name
                     checked:prefs.page===modelData.page
                     fill:checked?Theme.checked:"transparent";ink:checked?Theme.accent:Theme.dim
                     onClicked:prefs.go(modelData.page)
@@ -373,7 +373,7 @@ Window {
         transform:Translate {id:pageShift}
         NumberAnimation {id:slide;target:pageShift;property:"x";to:0;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
         NumberAnimation {id:fade;target:flick;property:"opacity";from:.66;to:1;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
-        ScrollBar.vertical:ScrollBar{interactive:true}
+        ScrollBar.vertical:Scroll {interactive:true}
         ColumnLayout {
             id:body;width:flick.width-16;spacing:12
             Group {
@@ -381,7 +381,7 @@ Window {
                 Line {
                     label:"界面模式"
                     Rectangle {
-                        implicitWidth:235;implicitHeight:40;radius:11;color:Theme.segment;border.color:Theme.line
+                        implicitWidth:235;implicitHeight:40;radius:10;color:Theme.segment;border.color:Theme.line
                         Row {
                             x:4;y:4;spacing:3
                             Repeater {

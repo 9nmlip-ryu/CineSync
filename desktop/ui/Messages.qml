@@ -17,7 +17,7 @@ ListView {
     onMovementEnded:follow=atYEnd
     onEntriesChanged:if(follow)Qt.callLater(followLatest)
     onVisibleChanged:if(visible&&follow)Qt.callLater(followLatest)
-    ScrollBar.vertical:ScrollBar {id:bar;interactive:true;onPressedChanged:feed.follow=!pressed&&feed.atYEnd}
+    ScrollBar.vertical:Scroll {id:bar;interactive:true;onPressedChanged:feed.follow=!pressed&&feed.atYEnd}
     Txt {visible:!feed.count;anchors.centerIn:parent;text:feed.emptyHint;color:Theme.dim}
     delegate:Item {
         id:msg
