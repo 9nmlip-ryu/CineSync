@@ -51,15 +51,20 @@ int main(int argc,char **argv){
     QObject::connect(&link,&VoiceLink::packet,&sink,[&](quint32 from,quint64 seq,const QByteArray &payload,bool,quint64 serial){
         QMutexLocker hold(&guard);heard<<Heard{from,seq,payload,serial,clock.elapsed()};
     });
-    QList<QByteArray> tunnelled;int whispers=0;
-    QObject::connect(&link,&VoiceLink::tunnel,&app,[&](const QByteArray &frame){tunnelled<<frame;});
+    QList<QByteArray> tunnelled;int whispers=0;quint64 lastTicket=0;
+    QObject::connect(&link,&VoiceLink::tunnel,&app,[&](const QByteArray &frame,quint64 stamp){lastTicket=stamp;tunnelled<<frame;});
     QObject::connect(&link,&VoiceLink::whispered,&app,[&](int id){if(id==2)++whispers;});
     auto count=[&]{QMutexLocker hold(&guard);return heard.size();};
 
     // Before UDP is up, frames come back for the TLS tunnel, numbered from 0.
+    link.setGate(7);
     link.post(opus("early"),false,0);
     ENSURE(QTest::qWaitFor([&]{return tunnelled.size()==1;},1000));
-    ENSURE(tunnelled[0]==outgoing(0,opus("early")));
+    ENSURE(tunnelled[0]==outgoing(0,opus("early"))&&lastTicket==7);
+    link.setGate(VoiceLink::closed);
+    QMetaObject::invokeMethod(&link,[&]{link.encoded(opus("late"),7);},Qt::BlockingQueuedConnection);
+    QCoreApplication::processEvents();
+    ENSURE(tunnelled.size()==1);
 
     link.setup(QHostAddress::LocalHost,server.localPort(),crypt.key,crypt.rx,crypt.tx);
     ENSURE(QTest::qWaitFor([&]{return link.stats().active&&clientPort;},3000));

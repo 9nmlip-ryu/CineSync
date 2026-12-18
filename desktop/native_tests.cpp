@@ -91,7 +91,7 @@ int main(int argc,char **argv){
         ENSURE(server.open(p2)=="two"&&server.open(p1)=="one");
         ENSURE(server.open(p1).isEmpty()&&server.late==1);
         auto p3=client.seal("three");p3[3]^=1;ENSURE(server.open(p3).isEmpty());
-        ENSURE(VoiceAudio::noiseAvailable()&&Spatializer::available());
+        ENSURE(VoiceAudio::noiseAvailable());ENSURE(Spatializer::available());
         AudioProcessor echo;
         ENSURE(echo.open(true,false,false));
         std::mt19937 rnd(33673);
@@ -294,13 +294,13 @@ int main(int argc,char **argv){
         ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(R"({"version":"99.0.0"})")>0);
         mf.close();ENSURE(d.syncExtension()&&d.extensionStatus().contains("99.0.0"));
         ENSURE(QFile::remove(mf.fileName())&&d.syncExtension()&&mf.open(QFile::ReadOnly));
-        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="1.2.0");mf.close();
+        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="1.2.1");mf.close();
         ENSURE(mf.open(QFile::ReadOnly));
         auto legacyManifest=QJsonDocument::fromJson(mf.readAll()).object();mf.close();
         legacyManifest["version"]="2.9.1";
         ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(QJsonDocument(legacyManifest).toJson())>0);mf.close();
         ENSURE(d.syncExtension()&&d.extensionInfo()["local"]=="2.9.1");
-        ENSURE(d.syncExtension(true)&&d.extensionInfo()["local"]=="1.2.0");
+        ENSURE(d.syncExtension(true)&&d.extensionInfo()["local"]=="1.2.1");
         ENSURE(QFile::exists(extension+"/watch.js"));
         ENSURE(d.themeColors()["base"]=="#5aa7ff");
         ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));

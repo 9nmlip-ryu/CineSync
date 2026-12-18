@@ -33,8 +33,11 @@ const page=createServer((req,res)=>{
   // The second fixture stands in for players that reset any speed they did not set.
   const fight=req.url.includes('fight')?`<script>const v=document.querySelector('video');
     v.addEventListener('ratechange',()=>{if(v.playbackRate!==1)setTimeout(()=>{v.playbackRate=1;},20);});</script>`:'';
+  const advert=req.url.includes('advert')?'<script>const v=document.querySelector("video");'+
+    'v.addEventListener("ratechange",()=>{if(v.playbackRate>1&&!document.body.className){'+
+    'document.body.className="vjs-ad-playing";setTimeout(()=>fetch("/step/"+(v.playbackRate===1?"advert%20ok":"fail%20advert")),1450);}});</script>':'';
   res.writeHead(200,{'Content-Type':'text/html'});
-  res.end(`<!doctype html><title>Fixture</title><video width="400" height="260" src="/tone.wav" muted autoplay></video>${fight}`);
+  res.end(`<!doctype html><title>Fixture</title><video width="400" height="260" src="/tone.wav" muted autoplay></video>${fight}${advert}`);
 });
 page.listen(0,'127.0.0.1');await once(page,'listening');
 const base='http://127.0.0.1:'+page.address().port;
@@ -99,6 +102,8 @@ async function run(path,expected){
 try{
   const plain=await run('/watch',['soft ok','hard ok']);
   const fight=await run('/watch?fight',['fight ok']);
+  await run('/watch?advert',['advert ok']);
+  console.log('Ad restoration passed');
   console.log('Drift by speed without a seek, large drift by seek, speed resets fall back to seek passed:',[...plain,...fight].join(', '));
 }finally{
   page.close();

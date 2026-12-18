@@ -71,7 +71,10 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     connect(&link,&VoiceLink::packet,&sound,&VoiceAudio::packet,Qt::QueuedConnection);
     connect(&sound,&VoiceAudio::encoded,&link,&VoiceLink::encoded,Qt::QueuedConnection);
     // Also carries the end-of-speech frame queued just before voice is turned off.
-    connect(&link,&VoiceLink::tunnel,this,[this](const QByteArray &frame){if(online())send(1,frame);});
+    connect(&link,&VoiceLink::tunnel,this,[this](const QByteArray &frame,quint64 stamp){
+        // A queued TLS fallback may arrive after mute, reconnect or a whisper target change.
+        if(online()&&((stamp==ticket&&mic&&!blocked())||(stamp==VoiceLink::closed&&!mic)))send(1,frame);
+    });
     connect(&link,&VoiceLink::talking,this,[this](bool on){if(mic)talking=on?elapsed.elapsed():-3000;});
     connect(&link,&VoiceLink::whispered,this,[this](int id){if(auto it=users.find(id);it!=users.end())it->directed=elapsed.elapsed();});
     connect(&link,&VoiceLink::changed,this,&Voice::changed);
@@ -288,6 +291,7 @@ void Voice::authorize(){
     pass.clear();notice="验证中…";emit changed();read();
 }
 void Voice::stop(const QString &s){
+    link.setGate(VoiceLink::closed);link.setRoute({});
     if(cacheTimer.isActive()){cacheTimer.stop();cacheChannels();}
     serverVersion=maxBandwidth=maxUsers=0;pendingChannel=-1;permissions.clear();metadata.clear();
     monitoring=false;stoppedListening.clear();utterance.clear();
@@ -440,7 +444,7 @@ void Voice::setDeaf(bool on){
     if(!online()||dataOnly)return;
     if(on){setMic(false);stopMonitor();readAloud({});activity.clear();utterance.clear();hearing=-3000;}
     if(previewing){deaf=on;emit changed();return;}
-    deaf=on;QMetaObject::invokeMethod(&sound,[this,on]{sound.silence(on);},Qt::QueuedConnection);
+    deaf=on;publishRoute();QMetaObject::invokeMethod(&sound,[this,on]{sound.silence(on);},Qt::QueuedConnection);
     selfUpdate();
 }
 void Voice::changeChannel(int id){changeChannelWithToken(id,{});}

@@ -91,7 +91,7 @@ public:
     void finish();
 signals:
     void packet(quint32 session,quint64 seq,const QByteArray &payload,bool end,quint64 serial);
-    void tunnel(const QByteArray &frame);
+    void tunnel(const QByteArray &frame,quint64 ticket);
     void whispered(int session);
     void talking(bool on);
     void changed();
@@ -109,7 +109,7 @@ private:
     quint64 sequence=0,sent=0,sentUdp=0;
     qint64 talkedAt=-1000;
     void receive(const QByteArray &frame);
-    void send(const QByteArray &payload,bool end,int to);
+    void send(const QByteArray &payload,bool end,int to,quint64 ticket);
     void publish();
     template<class F> void later(F &&f){QMetaObject::invokeMethod(this,std::forward<F>(f),Qt::QueuedConnection);}
 };

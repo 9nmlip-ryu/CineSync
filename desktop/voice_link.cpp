@@ -29,7 +29,7 @@ void VoiceLink::store(const QByteArray &key,const QByteArray &tx,const QByteArra
     });
 }
 void VoiceLink::reset(bool keepCipher){
-    {QMutexLocker hold(&lock);published={};}
+    {QMutexLocker hold(&lock);published={};route.reset();}
     later([this,keepCipher]{
         auto cipher=udp.cipher;
         udp.reset();
@@ -47,7 +47,7 @@ void VoiceLink::requestNonce(){
     });
 }
 void VoiceLink::post(const QByteArray &payload,bool end,int to){
-    later([this,payload,end,to]{send(payload,end,to);});
+    later([this,payload,end,to,stamp=gate.load()]{send(payload,end,to,stamp);});
 }
 void VoiceLink::setRoute(std::shared_ptr<const VoiceRoute> next){
     QMutexLocker hold(&lock);route=std::move(next);
@@ -56,11 +56,12 @@ LinkStats VoiceLink::stats()const{
     QMutexLocker hold(&lock);return published;
 }
 void VoiceLink::encoded(const QByteArray &payload,quint64 ticket){
-    if(ticket!=gate.load())return;
+    const int recipient=target.load();
+    if(ticket==closed||ticket!=gate.load())return;
     const auto now=clock.elapsed();
     if(payload.isEmpty()){talkedAt=-1000;emit talking(false);}
     else if(now-talkedAt>=100){talkedAt=now;emit talking(true);}
-    send(payload,payload.isEmpty(),target.load());
+    send(payload,payload.isEmpty(),recipient,ticket);
 }
 void VoiceLink::finish(){
     tick.stop();udp.reset();
@@ -79,10 +80,11 @@ void VoiceLink::receive(const QByteArray &frame){
     if(heard.directed)emit whispered(int(heard.from));
     emit packet(heard.from,heard.seq,heard.payload,heard.end,heard.serial);
 }
-void VoiceLink::send(const QByteArray &payload,bool end,int to){
+void VoiceLink::send(const QByteArray &payload,bool end,int to,quint64 stamp){
+    if(stamp!=gate.load())return;
     if(payload.isEmpty()&&!end)return;
     auto frame=QByteArray(1,char(128|(to&31)))+mumble::voiceInt(sequence)+mumble::voiceInt(payload.size()|(end?8192:0))+payload;
-    if(udp.deliver(frame))++sentUdp;else emit tunnel(frame);
+    if(udp.deliver(frame))++sentUdp;else emit tunnel(frame,stamp);
     ++sent;
     sequence+=end?1:qMax(1,opus_packet_get_nb_samples(reinterpret_cast<const unsigned char*>(payload.constData()),payload.size(),48000)/480);
 }

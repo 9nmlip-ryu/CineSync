@@ -203,11 +203,12 @@
       // long as the error should take to close; the next sync re-plans. Seeking
       // makes many streaming players rebuffer. Pages that keep resetting the
       // speed fall back to the seek below.
+      if(!s.force&&play&&(v.seeking||v.readyState<3||isAd())){restore();return;}
       if(!s.force&&play&&!v.paused&&Math.abs(diff)<.8&&rateRefused<2){
         if(Math.abs(diff)<.04){restore();return;}
         const step=Math.max(-.05,Math.min(.05,diff*.5));
         tuning=base*(1+step);setRate(tuning);
-        clearTimeout(releaseTimer);releaseTimer=setTimeout(restore,Math.min(2500,diff/step*1000));return;
+        clearTimeout(releaseTimer);releaseTimer=setTimeout(restore,Math.min(2500,diff/(base*step)*1000));return;
       }
       if(tuning&&(s.force||!play||Math.abs(diff)<.10))restore();
     }
@@ -269,10 +270,11 @@
     const v=vid;if(!v||!bound||!Number.isFinite(v.currentTime))return;
     const i=identity(),now=Date.now();
     const advert=isAd();
-    if(advert!==ad){ad=advert;lastEvent='';}
+    if(advert!==ad){restore();ad=advert;lastEvent='';}
     if(v.readyState<3&&!v.paused&&!v.seeking&&!v.ended){if(!bufferStart)bufferStart=now;}
     else bufferStart=0;
     const buffering=!!bufferStart&&now-bufferStart>700;
+    if(buffering&&tuning)restore();
     const action=!v.seeking&&!ad&&!buffering&&now-lastUser<2400?lastEvent:'';
     post({t:'state',pos:v.currentTime,dur:Number.isFinite(v.duration)?v.duration:0,playing:!v.paused&&!v.ended,
       ...(desktop?{localVolume:v.muted?0:Math.round(v.volume*100)}:{}),

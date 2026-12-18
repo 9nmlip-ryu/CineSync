@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CineSync 网页同步",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "收藏观看页到 CineSync 影视库，自动更新已收藏作品的集数，或绑定网页视频一起看。",
   "background": {
     "service_worker": "background.js"

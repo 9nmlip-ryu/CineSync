@@ -67,7 +67,7 @@ bool Desktop::syncExtension(bool manual) {
         const auto current=previous["version"].toString();
         // A reinstall can leave the managed folder behind. Only an explicit
         // load/repair may reset the known pre-1.2 numbering for this extension.
-        renumber=manual&&version=="1.2.0"&&(current=="2.9.0"||current=="2.9.1")
+        renumber=manual&&version.startsWith("1.2.")&&(current=="2.9.0"||current=="2.9.1")
             &&!manifest["key"].toString().isEmpty()&&previous["key"]==manifest["key"];
         if(!renumber&&QVersionNumber::fromString(current)>QVersionNumber::fromString(version))
             return finish("已保留更新的扩展 "+current,true);
