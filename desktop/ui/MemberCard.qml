@@ -22,7 +22,6 @@ Rectangle {
         person.friendMark?{t:"好友",c:Theme.green}:null,
         person.registered?{t:"已注册",c:Theme.dim}:null
     ].filter(x=>!!x)
-    property real level:0
     // CJK names read best by their last character, others by the first letter.
     readonly property string initial:{
         const n=(person.note||person.name||"").trim()
@@ -34,12 +33,6 @@ Rectangle {
     color:Theme.card;border.width:talking?3:1;border.color:talking?Theme.green:Theme.line
     Behavior on border.color {ColorAnimation {duration:Theme.fast}}
 
-    Connections {
-        target:card.talking?voice:null
-        function onSpeakerLevel(session,strength){if(card.person.id===session){card.level=Math.min(100,strength);fade.restart()}}
-        function onMeter(){if(card.me){card.level=Math.min(100,Math.sqrt(voice.inputLevel)*10);fade.restart()}}
-    }
-    Timer {id:fade;interval:220;onTriggered:card.level=0}
 
     // Unread private messages.
     Rectangle {
@@ -64,13 +57,12 @@ Rectangle {
                 Icon {anchors.centerIn:parent;size:16;name:card.person.deaf?"deaf":"mute";tint:Theme.red}
             }
         }
-        // Live speaking level.
-        Rectangle {
-            Layout.alignment:Qt.AlignHCenter;implicitWidth:96;implicitHeight:4;radius:2;color:Theme.segment
-            Rectangle {
-                height:parent.height;radius:2;color:Theme.green;width:parent.width*card.level/100
-                Behavior on width {NumberAnimation {duration:90}}
-            }
+        // Live speaking wave.
+        Wave {
+            objectName:"memberWave"+card.person.id
+            Layout.alignment:Qt.AlignHCenter;Layout.preferredHeight:28
+            session:card.person.id;self:card.me;active:card.talking
+            bar:5;gap:4;amp:1.15
         }
         Txt {
             Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight
