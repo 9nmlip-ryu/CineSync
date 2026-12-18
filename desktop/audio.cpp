@@ -139,7 +139,10 @@ struct Speaker {
 }
 struct VoiceAudio::Data {
 #ifdef Q_OS_WIN
-    SharedEndpoint micEngine,mixEngine;
+    // systemEngine records the default output as the echo reference, so AEC
+    // also removes PotPlayer, browser and other system sound picked up from
+    // speakers. Windows only; otherwise the voice mix is the reference.
+    SharedEndpoint micEngine,mixEngine,systemEngine;
     qint64 deviceCheck=0;
     HWAVEIN input=nullptr;
     HWAVEOUT output=nullptr;
@@ -172,8 +175,14 @@ struct VoiceAudio::Data {
 #endif
     }
     void processSettings(){
-        if(!hasInput()){apm.clear();return;}
-        apm.open(echo&&hasOutput(),agc,denoise&&!noise.ready());
+        if(!hasInput())apm.clear();
+        else apm.open(echo&&hasOutput(),agc,denoise&&!noise.ready());
+#ifdef Q_OS_WIN
+        // Only with the default output, which the loopback hears. If Windows
+        // refuses the converted loopback format, keep the earlier references.
+        if(!echo||!apm.active()||!mixEngine)systemEngine.close();
+        else if(!systemEngine)systemEngine.open(false,stereo,true);
+#endif
     }
     Seats angles;
     QMap<int,int> levels,reduce;
@@ -375,6 +384,9 @@ bool VoiceAudio::microphone(bool on,quint64 ticket) {
 #endif
     }
     if(!on){d.returnAudio.clear();d.apm.clear();d.noise.clear();d.envelope=0;d.lead.clear();d.transmitting=false;d.detector={};}
+#ifdef Q_OS_WIN
+    if(!on)d.systemEngine.close();
+#endif
     if (!on && d.encoder) {opus_encoder_destroy(d.encoder);d.encoder=nullptr;}
     if (!on || d.hasInput()) return true;
     if (!d.active || d.muted || !codecReady()) return false;
@@ -440,6 +452,7 @@ void VoiceAudio::close() {
     silence(true);
     d.active=false;d.priority.clear();d.monitor=false;d.levels.clear();d.reduce.clear();
 #ifdef Q_OS_WIN
+    d.systemEngine.close();
     d.mixEngine.close();
 #endif
     if (d.output) {
@@ -511,6 +524,9 @@ bool VoiceAudio::decode(quint32 session,qint64 now){
 void VoiceAudio::renderSystem(QByteArray pcm){
     auto &d=*data;
     if(!d.hasInput()||!d.echo||!d.apm.active()||pcm.size()!=1920)return;
+#ifdef Q_OS_WIN
+    if(d.systemEngine)return;
+#endif
     std::array<short,1920> stereo;
     const auto mono=reinterpret_cast<const short*>(pcm.constData());
     for(int i=0;i<960;++i)stereo[2*i]=stereo[2*i+1]=mono[i];
@@ -545,6 +561,19 @@ void VoiceAudio::poll(){
         d.lead.clear();encode(frame);
     };
 #ifdef Q_OS_WIN
+    // Feed the echo reference before the microphone frames it may appear in.
+    if(d.systemEngine){
+        auto &buffer=d.systemEngine.pending;
+        if(!d.apm.active()||!d.systemEngine.read())d.systemEngine.close();
+        else while(buffer.size()>=3840){
+            std::array<short,1920> stereo;
+            memcpy(stereo.data(),buffer.constData(),sizeof(stereo));
+            buffer.remove(0,sizeof(stereo));
+            d.apm.delay(10+(d.micEngine?d.micEngine.latency+int(d.micEngine.pending.size()/96):20));
+            if(!d.apm.render(stereo)){d.systemEngine.close();break;}
+            d.systemReference.start();
+        }
+    }
     if(d.playClock.elapsed()-d.deviceCheck>=1000){
         d.deviceCheck=d.playClock.elapsed();
         if(d.micEngine.changed()||d.mixEngine.changed()){
