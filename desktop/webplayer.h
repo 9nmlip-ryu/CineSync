@@ -8,6 +8,8 @@ class WebPlayer final: public QObject {
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
     Q_PROPERTY(bool selected READ selected NOTIFY changed)
+    // The browser extension is connected to the local bridge.
+    Q_PROPERTY(bool linked READ linked NOTIFY changed)
     Q_PROPERTY(QString extensionBrowser READ extensionBrowser NOTIFY changed)
     Q_PROPERTY(QString extensionVersion READ extensionVersion NOTIFY changed)
 public:
@@ -16,6 +18,7 @@ public:
     QString status()const{return note;}
     bool enabled()const{return server.isListening();}
     bool selected()const{return waitingForTab||!bound.isEmpty();}
+    bool linked()const{return !peer.isNull();}
     QString extensionBrowser()const{return browserName;}
     QString extensionVersion()const{return browserVersion;}
     Q_INVOKABLE void enable(bool on);

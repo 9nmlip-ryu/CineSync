@@ -563,20 +563,69 @@ ApplicationWindow {
             B.Btn {objectName:"syncBarOpen";text:"回到同步观影";kind:"normal";onClicked:win.openPage(2)}
         }
     }
-    // Connection problems float over the top of the page, most serious first,
-    // each with the one action that helps. Nothing shows while all is well.
+    // Problems float over the top of the page, most serious first, each with
+    // the one action that helps. Nothing shows while all is well.
     Rectangle {
         id:alertBar;objectName:"alertBar"
-        readonly property var issue:win.talk.retrying&&!win.talk.online?{text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
-            win.room.retrying&&!win.room.online?{text:"和房间的连接断开，正在重连，播放不受影响",action:"",run:null}:null
+        // Polled facts the bindings cannot observe: microphones and PotPlayer windows.
+        property bool micOk:true
+        property int players:-1
+        property bool sawPlayer:false
+        // Set when the lead passes to me because the previous one left.
+        property string handover:""
+        property string lastLeader:""
+        Timer {
+            interval:3000;repeat:true;triggeredOnStart:true
+            running:win.visible&&(win.talk.online||win.room.online)
+            onTriggered:{
+                if(win.talk.online)alertBar.micOk=voice.hasInput()
+                if(win.room.online&&Qt.platform.os==="windows"&&!webPlayer.selected){
+                    alertBar.players=desk.playerWindows()
+                    if(alertBar.players>0)alertBar.sawPlayer=true
+                }else{alertBar.players=-1;alertBar.sawPlayer=false}
+            }
+        }
+        Connections {
+            target:screening
+            function onChanged(){
+                const r=win.room,now=r.leader||""
+                if(!r.online){alertBar.lastLeader="";alertBar.handover="";return}
+                if(now===alertBar.lastLeader)return
+                const before=alertBar.lastLeader;alertBar.lastLeader=now
+                const gone=before&&!(r.members||[]).some(m=>m.uid===before)
+                if(gone&&now===r.me){
+                    alertBar.handover=(alertBar.leaderNames[before]||"主控")+" 离开了房间，主控交给了你";handoverReset.restart()
+                }
+            }
+        }
+        // Names of members seen this session, so a departed leader can still be named.
+        property var leaderNames:({})
+        Connections {
+            target:screening
+            function onChanged(){
+                let names=alertBar.leaderNames
+                for(const m of win.room.members||[])if(m.uid&&m.name)names[m.uid]=m.name
+                alertBar.leaderNames=names
+            }
+        }
+        Timer {id:handoverReset;interval:12000;onTriggered:alertBar.handover=""}
+        readonly property var issue:
+            win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"network",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
+            win.room.retrying&&!win.room.online?{tone:"bad",icon:"network",text:"和房间的连接断开，正在重连，播放不受影响",action:"",run:null}:
+            win.room.online&&webPlayer.selected&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
+            win.room.online&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:"打开影视库",run:()=>win.openPage(0)}:
+            win.talk.online&&!micOk?{tone:"warn",icon:"mic",text:"找不到麦克风，别人听不到你",action:"选择麦克风",run:()=>win.preferences(3)}:
+            handover?{tone:"info",icon:"info",text:handover,action:"知道了",run:()=>{alertBar.handover=""}}:null
+        readonly property color ink:!issue?B.Theme.ink:issue.tone==="bad"?(B.Theme.day?"#b5323e":"#ff9386"):issue.tone==="warn"?(B.Theme.day?"#9a5410":"#f2b56b"):(B.Theme.day?"#1f6fd1":"#7db9ff")
         visible:!!issue&&!win.compact
         z:12;x:pages.x+(pages.width-width)/2;y:pages.y+8
         width:Math.min(pages.width-24,alertRow.implicitWidth+28);height:40;radius:12
-        color:B.Theme.day?"#fbe5e3":"#3a1f22";border.color:B.Theme.day?"#f0c4c0":"#5a2b30"
+        color:!issue?"transparent":issue.tone==="bad"?(B.Theme.day?"#fbe5e3":"#3a1f22"):issue.tone==="warn"?(B.Theme.day?"#fdf0e1":"#3a2c1c"):(B.Theme.day?"#e3eefc":"#1c2a40")
+        border.color:Qt.rgba(ink.r,ink.g,ink.b,.35)
         RowLayout {
             id:alertRow;anchors.verticalCenter:parent.verticalCenter;x:14;spacing:10
-            B.Icon {name:"network";size:16;tint:B.Theme.day?"#b5323e":"#ff9386"}
-            B.Txt {text:alertBar.issue?.text||"";color:B.Theme.day?"#b5323e":"#ff9386";font.pixelSize:13;elide:Text.ElideRight
+            B.Icon {name:alertBar.issue?.icon||"info";size:16;tint:alertBar.ink}
+            B.Txt {text:alertBar.issue?.text||"";color:alertBar.ink;font.pixelSize:13;elide:Text.ElideRight
                 Layout.maximumWidth:pages.width-200}
             B.Btn {visible:!!alertBar.issue?.action;text:alertBar.issue?.action||"";kind:"normal";implicitHeight:28;pixels:13
                 onClicked:alertBar.issue.run()}

@@ -68,6 +68,8 @@ public:
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)
     Q_INVOKABLE void option(QString key,QVariant value);
     Q_INVOKABLE QStringList devices(bool input);
+    // False when no microphone exists or the chosen one is unplugged.
+    Q_INVOKABLE bool hasInput();
     Q_INVOKABLE void server(QString op,QString id);
     QVariantList profiles();
     void preview();

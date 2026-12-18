@@ -484,6 +484,11 @@ QStringList Voice::devices(bool input){
     if(!saved.isEmpty()&&!out.contains(saved))out<<saved;
     return out;
 }
+bool Voice::hasInput(){
+    const auto list=VoiceAudio::devices(true);
+    const auto saved=settings.value("input").toString();
+    return !list.isEmpty()&&(saved.isEmpty()||list.contains(saved));
+}
 void Voice::option(QString k,QVariant v){
     const bool device=k=="input"||k=="output";
     static const QMap<QString,int> upper{{"gain",200},{"volume",200},{"wet",100},{"level",100},{"startup",2},
