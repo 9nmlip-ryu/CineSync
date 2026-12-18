@@ -78,6 +78,9 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     });
     connect(&udp,&Datagram::voice,this,[this](QByteArray data){dispatch(1,data);});
     connect(&udp,&Datagram::changed,this,&Voice::changed);
+    // An empty CryptSetup asks the server for its current nonce; the reply only
+    // replaces our receive nonce (see case 15).
+    connect(&udp,&Datagram::resync,this,[this]{if(online()&&!dataOnly&&socket)send(15,{});});
     // Room sync over Mumble: plugin data only goes to sessions in our channel.
     connect(&pluginBus,&MumbleBus::outgoing,this,[this](QList<int> to,QByteArray data){
         QList<quint32> receivers;
@@ -114,7 +117,7 @@ Voice::~Voice(){
     stop({});
     if(audioThread.isRunning()){
         auto target=thread();
-        QMetaObject::invokeMethod(&sound,[this,target]{sound.moveToThread(target);},Qt::BlockingQueuedConnection);
+        QMetaObject::invokeMethod(&sound,[this,target]{sound.leaveThread();sound.moveToThread(target);},Qt::BlockingQueuedConnection);
         audioThread.quit();audioThread.wait();
     }
 }
@@ -241,6 +244,9 @@ void Voice::dial(QString server,int p,QString name,QString password){
         if(expected.isEmpty()){pending=digest;notice="请与管理员核对证书指纹";emit changed();}
         else authorize();
     });
+    // Voice falls back to this TLS stream when UDP is blocked. Small frames
+    // must not wait for Nagle and delayed ACKs.
+    connect(s,&QSslSocket::connected,this,[s]{s->setSocketOption(QAbstractSocket::LowDelayOption,1);});
     connect(s,&QSslSocket::readyRead,this,&Voice::read);
     connect(s,&QSslSocket::errorOccurred,this,[this,s](auto){if(s==socket)lost(s->errorString());});
     connect(s,&QSslSocket::disconnected,this,[this,s]{if(s==socket)lost("服务器已断开");});
@@ -360,7 +366,7 @@ void Voice::read(){
     }
 }
 void Voice::startAudio(){
-    if(!audioThread.isRunning()){sound.moveToThread(&audioThread);audioThread.start();}
+    if(!audioThread.isRunning()){sound.moveToThread(&audioThread);audioThread.start(QThread::TimeCriticalPriority);}
     QMetaObject::invokeMethod(&sound,&VoiceAudio::start,Qt::QueuedConnection);
     refreshVolumes();updateNetwork();
 }

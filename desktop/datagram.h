@@ -45,12 +45,16 @@ public:
 signals:
     void voice(QByteArray frame);
     void changed();
+    // Ask the server for a fresh decrypt nonce (an empty CryptSetup), as the
+    // Mumble client does after 5 s without a datagram that decrypts.
+    void resync();
 private:
     QUdpSocket sock;
     QElapsedTimer timer;
-    qint64 last=0,lastProbe=-3000,drop=-100000,hold=5000;
+    qint64 last=0,lastProbe=-3000,drop=-100000,hold=5000,lastGood=0,lastResync=-100000;
     int streak=0;
     bool ready=false;
     QStringList history;
     void route(bool udp);
+    void note(const QString &text);
 };

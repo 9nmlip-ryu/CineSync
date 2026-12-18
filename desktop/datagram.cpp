@@ -48,7 +48,19 @@ Datagram::Datagram(){
             QByteArray raw(8200,0);
             auto n=sock.readDatagram(raw.data(),raw.size());
             if(n<0)return;
-            auto frame=cipher.open(raw.left(n));if(frame.isEmpty())continue;
+            auto frame=cipher.open(raw.left(n));
+            if(frame.isEmpty()){
+                // The receive nonce can fall out of step after a long burst of
+                // loss. Without a resync UDP would stay broken until reconnect.
+                auto now=timer.elapsed();
+                if(now-lastGood>5000&&now-lastResync>5000){
+                    lastResync=now;
+                    note("UDP 解密失步，已请求重新同步");
+                    emit resync();
+                }
+                continue;
+            }
+            lastGood=timer.elapsed();
             if(uchar(frame[0])==32&&frame.size()==10&&uchar(frame[1])==244){
                 auto now=timer.elapsed(),stamp=qFromBigEndian<qint64>(frame.constData()+2);
                 if(stamp<0||stamp>now||now-stamp>4000)continue;
@@ -65,19 +77,26 @@ void Datagram::route(bool udp){
     if(!active){
         hold=timer.elapsed()-drop<60000?qMin<qint64>(60000,hold*2):5000;streak=0;drop=timer.elapsed();
     }
-    history<<QTime::currentTime().toString("HH:mm:ss")+(udp?"  UDP 可用":"  UDP 无响应，改用 TLS");
+    note(udp?"UDP 可用":"UDP 无响应，改用 TLS");
+}
+void Datagram::note(const QString &text){
+    history<<QTime::currentTime().toString("HH:mm:ss")+"  "+text;
     while(history.size()>8)history.removeFirst();
     emit changed();
 }
 void Datagram::reset(){
-    sock.abort();ready=active=false;cipher={};streak=0;last=0;lastProbe=-3000;drop=-100000;hold=5000;
+    sock.abort();ready=active=false;cipher={};streak=0;last=0;lastProbe=-3000;drop=-100000;hold=5000;lastGood=0;lastResync=-100000;
     history.clear();switches=0;tcpNoise=udpNoise=-1;tcpPing=udpPing=-1;upGood=upLost=tcpCount=udpCount=0;
 }
 void Datagram::setup(QHostAddress host,quint16 port,QByteArray key,QByteArray tx,QByteArray rx){
-    if(key.isEmpty()&&rx.size()==16){cipher.rx=rx;cipher.seen.clear();return;}
+    if(key.isEmpty()&&rx.size()==16){
+        cipher.rx=rx;cipher.seen.clear();
+        if(ready)note("UDP 解密已重新同步");
+        return;
+    }
     reset();
     if(key.size()!=16||tx.size()!=16||rx.size()!=16)return;
-    timer.start();cipher.key=key;cipher.rx=rx;cipher.tx=tx;
+    timer.start();lastGood=0;lastResync=-100000;cipher.key=key;cipher.rx=rx;cipher.tx=tx;
     sock.connectToHost(host,port);ready=true;tick(false);
 }
 void Datagram::tick(bool speaking){

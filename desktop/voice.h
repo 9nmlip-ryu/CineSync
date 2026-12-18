@@ -31,6 +31,8 @@ public:
     void forgetUser(int id);
     static bool noiseAvailable();
     void close();
+    // Undo the thread scheduling class before the audio thread ends.
+    void leaveThread();
     bool microphone(bool on,quint64 ticket=0);
     void silence(bool on);
     void receive(quint32 session,const QByteArray &opus);

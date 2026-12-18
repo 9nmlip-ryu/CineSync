@@ -63,6 +63,33 @@ QAudioFormat format(int channels){
     return fmt;
 }
 #endif
+#ifdef Q_OS_WIN
+// Register the voice thread with the Multimedia Class Scheduler like other
+// low-latency Windows audio clients, so mixing keeps up while PotPlayer decodes
+// or a game loads the CPU. avrt.dll is loaded on demand from System32 only.
+struct ProAudio {
+    using Join=HANDLE(WINAPI*)(LPCWSTR,LPDWORD);
+    using Leave=BOOL(WINAPI*)(HANDLE);
+    Join join=nullptr;
+    Leave leave=nullptr;
+    ProAudio(){
+        if(auto dll=LoadLibraryExW(L"avrt.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32)){
+            join=reinterpret_cast<Join>(reinterpret_cast<void*>(GetProcAddress(dll,"AvSetMmThreadCharacteristicsW")));
+            leave=reinterpret_cast<Leave>(reinterpret_cast<void*>(GetProcAddress(dll,"AvRevertMmThreadCharacteristics")));
+        }
+    }
+    static const ProAudio &api(){static const ProAudio shared;return shared;}
+};
+thread_local HANDLE proAudioTask=nullptr;
+thread_local bool proAudioTried=false;
+void joinProAudio(){
+    auto app=QCoreApplication::instance();
+    if(proAudioTried||!app||QThread::currentThread()==app->thread())return;
+    proAudioTried=true;
+    DWORD task=0;
+    if(ProAudio::api().join)proAudioTask=ProAudio::api().join(L"Pro Audio",&task);
+}
+#endif
 QByteArray compress(OpusEncoder *encoder,const short *pcm,int count){
     QByteArray bytes(1275,Qt::Uninitialized);
     int n=opus_encode(encoder,pcm,count,reinterpret_cast<unsigned char*>(bytes.data()),bytes.size());
@@ -305,6 +332,7 @@ void VoiceAudio::start() {
     d.decoded=0;
     if (d.simulation) return;
 #ifdef Q_OS_WIN
+    joinProAudio();
     d.deviceCheck=0;
     if(d.out.isEmpty()&&d.mixEngine.open(false,d.stereo)){
         // No wave headers are needed for the shared render client.
@@ -399,6 +427,12 @@ void VoiceAudio::silence(bool on) {
         }
 #endif
     }
+}
+void VoiceAudio::leaveThread(){
+#ifdef Q_OS_WIN
+    if(proAudioTask&&ProAudio::api().leave)ProAudio::api().leave(proAudioTask);
+    proAudioTask=nullptr;proAudioTried=false;
+#endif
 }
 void VoiceAudio::close() {
     auto &d=*data;

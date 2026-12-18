@@ -141,7 +141,15 @@ int main(int argc,char **argv){
         blocked=true;ENSURE(QTest::qWaitFor([&]{link.tick(true);return !link.active;},2500));
         ENSURE(!link.deliver("fallback"));
         blocked=false;ENSURE(QTest::qWaitFor([&]{link.tick(true);return link.active;},7000));
-        qInfo()<<"UDP voice, interrupted path fallback and recovery passed";return 0;
+        // A long burst of loss leaves the receive nonce behind for good. The link
+        // asks for a resync; the server's reply carries only its current nonce.
+        QSignalSpy resyncs(&link,&Datagram::resync);
+        for(int i=0;i<300;++i)echo.seal("lost");
+        ENSURE(QTest::qWaitFor([&]{link.tick(true);return resyncs.size()==1;},8000));
+        const auto good=link.cipher.good;
+        link.setup({},0,{},{},echo.tx);
+        ENSURE(QTest::qWaitFor([&]{link.tick(true);return link.cipher.good>good;},3000)&&resyncs.size()==1);
+        qInfo()<<"UDP voice, interrupted path fallback, recovery and nonce resync passed";return 0;
     }
     if(app.arguments().contains("--voice")){
         Voice probe(dir+"/test.ini",true);
