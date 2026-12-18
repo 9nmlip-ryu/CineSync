@@ -149,15 +149,20 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         w->resize(795,560);QTest::qWait(170);
         auto viewport=w->findChild<QQuickItem*>("tabViewport");
         if(!qEnvironmentVariableIsEmpty("CINESYNC_TAB_TEST_IMAGE"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_TAB_TEST_IMAGE"));
-        CHECK(viewport&&viewport->width()>0&&viewport->property("contentX").toReal()>0);
+        CHECK(viewport&&viewport->height()>0&&viewport->property("contentY").toReal()>0);
         auto drag=[&](QPoint from,QPoint to){
             QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,from);
             QTest::mouseMove(w,to,40);
             QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,to);
             QTest::qWait(80);
         };
-        auto last=viewport->mapToScene({viewport->width()-46,32}).toPoint();
-        drag(last,last-QPoint(99,0));
+        // The open pages live in the left navigation rail: the active last
+        // entry is revealed at the bottom; drag it up by one slot.
+        auto rail=w->findChild<QQuickItem*>("navRail");
+        auto step=rail?rail->property("step").toInt():0;
+        CHECK(step>0);
+        auto last=viewport->mapToScene({viewport->width()/2,viewport->height()-22}).toPoint();
+        drag(last,last-QPoint(0,step));
         CHECK(w->property("openTabs").value<QJSValue>().toVariant().toList().at(6)==14);
         QTest::mouseClick(w,Qt::MiddleButton,Qt::NoModifier,last);
         CHECK(w->property("openTabs").value<QJSValue>().toVariant().toList().size()==7);

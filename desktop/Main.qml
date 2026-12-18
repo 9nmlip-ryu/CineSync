@@ -25,7 +25,7 @@ ApplicationWindow {
     property real wallTime: Date.now()/1000
     readonly property real roomTime: wallTime+(room.clockOffset||0)
     readonly property bool showSchedule: room.online&&room.utc>0&&room.utc>=roomTime-2
-    readonly property bool shortHeader: width<(theaterOnly?820:985+Math.max(0,addonPages.length-1)*125)
+    readonly property bool shortHeader: width<(theaterOnly?820:985)
     Timer {interval:250;repeat:true;running:win.room.online&&win.room.utc>0;triggeredOnStart:true;onTriggered:win.wallTime=Date.now()/1000}
     readonly property var talk: voice.info
     readonly property bool hasVoice:desk.installed("voice")
@@ -148,7 +148,8 @@ ApplicationWindow {
         for(const tab of openTabs.slice())if(tab!==n&&!pinned(tab))closeTab(tab)
     }
     readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
-    readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554))
+    readonly property int navSize:compact||theaterOnly?0:78
+    readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554-navSize))
     readonly property string scene:"view-"+(voiceSession?1:0)+(movieSession?1:0)
     property bool closingConfirmed:false
     property bool theater:false
@@ -317,11 +318,10 @@ ApplicationWindow {
     }
     Rectangle {
         id:header
-        readonly property int tabCount:(win.libraryOpen?1:0)+(win.theaterOnly?0:Number(win.voiceOpen||win.mode===3)+Number(win.roomOpen||win.mode===2)+win.addonPages.length)
         // Budget for the window buttons and schedule first. On narrower
         // windows the member and player shortcuts can be reached in the page.
-        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.leftSize+30)
-            -tabCount*(win.shortHeader?92:124)-(win.shortHeader?240:260)-(win.showSchedule?150:0)
+        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.leftSize+30)
+            -(win.shortHeader?240:260)-(win.showSchedule?150:0)-(pageTitle.visible?pageTitle.implicitWidth+12:0)
         height:61;width:parent.width;color:B.Theme.side
         MouseArea {
             anchors.fill:parent
@@ -334,14 +334,15 @@ ApplicationWindow {
             anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
             B.Txt {text:"CineSync";font.pixelSize:22;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
-            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.leftSize-191,win.width-985));Layout.minimumWidth:0}
+            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.leftSize-191,win.width-985));Layout.minimumWidth:0}
             B.Btn {objectName:"panelButton";visible:!win.theaterOnly;symbol:"sidebar";tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()}
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:18}
-                B.TabStrip {
-                    id:tabStrip;shell:win;visible:!win.theaterOnly&&win.openTabs.length>0
-                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true
+                B.Txt {
+                    id:pageTitle;objectName:"pageTitle";visible:!win.theaterOnly&&text.length>0
+                    text:win.mode===4?"首页":win.pageName(win.mode);font.pixelSize:B.Theme.textTitle
+                    elide:Text.ElideRight;Layout.maximumWidth:260
                 }
                 B.Btn {
                     visible:win.room.online&&header.freeSpace>=115&&win.mode!==0
@@ -357,7 +358,7 @@ ApplicationWindow {
                     ink:B.Theme.accent;fill:B.Theme.selected
                     enabled:win.room.canControl;onClicked:win.schedule()
                 }
-                Item {visible:!tabStrip.visible;Layout.fillWidth:true}
+                Item {Layout.fillWidth:true}
                 B.Btn {symbol:"layout";objectName:"layoutButton";visible:win.room.online;size:19;tip:"布局与显示";onClicked:{win.openPage(2);screeningView.item.layoutMenu()}}
                 B.Btn {
                     symbol:"settings";objectName:"headerSettings";size:19
@@ -386,15 +387,19 @@ ApplicationWindow {
             }
         }
     }
+    B.NavRail {
+        id:nav;objectName:"navRail"
+        shell:win;x:0;y:61;height:parent.height-61;width:win.navSize;visible:win.navSize>0
+    }
     B.Sidebar {
         id:side
-        shell:win;x:0;y:61;height:parent.height-61;width:win.leftSize;visible:!win.theaterOnly
+        shell:win;x:win.navSize;y:61;height:parent.height-61;width:win.leftSize;visible:!win.theaterOnly
     }
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
         visible:!win.compact&&!win.theaterOnly
-        x:side.width-2;y:61;height:side.height;width:12
-        onMoved:delta=>win.rail=Math.max(205,Math.min(520,win.width-554,win.leftSize+delta))
+        x:side.x+side.width-2;y:61;height:side.height;width:12
+        onMoved:delta=>win.rail=Math.max(205,Math.min(520,win.width-554-win.navSize,win.leftSize+delta))
         onFinished:desk.layoutValue("rail",win.rail)
         onReset:{win.rail=306;desk.layoutValue("rail",306)}
     }
@@ -409,7 +414,7 @@ ApplicationWindow {
     Item {
         id:pages
         NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.81;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-        clip:true;visible:!win.compact;x:win.theaterOnly?0:side.width+9;y:61
+        clip:true;visible:!win.compact;x:win.theaterOnly?0:side.x+side.width+9;y:61
         width:Math.max(0,parent.width-x);height:parent.height-y
         Page {
             id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
