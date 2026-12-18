@@ -1,4 +1,4 @@
-# Local Mumble control peer. Only synthetic audio, no microphone or persisted key.
+# Local Mumble peers (TLS only, then TLS with UDP). Only synthetic audio, no microphone or persisted key.
 param([string]$TestExe="$PSScriptRoot\..\..\Dev\desktop\CineSyncDesktopTests.exe")
 $ErrorActionPreference='Stop'
 $rsa=[Security.Cryptography.RSA]::Create(2048)
@@ -11,6 +11,9 @@ try {
     }|ConvertTo-Json -Compress
     $inputData | node "$PSScriptRoot\..\tests\voice-peer.cjs" (Resolve-Path -LiteralPath $TestExe).Path
     if($LASTEXITCODE){throw "Voice test failed $LASTEXITCODE"}
+    # Same client against a peer that also offers UDP voice.
+    $inputData | node "$PSScriptRoot\..\tests\voice-udp-peer.cjs" (Resolve-Path -LiteralPath $TestExe).Path
+    if($LASTEXITCODE){throw "UDP voice test failed $LASTEXITCODE"}
 } finally {
     $rsa.Dispose()
     $cert.Dispose()

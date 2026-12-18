@@ -5,6 +5,20 @@
 #include <QElapsedTimer>
 #include <QVariantMap>
 
+// Round trip of one path and its smoothed variation.
+struct PingTrack {
+    int ms=-1;
+    double noise=-1;
+    void record(int value){
+        if(value<0||value>60000)return;
+        if(ms>=0){
+            double delta=qAbs(ms-value);
+            noise=noise<0?delta:.75*noise+.25*delta;
+        }
+        ms=value;
+    }
+    int jitter()const{return noise<0?-1:qRound(noise);}
+};
 struct MumbleCipher {
     QByteArray key,tx,rx;
     quint64 good=0,lost=0,late=0;
@@ -25,22 +39,9 @@ public:
     QString stats() const;
     QStringList events()const{return history;}
     int switches=0;
-    int tcpPing=-1,udpPing=-1;
-    double tcpNoise=-1,udpNoise=-1;
-    int jitterMs()const{
-        double value=active?udpNoise:tcpNoise;
-        return value<0?-1:qRound(value);
-    }
-    void recordPing(bool udp,int ms){
-        if(ms<0||ms>60000)return;
-        auto &previous=udp?udpPing:tcpPing;
-        auto &noise=udp?udpNoise:tcpNoise;
-        if(previous>=0){
-            double delta=qAbs(previous-ms);
-            noise=noise<0?delta:.75*noise+.25*delta;
-        }
-        previous=ms;
-    }
+    PingTrack tcpPath,udpPath;
+    int jitterMs()const{return (active?udpPath:tcpPath).jitter();}
+    void recordPing(bool udp,int ms){(udp?udpPath:tcpPath).record(ms);}
     quint64 tcpCount=0,udpCount=0,upLost=0,upGood=0;
 signals:
     void voice(QByteArray frame);

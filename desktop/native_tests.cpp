@@ -250,6 +250,28 @@ int main(int argc,char **argv){
         probe.leave();ENSURE(!probe.online()&&!probe.syncBus().online());
         qInfo()<<"TLS voice + Opus + sync-only + plugin roundtrip OK";return 0;
     }
+    if(app.arguments().contains("--voice-udp")){
+        // UDP voice through the link thread, against tests/voice-udp-peer.cjs.
+        Voice probe(dir+"/udp.ini",true);
+        probe.enter("127.0.0.1",app.arguments().last().toInt(),"Native",{});
+        ENSURE(QTest::qWaitFor([&]{return !probe.info()["pending"].toString().isEmpty();},8000));
+        probe.trust(probe.info()["pending"].toString());
+        ENSURE(QTest::qWaitFor([&]{return probe.online()&&probe.info()["udp"].toBool();},6000));
+        probe.setMic(true);ENSURE(probe.info()["mic"].toBool());
+        // The echo is played while the UI thread is blocked.
+        probe.sendTestAudio();QThread::msleep(800);
+        ENSURE(probe.decoded()==1);
+        // Link statistics are published every 250 ms.
+        ENSURE(QTest::qWaitFor([&]{return probe.summary().contains("接收 UDP 1 / TCP 0");},1000));
+        // Voice off and on within one session: the send nonce keeps moving forward.
+        probe.setAudioEnabled(false);ENSURE(probe.syncOnly()&&!probe.info()["mic"].toBool());
+        probe.setAudioEnabled(true);
+        ENSURE(QTest::qWaitFor([&]{return probe.info()["udp"].toBool();},6000));
+        probe.setMic(true);probe.sendTestAudio();
+        ENSURE(QTest::qWaitFor([&]{return probe.decoded()==1;},3000));
+        probe.leave();ENSURE(!probe.online());
+        qInfo()<<"UDP voice on the link thread, voice toggle and nonce continuity OK";return 0;
+    }
     {
         Desktop d(dir);
         ENSURE(d.modules().size()==2);

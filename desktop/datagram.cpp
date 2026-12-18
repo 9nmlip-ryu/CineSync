@@ -43,6 +43,8 @@ QByteArray MumbleCipher::open(QByteArray raw){
     return out.mid(4);
 }
 Datagram::Datagram(){
+    // Parented so that the socket follows the link onto its thread.
+    sock.setParent(this);
     connect(&sock,&QUdpSocket::readyRead,this,[this]{
         while(sock.hasPendingDatagrams()){
             QByteArray raw(8200,0);
@@ -86,7 +88,7 @@ void Datagram::note(const QString &text){
 }
 void Datagram::reset(){
     sock.abort();ready=active=false;cipher={};streak=0;last=0;lastProbe=-3000;drop=-100000;hold=5000;lastGood=0;lastResync=-100000;
-    history.clear();switches=0;tcpNoise=udpNoise=-1;tcpPing=udpPing=-1;upGood=upLost=tcpCount=udpCount=0;
+    history.clear();switches=0;tcpPath=udpPath={};upGood=upLost=tcpCount=udpCount=0;
 }
 void Datagram::setup(QHostAddress host,quint16 port,QByteArray key,QByteArray tx,QByteArray rx){
     if(key.isEmpty()&&rx.size()==16){
@@ -119,6 +121,6 @@ QString Datagram::stats()const{
         return good+lost?QString::number(100.*lost/(good+lost),'f',1)+"%":QString("—");
     };
     return QString("语音路径   %1\nTLS 延迟   %2 ms     UDP 延迟   %3 ms\n接收语音包   UDP %4    TLS %5\n上行丢包   %6    下行丢包   %7    迟到 %8\n\n%9")
-        .arg(active?"UDP":"TLS").arg(tcpPing).arg(udpPing).arg(udpCount).arg(tcpCount)
+        .arg(active?"UDP":"TLS").arg(tcpPath.ms).arg(udpPath.ms).arg(udpCount).arg(tcpCount)
         .arg(rate(upGood,upLost)).arg(rate(cipher.good,cipher.lost>cipher.late?cipher.lost-cipher.late:0)).arg(cipher.late).arg(history.join("\n"));
 }

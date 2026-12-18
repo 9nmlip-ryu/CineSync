@@ -27,23 +27,6 @@ using mumble::varint;
 using mumble::num;
 using mumble::str;
 using mumble::Packet;
-QByteArray vint(quint64 n){
-    QByteArray b(8,0);
-    qToBigEndian(n,b.data());
-    for(int i=1;i<=4;++i) if(n<(quint64(1)<<(7*i))){
-        auto v=b.right(i);v[0]=char(uchar(v[0])|(256-(256>>(i-1))));return v;
-    }
-    return n<=0xffffffffu?QByteArray(1,char(240))+b.right(4):QByteArray(1,char(244))+b;
-}
-bool take(const QByteArray &b,int &i,quint64 &n){
-    if(i>=b.size())return false;
-    uchar c=b[i++];
-    int more=c<128?0:c<192?1:c<224?2:c<240?3:c<244?4:c<248?8:-1;
-    if(more<0||i+more>b.size())return false;
-    n=more<4?c&(127>>more):0;
-    while(more--)n=(n<<8)|uchar(b[i++]);
-    return true;
-}
 }
 Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,QSettings::IniFormat),simulated(simulation) {
     elapsed.start();loadSettings();
@@ -76,11 +59,26 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
         auto secret=QString::fromUtf8(vault(protectedPass,true));
         fromRetry=true;dial(host,port,nick,secret);
     });
-    connect(&udp,&Datagram::voice,this,[this](QByteArray data){dispatch(1,data);});
-    connect(&udp,&Datagram::changed,this,&Voice::changed);
+    // UDP voice skips the UI thread both ways: the link thread hands heard
+    // frames to the audio thread and sends what the encoder produces.
+    link.moveToThread(&netThread);
+    netThread.setObjectName("CineSync voice network");
+    netThread.start(QThread::HighestPriority);
+    link.begin();
+    routeTimer.setSingleShot(true);routeTimer.setInterval(0);
+    connect(&routeTimer,&QTimer::timeout,this,&Voice::publishRoute);
+    connect(this,&Voice::changed,this,[this]{if(!routeTimer.isActive())routeTimer.start();});
+    connect(&link,&VoiceLink::packet,&sound,&VoiceAudio::packet,Qt::QueuedConnection);
+    connect(&sound,&VoiceAudio::encoded,&link,&VoiceLink::encoded,Qt::QueuedConnection);
+    // Also carries the end-of-speech frame queued just before voice is turned off.
+    connect(&link,&VoiceLink::tunnel,this,[this](const QByteArray &frame){if(online())send(1,frame);});
+    connect(&link,&VoiceLink::talking,this,[this](bool on){if(mic)talking=on?elapsed.elapsed():-3000;});
+    connect(&link,&VoiceLink::whispered,this,[this](int id){if(auto it=users.find(id);it!=users.end())it->directed=elapsed.elapsed();});
+    connect(&link,&VoiceLink::changed,this,&Voice::changed);
     // An empty CryptSetup asks the server for its current nonce; the reply only
     // replaces our receive nonce (see case 15).
-    connect(&udp,&Datagram::resync,this,[this]{if(online()&&!dataOnly&&socket)send(15,{});});
+    connect(&link,&VoiceLink::resync,this,[this]{if(online()&&!dataOnly&&socket)send(15,{});});
+    connect(&link,&VoiceLink::nonce,this,[this](const QByteArray &tx){if(online()&&!dataOnly&&socket)send(15,varint(18)+varint(16)+tx);});
     // Room sync over Mumble: plugin data only goes to sessions in our channel.
     connect(&pluginBus,&MumbleBus::outgoing,this,[this](QList<int> to,QByteArray data){
         QList<quint32> receivers;
@@ -89,9 +87,6 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
         send(mumble::pluginDataType,mumble::pluginData(receivers,MumbleBus::dataId(),data));
     });
     host=config.value("server").toString();port=config.value("port",64738).toInt();nick=config.value("name","观众").toString();
-    connect(&sound,&VoiceAudio::encoded,this,[this](const QByteArray &b,quint64 stamp){
-        if(mic&&stamp==ticket&&!blocked()){talking=b.isEmpty()?-3000:elapsed.elapsed();transmit(b,b.isEmpty());}
-    },Qt::QueuedConnection);
     connect(&sound,&VoiceAudio::routeChanged,this,[this]{
         if(!online()||dataOnly||previewing)return;
         setMic(false);stopMonitor();restoreMic=false;
@@ -104,13 +99,18 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     },Qt::QueuedConnection);
     connect(&clock,&QTimer::timeout,this,[this]{
         auto now=elapsed.elapsed();
-        if(!dataOnly){udp.tick(mic);duck();if(online())sampleNetwork();}
+        if(!dataOnly){duck();if(online())sampleNetwork();}
         QSet<int> active;
         for(auto i=activity.cbegin();i!=activity.cend();++i)if(now-i.value()<380)active.insert(i.key());
         if(mic&&now-talking<380)active.insert(session);
         if(active!=speaking){speaking=active;emit changed();}
         if(now-heardAt>22000 && pending.isEmpty()){lost("连接超时");return;}
-        if(authenticated && now-pingAt>=2000){pingAt=now;send(3,num(1,now*1000)+num(2,udp.cipher.good)+num(3,udp.cipher.late)+num(4,udp.cipher.lost)+num(6,udp.udpCount)+num(7,udp.tcpCount));}
+        if(authenticated && now-pingAt>=2000){
+            pingAt=now;const auto net=link.stats();
+            send(3,num(1,now*1000)+num(2,net.good)+num(3,net.late)+num(4,net.lost)+num(6,net.received)+num(7,tunnelCount));
+        }
+        // Also refresh the link's copy when a change emitted nothing.
+        publishRoute();
     });
 }
 Voice::~Voice(){
@@ -119,6 +119,11 @@ Voice::~Voice(){
         auto target=thread();
         QMetaObject::invokeMethod(&sound,[this,target]{sound.leaveThread();sound.moveToThread(target);},Qt::BlockingQueuedConnection);
         audioThread.quit();audioThread.wait();
+    }
+    if(netThread.isRunning()){
+        auto target=thread();
+        QMetaObject::invokeMethod(&link,[this,target]{link.finish();link.moveToThread(target);},Qt::BlockingQueuedConnection);
+        netThread.quit();netThread.wait();
     }
 }
 int Voice::current()const{return users.value(session).channel;}
@@ -164,13 +169,14 @@ QVariantMap Voice::info()const{
         if(it->channel==current())people<<person;
     }
     const auto title=config.value("profiles/"+endpoint+"/title").toString();
+    const auto net=link.stats();
     return {{"focus",focus},{"monitoring",monitoring},{"offlineBadge",unread.value(-2)},
             {"offlineDM",std::any_of(chat.cbegin(),chat.cend(),[](auto &m){return m.toMap().value("peer").toInt()==-2;})},{"destination",destination()},{"moving",pendingChannel>=0},{"canListen",serverVersion>=0x010400||!listeners.isEmpty()},
             {"listenCount",me.listening.size()},{"listeners",listeners.value(current())},{"unread",badge},{"channelBadge",unread.value(-1)},{"html",html},{"trial",bool(trial)},
             {"tcpOnly",!settings.value("udp",true).toBool()||config.value("profiles/"+endpoint+"/tcp").toBool()},
             {"online",online()&&!dataOnly},{"connected",online()},{"syncOnly",dataOnly},
             {"demo",previewing},{"title",title.isEmpty()?host:title},{"all",all},{"passwordNeeded",passwordNeeded},{"identityRejected",identityRejected},{"retrying",retry.isActive()},{"busy",bool(socket)||retry.isActive()},{"host",host},{"port",port},{"nick",nick},
-            {"guard",guard},{"udp",udp.active},{"rtt",udp.active?udp.udpPing:udp.tcpPing},{"jitter",udp.jitterMs()},
+            {"guard",guard},{"udp",net.active},{"rtt",net.active?net.ping:tunnelPing.ms},{"jitter",jitterMs(net)},
             {"gain",settings.value("gain",100)},{"volume",settings.value("volume",100)},{"peer",peerId},{"session",session},
             {"recipient",peerId==-2?"离线私信 · 只读":peerId<0?"频道 · "+channels.value(current()):"私信 · "+users.value(peerId).name},
             {"pending",pending},{"notice",notice},{"mic",mic},{"deaf",deaf},{"blocked",blocked()},
@@ -289,14 +295,15 @@ void Voice::stop(const QString &s){
     readAloud({});
     if(attenuation.state()!=QProcess::NotRunning){attenuation.closeWriteChannel();attenuation.waitForFinished(1300);}
     if(trial)testInput(false);
-    duckPreview.stop();duckUntil=0;unread.clear();samples.clear();sent=sentUdp=upLate=0;lastNetwork=-2000;
-    identityRejected=passwordNeeded=false;retry.stop();udp.reset();clock.stop();++ticket;++generation;
+    duckPreview.stop();duckUntil=0;unread.clear();samples.clear();upLate=0;lastNetwork=-2000;
+    link.setGate(VoiceLink::closed);link.reset(false);tunnelPing={};tunnelCount=upGood=upLost=0;
+    identityRejected=passwordNeeded=false;retry.stop();clock.stop();++ticket;++generation;
     level=0;emit meter();peerId=-1;guard=false;html=false;imageBytes=131072;messageBytes=5000;
     if(socket){auto old=socket.data();socket.clear();old->disconnect(this);old->abort();old->deleteLater();}
     if(audioThread.isRunning())QMetaObject::invokeMethod(&sound,&VoiceAudio::close,Qt::BlockingQueuedConnection);
     previewing=false;activity.clear();speaking.clear();parents.clear();talking=hearing=-3000;
     notice=s;users.clear();channels.clear();chat.clear();pass.clear();pending.clear();buffer.clear();
-    session=-1;sequence=0;authenticated=mic=deaf=false;
+    session=-1;authenticated=mic=deaf=false;
     publishSync();
     emit changed();emit textChanged();
 }
@@ -320,25 +327,26 @@ void Voice::sampleNetwork(){
     auto now=elapsed.elapsed();
     if(now-lastNetwork<1000)return;
     lastNetwork=now;updateNetwork();
+    const auto net=link.stats();
     if(!samples.isEmpty()){
         const auto prior=samples.last().toMap();
-        if(udp.active!=prior["udp"].toBool())emit event(udp.active?"语音改用 UDP":"语音改用 TLS");
-        if(udp.upLost>prior["upLost"].toULongLong()||udp.cipher.lost>prior["downLost"].toULongLong()+udp.cipher.late)
+        if(net.active!=prior["udp"].toBool())emit event(net.active?"语音改用 UDP":"语音改用 TLS");
+        if(upLost>prior["upLost"].toULongLong()||net.lost>prior["downLost"].toULongLong()+net.late)
             emit event("检测到语音丢包，请在网络诊断查看上下行统计");
     }
-    samples.append(QVariantMap{{"audioJitter",elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1},{"time",now},{"udp",udp.active},{"jitter",udp.jitterMs()},{"tcpMs",udp.tcpPing},{"udpMs",udp.udpPing},
-        {"upLate",upLate},{"downLate",udp.cipher.late},{"sent",sent},{"received",udp.tcpCount+udp.udpCount},{"upGood",udp.upGood},{"upLost",udp.upLost},
-        {"downGood",udp.cipher.good},{"downLost",udp.cipher.lost>udp.cipher.late?udp.cipher.lost-udp.cipher.late:0},
-        {"switches",udp.switches}});
+    samples.append(QVariantMap{{"audioJitter",elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1},{"time",now},{"udp",net.active},{"jitter",jitterMs(net)},{"tcpMs",tunnelPing.ms},{"udpMs",net.ping},
+        {"upLate",upLate},{"downLate",net.late},{"sent",net.sent},{"received",tunnelCount+net.received},{"upGood",upGood},{"upLost",upLost},
+        {"downGood",net.good},{"downLost",net.lost>net.late?net.lost-net.late:0},
+        {"switches",net.switches}});
     while(!samples.isEmpty()&&now-samples.first().toMap()["time"].toLongLong()>60000)samples.removeFirst();
 }
 void Voice::updateNetwork(){
     if(!audioThread.isRunning()||dataOnly)return;
     auto recent=samples.value(qMax(0,int(samples.size())-12)).toMap();
-    auto good=qMax<qint64>(0,qint64(udp.upGood)-recent["upGood"].toLongLong());
-    auto lost=qMax<qint64>(0,qint64(udp.upLost)-recent["upLost"].toLongLong());
+    auto good=qMax<qint64>(0,qint64(upGood)-recent["upGood"].toLongLong());
+    auto lost=qMax<qint64>(0,qint64(upLost)-recent["upLost"].toLongLong());
     int loss=(good+lost>=10)?int(100.*lost/(good+lost)):0;
-    QMetaObject::invokeMethod(&sound,[this,limit=maxBandwidth,loss,tcp=!udp.active]{sound.network(limit,loss,tcp);},Qt::QueuedConnection);
+    QMetaObject::invokeMethod(&sound,[this,limit=maxBandwidth,loss,tcp=!link.stats().active]{sound.network(limit,loss,tcp);},Qt::QueuedConnection);
 }
 QString Voice::summary()const{
     const auto first=samples.value(0).toMap(),last=samples.value(samples.size()-1).toMap();
@@ -348,9 +356,10 @@ QString Voice::summary()const{
         return QString("%1（%2 包，迟到 %3）").arg(total?QString::number(100.*lost/total,'f',1)+"%":"—").arg(total).arg(count(prefix+"Late"));
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
+    const auto net=link.stats();
     return QString("CineSync v1.2.5 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
-        .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),udp.active?"UDP":"TCP",ms(udp.tcpPing),ms(udp.udpPing),line("up"),line("down"))
-        .arg(sentUdp).arg(sent-sentUdp).arg(udp.udpCount).arg(udp.tcpCount).arg(udp.switches).arg(networkEvents().mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(udp.jitterMs())+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
+        .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),net.active?"UDP":"TCP",ms(tunnelPing.ms),ms(net.ping),line("up"),line("down"))
+        .arg(net.sentUdp).arg(net.sent-net.sentUdp).arg(net.received).arg(tunnelCount).arg(net.switches).arg(net.history.mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(jitterMs(net))+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
 void Voice::read(){
     if(!authenticated||!socket)return;
@@ -361,7 +370,7 @@ void Voice::read(){
         if(size>2*1024*1024){stop("服务器消息过大");return;}
         if(buffer.size()<6+size)return;
         auto data=buffer.mid(6,size);buffer.remove(0,6+size);heardAt=elapsed.elapsed();
-        if(type==1)++udp.tcpCount;
+        if(type==1)++tunnelCount;
         dispatch(type,data);
     }
 }
@@ -377,16 +386,14 @@ void Voice::setAudioEnabled(bool enabled){
         dataOnly=false;deaf=false;mic=false;restoreMic=false;
         startAudio();
         if(socket&&settings.value("udp",true).toBool()&&!config.value("profiles/"+endpoint+"/tcp").toBool()){
-            if(udp.cipher.key.size()==16)
-                udp.setup(socket->peerAddress(),socket->peerPort(),udp.cipher.key,udp.cipher.tx,udp.cipher.rx);
+            link.resume(socket->peerAddress(),socket->peerPort());
             send(15,{});
         }
         notice="已加入语音，当前闭麦";
     }else{
         setMic(false);stopMonitor();readAloud({});resetFocus();restoreMic=false;deaf=true;dataOnly=true;
-        ++ticket;
-        auto sessionCipher=udp.cipher;
-        udp.reset();udp.cipher=std::move(sessionCipher);
+        ++ticket;link.setGate(VoiceLink::closed);
+        link.reset(true);tunnelPing={};tunnelCount=upGood=upLost=0;
         activity.clear();speaking.clear();
         if(audioThread.isRunning())QMetaObject::invokeMethod(&sound,&VoiceAudio::close,Qt::BlockingQueuedConnection);
         duckPreview.stop();duckUntil=0;duck();
@@ -421,9 +428,13 @@ void Voice::setMic(bool on){
     if(on)readAloud({});
     if(on&&guard){target=current();targetName=channels.value(target);guard=false;restoreMic=false;}
     ++ticket;bool ok=false;
+    // Open the gate before the encoder starts so the first frames get through.
+    link.setTarget(voiceTarget);
+    link.setGate(on&&!blocked()?ticket:VoiceLink::closed);
     QMetaObject::invokeMethod(&sound,[&]{ok=sound.microphone(on,ticket);},Qt::BlockingQueuedConnection);
-    if(!on){level=0;emit meter();transmit({},true);}
-    mic=on&&ok;config.setValue("lastMic",mic);notice=ok?QString():"所选麦克风不可用，已保持闭麦";selfUpdate();
+    if(!on){level=0;emit meter();link.post({},true,voiceTarget);}
+    mic=on&&ok;
+    if(!mic)link.setGate(VoiceLink::closed);config.setValue("lastMic",mic);notice=ok?QString():"所选麦克风不可用，已保持闭麦";selfUpdate();
 }
 void Voice::setDeaf(bool on){
     if(!online()||dataOnly)return;
@@ -446,14 +457,18 @@ void Voice::changeChannelWithToken(int id,QString token){
         }
     });
 }
-void Voice::transmit(const QByteArray &payload,bool end){
-    if(payload.isEmpty()&&!end)return;
-    auto frame=QByteArray(1,char(128|voiceTarget))+vint(sequence)+vint(payload.size()|(end?8192:0))+payload;
-    if(!udp.deliver(frame))send(1,frame);else ++sentUdp;
-    ++sent;
-    sequence+=end?1:qMax(1,opus_packet_get_nb_samples(reinterpret_cast<const unsigned char*>(payload.constData()),payload.size(),48000)/480);
+void Voice::sendTestAudio(){if(simulated&&online()&&mic)link.post(VoiceAudio::testTone(),false,voiceTarget);}
+void Voice::publishRoute(){
+    auto next=std::make_shared<VoiceRoute>();
+    next->me={online()&&!dataOnly&&!deaf,session,voiceTarget,current()};
+    next->quiet=stoppedListening;
+    next->quiet.subtract(metadata.value(current()).links);
+    next->users.reserve(users.size());
+    for(auto it=users.cbegin();it!=users.cend();++it)next->users.insert(it.key(),{it->channel,it->serial,!it->muted&&it->percent!=0});
+    link.setRoute(std::move(next));
+    link.setTarget(voiceTarget);
+    link.setGate(mic&&!blocked()?ticket:VoiceLink::closed);
 }
-void Voice::sendTestAudio(){if(simulated&&online()&&mic)transmit(VoiceAudio::testTone());}
 QString Voice::destination()const{return QString("%1/%2/%3/%4").arg(generation).arg(peerId<0?current():-1).arg(peerId).arg(users.value(peerId).serial);}
 QVariantList Voice::messages()const{
     QVariantList out;
@@ -502,18 +517,17 @@ void Voice::transmitText(QString msg,QString image){
 void Voice::dispatch(int type,const QByteArray &data){
     if(dataOnly&&(type==1||type==11))return;
     if(type==1){
-        if(!online()||deaf||data.isEmpty()||(uchar(data[0])>>5)!=4)return;
-        quint64 from,seq,size;int i=1;
-        if(!take(data,i,from)||!take(data,i,seq)||!take(data,i,size))return;
-        bool end=size&8192;size&=8191;
-        if((!size&&!end)||size>1275||i+size>quint64(data.size())||from>INT_MAX||!users.contains(int(from)))return;
-        auto &u=users[int(from)];
-        if(u.muted||!u.percent||(session==int(from)&&voiceTarget!=31))return;
-        const int context=uchar(data[0])&31;
-        if(context!=1&&context!=2&&u.channel!=current()&&stoppedListening.contains(u.channel)&&!metadata.value(current()).links.contains(u.channel))return;
-        if((uchar(data[0])&31)==1||(uchar(data[0])&31)==2)u.directed=elapsed.elapsed();
-        auto frame=data.mid(i,size);
-        QMetaObject::invokeMethod(&sound,[this,from,seq,frame,end,serial=u.serial]{sound.packet(from,seq,frame,end,serial);},Qt::QueuedConnection);return;
+        // Voice tunnelled over TLS. UDP voice takes the same decision on the link thread.
+        mumble::Heard heard;
+        if(!mumble::hear(data,{online()&&!deaf,session,voiceTarget,current()},
+            [this](int id,mumble::Speaker &u){
+                auto it=users.constFind(id);
+                if(it==users.cend())return false;
+                u={it->channel,it->serial,!it->muted&&it->percent!=0};return true;
+            },
+            [this](int channel){return stoppedListening.contains(channel)&&!metadata.value(current()).links.contains(channel);},heard))return;
+        if(heard.directed)users[int(heard.from)].directed=elapsed.elapsed();
+        QMetaObject::invokeMethod(&sound,[this,heard]{sound.packet(heard.from,heard.seq,heard.payload,heard.end,heard.serial);},Qt::QueuedConnection);return;
     }
     if(type<0||type>26||type==2)return;
     Packet p;if(!p.parse(data))return;
@@ -536,19 +550,18 @@ void Voice::dispatch(int type,const QByteArray &data){
             suggested=(p.n.value(2)?QString("空间音效  "):QString())+(p.n.value(3)?QString("按键说话"):QString());
             break;
         case 3:
-            udp.recordPing(false,int(elapsed.elapsed()-p.n.value(1)/1000));upLate=p.n.value(3);udp.upGood=p.n.value(2);udp.upLost=p.n.value(4);emit changed();return;
+            tunnelPing.record(int(elapsed.elapsed()-p.n.value(1)/1000));upLate=p.n.value(3);upGood=p.n.value(2);upLost=p.n.value(4);emit changed();return;
         case 15:
             if(dataOnly){
                 // Hold the negotiated session in memory, without starting UDP.
                 // Never reset the send nonce when toggling audio on the same TLS session.
-                if(p.t[1].size()==16&&p.t[2].size()==16&&p.t[3].size()==16){
-                    udp.cipher.key=p.t[1];udp.cipher.tx=p.t[2];udp.cipher.rx=p.t[3];
-                }else if(p.t[1].isEmpty()&&p.t[3].size()==16)udp.cipher.rx=p.t[3];
+                link.store(p.t.value(1),p.t.value(2),p.t.value(3));
                 return;
             }
             if(!settings.value("udp",true).toBool()||config.value("profiles/"+endpoint+"/tcp").toBool())return;
-            if(p.t.isEmpty()&&udp.cipher.tx.size()==16)send(15,varint(18)+varint(16)+udp.cipher.tx);
-            else udp.setup(socket->peerAddress(),socket->peerPort(),p.t[1],p.t[2],p.t[3]);
+            // An empty CryptSetup asks for our encrypt nonce (VoiceLink::nonce replies).
+            if(p.t.isEmpty())link.requestNonce();
+            else link.setup(socket->peerAddress(),socket->peerPort(),p.t.value(1),p.t.value(2),p.t.value(3));
             return;
         case mumble::pluginDataType:{
             // PluginDataTransmission: murmur fills senderSession itself, so it cannot be spoofed.

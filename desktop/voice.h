@@ -1,7 +1,7 @@
 #pragma once
 #include <QByteArray>
 #include <QObject>
-#include "datagram.h"
+#include "voice_link.h"
 #include "spatial.h"
 #include "mumble_sync.h"
 #include <QProcess>
@@ -89,7 +89,7 @@ public:
     Q_INVOKABLE bool testInput(bool enabled);
     Q_INVOKABLE bool submit(QString text);
     QVariantList networkHistory()const{return samples;}
-    QStringList networkEvents()const{return udp.events();}
+    QStringList networkEvents()const{return link.stats().history;}
     QString summary()const;
     Q_INVOKABLE void privateChat(int id);
     Q_INVOKABLE void volume(bool input,int percent);
@@ -192,7 +192,8 @@ private:
     std::unique_ptr<VoiceAudio> trial;
     QVariantList samples;
     qint64 lastNetwork=-2000,duckUntil=0;
-    quint64 sent=0,sentUdp=0,upLate=0;
+    quint64 upLate=0,tunnelCount=0,upGood=0,upLost=0;
+    PingTrack tunnelPing;
     QTimer duckPreview;
     bool chatVisible=false;
     QMap<int,int> unread;
@@ -213,7 +214,12 @@ private:
     VoiceAudio sound;
     QSettings config;
     QTimer clock,retry;
-    Datagram udp;
+    // UDP voice runs on netThread; the route copy tells it who may be heard.
+    VoiceLink link;
+    QThread netThread;
+    QTimer routeTimer;
+    void publishRoute();
+    int jitterMs(const LinkStats &net)const{return net.active?net.jitter:tunnelPing.jitter();}
     int target=-1,peerId=-1,imageBytes=131072,messageBytes=5000,failures=0;
     quint64 generation=0;
     bool guard=false,restoreMic=false,html=false,fromRetry=false;
@@ -236,7 +242,7 @@ private:
     QString host,nick,pass,expected,pending,notice;
     int session=-1,port=64738;
     qint64 pingAt=0,heardAt=0;
-    quint64 sequence=0,ticket=0;
+    quint64 ticket=0;
     bool mic=false,deaf=false,authenticated=false,simulated;
     QVariantList chat;
     int current() const;
@@ -244,7 +250,6 @@ private:
     void stop(const QString &reason);
     bool blocked() const;
     void selfUpdate();
-    void transmit(const QByteArray &payload,bool end=false);
     void send(int type,const QByteArray &data);
     void dispatch(int type,const QByteArray &data);
     void post(const QString &name,const QString &text,int peer=-1,QString image={},bool mine=false);
