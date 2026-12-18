@@ -25,9 +25,12 @@ configure_file(../native/ffmpeg.exe ffmpeg.exe COPYONLY)
 configure_file(../native/rnnoise.dll rnnoise.dll COPYONLY)
 configure_file(../native/vcruntime140.dll vcruntime140.dll COPYONLY)
 configure_file(../native/livekit_ffi.dll livekit_ffi.dll COPYONLY)
-set(crypto_root "${CMAKE_CURRENT_SOURCE_DIR}/../../Dev/ucrt64")
+# The Dev folder next to the source folder holds the SDKs (see BUILD.md). Other
+# layouts, such as a CI runner, pass -DCINESYNC_DEV_ROOT=<folder> instead.
+set(CINESYNC_DEV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../Dev" CACHE PATH "Folder with the Windows SDKs, next to the source folder by default")
+set(crypto_root "${CINESYNC_DEV_ROOT}/ucrt64")
 # Qt 6.8's TLS provider uses the OpenSSL 3 ABI. Keep the worker's version separate.
-set(qt_tls "${CMAKE_CURRENT_SOURCE_DIR}/../../Dev/qt-openssl/ucrt64")
+set(qt_tls "${CINESYNC_DEV_ROOT}/qt-openssl/ucrt64")
 foreach(dll libssl-3-x64.dll libcrypto-3-x64.dll)
   configure_file("${qt_tls}/bin/${dll}" "${dll}" COPYONLY)
 endforeach()

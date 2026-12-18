@@ -1,21 +1,23 @@
-param([switch]$Deploy,[switch]$Beta,[string]$LocalAddon='',[string]$BuildDir,[string]$Bundle)
+param([switch]$Deploy,[switch]$Beta,[string]$LocalAddon='',[string]$BuildDir,[string]$Bundle,[string]$DevDir)
 $ErrorActionPreference='Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $source = Split-Path -Parent $PSScriptRoot
-$tools = "$root\Dev\toolchain"
-$sdk = "$root\Dev\qt-sdk"
+if (!$DevDir) { $DevDir = "$root\Dev" }
+$DevDir = [IO.Path]::GetFullPath($DevDir)
+$tools = "$DevDir\toolchain"
+$sdk = "$DevDir\qt-sdk"
 $compiler = "$sdk\Tools\mingw1310_64\bin"
 $env:Path = "$compiler;$sdk\bin;$env:Path"
 $ninja = (Get-ChildItem -LiteralPath $tools -Recurse -Filter ninja.exe | Select-Object -First 1).FullName
 $cmake = "$tools\cmake\data\bin\cmake.exe"
-$build = "$root\Dev\desktop"
-if ((Split-Path -Leaf $source) -ne "Source") { $build = "$root\Dev\desktop-v1" }
+$build = "$DevDir\desktop"
+if ((Split-Path -Leaf $source) -ne "Source") { $build = "$DevDir\desktop-v1" }
 if ($LocalAddon) {
     $LocalAddon = (Resolve-Path -LiteralPath $LocalAddon).Path.Replace('\','/')
-    $build = "$root\Dev\desktop-personal"
+    $build = "$DevDir\desktop-personal"
 }
 if($BuildDir){$build=[IO.Path]::GetFullPath($BuildDir)}
-& $cmake -S "$source\desktop" -B $build -G Ninja "-DCINESYNC_LOCAL_ADDON=$LocalAddon" "-DCINESYNC_TEST_WORKSPACE=" "-DCINESYNC_BETA=$($Beta.IsPresent)" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=$compiler\gcc.exe" "-DCMAKE_CXX_COMPILER=$compiler\g++.exe"
+& $cmake -S "$source\desktop" -B $build -G Ninja "-DCINESYNC_LOCAL_ADDON=$LocalAddon" "-DCINESYNC_TEST_WORKSPACE=" "-DCINESYNC_BETA=$($Beta.IsPresent)" "-DCINESYNC_DEV_ROOT=$($DevDir.Replace('\','/'))" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_C_COMPILER=$compiler\gcc.exe" "-DCMAKE_CXX_COMPILER=$compiler\g++.exe"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 & $cmake --build $build --parallel 4
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -52,7 +54,7 @@ if ($Deploy) {
     New-Item -ItemType Directory -Force -Path "$target\tls" | Out-Null
     Copy-Item -LiteralPath "$build\tls\qopensslbackend.dll" -Destination "$target\tls"
     Copy-Item -LiteralPath "$build\libssl-3-x64.dll","$build\libcrypto-3-x64.dll" -Destination $target
-    Copy-Item -LiteralPath "$root\Dev\qt-openssl\ucrt64\share\licenses\openssl\LICENSE" -Destination "$docs\LICENSE-Qt-OpenSSL.txt"
+    Copy-Item -LiteralPath "$DevDir\qt-openssl\ucrt64\share\licenses\openssl\LICENSE" -Destination "$docs\LICENSE-Qt-OpenSSL.txt"
     Copy-Item -LiteralPath "$sdk\Tools\mingw1310_64\licenses" -Destination "$docs\mingw-licenses" -Recurse
     Copy-Item -LiteralPath "$source\assets\KEMAR.txt","$source\LGPL-3.txt","$source\GPL-3.txt","$source\desktop\README.md" -Destination $docs
     Copy-Item -LiteralPath "$source\native\LICENSE-FFmpeg.txt","$source\native\FFmpeg-BUILD.txt" -Destination $docs
