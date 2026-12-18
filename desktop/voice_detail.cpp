@@ -175,7 +175,7 @@ void Voice::admin(QString op,int id){
         auto title=new QLineEdit(key=="edit"?name:QString());title->setMaxLength(100);
         auto description=new QPlainTextEdit(key=="edit"?metadata[id].description:QString());
         l.addRow("频道名",title);l.addRow("描述",description);
-        auto submit=new QPushButton("保存");l.addRow(submit);connect(submit,&QPushButton::clicked,&d,&QDialog::accept);
+        auto submit=new QPushButton("保存");submit->setObjectName("brand");l.addRow(submit);connect(submit,&QPushButton::clicked,&d,&QDialog::accept);
         if(d.exec()&&valid()&&!title->text().trimmed().isEmpty()){
             auto msg=key=="edit"?num(1,id):num(2,id)+num(8,key=="temp");
             send(7,msg+str(3,title->text().trimmed())+str(5,description->toPlainText().left(1000).toHtmlEscaped()));
