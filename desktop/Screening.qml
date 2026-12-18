@@ -350,19 +350,6 @@ Item {
                     onClicked:roomPage.toggle("embedPlayer")
                 }
                 B.Btn {
-                    objectName:"theaterToggle";visible:!!roomPage.shell&&!roomPage.shell.compact
-                    symbol:"theater";size:16;pixels:13;text:roomPage.small?"":"影院模式"
-                    tip:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式  Esc":"影院模式"
-                    checked:!!roomPage.shell&&roomPage.shell.theaterOnly
-                    fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
-                    onClicked:roomPage.shell.setView(checked?0:2)
-                }
-                B.Btn {
-                    objectName:"playerFullscreen";visible:roomPage.embedded&&roomPage.embedState.available
-                    symbol:"fullscreen";size:15;pixels:13;text:roomPage.small?"":"全屏";tip:"全屏"
-                    ink:B.Theme.dim;onClicked:desk.playerFullscreen()
-                }
-                B.Btn {
                     text:roomPage.info.leading?"●  主控":roomPage.request?"取消申请":"申请主控";pixels:13
                     ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
                     onClicked:if(roomPage.info.leading)desk.roomMenu("tools");else screening.requestLead(!roomPage.request)
@@ -418,8 +405,28 @@ Item {
                         implicitWidth:52;implicitHeight:52;rounding:26;size:23;enabled:roomPage.allow;onClicked:screening.toggle()}
                     B.Btn {symbol:"next";size:26;tip:"快进 10 秒";enabled:roomPage.allow;onClicked:screening.seek(roomPage.time.position+10)}
                 }
+                // View controls sit at the bottom right, as in most video players.
                 Row {
-                    id:sound;anchors.right:parent.right;y:38+(52-29)/2;height:29;spacing:roomPage.small?4:7
+                    id:viewTools;anchors.right:parent.right;y:38+(52-32)/2;height:32;spacing:roomPage.small?2:4
+                    B.Btn {
+                        anchors.verticalCenter:parent.verticalCenter
+                        objectName:"playerFullscreen";visible:roomPage.embedded&&roomPage.embedState.available
+                        symbol:"fullscreen";size:15;pixels:13;text:roomPage.small||player.width<900?"":"全屏";tip:"全屏"
+                        ink:B.Theme.dim;onClicked:desk.playerFullscreen()
+                    }
+                    B.Btn {
+                        anchors.verticalCenter:parent.verticalCenter
+                        objectName:"theaterToggle";visible:!!roomPage.shell&&!roomPage.shell.compact
+                        symbol:"theater";size:16;pixels:13;text:roomPage.small||player.width<900?"":"影院模式"
+                        tip:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式  Esc":"影院模式"
+                        checked:!!roomPage.shell&&roomPage.shell.theaterOnly
+                        fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
+                        onClicked:roomPage.shell.setView(checked?0:2)
+                    }
+                }
+                Row {
+                    id:sound;anchors.right:viewTools.left;anchors.rightMargin:viewTools.width>0?(roomPage.small?6:12):0
+                    y:38+(52-29)/2;height:29;spacing:roomPage.small?4:7
                     property int last:65
                     readonly property int level:roomPage.time.volume??-1
                     enabled:roomPage.time.ready&&level>=0
