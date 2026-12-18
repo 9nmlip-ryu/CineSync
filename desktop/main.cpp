@@ -260,6 +260,16 @@ void Desktop::publish(QString topic,QVariantMap data){
 }
 QVariant Desktop::invokeService(QString op,QVariantMap a){
     auto target=room.activePlayer();if(!target.window)target=watching;
+    if(op=="state"&&a.value("companions").toBool()){
+        // Names of the other people in the room, for the library's watch log.
+        QStringList names;
+        if(room.online()){
+            const auto info=room.info();
+            for(const auto &m:info["members"].toList())
+                if(m.toMap()["uid"]!=info["me"])names<<m.toMap()["name"].toString().left(20);
+        }
+        return names.mid(0,8);
+    }
     if(op=="state")return QVariantMap{{"online",room.online()},{"leading",room.leading()},{"busy",room.online()||voice.online()},
         {"voice",voice.online()},{"sync",installed("sync")},{"path",target.path},{"window",qulonglong(target.window)},{"opening",!opening.isEmpty()}};
     if(op=="media.catalogue"){room.catalogue(a["rows"].toList(),a["automatic"].toBool());return true;}

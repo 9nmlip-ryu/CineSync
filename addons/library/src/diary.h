@@ -54,6 +54,7 @@ private:
     qint64 lastBump=0;
     bool online=false;
     QList<QVariantMap> subjects()const;
+    QStringList companions()const;
     QVariantMap subject(const QString &key)const;
     static QString hash(const QString &key);
     QVariantMap air(const QString &key)const;

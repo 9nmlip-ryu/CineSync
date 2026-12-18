@@ -81,7 +81,7 @@ void Diary::record(const QVariantMap &row,double position,double duration,bool d
         auto names=row["aliases"].toStringList().mid(0,6);names.prepend(row["work"].toString());
         list<<QVariantMap{{"day",day},{"id",id},{"work",row["displayTitle"]},{"group",row["groupId"]},{"ep",row["ep"]},
             {"providerId",row["autoId"]},{"anime",row["category"]=="动画"},{"names",names},
-            {"pos",int(position)},{"dur",int(duration)},{"done",done},{"at",now.toSecsSinceEpoch()}};
+            {"pos",int(position)},{"dur",int(duration)},{"done",done},{"at",now.toSecsSinceEpoch()},{"with",companions()}};
     }
     lib->prefs.setValue(key,list);
     // Progress shown on the home page moves at most once a minute.
@@ -147,9 +147,13 @@ void Diary::recordWeb(int id,int season,int episode){
     const auto display=lib->prefs.value("work/"+pathKey(group)+"/displayName").toString();
     list<<QVariantMap{{"day",now.date().day()},{"id",id},{"work",display.isEmpty()?title:display},{"group",group},{"ep",ep},
         {"providerId",QString()},{"anime",item["category"].toString()=="动画"},{"names",Titles::names(title)<<title},
-        {"pos",0},{"dur",0},{"done",true},{"web",true},{"at",now.toSecsSinceEpoch()}};
+        {"pos",0},{"dur",0},{"done",true},{"web",true},{"at",now.toSecsSinceEpoch()},{"with",companions()}};
     lib->prefs.setValue(key,list);
     bump();
+}
+QStringList Diary::companions()const{
+    // Asked of the host; empty outside a room or in tests without a host.
+    return lib->call("state",{{"companions",true}}).toStringList();
 }
 int Diary::runtime(const QString &key,int episode)const{
     QList<int> lengths;
@@ -264,7 +268,9 @@ QVariantMap Diary::month(int year,int month)const{
         const auto work=e["work"].toString();
         const bool done=e["done"].toBool();
         push(e["day"].toInt(),"watched",QVariantMap{{"title",work+episodeName(season,n)},{"short",work+shortCode(season,n)},
-            {"note",e["web"].toBool()?QStringLiteral("看完 · 网页"):done?QStringLiteral("看完"):QStringLiteral("看到 ")+clock(e["pos"].toInt())},{"id",e["id"]},{"done",done}});
+            {"note",(e["web"].toBool()?QStringLiteral("看完 · 网页"):done?QStringLiteral("看完"):QStringLiteral("看到 ")+clock(e["pos"].toInt()))
+                +(e["with"].toStringList().isEmpty()?QString():" · 和 "+e["with"].toStringList().join("、")+" 一起")},
+            {"id",e["id"]},{"done",done},{"with",e["with"]}});
     }
     QVariantList follows;
     for(const auto &s:subjects()){
