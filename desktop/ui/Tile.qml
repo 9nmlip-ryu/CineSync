@@ -5,7 +5,7 @@ Card {
     required property int slot
     required property bool collapsed
     property real natural:400
-    property string sizeKey:"hall-size-"+slot
+    property string sizeKey:board.prefix+"-size-"+slot
     property int custom:Number(desk.preferenceText("layout/"+sizeKey))||0
     readonly property int lower:slot===1?300:natural
     function restore(){custom=0;desk.layoutValue(sizeKey,0)}

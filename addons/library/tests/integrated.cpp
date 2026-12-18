@@ -567,11 +567,11 @@ int main(int argc,char **argv){
         QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,start+delta);QTest::qWait(270);
     };
     dragPoint(item("moveCard2"),QPoint(-330,15));
-    ENSURE(desk.preferenceText("layout/hall-order")=="21934");
+    ENSURE(desk.preferenceText("layout/hall-v4-order")=="219");
     dragPoint(item("sizeCard2"),QPoint(0,24));
-    ENSURE(desk.preferenceText("layout/hall-size-2").toInt()>170);
+    ENSURE(desk.preferenceText("layout/hall-v4-size-2").toInt()>170);
     QMetaObject::invokeMethod(board,"reset");
-    ENSURE(board->property("order")=="19234");
+    ENSURE(board->property("order")=="192");
     win->resize(795,560);QTest::qWait(320);ENSURE(board->property("single").toBool());
     ENSURE(balancedControls());
     auto lane=item("leftHallLane");auto bottom=item("playbackCard")->mapToScene({0,0});

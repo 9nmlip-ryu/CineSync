@@ -6,6 +6,7 @@ Rectangle {
     property var model:[]
     property int currentIndex:0
     signal picked(int index)
+    readonly property int count:model.length
     readonly property real cell:(width-6)/Math.max(1,model.length)
     implicitWidth:model.length*72+6;implicitHeight:34
     radius:10;color:Theme.segment;border.color:Theme.line

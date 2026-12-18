@@ -6,9 +6,15 @@ Item {
     required property var excluded
     property bool editing:false
     property bool reverse:false
-    property real desired:Number(desk.preferenceText("layout/hall-width"))||302
-    property string stored:desk.preferenceText("layout/hall-order")
-    readonly property string order:/^[12349]{5}$/.test(stored)&&new Set(stored).size===5?stored:"19234"
+    // Default arrangement: tile 1 alone on the left, the rest on the right ("9" splits the lanes).
+    property string prefix:"hall-v4"
+    property var labels:["","聊天","影厅与成员","定时与对齐"]
+    property int narrowest:340
+    readonly property string all:tiles.map((t,i)=>String(i+1)).join("")
+    readonly property string fallback:"19"+all.slice(1)
+    property real desired:Number(desk.preferenceText("layout/"+prefix+"-width"))||narrowest
+    property string stored:desk.preferenceText("layout/"+prefix+"-order")
+    readonly property string order:stored.length===all.length+1&&stored.split("").sort().join("")===(all+"9").split("").sort().join("")?stored:fallback
     readonly property bool single:width<720
     readonly property var leftItems:arrange(0)
     readonly property var rightItems:arrange(1)
@@ -17,7 +23,7 @@ Item {
     onWidthChanged:resizePause.restart()
     onHeightChanged:resizePause.restart()
     Timer {id:resizePause;interval:180}
-    readonly property int laneWidth:doubleLane?Math.min(width-317,Math.max(302,desired)):width
+    readonly property int laneWidth:doubleLane?Math.min(width-317,Math.max(narrowest,desired)):width
     property int dragging:0
     property point ghost
     property var snapshot:null
@@ -37,7 +43,7 @@ Item {
         return Math.min(height-4,Math.max(0,y))
     }
     function arrange(col){
-        let keys=single?(col?"":"1234"):order.split("9")[reverse?1-col:col]
+        let keys=single?(col?"":all):order.split("9")[reverse?1-col:col]
         return keys.split("").map(v=>Number(v)).filter(n=>!excluded[n-1])
     }
     function lane(id){return leftItems.includes(id)?first.contentItem:second.contentItem}
@@ -66,12 +72,12 @@ Item {
         keys.splice(next<0?keys.length:next,0,String(code))
         parts[index]=keys.join("")
         stored=parts.join("9")
-        desk.layoutValue("hall-order",Number(stored))
+        desk.layoutValue(prefix+"-order",Number(stored))
     }
     function reset(){
-        editing=false;desired=302;stored="19234"
-        desk.layoutValue("hall-order",19234)
-        desk.layoutValue("hall-width",302)
+        editing=false;desired=narrowest;stored=fallback
+        desk.layoutValue(prefix+"-order",Number(fallback))
+        desk.layoutValue(prefix+"-width",narrowest)
         for(let item of tiles)item.restore()
         first.contentY=0;second.contentY=0
     }
@@ -97,9 +103,9 @@ Item {
         x:first.width;width:12;height:parent.height
         objectName:"theaterDivider"
         opacity:pressed||containsMouse||board.editing?1:0
-        onMoved:delta=>board.desired=Math.min(board.width-317,Math.max(302,board.laneWidth-delta))
-        onFinished:desk.layoutValue("hall-width",board.desired)
-        onReset:{board.desired=302;desk.layoutValue("hall-width",302)}
+        onMoved:delta=>board.desired=Math.min(board.width-317,Math.max(board.narrowest,board.laneWidth-delta))
+        onFinished:desk.layoutValue(board.prefix+"-width",board.desired)
+        onReset:{board.desired=board.narrowest;desk.layoutValue(board.prefix+"-width",board.narrowest)}
     }
     Rectangle {
         visible:board.inBounds;z:98;radius:2;color:Theme.accent
@@ -112,6 +118,6 @@ Item {
         x:Math.max(0,Math.min(board.width-width,board.ghost.x-width/2));y:board.ghost.y-22
         color:Theme.selected;border.color:Theme.accent
         Image {id:image;x:1;y:1;source:board.snapshot?board.snapshot.url:"";cache:false}
-        Txt {visible:!board.snapshot;anchors.centerIn:parent;color:Theme.accent;text:["","影厅与聊天","成员","定时播放","片源对齐"][board.dragging]}
+        Txt {visible:!board.snapshot;anchors.centerIn:parent;color:Theme.accent;text:board.labels[board.dragging]||""}
     }
 }

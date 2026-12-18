@@ -608,8 +608,6 @@ Window {
                 visible:prefs.page===7;title:"座位与银幕"
                 Flag {label:"显示银幕";key:"hallNoScreen";inverted:true}
                 Flag {label:"显示座位昵称";key:"hallNoNames";inverted:true}
-                Flag {visible:prefs.shell.hasVoice;label:"同时连接语音时默认显示聊天";key:"movieBothChat"}
-                Flag {label:"单独观影时默认显示聊天";key:"movieSoloChat";fallback:true}
                 Link {label:"影厅卡片与侧栏";caption:"恢复默认布局";onRun:prefs.shell.resetLayout()}
             }
             ExtensionManager {
