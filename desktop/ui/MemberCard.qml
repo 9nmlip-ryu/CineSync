@@ -40,6 +40,19 @@ Rectangle {
         function onMeter(){if(card.me){card.level=Math.min(100,Math.sqrt(voice.inputLevel)*10);fade.restart()}}
     }
     Timer {id:fade;interval:220;onTriggered:card.level=0}
+    // Background glow follows the voice: brighter when louder, fading out
+    // after the member stops.
+    property real glow:card.talking?card.level/100:0
+    Behavior on glow {NumberAnimation {duration:card.glow>0?120:420;easing.type:Easing.OutCubic}}
+    Rectangle {
+        objectName:"memberGlow";anchors.fill:parent;anchors.margins:card.border.width;radius:card.radius-card.border.width
+        opacity:Math.min(1,.15+card.glow*.85)*(card.glow>0.01?1:0)
+        gradient:Gradient {
+            GradientStop {position:0;color:Qt.rgba(Theme.green.r,Theme.green.g,Theme.green.b,Theme.day?.30:.26)}
+            GradientStop {position:.55;color:Qt.rgba(Theme.green.r,Theme.green.g,Theme.green.b,Theme.day?.10:.08)}
+            GradientStop {position:1;color:"transparent"}
+        }
+    }
 
     // Unread private messages.
     Rectangle {
