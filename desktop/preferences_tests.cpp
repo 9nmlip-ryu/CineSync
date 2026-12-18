@@ -43,6 +43,8 @@ struct VoiceChecks {
         CHECK(!engine.rootObjects().isEmpty());
         auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         CHECK(win);
+        // This test drives the channel column, so keep it open below 1200 px.
+        win->setProperty("autoFoldChannels",false);
         win->show();
         QTest::qWait(280);
         auto get=[&](QString name){return findVisible(win->contentItem(),name);};

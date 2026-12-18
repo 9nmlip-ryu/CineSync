@@ -348,6 +348,13 @@ int main(int argc,char **argv){
     ENSURE(!engine.rootObjects().isEmpty());
     auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());ENSURE(win);win->show();QTest::qWait(160);qInfo()<<"Loaded";
     auto before=win->size();ENSURE(before==QSize(1180,810));
+    // Below 1200 px the channel column folds by itself; a toggle overrides it until the width crosses back.
+    ENSURE(win->property("narrowWindow").toBool()&&win->property("channelsFolded").toBool());
+    QMetaObject::invokeMethod(win,"toggleChannels");ENSURE(!win->property("channelsFolded").toBool());
+    win->resize(1300,810);QTest::qWait(60);ENSURE(!win->property("narrowWindow").toBool());
+    win->resize(before);QTest::qWait(60);ENSURE(win->property("channelsFolded").toBool());
+    // The rest of this test drives the channel column at 1180 and 795 px.
+    win->setProperty("autoFoldChannels",false);QTest::qWait(60);ENSURE(!win->property("channelsFolded").toBool());
     QMetaObject::invokeMethod(win,"resizePanel");QTest::qWait(70);
     ENSURE(win->width()<400);win->setHeight(610);win->setPosition(0,35);QTest::qWait(60);
     QMetaObject::invokeMethod(win,"resizePanel");QTest::qWait(70);

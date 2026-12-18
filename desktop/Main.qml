@@ -136,11 +136,20 @@ ApplicationWindow {
     readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
     readonly property int navSize:compact||theaterOnly?0:78
     // The channel column can be folded from the rail; remembered across runs.
-    property bool channelsFolded:desk.preferenceText("layout/channels")==="1"
+    // The channel column folds by itself in windows narrower than 1200 px.
+    // A toggle while narrow only lasts until the width crosses the line again;
+    // the saved choice applies to wide windows.
+    property bool foldedByUser:desk.preferenceText("layout/channels")==="1"
+    property bool autoFoldChannels:true
+    readonly property bool narrowWindow:autoFoldChannels&&width<1200
+    property int narrowChoice:-1
+    onNarrowWindowChanged:narrowChoice=-1
+    readonly property bool channelsFolded:narrowWindow?narrowChoice!==0:foldedByUser
     readonly property bool channelsShown:compact||(!theaterOnly&&!channelsFolded)
     function toggleChannels(){
-        channelsFolded=!channelsFolded
-        desk.layoutValue("channels",channelsFolded?1:0)
+        if(narrowWindow){narrowChoice=channelsFolded?0:1;return}
+        foldedByUser=!foldedByUser
+        desk.layoutValue("channels",foldedByUser?1:0)
     }
     // 0 = folded, 1 = open. The column slides in under the rail.
     property real channelsOpen:channelsShown?1:0
