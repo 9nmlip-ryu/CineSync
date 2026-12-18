@@ -22,7 +22,7 @@ ColumnLayout {
             anchors.bottom:parent.bottom;anchors.bottomMargin:8;anchors.horizontalCenter:parent.horizontalCenter
             Btn {text:panel.playing?"预览暂停":"预览播放";kind:"normal";onClicked:panel.playing=!panel.playing}
             Btn {text:"恢复默认";onClicked:{
-                for(let pair of [["shape",1],["style",0],["radius",19],["curve",31],["glow",78],["seat",0x87909e],["screen",-1]])desk.uiValue("hall/"+pair[0],pair[1])
+                for(let pair of [["shape",1],["style",2],["radius",19],["curve",31],["glow",78],["seat",0x87909e],["screen",-1]])desk.uiValue("hall/"+pair[0],pair[1])
             }}
         }
     }
@@ -67,7 +67,7 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth:true
                 Txt {text:"影厅风格";Layout.fillWidth:true}
-                Combo {model:["简约","写实"];currentIndex:Theme.realistic?1:0;onActivated:desk.uiValue("hall/style",currentIndex)}
+                Combo {model:["简约","写实","弧形"];currentIndex:Theme.hallStyle;onActivated:desk.uiValue("hall/style",currentIndex)}
             }
             RowLayout {
                 Layout.fillWidth:true

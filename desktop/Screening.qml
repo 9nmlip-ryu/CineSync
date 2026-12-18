@@ -86,6 +86,14 @@ Item {
         stage.desired=360;desk.layoutValue("hall-v4-width",360)
     }
     function layoutMenu(){layoutPopup.popup(roomPage,Math.max(0,width-246),3)}
+    // A seated member who is speaking in the joined voice channel. Mumble rooms
+    // name members "s<session>"; other rooms match the voice nickname.
+    function seatTalking(m){
+        if(!m||!m.uid)return false
+        const people=(voice.info&&voice.info.all)||[]
+        const session=/^s\d+$/.test(m.uid)?Number(m.uid.slice(1)):-1
+        return people.some(u=>u.talking&&!u.mute&&!u.deaf&&(session>=0?u.id===session:u.name===m.name))
+    }
     function takeSeat(who){
         if(!who.uid)screening.chooseSeat(who.seat)
         else if(info.leading&&who.uid!==info.me){
@@ -139,7 +147,10 @@ Item {
             readonly property real topSpace:screenGlow.visible?56:0
             readonly property real available:Math.max(60,seats.height-topSpace-30)
             readonly property real stepX:Math.max(1,Math.min(width*.142,available*.385))
-            readonly property real stepY:Math.min(available/4,stepX*.75)
+            readonly property real stepY:Math.min(available/4,stepX*.75)*(B.Theme.arcHall?.92:1)
+            // Arc hall: rows bow toward the screen, following its curve setting.
+            readonly property real bow:B.Theme.arcHall?stepY*(.2+B.Theme.curve/100*.6):0
+            function lift(column){const u=(column-2.5)/2.5;return bow*u*u}
             width:parent.width;height:stepY*4
             y:topSpace+20+Math.max(0,(available-height)/2)
             Repeater {
@@ -148,7 +159,7 @@ Item {
                     required property int index
                     objectName:"seatNumber"+(index+1)
                     text:index+1;color:B.Theme.dim;font.pixelSize:12
-                    x:grid.width/2+(index-2.5)*grid.stepX-width/2;y:-15
+                    x:grid.width/2+(index-2.5)*grid.stepX-width/2;y:-15-grid.lift(index)
                 }
             }
             Repeater {
@@ -156,7 +167,7 @@ Item {
                 delegate:B.Txt {
                     required property int index
                     text:"ABCD"[index%4];color:B.Theme.dim;font.pixelSize:13
-                    x:grid.width/2+(index<4?-3.27:3.27)*grid.stepX-width/2;y:(index%4+.5)*grid.stepY-height/2
+                    x:grid.width/2+(index<4?-3.27:3.27)*grid.stepX-width/2;y:(index%4+.5)*grid.stepY-height/2-grid.bow
                 }
             }
             Repeater {
@@ -167,7 +178,10 @@ Item {
                     required property var modelData
                     mine:modelData.uid===roomPage.info.me
                     property string bubble:(roomPage.bubbles["@"+modelData.uid]||{}).body||""
-                    x:grid.width/2+(index%6-2.5)*grid.stepX-width/2;y:(Math.floor(index/6)+.5)*grid.stepY-height/2
+                    x:grid.width/2+(index%6-2.5)*grid.stepX-width/2;y:(Math.floor(index/6)+.5)*grid.stepY-height/2-grid.lift(index%6)
+                    tilt:B.Theme.arcHall?-(index%6-2.5)/2.5*12:0
+                    person:modelData.name||""
+                    talking:roomPage.seatTalking(modelData)
                     width:grid.stepX*.85;height:Math.min(width*.6,grid.stepY*.72);z:bubble?5:0
                     hovered:hit.containsMouse
                     objectName:"seat"+modelData.seat
@@ -176,6 +190,13 @@ Item {
                         id:hit;anchors.fill:parent;cursorShape:Qt.PointingHandCursor;hoverEnabled:true
                         onClicked:roomPage.takeSeat(seat.modelData)
                         ToolTip.visible:containsMouse;ToolTip.delay:520;ToolTip.text:seat.modelData.seat+"  "+(seat.modelData.name||"换到这里")
+                    }
+                    B.Txt {
+                        visible:B.Theme.arcHall&&!!seat.modelData.uid&&!roomPage.saved("hallNoNames")&&grid.stepY>=40
+                        anchors.horizontalCenter:parent.horizontalCenter;y:parent.height/2+Math.min(seat.width*.8,seat.height*1.05)/2+2
+                        width:grid.stepX;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight
+                        text:seat.modelData.name||"";font.pixelSize:11
+                        color:seat.talking?B.Theme.green:seat.mine?B.Theme.accent:B.Theme.ink
                     }
                     Rectangle {
                         visible:!!seat.bubble;radius:10;color:"#edf0f5";height:words.height+14

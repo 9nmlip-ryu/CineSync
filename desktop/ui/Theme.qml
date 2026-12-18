@@ -15,7 +15,11 @@ QtObject {
     }
     function rgb(name,fallback){return "#"+("000000"+option(name,fallback).toString(16)).slice(-6)}
     readonly property int shape:option("shape",1)
-    readonly property bool realistic:option("style",0)===1
+    // Hall style: 0 简约, 1 写实, 2 弧形 (default). The arc only changes the drawing;
+    // spatial audio still uses rows and columns.
+    readonly property int hallStyle:option("style",2)
+    readonly property bool realistic:hallStyle===1
+    readonly property bool arcHall:hallStyle===2
     readonly property int radius:option("radius",19)
     readonly property int glow:option("glow",78)
     readonly property int curve:option("curve",31)
