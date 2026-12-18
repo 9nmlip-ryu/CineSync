@@ -502,6 +502,8 @@ void Library::filmMenu(int id) {
         auto match=menu.addAction("修正识别、合并或拆分…");
         match->setObjectName("correctWork");
         auto aliasesAction=menu.addAction("编辑作品别名…");
+        auto extraAction=menu.addAction(row.contains("extraKind")?"不是附加内容，按正片处理":"标为附加内容");
+        extraAction->setObjectName("extraToggle");
         menu.addSeparator();
         QMap<QAction*,QString> flags;
         for (auto pair : {std::pair{"favorite","收藏"},std::pair{"seen","已看"},std::pair{"later","想看"}}) {
@@ -531,6 +533,10 @@ void Library::filmMenu(int id) {
         else if (a==hide) prefs.setValue(key+"hidden",true);
         else if(a==match){correctWork(row);return;}
         else if(a==aliasesAction){editAliases(row);return;}
+        else if(a==extraAction){
+            prefs.setValue(key+"extra",row.contains("extraKind")?"no":"yes");
+            indexTitles(library);
+        }
         else if (a==group) {
             bool ok=false;
             auto title=QInputDialog::getText(nullptr,"归入作品","同名剧集合并，留空自动识别",QLineEdit::Normal,

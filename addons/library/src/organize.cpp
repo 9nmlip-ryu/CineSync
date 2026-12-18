@@ -213,6 +213,12 @@ QVariantMap Library::decorate(QVariantMap row) const{
         row["extraSeries"]=!main["ep"].toString().isEmpty();
         row["extraKind"]=row["badge"]=row["extraLabel"];
         row["ep"]="";
+    }else if(row["extraOrphan"].toBool()&&!row["extraLabel"].toString().isEmpty()&&!manual&&!row["customEpisode"].toBool()){
+        // An extra without a unique work keeps its own group, listed as an
+        // extra there instead of as a film or a version.
+        row["extraSeries"]=false;
+        row["extraKind"]=row["badge"]=row["extraLabel"];
+        row["ep"]="";
     }
     row["omitted"]=row.contains("hasLibraryCopy")?row["hasLibraryCopy"].toBool():
                    prefs.value("filed/"+mark(row),false).toBool();
@@ -583,7 +589,7 @@ void Library::indexTitles(QVariantList &rows)const{
     for(int i=0;i<rows.size();++i){
         auto row=rows[i].toMap();
         const auto name=resolved.at(i).toMap();
-        row.remove("extraParent");row.remove("extraLabel");
+        row.remove("extraParent");row.remove("extraLabel");row.remove("extraOrphan");
         row["autoWork"]=name["canonical"];
         row["aliases"]=name["names"];
         row["autoDisplay"]=name["display"];

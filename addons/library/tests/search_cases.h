@@ -224,12 +224,14 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
         }
         if(r.contains("extraKind")){
             ++extras;
-            CHECK(r["groupId"]=="film/teahouse/1982"||r["groupId"]=="series/海风");
+            // An extra beside several works stays an extra of its own group.
+            if(r["extraOrphan"].toBool())CHECK(r["filename"]=="Bonus.mkv"&&r["groupId"]=="film/bonus/");
+            else CHECK(r["groupId"]=="film/teahouse/1982"||r["groupId"]=="series/海风");
         }
         if(r["filename"].toString().startsWith("Blade"))CHECK(r["year"]=="2017"&&r["bilingualTitle"]=="银翼杀手2049（Blade Runner 2049）");
         if(r["filename"].toString().startsWith("1917"))CHECK(r["year"]=="2019");
     }
-    CHECK(extras==5);
+    CHECK(extras==6);
     if(versionsByGroup.size()!=4)qInfo()<<versionsByGroup;
     CHECK(versionsByGroup.size()==4);
     CHECK(versionsByGroup["film/intouchables/2011"].contains("法国版")&&versionsByGroup["film/theupside/2017"].contains("美国版"));
