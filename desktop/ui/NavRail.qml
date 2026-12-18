@@ -1,9 +1,9 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Left navigation rail. It replaces the old header tab strip: every open page
-// is an entry here, in the same order, with the same drag reorder, middle
-// click close, pin and context menu. Home stays fixed at the top.
+// Left navigation rail. It replaces the old header tab strip. Home is fixed
+// at the top; voice, room, library and opened module pages follow and can be
+// reordered by dragging. Entries are not closed from here.
 Rectangle {
     id:bar
     required property var shell
@@ -12,7 +12,6 @@ Rectangle {
     readonly property int gap:4
     readonly property int step:(tight?46:58)+gap
     readonly property bool overflow:pages.length*step-gap>track.height
-    property int menuPage:-1
     property int dragTarget:-1
     color:Theme.side
     function limit(y){return Math.max(0,Math.min(y,track.contentHeight-track.height))}
@@ -21,6 +20,12 @@ Rectangle {
         if(index<0)return
         const top=index*step,bottom=top+step-gap
         track.contentY=limit(Math.min(top,Math.max(track.contentY,bottom-track.height)))
+    }
+    // An offline room opens the connect dialog, like the side panel's button.
+    function go(page){
+        const room=shell.room
+        if(page===2&&!room.online&&!room.connecting&&shell.mode!==2)shell.connection()
+        else shell.openPage(page)
     }
     function row(page){return shell.providers.find(p=>p.page===page)}
     onPagesChanged:Qt.callLater(reveal)
@@ -100,7 +105,6 @@ Rectangle {
                 id:tab
                 required property int modelData
                 required property int index
-                readonly property bool pinned:bar.shell.pinned(page)
                 readonly property var provider:page>=5?bar.row(page):null
                 page:modelData
                 title:bar.shell.pageName(page)
@@ -109,21 +113,21 @@ Rectangle {
                 selected:bar.shell.mode===page
                 objectName:page===0?"libraryTab":page===2?"movieTab":page===3?"voiceTab":"addonTab-"+bar.shell.pageKey(page)
                 y:index*bar.step
-                Accessible.onPressAction:bar.shell.openPage(page)
+                Accessible.onPressAction:bar.go(page)
                 Rectangle {
-                    visible:tab.pinned&&!bar.shell.locked(tab.page)&&!dismiss.visible
-                    width:7;height:7;radius:3.5;x:parent.width-21;y:5;color:Theme.accent
-                    border.width:2;border.color:Theme.side
+                    // Connected voice channel or room: green dot at the icon's top-right.
+                    visible:tab.page===3?!!bar.shell.talk.online:tab.page===2?!!bar.shell.room.online:false
+                    width:9;height:9;radius:4.5;color:Theme.green;border.width:2;border.color:Theme.side
+                    x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
                 }
                 MouseArea {
-                    id:hit;anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.MiddleButton|Qt.RightButton
+                    id:hit;anchors.fill:parent;acceptedButtons:Qt.LeftButton
                     cursorShape:dragging?Qt.ClosedHandCursor:Qt.PointingHandCursor
                     property real origin
                     property bool dragging:false
                     onPressed:e=>{
                         origin=mapToItem(track,e.x,e.y).y
                         dragging=false
-                        if(e.button===Qt.RightButton){bar.menuPage=tab.page;actions.popup()}
                     }
                     onPositionChanged:e=>{
                         const y=mapToItem(track,e.x,e.y).y
@@ -131,7 +135,7 @@ Rectangle {
                         dragging=true
                         if(y<16||y>track.height-16)track.contentY=bar.limit(track.contentY+(y<16?-12:12))
                         const to=Math.max(0,Math.min(bar.pages.length-1,Math.floor((track.contentY+y)/bar.step)))
-                        bar.dragTarget=bar.shell.pinned(bar.pages[to])===tab.pinned?to:-1
+                        bar.dragTarget=to
                     }
                     onCanceled:{dragging=false;bar.dragTarget=-1}
                     onReleased:e=>{
@@ -139,16 +143,8 @@ Rectangle {
                         dragging=false;bar.dragTarget=-1
                         if(dragged){if(to>=0)bar.shell.reorder(bar.pages,tab.index,to,false);return}
                         if(!containsMouse)return
-                        if(e.button===Qt.MiddleButton)bar.shell.closeTab(tab.page)
-                        else if(e.button===Qt.LeftButton)bar.shell.openPage(tab.page)
+                        bar.go(tab.page)
                     }
-                }
-                Btn {
-                    id:dismiss;objectName:"closeTab-"+bar.shell.pageKey(tab.page)
-                    visible:tab.hovered&&!tab.pinned&&!hit.dragging
-                    x:parent.width-width-10;y:1
-                    width:20;height:20;rounding:10;symbol:"close";size:11;tip:"关闭"
-                    onClicked:bar.shell.closeTab(tab.page)
                 }
                 Rectangle {
                     visible:bar.dragTarget===tab.index;x:12;width:parent.width-24;height:3;radius:1.5;color:Theme.accent
@@ -202,14 +198,8 @@ Rectangle {
                 required property int modelData
                 width:list.width-9;height:37;alignLeft:true;text:bar.shell.pageName(modelData)
                 checked:modelData===bar.shell.mode
-                onClicked:{picker.close();bar.shell.openPage(modelData)}
+                onClicked:{picker.close();bar.go(modelData)}
             }
         }
-    }
-    ActionMenu {
-        id:actions
-        MenuItem {text:bar.shell.pinned(bar.menuPage)?"取消固定":"固定";enabled:!bar.shell.locked(bar.menuPage);onTriggered:bar.shell.togglePin(bar.menuPage)}
-        MenuItem {text:"关闭";enabled:!bar.shell.pinned(bar.menuPage);onTriggered:bar.shell.closeTab(bar.menuPage)}
-        MenuItem {text:"关闭其他";onTriggered:bar.shell.closeOthers(bar.menuPage)}
     }
 }

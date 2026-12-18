@@ -68,7 +68,7 @@ ApplicationWindow {
             }
             onInFrontChanged:Qt.callLater(syncActivity)
             onRunningChanged: {
-                if(!running)win.closeTab(page,true)
+                if(!running)win.closeTab(page)
                 else Qt.callLater(syncActivity)
             }
             Connections {
@@ -80,7 +80,6 @@ ApplicationWindow {
     readonly property bool foreground:visible&&!compact&&visibility!==Window.Minimized&&visibility!==Window.Hidden
     readonly property bool viewingWorkspace:mode===0&&foreground
     property var tabOrder:storedList("tabs")
-    property var pins:storedList("pins")
     property var entryOrder:storedList("entries")
     property var recents:[]
     property bool entryFold:desk.preferenceText("layout/entryFold")==="1"
@@ -97,25 +96,21 @@ ApplicationWindow {
         const p=providers.find(p=>p.page===n)
         return p?.plugin?.label||p?.label||""
     }
-    // Do not rebuild tab delegates on every voice activity or position update.
-    readonly property bool lockedVoice:!!talk.online
-    readonly property bool lockedMovie:!!room.online
-    function locked(n){return (n===2&&lockedMovie)||(n===3&&lockedVoice)}
-    function pinned(n){return locked(n)||pins.includes(pageKey(n))}
-    function ordered(numbers,order,group){
+    function ordered(numbers,order){
         function rank(n){
             const i=order.indexOf(pageKey(n))
             return i<0?order.length+numbers.indexOf(n):i
         }
-        return numbers.slice().sort((a,b)=>(group?(Number(pinned(b))-Number(pinned(a))):0)||rank(a)-rank(b))
+        return numbers.slice().sort((a,b)=>rank(a)-rank(b))
     }
-    readonly property var openTabs:ordered((voiceOpen||mode===3?[3]:[]).concat(roomOpen||mode===2?[2]:[],
-        libraryOpen&&hasLibrary?[0]:[],addonPages),tabOrder,true)
+    // Navigation rail entries. Voice, room and library are always there;
+    // a module page joins when first opened and leaves when the module stops.
+    readonly property var openTabs:ordered((hasVoice?[3]:[]).concat(hasSync?[2]:[],
+        hasLibrary?[0]:[],addonPages),tabOrder)
     readonly property var entryPages:ordered((hasLibrary?[0]:[]).concat(providers.filter(p=>
-        !!p.plugin?.panel||(p.dormant&&!p.disabled)).map(p=>p.page)),entryOrder,false)
+        !!p.plugin?.panel||(p.dormant&&!p.disabled)).map(p=>p.page)),entryOrder)
     function reorder(list,from,to,rail){
         if(from===to||from<0||to<0||from>=list.length||to>=list.length)return
-        if(!rail&&pinned(list[from])!==pinned(list[to]))return
         const next=list.map(pageKey)
         next.splice(to,0,next.splice(from,1)[0])
         const old=rail?entryOrder:tabOrder
@@ -124,14 +119,9 @@ ApplicationWindow {
         else tabOrder=result
         desk.navigation(rail?"entries":"tabs",result.join(","))
     }
-    function togglePin(n){
-        if(locked(n))return
-        const key=pageKey(n)
-        pins=pins.includes(key)?pins.filter(k=>k!==key):pins.concat(key)
-        desk.navigation("pins",pins.join(","))
-    }
-    function closeTab(n,force){
-        if(!force&&pinned(n))return
+    // Leaves a page; the rail no longer offers closing, but stopped modules
+    // and a dismissed room still leave through here.
+    function closeTab(n){
         if(n===0)libraryOpen=false
         if(n===2)roomOpen=false
         if(n===3)voiceOpen=false
@@ -142,10 +132,6 @@ ApplicationWindow {
             const prev=recents.find(k=>candidates.includes(k))
             mode=prev!==undefined?prev:candidates.length?candidates[0]:4
         }
-    }
-    function closeOthers(n){
-        openPage(n)
-        for(const tab of openTabs.slice())if(tab!==n&&!pinned(tab))closeTab(tab)
     }
     readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
     readonly property int navSize:compact||theaterOnly?0:78
@@ -252,7 +238,7 @@ ApplicationWindow {
     }
     function resetLayout(){
         rail=306;split=2/3;voiceFold=false;roomFold=false
-        entryHeight=0;entryFold=false;entryOrder=[];tabOrder=[];pins=[]
+        entryHeight=0;entryFold=false;entryOrder=[];tabOrder=[]
         for(const key of ["entryHeight","entryFold","entries","tabs","pins"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
         if(lib.item)lib.item.resetListWidth()
@@ -267,7 +253,6 @@ ApplicationWindow {
     }
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
-    Shortcut {sequence:"Ctrl+W";enabled:!win.compact&&win.mode!==4&&!win.pinned(win.mode);onActivated:win.closeTab(win.mode)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
     Connections {
         target:desk
