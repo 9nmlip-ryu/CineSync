@@ -215,7 +215,7 @@ Rectangle {
                     id:query;objectName:"libraryQuery";anchors.fill:parent;anchors.leftMargin:30;anchors.rightMargin:24
                     clip:true;font.pixelSize:13;color:page.ink;verticalAlignment:TextInput.AlignVCenter
                     selectByMouse:true;selectionColor:B.Theme.deep
-                    onTextChanged:{page.home=false;page.choose("");Qt.callLater(page.selectDefault)}
+                    onTextChanged:{page.home=false;page.choose("");Qt.callLater(page.selectDefault);Qt.callLater(()=>shelf.positionViewAtBeginning())}
                     onAccepted:if(page.found.length)page.choose(page.found[0].id)
                     Label {anchors.fill:parent;text:"搜索作品或网站";color:page.dim;visible:!query.text&&!query.preeditText}
                 }
