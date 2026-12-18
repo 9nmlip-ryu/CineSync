@@ -2,6 +2,7 @@
 // See LICENSE-Mumble.txt and https://github.com/mumble-voip/libmumble/blob/master/src/CryptOCB2.cpp
 #include <string.h>
 #ifdef _WIN32
+#include <mutex>
 #include <windows.h>
 #include <bcrypt.h>
 #define API extern "C" __declspec(dllexport)
@@ -25,13 +26,24 @@ struct Block {
 };
 struct Crypto {
 #ifdef _WIN32
+    // Opening a CNG provider is slow (Microsoft recommends caching it) and so is
+    // expanding a key, compared with one voice packet. packet() keeps a single
+    // instance for the current session key behind a lock.
     BCRYPT_ALG_HANDLE provider=nullptr;
     BCRYPT_KEY_HANDLE aes=nullptr;
+    Byte cached[16]={};
     ~Crypto(){if(aes)BCryptDestroyKey(aes); if(provider)BCryptCloseAlgorithmProvider(provider,0);}
     bool init(Byte* key){
-        return !BCryptOpenAlgorithmProvider(&provider,BCRYPT_AES_ALGORITHM,NULL,0)
-            && !BCryptSetProperty(provider,BCRYPT_CHAINING_MODE,(PUCHAR)BCRYPT_CHAIN_MODE_ECB,sizeof(BCRYPT_CHAIN_MODE_ECB),0)
-            && !BCryptGenerateSymmetricKey(provider,&aes,NULL,0,key,16,0);
+        if(aes&&!memcmp(cached,key,16))return true;
+        if(aes){BCryptDestroyKey(aes);aes=nullptr;}
+        if(!provider&&(BCryptOpenAlgorithmProvider(&provider,BCRYPT_AES_ALGORITHM,NULL,0)
+            ||BCryptSetProperty(provider,BCRYPT_CHAINING_MODE,(PUCHAR)BCRYPT_CHAIN_MODE_ECB,sizeof(BCRYPT_CHAIN_MODE_ECB),0))){
+            if(provider)BCryptCloseAlgorithmProvider(provider,0);
+            provider=nullptr;return false;
+        }
+        if(BCryptGenerateSymmetricKey(provider,&aes,NULL,0,key,16,0)){aes=nullptr;return false;}
+        memcpy(cached,key,16);
+        return true;
     }
     bool run(Block x, Block& out,bool dec=false){
         ULONG got=0;
@@ -48,7 +60,15 @@ struct Crypto {
 };
 API int packet(Byte* key,Byte* nonce,Byte* data,int size,int decrypt,Byte* out,Byte* tag){
     if(size<=0||size>8192)return 0;
+#ifdef _WIN32
+    // Never destroyed: packet() may still run on another thread while the
+    // process exits, and the OS releases CNG handles with the process.
+    static std::mutex guard;
+    static Crypto& c=*new Crypto;
+    std::lock_guard<std::mutex> hold(guard);
+#else
     Crypto c;
+#endif
     Block delta={},sum={},x={},y={},pad={},iv={};
     memcpy(iv.v,nonce,16);
     if(!c.init(key)||!c.run(iv,delta))return 0;
