@@ -1,0 +1,47 @@
+name: Checks
+# Server, extension and browser sync tests that need no Windows SDK.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Server tests
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+      - name: Episode and extension update tests
+        run: |
+          node tests/episodes.mjs
+          node tests/extension-update.mjs
+      - name: Chrome for Testing
+        # Branded Chrome no longer loads unpacked extensions from the command line.
+        # Ubuntu 24.04 blocks the namespace sandbox for downloaded browsers.
+        run: |
+          chrome=$(npx -y @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/browsers" | tail -n 1 | cut -d ' ' -f 2-)
+          printf '#!/bin/sh\nexec "%s" --no-sandbox "$@"\n' "$chrome" > "$RUNNER_TEMP/chrome"
+          chmod +x "$RUNNER_TEMP/chrome"
+          "$RUNNER_TEMP/chrome" --version
+      - name: Browser tests
+        run: |
+          node tests/extension-panel.mjs "$RUNNER_TEMP/chrome"
+          node tests/episode-browser.mjs "$RUNNER_TEMP/chrome"
+          node tests/extension-sync.mjs "$RUNNER_TEMP/chrome"
