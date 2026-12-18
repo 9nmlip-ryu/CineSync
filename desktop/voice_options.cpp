@@ -131,26 +131,57 @@ void Voice::volume(bool input,int percent){
     QString k=input?"gain":"volume";settings[k]=qBound(0,percent,200);
     config.setValue("audio/"+k,settings[k]);applyAudio();emit audioChanged();emit changed();
 }
-void Voice::seats(QVariantList members,QString self){
+void Voice::seats(QVariantList members,QString self,bool sharedMumble){
     inRoom=!members.isEmpty();
-    if(!online()||previewing||dataOnly)return;
-    Seats angles;
-    auto coords=[](QString seat){return QPointF(seat.mid(1).toDouble()*.55,-QString("ABCD").indexOf(seat.left(1)));};
-    QPointF center;
-    for(auto &v:members)if(v.toMap()["uid"]==self)center=coords(v.toMap()["seat"].toString());
-    for(auto it=users.cbegin();it!=users.cend();++it){
-        if(it.key()==session)continue;
-        for(auto v:members){
-            auto m=v.toMap();
-            auto mapped=config.value("seatMap/"+userKey(it.key())).toString();
-            if(mapped.isEmpty()?m["name"].toString().compare(it->name,Qt::CaseInsensitive)==0:m["seat"].toString()==mapped){
-                auto delta=coords(m["seat"].toString())-center;
+    if(!online()||previewing||dataOnly){assignedSeats.clear();assignedPositions.clear();voiceSlots.clear();return;}
+    Seats angles;Positions positions;
+    if(!inRoom){
+        // Assign only newcomers, in stable key order. Equal nicknames can still
+        // have different sessions. Never rotate existing speakers on a roster change.
+        QMap<QString,int> present;
+        for(auto it=users.cbegin();it!=users.cend();++it){
+            if(it.key()==session)continue;
+            if(it->channel!=current()&&!users.value(session).listening.contains(it->channel)
+                &&!metadata.value(current()).links.contains(it->channel))continue;
+            auto key=userKey(it.key());
+            if(present.contains(key))key+="/"+QString::number(it.key());
+            present[key]=it.key();
+        }
+        voiceSlots.removeIf([&](auto i){return !present.contains(i.key());});
+        QSet<int> taken;
+        for(int slot:voiceSlots)taken.insert(slot);
+        for(auto it=present.cbegin();it!=present.cend();++it){
+            int slot=voiceSlots.value(it.key(),-1);
+            if(slot<0){
+                slot=int(qHash(it.key(),0)%121);
+                for(int i=0;i<121&&taken.contains(slot);++i)slot=(slot+47)%121;
+                taken.insert(slot);voiceSlots.insert(it.key(),slot);
+            }
+            const double angle=(slot-60)*3.141592653589793/180.;
+            angles[it.value()]={angle,1};
+            positions[it.value()]={{4,5},{4-.7*std::sin(angle),5+.7*std::cos(angle)}};
+        }
+    }else{
+        auto coords=[](QString seat){return QPointF(4.+(seat.mid(1).toDouble()-3.5)*.55,6.5-QString("ABCD").indexOf(seat.left(1)));};
+        QPointF center(4,5);
+        for(auto &v:members)if(v.toMap()["uid"]==self)center=coords(v.toMap()["seat"].toString());
+        for(auto it=users.cbegin();it!=users.cend();++it){
+            if(it.key()==session)continue;
+            const auto mapped=config.value("seatMap/"+userKey(it.key())).toString();
+            for(const auto &v:members){
+                const auto m=v.toMap();const auto seat=m["seat"].toString();
+                const bool same=sharedMumble?m["uid"].toString()=="s"+QString::number(it.key()):
+                    !m["name"].toString().compare(it->name,Qt::CaseInsensitive);
+                if(seat.isEmpty()||!(mapped.isEmpty()?same:seat==mapped))continue;
+                const auto source=coords(seat),delta=source-center;
                 angles[it.key()]={std::atan2(-delta.x(),delta.y()),qMin(1.,.7/qMax(.35,std::hypot(delta.x(),delta.y())))};
-                break;
+                positions[it.key()]={center,source};break;
             }
         }
     }
-    QMetaObject::invokeMethod(&sound,[this,angles]{sound.seating(angles);},Qt::QueuedConnection);
+    if(angles==assignedSeats&&positions==assignedPositions)return;
+    assignedSeats=angles;assignedPositions=positions;
+    QMetaObject::invokeMethod(&sound,[this,angles,positions]{sound.seating(angles,positions);},Qt::QueuedConnection);
 }
 QString Voice::userKey(int id)const{
     const auto u=users.value(id);

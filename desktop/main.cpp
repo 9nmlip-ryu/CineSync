@@ -80,8 +80,8 @@ Desktop::Desktop(const QString &base):
         saveName(name);emit showRoom();return {};
     };
     room.setThreshold(prefs.value("sync/threshold",.30).toDouble());
-    connect(&room,&Room::changed,this,[this]{voice.seats(room.info()["members"].toList(),room.myId());});
-    connect(&voice,&Voice::changed,this,[this]{voice.seats(room.info()["members"].toList(),room.myId());});
+    connect(&room,&Room::changed,this,[this]{voice.seats(room.info()["members"].toList(),room.myId(),room.overMumble());});
+    connect(&voice,&Voice::changed,this,[this]{voice.seats(room.info()["members"].toList(),room.myId(),room.overMumble());});
     connect(&room,&Room::resource,this,&Desktop::receiveResource);
     connect(&room,&Room::changed,this,[this]{if(!room.connected())attachments.clear();});
     trackPosition();

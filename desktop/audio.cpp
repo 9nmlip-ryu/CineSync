@@ -133,6 +133,8 @@ struct Speaker {
     double attenuation=1;
     std::deque<short> queue;
     Spatializer space;
+    Reflections echoes;
+    int flush=0;
     std::unique_ptr<RNNoise> reducer;
 
 };
@@ -143,6 +145,7 @@ struct VoiceAudio::Data {
     // also removes PotPlayer, browser and other system sound picked up from
     // speakers. Windows only; otherwise the voice mix is the reference.
     SharedEndpoint micEngine,mixEngine,systemEngine;
+    OutputMonitor monitorOutput;
     qint64 deviceCheck=0;
     HWAVEIN input=nullptr;
     HWAVEOUT output=nullptr;
@@ -185,6 +188,9 @@ struct VoiceAudio::Data {
 #endif
     }
     Seats angles;
+    Positions positions;
+    OutputStyle style=OutputStyle::Unknown;
+    Hall hall;
     QMap<int,int> levels,reduce;
     QSet<int> priority;
     qint64 priorityAt=-500;
@@ -194,11 +200,10 @@ struct VoiceAudio::Data {
     bool hrtf=true;
     QString mic,out;
     bool denoise=true,agc=false,echo=true,gate=true,spatial=false,reverb=false,ptt=false;
-    int delay=0,pttKey=VK_F8;
+    int pttKey=VK_F8;
     double gateLevel=184.,wet=1.;
     double gain=1,volume=1,envelope=0,farLevel=0;
-    std::array<double,4201> reflections{};
-    std::array<double,2837> early{};
+
     bool keyBlocked=false;
     bool filter(Frame &x){
         const bool processed=apm.active()&&apm.capture(x);
@@ -315,6 +320,9 @@ void VoiceAudio::configure(QVariantMap s){
     d.gateLevel=32767.*std::pow(10.,qBound(-80,s.value("gateDb",-45).toInt(),-10)/20.);
     d.wet=qBound(0,s.value("wet",25).toInt(),100)/25.;
     d.gate=s.value("gate",true).toBool();d.ptt=s["ptt"].toBool();
+    if((d.spatial&&!s["spatial"].toBool())||(d.reverb&&!s["reverb"].toBool())||!d.wet){
+        d.hall.clear();for(auto &[id,speaker]:d.streams){speaker.space={};speaker.echoes={};speaker.flush=0;}
+    }
     d.hrtf=s.value("hrtf",true).toBool();d.agc=s["agc"].toBool();d.spatial=s["spatial"].toBool();d.reverb=s["reverb"].toBool();
     if(old!=std::make_tuple(d.denoise,d.echo,d.agc))d.processSettings();
 }
@@ -330,7 +338,9 @@ void VoiceAudio::userVolume(int id,int percent,int reduction,bool priority){
 void VoiceAudio::forgetUser(int id){
     data->priority.remove(id);data->levels.remove(id);data->reduce.remove(id);data->streams.erase(quint32(id));
 }
-void VoiceAudio::seating(Seats angles){data->angles=angles;}
+void VoiceAudio::seating(Seats angles,Positions positions){
+    data->angles=std::move(angles);data->positions=std::move(positions);
+}
 bool VoiceAudio::noiseAvailable(){RNNoise n;return n.ready();}
 void VoiceAudio::start() {
     close();
@@ -343,6 +353,7 @@ void VoiceAudio::start() {
 #ifdef Q_OS_WIN
     joinProAudio();
     d.deviceCheck=0;
+    d.monitorOutput.start(deviceId(d.out,false));d.style=d.monitorOutput.style();
     if(d.out.isEmpty()&&d.mixEngine.open(false,d.stereo)){
         // No wave headers are needed for the shared render client.
     }else if (deviceId(d.out,false)==UINT(-2)||waveOutOpen(&d.output,deviceId(d.out,false),&d.stereo,0,0,CALLBACK_NULL)!=MMSYSERR_NOERROR) {
@@ -427,7 +438,7 @@ void VoiceAudio::silence(bool on) {
     data->muted=on;
     if (on) {
         microphone(false);
-        data->streams.clear();data->early.fill(0);data->reflections.fill(0);data->farLevel=0;
+        data->streams.clear();data->hall.clear();data->farLevel=0;
 #ifdef Q_OS_WIN
         data->mixEngine.clear();
         if (data->output) waveOutReset(data->output);
@@ -453,7 +464,7 @@ void VoiceAudio::close() {
     d.active=false;d.priority.clear();d.monitor=false;d.levels.clear();d.reduce.clear();
 #ifdef Q_OS_WIN
     d.systemEngine.close();
-    d.mixEngine.close();
+    d.mixEngine.close();d.monitorOutput.close();
 #endif
     if (d.output) {
 #ifdef Q_OS_WIN
@@ -574,7 +585,9 @@ void VoiceAudio::poll(){
             d.systemReference.start();
         }
     }
-    if(d.playClock.elapsed()-d.deviceCheck>=1000){
+    const bool outputChanged=d.monitorOutput.pending();
+    if(outputChanged)d.style=d.monitorOutput.style();
+    if(outputChanged||d.playClock.elapsed()-d.deviceCheck>=1000){
         d.deviceCheck=d.playClock.elapsed();
         if(d.micEngine.changed()||d.mixEngine.changed()){
             microphone(false);timer.stop();emit routeChanged();return;
@@ -664,6 +677,9 @@ void VoiceAudio::poll(){
 #endif
         std::array<double,samples> left{},right{};
         int sources=0;
+        StereoBlock diffuse{};
+        const bool hallOn=d.spatial&&d.reverb&&d.wet>0;
+        const double amount=d.wet*(d.style==OutputStyle::Speaker?.55:1.);
         bool any=!d.returnAudio.empty();
         if(any){
             for(int i=0;i<samples;i++)left[i]=right[i]=d.returnAudio.front()[i]*.32;
@@ -672,27 +688,37 @@ void VoiceAudio::poll(){
         for (auto &[id,speaker]:d.streams) {
             auto &q=speaker.queue;
             while(q.size()<samples&&decode(id,now)){}
-            if (q.empty()) continue;
-            any=true;++sources;
+            bool active=!q.empty();
+            if(!active&&!speaker.flush)continue;
+            any=true;
+            if(active)++sources;
             std::array<float,samples> pcm{};
             const double target=now-d.priorityAt<280&&!d.priority.contains(id)?.36:1.;
             speaker.attenuation+=(target-speaker.attenuation)*(target<speaker.attenuation?.6:.12);
             float gain=d.levels.value(id,100)*speaker.attenuation/100.f;
             for(int i=0;i<samples&&!q.empty();i++){pcm[i]=q.front()*gain;q.pop_front();}
-            if(d.spatial&&d.angles.contains(id))speaker.space.render(d.angles[id],d.hrtf,pcm,left,right);
+            if(active)speaker.flush=hallOn?2:d.spatial?1:0;else --speaker.flush;
+            if(hallOn){
+                speaker.echoes.locate(d.positions.value(id));
+                speaker.echoes.render(pcm,left,right,amount);
+                for(int i=0;i<samples;++i)diffuse[i]+=pcm[i];
+            }
+            if(d.spatial&&d.angles.contains(id))
+                speaker.space.render(d.angles[id],d.hrtf&&d.style!=OutputStyle::Speaker,pcm,left,right);
             else for(int i=0;i<samples;++i){left[i]+=pcm[i];right[i]+=pcm[i];}
         }
+        if(hallOn){
+            if(sources)d.hall.remaining=44;
+            if(d.hall.remaining){
+                any=true;d.hall.render(diffuse,left,right,amount/(1.+qMax(0,sources-1)*.65));
+                if(!--d.hall.remaining)d.hall.clear();
+            }
+        }
         if (!any&&!reference) break;
-        const double wet=d.wet/(1.+qMax(0,sources-1)*.65);
         double loudness=0;
         std::array<float,2*samples> mix{};
         for(int i=0;i<samples;++i){
             double mono=.5*(left[i]+right[i]);loudness+=mono*mono;
-            if(d.spatial&&d.reverb){
-                auto &a=d.reflections[d.delay%d.reflections.size()],&f=d.early[d.delay%d.early.size()];
-                left[i]+=wet*(a*.18+f*.1);right[i]+=wet*(a*.1+f*.18);
-                a=mono+a*.39;f=mono+f*.31;d.delay=(d.delay+1)%(4201*2837);
-            }
             mix[2*i]=float(left[i]*d.volume/32768.);
             mix[2*i+1]=float(right[i]*d.volume/32768.);
         }

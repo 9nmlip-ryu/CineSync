@@ -59,6 +59,18 @@ struct VoiceChecks {
         v.dispatch(9,num(1,2)+str(3,"Guest")+num(5,3)+str(15,"hash2")+num(21,0)+num(21,4)+num(18,1));
         v.dispatch(5,num(1,1)+num(2,64000)+num(4,0x100));
         CHECK(v.online()&&!v.mic);
+        v.dispatch(9,num(1,7)+str(3,"Guest")+num(5,0)+str(15,"hash7"));
+        v.seats({},{});
+        CHECK(v.assignedSeats.contains(7)&&std::abs(v.assignedSeats[7].x())<=1.048);
+        auto slot=v.assignedSeats[7];
+        v.dispatch(9,num(1,8)+str(3,"Guest")+num(5,0)+str(15,"hash8"));
+        v.seats({},{});
+        CHECK(v.assignedSeats[7]==slot&&v.assignedSeats[8]!=slot);
+        auto seat=[](QString uid,QString pos){return QVariantMap{{"uid",uid},{"seat",pos},{"name","Guest"}};};
+        v.seats({seat("s1","C3"),seat("s7","C2"),seat("s8","C4")},"s1",true);
+        CHECK(v.assignedSeats[7].x()>0&&v.assignedSeats[8].x()<0);
+        v.dispatch(8,num(1,8));v.seats({},{});CHECK(v.assignedSeats[7]==slot);
+        v.dispatch(8,num(1,7));v.seats({},{});
         CHECK(v.info()["listeners"].toList().size()==1&&v.info()["members"].toList().size()==1);
         CHECK(v.users[2].listening.size()==2&&v.users[2].priority);
         v.action("listen",3);CHECK(!v.users[1].listening.contains(3)&&v.current()==0);

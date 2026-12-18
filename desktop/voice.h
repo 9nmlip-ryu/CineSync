@@ -26,7 +26,7 @@ public:
     void renderSystem(QByteArray pcm);
     static QStringList devices(bool capture);
     void configure(QVariantMap settings);
-    void seating(Seats angles);
+    void seating(Seats angles,Positions positions={});
     void userVolume(int user,int percent,int reduction=-1,bool priority=false);
     void forgetUser(int id);
     static bool noiseAvailable();
@@ -95,7 +95,7 @@ public:
     Q_INVOKABLE void volume(bool input,int percent);
     int importProfiles(const QJsonArray &profiles,const QString &folder,bool identities,int &certs,int &skipped);
     void connectionDialog(QString address,int port,int channel,QString name);
-    void seats(QVariantList members,QString self);
+    void seats(QVariantList members,QString self,bool sharedMumble=false);
     QString destination()const;
     int imageLimit()const{return html?imageBytes:0;}
     void sendImage(QString jpeg);
@@ -237,6 +237,9 @@ private:
     QProcess attenuation;
     qint64 talking=-3000,hearing=-3000;
     bool inRoom=false;
+    QMap<QString,int> voiceSlots;
+    Seats assignedSeats;
+    Positions assignedPositions;
     QElapsedTimer elapsed;
     QByteArray buffer;
     QString host,nick,pass,expected,pending,notice;
