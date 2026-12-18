@@ -41,8 +41,8 @@ Rectangle {
                 // Count at the label's top-right, like the rail's unread badges.
                 visible:(modelData.count||0)>0
                 width:Math.max(16,number.implicitWidth+8);height:16;radius:8;color:B.Theme.brand
-                x:word.x+word.width-4;y:word.y-7
-                Text {id:number;anchors.centerIn:parent;text:modelData.count>99?"99+":modelData.count;color:B.Theme.onBrand;font.pixelSize:10;font.bold:true}
+                x:word.x+word.width+2;y:word.y-6
+                Text {id:number;anchors.centerIn:parent;text:(modelData.count||0)>99?"99+":String(modelData.count||0);color:B.Theme.onBrand;font.pixelSize:10;font.bold:true}
             }
             MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:seg.choose(index)}
         }
