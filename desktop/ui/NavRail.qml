@@ -160,9 +160,36 @@ Rectangle {
     Btn {
         id:more;objectName:"tabListButton"
         visible:bar.overflow
-        anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:visible?8:0
+        anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:tools.top;anchors.bottomMargin:visible?6:0
         width:44;height:visible?28:0;symbol:"more";size:16;tip:"所有已打开的页面"
         onClicked:{picker.open();list.positionViewAtIndex(Math.max(0,bar.pages.indexOf(bar.shell.mode)),ListView.Contain)}
+    }
+    Column {
+        id:tools;width:parent.width-1;anchors.bottom:parent.bottom;anchors.bottomMargin:10;spacing:6
+        Entry {
+            id:settings;objectName:"settingsButton";title:"设置";glyph:"settings"
+            selected:false
+            Accessible.role:Accessible.Button
+            Accessible.name:updateBadge.visible?"设置，模组有更新":"设置"
+            MouseArea {anchors.fill:parent;onClicked:bar.shell.preferences(updateBadge.visible?11:0)}
+            Rectangle {
+                id:updateBadge;objectName:"updatesBadge";width:9;height:9;radius:4.5;color:Theme.brand
+                border.width:2;border.color:Theme.side
+                visible:!!bar.shell.signedAddons?.updateIds?.length
+                x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
+            }
+        }
+        Rectangle {width:40;height:1;color:Theme.line;anchors.horizontalCenter:parent.horizontalCenter;visible:bar.shell.hasVoice}
+        GainButton {
+            objectName:"gainInput";shell:bar.shell;input:true;visible:bar.shell.hasVoice
+            anchors.horizontalCenter:parent.horizontalCenter
+            implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
+        }
+        GainButton {
+            objectName:"gainOutput";shell:bar.shell;visible:bar.shell.hasVoice
+            anchors.horizontalCenter:parent.horizontalCenter
+            implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
+        }
     }
     Popup {
         id:picker;objectName:"openedTabs";x:bar.width-4;y:Math.max(0,bar.height-height-6)

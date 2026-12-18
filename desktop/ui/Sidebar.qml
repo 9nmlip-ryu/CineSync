@@ -340,30 +340,6 @@ Rectangle {
         shell:rail.shell
         maxHeight:Math.max(76,foot.y-24-(rail.both?184:(shell.hasVoice||shell.hasSync)?88:0))
     }
-    component Gain:Btn {
-        id:gain
-        property bool input:false
-        readonly property int level:input?rail.talk.gain:rail.talk.volume
-        symbol:input?(rail.talk.mic?"mic":"mute"):(rail.talk.deaf?"deaf":"head")
-        ink:input?(!rail.talk.mic&&rail.talk.online?Theme.red:Theme.dim):(rail.talk.deaf?Theme.red:Theme.dim)
-        Accessible.name:input?"麦克风":"耳机"
-        onClicked:{
-            if(!rail.talk.online)rail.shell.openPage(3)
-            else if(input)voice.setMic(!rail.talk.mic)
-            else voice.setDeaf(!rail.talk.deaf)
-        }
-        onHoveredChanged:if(hovered)showGain();else dismiss.restart()
-        function showGain(){
-            if(levelBar.pressed)return
-            volume.anchorButton=gain;volume.input=input
-            if(!volume.visible)volume.open()
-            dismiss.restart()
-        }
-        WheelHandler {
-            onWheel:event=>{gain.showGain();voice.volume(gain.input,gain.level+(event.angleDelta.y>0?5:-5));event.accepted=true}
-        }
-        TapHandler {acceptedButtons:Qt.RightButton;onTapped:rail.shell.preferences(3)}
-    }
     Item {
         id:foot;height:rail.connected?81:51;anchors.bottom:parent.bottom;width:parent.width
         Rectangle {x:12;width:parent.width-24;height:1;color:Theme.line}
@@ -376,43 +352,10 @@ Rectangle {
         RowLayout {
             x:12;y:parent.height-42;width:parent.width-24;spacing:4
             Txt {Layout.fillWidth:true;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname}
-            Gain {objectName:"gainInput";visible:rail.shell.hasVoice;input:true}
-            Gain {objectName:"gainOutput";visible:rail.shell.hasVoice}
-            Btn {symbol:"settings";objectName:"settingsButton";tip:"设置";onClicked:rail.shell.preferences(0)}
+            // With the navigation rail shown these live at its bottom.
+            GainButton {objectName:"panelGainInput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice&&!rail.shell.navSize;input:true}
+            GainButton {objectName:"panelGainOutput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice&&!rail.shell.navSize}
+            Btn {symbol:"settings";objectName:"panelSettings";visible:!rail.shell.navSize;tip:"设置";onClicked:rail.shell.preferences(0)}
         }
     }
-    Popup {
-        id:volume
-        property bool input
-        property var anchorButton
-        property real rise:0
-        width:202;height:78;x:rail.width-width-12;y:rail.height-height-46+rise;padding:12
-        enter:Transition {
-            NumberAnimation {property:"opacity";from:0;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
-            NumberAnimation {target:volume;property:"rise";from:9;to:0;duration:Theme.motion;easing.type:Easing.OutCubic}
-        }
-        exit:Transition {NumberAnimation {property:"opacity";to:0;duration:Theme.fast}}
-        Connections {
-            target:rail.shell
-            function onActiveChanged(){if(!rail.shell.active)volume.close()}
-            function onWidthChanged(){volume.close()}
-            function onHeightChanged(){volume.close()}
-        }
-        background:Card{}
-        contentItem:Column {
-            spacing:8
-            HoverHandler {id:volumeHover}
-            RowLayout {
-                width:parent.width
-                Txt {Layout.fillWidth:true;text:volume.input?"麦克风增益":"耳机音量";font.pixelSize:13}
-                Txt {text:Math.round(levelBar.value)+"%";font.pixelSize:13;color:Theme.accent}
-            }
-            RangeBar {
-                id:levelBar;width:parent.width;from:0;to:200;stepSize:1
-                value:volume.input?rail.talk.gain:rail.talk.volume
-                onMoved:voice.volume(volume.input,value)
-            }
-        }
-    }
-    Timer {id:dismiss;interval:260;onTriggered:if(volume.visible&&(volumeHover.hovered||levelBar.pressed||(volume.anchorButton&&volume.anchorButton.hovered)))restart();else volume.close()}
 }
