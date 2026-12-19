@@ -433,7 +433,10 @@ static int workspaceUpdates(QApplication &app,const QString &home,const QString 
             CHECK(manager.pending().contains(id)&&state.value(key+"staged").toByteArray()==header(fresh));
             CHECK(state.value(key+"index").toByteArray()==header(old)&&listed()["ready"].toBool());
             CHECK(!desk.workspace()&&state.value(key+"disabled").toBool());
-            CHECK(QMetaObject::invokeMethod(control("subscription"),"clicked")&&!manager.subscriptions().contains(id));
+            CHECK(QMetaObject::invokeMethod(control("subscription"),"clicked"));
+            // The confirmation is deferred until the delegate's click handler returns.
+            CHECK(manager.subscriptions().contains(id));
+            CHECK(QTest::qWaitFor([&]{return !manager.subscriptions().contains(id);},3000));
         }else if(phase==2){
             CHECK(!desk.workspace()&&control("subscription")->property("text")=="恢复订阅");
             manager.refresh("");CHECK(net.urls.isEmpty());
