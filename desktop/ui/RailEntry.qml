@@ -17,9 +17,16 @@ Item {
     property color tint:selected?Theme.accent:Theme.dim
     readonly property alias hovered:hot.hovered
     Accessible.role:Accessible.PageTab;Accessible.name:title;Accessible.selected:selected
+    // Keyboard: Tab reaches every entry; Enter or Space opens it, through the same
+    // press action screen readers use. The ring shows only for keyboard focus.
+    activeFocusOnTab:true
+    Keys.onPressed:event=>{
+        if(event.key===Qt.Key_Return||event.key===Qt.Key_Enter||event.key===Qt.Key_Space){entry.Accessible.pressAction();event.accepted=true}
+    }
     Rectangle {
         x:9;width:parent.width-18;height:parent.height;radius:Theme.cornerControl
         color:entry.selected?Theme.selected:hot.hovered?Theme.hover:"transparent"
+        border.width:entry.activeFocus&&entry.focusReason!==Qt.MouseFocusReason?2:0;border.color:Theme.accent
         Behavior on color {ColorAnimation{duration:Theme.fast}}
     }
     Rectangle {

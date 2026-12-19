@@ -2,17 +2,21 @@ import QtQuick
 import QtQuick.Controls.Basic
 AbstractButton {
     id: b
+    scale:down&&!Theme.still?.97:1
+    Behavior on scale {SpringAnimation {spring:Theme.springSnappy;damping:Theme.dampSnappy;epsilon:.001}}
     property string symbol
     property string tip
     property string kind: "flat"
     property int size: 18
     property int pixels: 14
     property bool alignLeft: false
+    // Opens a menu: a small chevron after the text, the one dropdown mark used everywhere.
+    property bool menu: false
     property color ink: kind==="primary"?Theme.onBrand:kind==="danger"?Theme.red:checked||kind==="outline"?Theme.accent:Theme.ink
     property color iconColor:ink
     property color fill: kind==="primary"?Theme.brand:kind==="danger"?(Theme.day?"#fae4e2":"#301e23"):checked?Theme.selected:kind==="normal"?Theme.btn:kind==="outline"?Theme.outline:"transparent"
     property int rounding: Theme.cornerControl
-    implicitWidth: text ? label.implicitWidth+(symbol?size+7:0)+22 : Math.max(32,size+10)
+    implicitWidth: (text ? label.implicitWidth+(symbol?size+7:0)+22 : Math.max(32,size+10))+(menu?18:0)
     implicitHeight: Theme.controlRegular
     padding: 0
     opacity: enabled?1:.46
@@ -31,15 +35,16 @@ AbstractButton {
     }
     contentItem: Item {
         Row {
-            spacing:b.text&&b.symbol?7:0
+            spacing:(b.text&&b.symbol)||b.menu?6:0
             anchors.verticalCenter:parent.verticalCenter
             x:b.alignLeft?10:Math.round((parent.width-width)/2)
             Icon {visible:!!b.symbol;name:b.symbol;size:b.size;tint:b.iconColor;anchors.verticalCenter:parent.verticalCenter}
             Txt {
                 id:label;visible:!!b.text;text:b.text;font.pixelSize:b.pixels;color:b.ink
                 anchors.verticalCenter:parent.verticalCenter
-                width:Math.max(0,Math.min(implicitWidth,b.width-(b.symbol?b.size+7:0)-(b.alignLeft?18:4)))
+                width:Math.max(0,Math.min(implicitWidth,b.width-(b.symbol?b.size+7:0)-(b.menu?18:0)-(b.alignLeft?18:4)))
             }
+            Icon {visible:b.menu;name:"down";size:12;tint:b.ink;opacity:.8;anchors.verticalCenter:parent.verticalCenter}
         }
     }
 }

@@ -87,7 +87,7 @@ Item {
                             Rectangle {
                                 visible:!!parent.row.badge;anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
                                 height:18;width:Math.max(18,count.implicitWidth+10);radius:9;color:B.Theme.brand
-                                B.Txt {id:count;anchors.centerIn:parent;text:parent.parent.row.badge;font.pixelSize:11;font.bold:true;color:B.Theme.onBrand}
+                                B.Txt {id:count;anchors.centerIn:parent;text:parent.parent.row.badge;font.pixelSize:B.Theme.textCaption;font.bold:true;color:B.Theme.onBrand}
                             }
                         }
                     }
@@ -167,7 +167,7 @@ Item {
             Layout.preferredWidth:460;Layout.maximumWidth:460;Layout.fillHeight:true;spacing:12
             visible:!page.stateInfo.connected
             Item {Layout.fillHeight:true}
-            B.Txt {text:"连接语音服务器";font.pixelSize:18;font.bold:true}
+            B.Txt {text:"连接语音服务器";font.pixelSize:B.Theme.textTitle;font.bold:true}
             RowLayout {
                 Layout.fillWidth:true
                 B.Field {id:address;Layout.fillWidth:true;placeholderText:"服务器地址或 mumble:// 频道链接";text:page.stateInfo.host;enabled:!page.stateInfo.busy&&!page.stateInfo.passwordNeeded}
@@ -181,7 +181,7 @@ Item {
                 onClicked:{if(page.stateInfo.passwordNeeded)voice.retryPassword(secret.text);else voice.enter(address.text,Number(port.text),nick.text,secret.text);secret.clear()}}
             B.Txt {visible:!!page.stateInfo.pending;Layout.fillWidth:true;text:"服务器证书 SHA-256\n"+page.stateInfo.pending;wrapMode:Text.WrapAnywhere}
             B.Btn {visible:!!page.stateInfo.pending;text:"已核对指纹，信任并连接";kind:"primary";onClicked:voice.trust(page.stateInfo.pending)}
-            B.Txt {text:"可在语音设置中选择设备、开麦方式与降噪";color:B.Theme.dim;font.pixelSize:12}
+            B.Txt {text:"可在语音设置中选择设备、开麦方式与降噪";color:B.Theme.dim;font.pixelSize:B.Theme.textCaption}
             Item {Layout.fillHeight:true}
         }
 

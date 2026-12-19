@@ -43,6 +43,9 @@ public:
     // Number of open player windows; the room menu offers choosing one only when there are several.
     Q_INVOKABLE bool dropSource(const QList<QUrl> &urls);
     Q_INVOKABLE int playerWindows()const;
+    Q_INVOKABLE QVariantList playerChoices()const;
+    Q_INVOKABLE bool playerInstalled()const;
+    Q_INVOKABLE void bindPlayer(const QString &window);
     Q_INVOKABLE void openExtension();
     Q_INVOKABLE QVariantMap extensionInfo()const;
     Q_INVOKABLE bool copyExtensionPath();
@@ -123,6 +126,7 @@ private:
     QTimer *snapTimer=nullptr;
     void placePlayer();
     void freePlayer();
+    void takePlayer(const PotTarget &chosen);
     bool snapAvailable() const;
     QPointer<QWindow> primary;
     QObject *hotkeys=nullptr;

@@ -8,6 +8,9 @@
 #include <QClipboard>
 #include <QJsonDocument>
 #include <QInputDialog>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include <QFileDialog>
 #include <QMenu>
 #include <QNetworkInterface>
@@ -313,9 +316,7 @@ void Desktop::roomMenu(QString op){
         if(names.isEmpty()){QMessageBox::information(nullptr,"接管播放器",QString("未识别到正在播放本地文件的 %1 实例").arg(platform::player));return;}
         auto selection=QInputDialog::getItem(nullptr,"接管播放器","仅控制选中的实例，保留当前播放进度",names,0,false);
         int i=names.indexOf(selection);if(i<0||room.invitation()!=context)return;
-        auto chosen=players.at(i);
-        auto row=manualMedia(chosen.path);if(row.isEmpty())return;
-        room.opened(room.beginOpen(),row,chosen.window,false);
+        takePlayer(players.at(i));
     }else if(a==both){roomMenu("leaveBoth");}
     else if(a==schedule){
         QDialog d;d.setWindowTitle("定时播放");QFormLayout form(&d);
@@ -380,7 +381,35 @@ void Desktop::roomMenu(QString op){
         }
     }
 }
+void Desktop::takePlayer(const PotTarget &chosen){
+    auto row=manualMedia(chosen.path);if(row.isEmpty())return;
+    room.opened(room.beginOpen(),row,chosen.window,false);
+}
+bool Desktop::playerInstalled()const{return !locatePlayer(prefs.value("player").toString()).isEmpty();}
+// PotPlayer windows playing a local file, for the embedded picture's chooser.
+QVariantList Desktop::playerChoices()const{
+    extern QList<PotTarget> openPlayers();
+    QVariantList list;
+    for(auto &p:openPlayers())list.append(QVariantMap{{"window",QString::number(p.window)},{"name",QFileInfo(p.path).fileName()}});
+    return list;
+}
+void Desktop::bindPlayer(const QString &window){
+    if(!room.online())return;
+    extern QList<PotTarget> openPlayers();
+    for(auto &p:openPlayers())if(QString::number(p.window)==window){takePlayer(p);return;}
+}
+// Counts open PotPlayer windows, also idle ones or ones playing a stream or a network path.
+// "PotPlayer 已关闭" must only follow the process, not whether a local file can be read.
 int Desktop::playerWindows()const{
+#ifdef Q_OS_WIN
+    int count=0;
+    for(auto name:{L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}){
+        HWND hwnd=nullptr;
+        while((hwnd=FindWindowExW(nullptr,hwnd,name,nullptr))&&count<64)++count;
+    }
+    return count;
+#else
     extern QList<PotTarget> openPlayers();
     return int(openPlayers().size());
+#endif
 }

@@ -65,15 +65,15 @@ Item {
             }
             Txt {
                 anchors.centerIn:parent;visible:mark.status!==Image.Ready&&!shortcut.row?.glyph
-                text:shortcut.title.slice(0,1).toUpperCase();font.pixelSize:15;font.bold:true;color:shortcut.ink
+                text:shortcut.title.slice(0,1).toUpperCase();font.pixelSize:Theme.textSubtitle;font.bold:true;color:shortcut.ink
             }
             Rectangle {
                 x:13;y:13;width:11;height:11;radius:6;color:Theme.card
                 Lamp {entryRow:shortcut.row;anchors.centerIn:parent}
             }
         }
-        Txt {visible:shortcut.full;x:40;y:2;width:parent.width-46;text:shortcut.title;font.pixelSize:13;color:shortcut.ink}
-        Txt {visible:shortcut.full;x:40;y:20;width:parent.width-46;text:shortcut.row?.detail||"";font.pixelSize:12;color:Theme.dim}
+        Txt {visible:shortcut.full;x:40;y:2;width:parent.width-46;text:shortcut.title;font.pixelSize:Theme.textSmall;color:shortcut.ink}
+        Txt {visible:shortcut.full;x:40;y:20;width:parent.width-46;text:shortcut.row?.detail||"";font.pixelSize:Theme.textCaption;color:Theme.dim}
         Rectangle {
             visible:shortcut.checked&&!shortcut.full;anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter
             width:13;height:2;radius:1;color:Theme.accent
@@ -88,20 +88,20 @@ Item {
         }
         Btn {
             id:more;objectName:"moreModules";anchors.verticalCenter:parent.verticalCenter
-            visible:rail.extra>0;width:32;height:32;pixels:12
+            visible:rail.extra>0;width:32;height:32;pixels:Theme.textCaption
             text:"+"+rail.extra;tip:"其他运行中的模组";checked:overflow.opened
             onClicked:overflow.opened?overflow.close():overflow.open()
         }
         Txt {
             visible:!rail.live.length;anchors.verticalCenter:parent.verticalCenter
-            width:44;horizontalAlignment:Text.AlignHCenter;color:Theme.dim;font.pixelSize:13;text:"模组"
+            width:44;horizontalAlignment:Text.AlignHCenter;color:Theme.dim;font.pixelSize:Theme.textSmall;text:"模组"
         }
     }
     Popup {
         id:overflow;objectName:"moduleOverflow";padding:5;margins:6
         x:Math.max(0,strip.width-width);y:-height-3
         width:Math.min(250,rail.width);height:Math.min(292,rail.extra*39+10)
-        background:Rectangle {radius:10;color:Theme.card;border.color:Theme.edge}
+        background:Rectangle {radius:Theme.cornerControl;color:Theme.card;border.color:Theme.edge}
         contentItem:ListView {
             clip:true;boundsBehavior:Flickable.StopAtBounds
             model:overflow.visible?rail.live.slice(rail.shown):[]
@@ -111,7 +111,7 @@ Item {
     }
     Popup {
         id:actions;property var row:null;padding:5;margins:6;y:-height-3;width:Math.min(195,rail.width)
-        background:Rectangle {radius:10;color:Theme.card;border.color:Theme.edge}
+        background:Rectangle {radius:Theme.cornerControl;color:Theme.card;border.color:Theme.edge}
         contentItem:Column {
             Btn {width:parent.width;alignLeft:true;text:"打开 "+(actions.row?.title||"");onClicked:{actions.close();rail.launch(actions.row)}}
             Btn {width:parent.width;alignLeft:true;text:"模组管理";onClicked:{actions.close();rail.shell.preferences(11)}}
@@ -121,7 +121,7 @@ Item {
     Split {
         id:divider;objectName:"moduleDivider"
         x:rail.shell.entryFold?strip.width+4:0
-        width:Math.max(0,parent.width-x-34);height:rail.barHeight
+        width:Math.max(0,parent.width-x);height:rail.barHeight
         onMoved:delta=>{
             if(rail.shell.entryFold&&delta<0)rail.shell.entryFold=false
             rail.shell.entryHeight=Math.round(Math.max(rail.rowSize,Math.min(rail.maxHeight-32,rail.bodyHeight-delta)))
@@ -131,17 +131,13 @@ Item {
             desk.navigation("entryFold",rail.shell.entryFold?"1":"0")
         }
         onReset:{rail.shell.entryHeight=0;desk.navigation("entryHeight","")}
-        ToolTip.visible:containsMouse&&!pressed;ToolTip.delay:600
-        ToolTip.text:"拖动调整模组区域高度，双击恢复自动高度"
-    }
-    Btn {
-        objectName:"foldModules";anchors.right:parent.right;width:30;height:rail.barHeight
-        symbol:rail.shell.entryFold?"right":"down";size:15
-        tip:rail.shell.entryFold?"展开模组":"折叠模组"
-        onClicked:{
+        // One handle, like the channel column's edge: drag to resize, click to fold or unfold.
+        onTapped:{
             rail.shell.entryFold=!rail.shell.entryFold
             desk.navigation("entryFold",rail.shell.entryFold?"1":"0")
         }
+        ToolTip.visible:containsMouse&&!pressed;ToolTip.delay:600
+        ToolTip.text:rail.shell.entryFold?"点击或向上拖动展开模组":"拖动调整高度，点击折叠"
     }
 
     Flickable {
@@ -198,7 +194,7 @@ Item {
                     visible:parent.page===0||!!parent.dataRow.dormant
                     width:row.buttonWidth;height:37
                     TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(!row.dataRow.dormant)rail.quick(row)}
-                    symbol:row.glyph;text:rail.shell.pageName(parent.page);pixels:16
+                    symbol:row.glyph;text:rail.shell.pageName(parent.page);pixels:Theme.textSubtitle
                     alignLeft:true;checked:rail.shell.mode===parent.page
                     onClicked:rail.shell.openPage(parent.page)
                 }

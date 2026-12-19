@@ -14,10 +14,10 @@ Window {
     y:screen.virtualY+screen.desktopAvailableHeight-height-16-slot*80
     Behavior on y {NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
     Rectangle {
-        anchors.fill:parent;radius:16;color:Theme.card;border.color:Theme.edge
+        anchors.fill:parent;radius:Theme.cornerCard;color:Theme.card;border.color:Theme.edge
         Rectangle {x:14;y:17;width:4;height:38;radius:2;color:note.joined?Theme.green:Theme.accent}
-        Txt {x:31;y:11;width:parent.width-46;font.pixelSize:15;text:note.person}
-        Txt {x:31;y:39;width:parent.width-46;font.pixelSize:13;text:note.detail;color:note.joined?Theme.green:Theme.accent}
+        Txt {x:31;y:11;width:parent.width-46;font.pixelSize:Theme.textSubtitle;text:note.person}
+        Txt {x:31;y:39;width:parent.width-46;font.pixelSize:Theme.textSmall;text:note.detail;color:note.joined?Theme.green:Theme.accent}
     }
     SequentialAnimation {
         running:true
