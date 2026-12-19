@@ -126,7 +126,7 @@ public:
     }
     bool posters() const { return prefs.value("grid",true).toBool(); }
     Q_INVOKABLE void request(const QString &op,const QString &value,int index);
-    QString undoText()const{return undoStack.isEmpty()?QString{}:undoStack.last().first;}
+    QString undoText()const{return undoStack.isEmpty()?QString{}:undoStack.last().text;}
     Q_INVOKABLE void undoRemoval();
     Q_INVOKABLE bool importDrop(const QList<QUrl> &urls);
     Q_INVOKABLE void markWeb(int id,int season,int episode);
@@ -171,9 +171,11 @@ private:
     QVariantMap pictures;
     QVariantMap titleRecords;
     int revision=0;
-    QTimer titleRefresh,undoExpiry;
-    QList<QPair<QString,std::function<bool()>>> undoStack;
-    void offerUndo(QString text,std::function<bool()> restore);
+    QTimer titleRefresh;
+    int undoId=0;
+    struct UndoEntry {int id;QString text;std::function<bool()> restore;};
+    QList<UndoEntry> undoStack;
+    void offerUndo(QString text,std::function<bool()> restore,int timeout=10000);
     QMap<QString,QVariantMap> identityQueue;
     bool identityBusy=false;
     bool canResolveIdentity()const;

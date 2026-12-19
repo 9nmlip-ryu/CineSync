@@ -21,10 +21,12 @@ Item {
     readonly property color line:day?"#d8dee6":"#2a2f3a"
     readonly property color accent:B.Theme.accent
     readonly property color updateBg:B.Theme.selected
-    readonly property color seenBg:day?"#e1f2e9":"#192d26"
-    readonly property color seenInk:day?"#08784d":"#5fd69a"
-    readonly property color warnBg:day?"#fff4dc":"#2e2615"
-    readonly property color warnInk:day?"#8a5a00":"#f3c66b"
+    readonly property color seenBg:library.seenBg
+    readonly property color seenInk:library.seenInk
+    readonly property color warnBg:library.warnBg
+    readonly property color warnInk:library.warnInk
+    readonly property color dangerBg:B.Theme["dangerBg"]||B.Theme.btn
+    readonly property color dangerInk:B.Theme["dangerInk"]||B.Theme.red
     readonly property bool stacked:width<760
     readonly property date now:new Date()
     property int year:now.getFullYear()
@@ -56,6 +58,7 @@ Item {
         else if(item.act==="downloads")library.switchPage(2)
     }
 
+    function alpha(c:color,a:real):color {return Qt.rgba(c.r,c.g,c.b,a)}
     component Label: Text {
         color:cal.ink;font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI";font.pixelSize:13
         textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
@@ -65,13 +68,18 @@ Item {
         id:b
         property string label
         property int size:13
+        property color fill:cal.panel
+        property color foreground:cal.ink
+        property color outline:cal.line
         signal go()
         implicitWidth:txt.implicitWidth+20;implicitHeight:30;radius:9
-        color:hot.containsMouse?cal.line:cal.panel;border.color:activeFocus?cal.accent:cal.line
+        color:hot.containsMouse?Qt.tint(fill,cal.alpha(foreground,.10)):fill;border.color:activeFocus?cal.accent:outline
         activeFocusOnTab:true
         Accessible.name:label;Accessible.role:Accessible.Button
         Keys.onReturnPressed:go()
-        Label {id:txt;anchors.centerIn:parent;text:b.label;font.pixelSize:b.size;font.weight:Font.DemiBold}
+        Keys.onEnterPressed:go()
+        Keys.onSpacePressed:go()
+        Label {id:txt;anchors.centerIn:parent;text:b.label;color:b.foreground;font.pixelSize:b.size;font.weight:Font.DemiBold}
         Hit {id:hot;onClicked:b.go()}
     }
     component Arrow:Rectangle {
@@ -104,6 +112,99 @@ Item {
         Label {id:chipText;anchors.fill:parent;anchors.leftMargin:5;anchors.rightMargin:5;text:parent.text;font.pixelSize:11
             color:parent.seen?cal.seenInk:parent.partial?cal.warnInk:cal.accent}
     }
+    component RemoveBtn:Btn {
+        size:12;fill:cal.dangerBg;foreground:cal.dangerInk;outline:cal.alpha(foreground,.28)
+    }
+    component DiaryRow:FocusScope {
+        id:record
+        required property var modelData
+        property bool following:false
+        readonly property var dataRow:modelData
+        readonly property bool deleting:!following&&!!dataRow.ticket
+        readonly property bool actions:!deleting&&(hover.hovered||activeFocus)
+        readonly property bool wrapActions:actions&&width<(following?314:284)
+        Layout.fillWidth:true
+        implicitHeight:Math.max(48,body.implicitHeight+12+(wrapActions?controls.implicitHeight+6:0))
+        activeFocusOnTab:true
+        Accessible.role:following?Accessible.Grouping:Accessible.Button
+        Accessible.name:dataRow.title+" · "+dataRow.note
+        C.ToolTip.visible:hover.hovered&&titleLabel.truncated
+        C.ToolTip.text:dataRow.title
+        C.ToolTip.delay:550
+        function openEntry(){if(!following&&!deleting)cal.library.showDiaryItem(dataRow.id)}
+        Keys.onReturnPressed:openEntry()
+        Keys.onEnterPressed:openEntry()
+        HoverHandler {id:hover}
+        Rectangle {
+            anchors.fill:parent;radius:9
+            color:record.actions||record.deleting?B.Theme.hover:"transparent"
+            border.color:record.activeFocus?cal.accent:"transparent"
+        }
+        Hit {enabled:!record.deleting&&!record.following;onClicked:record.openEntry()}
+        Rectangle {
+            visible:!record.following&&!record.deleting
+            width:3;radius:2;x:4;y:6;height:body.height;color:record.dataRow.done?cal.seenInk:cal.warnInk
+        }
+        ColumnLayout {
+            id:body;x:record.following?6:13;y:6;spacing:2
+            width:Math.max(0,record.width-x-8-(record.wrapActions?0:controls.width+5))
+            RowLayout {
+                Layout.fillWidth:true;spacing:4
+                Label {
+                    id:titleLabel;Layout.maximumWidth:Math.max(0,body.width-(downloadTag.visible?downloadTag.width+4:0)-(chevron.visible?12:0))
+                    Layout.minimumWidth:0;font.weight:Font.DemiBold
+                    text:record.deleting?"已删除「"+record.dataRow.title+"」的观看记录":record.dataRow.title
+                    color:record.deleting?cal.dim:cal.ink;wrapMode:Text.Wrap;maximumLineCount:2
+                }
+                Label {id:chevron;visible:hover.hovered&&!record.following&&!record.deleting;text:"›";color:cal.accent}
+                Rectangle {
+                    id:downloadTag;visible:record.following&&!!record.dataRow.rule
+                    implicitWidth:tag.implicitWidth+10;implicitHeight:19;radius:5
+                    color:record.dataRow.enabled?cal.updateBg:B.Theme.btn
+                    Label {id:tag;anchors.centerIn:parent;font.pixelSize:11;color:record.dataRow.enabled?cal.accent:cal.dim
+                        text:record.dataRow.enabled?"自动下载":"自动下载 · 已暂停"}
+                }
+                Item {Layout.fillWidth:true}
+            }
+            Label {
+                visible:!record.deleting;Layout.fillWidth:true;Layout.minimumWidth:0
+                text:record.dataRow.note;font.pixelSize:12;color:record.dataRow.unmatched?cal.warnInk:cal.dim
+                wrapMode:Text.Wrap;maximumLineCount:2
+            }
+        }
+        Row {
+            id:controls;spacing:6;anchors.right:parent.right;anchors.rightMargin:5
+            y:record.wrapActions?body.y+body.height+6:(parent.height-height)/2
+            Chip {
+                objectName:record.following?"":"watchStatus"
+                visible:!record.following&&!record.deleting&&!record.actions
+                text:record.dataRow.done?"已看完":"未看完";seen:!!record.dataRow.done;partial:!seen
+            }
+            Btn {
+                objectName:record.following?"":"undoWatch";visible:record.deleting
+                label:"撤销";foreground:cal.accent;onGo:cal.service.undoWatch(record.dataRow.ticket)
+            }
+            Btn {
+                objectName:record.following?"":"watchDone";visible:!record.following&&record.actions
+                size:12;label:record.dataRow.done?"标为未看完":"✓ 标为已看完"
+                fill:record.dataRow.done?cal.warnBg:cal.seenBg;foreground:record.dataRow.done?cal.warnInk:cal.seenInk
+                outline:cal.alpha(foreground,.28)
+                onGo:{const w=record.dataRow;cal.service.setWatchDone(w.date,w.id,w.episode,!w.done)}
+            }
+            RemoveBtn {
+                objectName:record.following?"":"deleteWatch";visible:!record.following&&record.actions
+                label:"删除";onGo:{const w=record.dataRow;cal.service.deferRemoval(w.date,w.id,w.episode)}
+            }
+            Btn {objectName:record.following?"editFollow":"";visible:record.following&&cal.planEditing;label:"编辑";size:12;onGo:editor.show(record.dataRow.edit)}
+            Btn {visible:record.following&&record.actions&&!!record.dataRow.unmatched;label:"重新匹配";size:12;onGo:cal.service.rematch(record.dataRow.key)}
+            Btn {
+                visible:record.following&&record.actions&&!record.dataRow.unmatched&&!!record.dataRow.rule&&!!cal.tracking
+                label:record.dataRow.enabled?"暂停下载":"恢复下载";size:12
+                onGo:cal.tracking.enable(record.dataRow.rule,!record.dataRow.enabled)
+            }
+            RemoveBtn {visible:record.following&&record.actions;label:"不再追";onGo:cal.service.hide(record.dataRow.key)}
+        }
+    }
     component Entry:RowLayout {
         id:entry
         property string title
@@ -111,7 +212,6 @@ Item {
         property color mark
         property string action
         property var webItem:null
-        property var watch:null
         signal go()
         spacing:10
         Rectangle {Layout.preferredWidth:4;Layout.fillHeight:true;radius:2;color:entry.mark}
@@ -119,32 +219,6 @@ Item {
             Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
             Label {Layout.fillWidth:true;text:entry.title;font.weight:Font.DemiBold}
             Label {Layout.fillWidth:true;text:entry.note;color:cal.dim;font.pixelSize:12;visible:text.length>0}
-        }
-        RowLayout {
-            visible:!!entry.watch;spacing:6
-            Label {objectName:"watchStatus";text:statusSwitch.checked?"已看完":"未看完";font.pixelSize:12;color:statusSwitch.checked?cal.seenInk:cal.warnInk}
-            C.Switch {
-                id:statusSwitch;objectName:entry.watch?"watchDone":""
-                checked:!!entry.watch?.done
-                Accessible.name:entry.title+" · 已看完"
-                implicitWidth:42;implicitHeight:32;padding:0
-                contentItem:Item {}
-                indicator:Rectangle {
-                    width:42;height:23;y:(statusSwitch.height-height)/2;radius:12
-                    color:statusSwitch.checked?cal.seenInk:(cal.day?"#b9c2d0":"#4a5260")
-                    border.width:statusSwitch.visualFocus?2:0;border.color:cal.accent
-                    Rectangle {
-                        width:17;height:17;radius:9;y:3;color:"white"
-                        x:3+19*statusSwitch.visualPosition
-                        Behavior on x {enabled:!statusSwitch.pressed&&!B.Theme.still;NumberAnimation {duration:B.Theme.fast}}
-                    }
-                }
-                HoverHandler {cursorShape:Qt.PointingHandCursor}
-                onToggled:{
-                    const w=entry.watch
-                    cal.service.setWatchDone(w.date,w.id,w.episode,checked)
-                }
-            }
         }
         Btn {objectName:entry.webItem?"editAir":"";visible:cal.planEditing&&!!entry.webItem;label:"编辑";size:12;onGo:editor.show(entry.webItem.edit)}
         Btn {visible:!!entry.webItem?.canMark;label:"已看";size:12;Accessible.name:"标为已看";onGo:cal.library.provider.markWeb(entry.webItem.ident,entry.webItem.season,entry.webItem.episode)}
@@ -338,7 +412,7 @@ Item {
                             }
                             Row {
                                 // Too small for chips: a dot per kind beside the date.
-                                visible:cell.room<1||cell.events.length>cell.room;x:32;y:13;spacing:2
+                                visible:cell.room<1;x:32;y:13;spacing:2
                                 Rectangle {visible:!!(cell.info.updates||[]).length;width:6;height:6;radius:3;color:cal.accent}
                                 Rectangle {visible:cell.hasPartial;width:6;height:6;radius:3;color:cal.warnInk}
                                 Rectangle {visible:cell.hasDone;width:6;height:6;radius:3;color:cal.seenInk}
@@ -367,7 +441,7 @@ Item {
             objectName:"calendarDetail"
             Layout.fillHeight:!cal.stacked
             Layout.fillWidth:cal.stacked
-            Layout.preferredWidth:cal.stacked?-1:Math.min(320,Math.max(260,cal.width*.28))
+            Layout.preferredWidth:cal.stacked?-1:Math.min(360,Math.max(260,cal.width*.30))
             Layout.preferredHeight:cal.stacked?Math.min(320,side.implicitHeight+32):-1
             radius:14;color:cal.panel;border.color:cal.line
             Flickable {
@@ -400,8 +474,7 @@ Item {
                         Label {text:"观看记录";color:cal.dim;font.pixelSize:12}
                         Repeater {
                             model:cal.watched
-                            Entry {required property var modelData;Layout.fillWidth:true
-                                watch:modelData;title:modelData.title;note:modelData.note;mark:modelData.done?cal.seenInk:cal.warnInk}
+                            DiaryRow {objectName:"watchRow"}
                         }
                     }
                     Label {visible:!cal.updates.length&&!cal.watched.length;text:"这天没有更新，也没有观看记录";color:cal.dim}
@@ -412,25 +485,11 @@ Item {
                         Label {text:"追番中";color:cal.dim;font.pixelSize:12}
                         Repeater {
                             model:cal.view.follows||[]
-                            RowLayout {
-                                required property var modelData
-                                Layout.fillWidth:true;spacing:8
-                                ColumnLayout {
-                                    Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
-                                    Label {Layout.fillWidth:true;text:modelData.title;font.weight:Font.DemiBold}
-                                    Label {Layout.fillWidth:true;text:modelData.note;font.pixelSize:12;wrapMode:Text.Wrap;maximumLineCount:2
-                                        color:modelData.unmatched?cal.warnInk:cal.dim}
-                                }
-                                Btn {objectName:"editFollow";visible:cal.planEditing;label:"编辑";size:12;onGo:editor.show(modelData.edit)}
-                                Btn {visible:!!modelData.unmatched;label:"重新匹配";size:12;onGo:cal.service.rematch(modelData.key)}
-                                Btn {visible:!modelData.unmatched&&!!modelData.rule&&!!cal.tracking;label:modelData.enabled?"暂停":"恢复";size:12
-                                    onGo:cal.tracking.enable(modelData.rule,!modelData.enabled)}
-                                Btn {visible:!modelData.unmatched&&!modelData.rule;label:"移除";size:12;onGo:cal.service.hide(modelData.key)}
-                            }
+                            DiaryRow {following:true;objectName:"followRow"}
                         }
                         Label {visible:!(cal.view.follows||[]).length;text:"还没有追番";color:cal.dim}
                     }
-                    Btn {objectName:"calendarTracking";visible:cal.canTrack;Layout.fillWidth:true;label:"追更管理…";onGo:cal.manageTracking()}
+                    Btn {objectName:"calendarTracking";visible:cal.canTrack;Layout.fillWidth:true;label:"自动下载规则…";onGo:cal.manageTracking()}
                 }
             }
         }

@@ -51,7 +51,7 @@ struct VoiceChecks {
             preview.setData(R"(import QtQuick
                 import "qrc:/ui" as B
                 B.MemberCard {
-                    width:184;viewMode:"auto";compact:false
+                    width:184;compact:false
                     person:({id:2,name:"模拟成员",talking:true});info:({session:1})
                     readonly property int frame:border.width
                 })",QUrl("qrc:/MemberPreview.qml"));
@@ -129,13 +129,15 @@ struct VoiceChecks {
         QTest::mouseMove(win,center(other));QTest::qWait(160);
         CHECK(get("memberRowMore2"));
         QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(get("memberRowMore2")));QTest::qWait(210);
-        CHECK(get("memberVolume2")&&get("成员显示"));
-        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(get("成员显示")));QTest::qWait(210);
+        CHECK(get("memberVolume2")&&!get("成员显示"));
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(180);
+        auto layout=get("memberLayout");CHECK(layout);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(layout));QTest::qWait(210);
         CHECK(get("卡片"));
         QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(get("卡片")));
         QTest::qWait(100);
         CHECK(self->height()==152&&desk.preferenceText("layout/memberView")=="cards");
-        CHECK(QMetaObject::invokeMethod(self,"viewRequested",Q_ARG(QString,"compact")));
+        CHECK(QMetaObject::invokeMethod(layout,"selectMode",Q_ARG(QString,"compact")));
         for(int id=9;id<=24;++id)v.users.remove(id);
         emit v.changed();QTest::qWait(130);
         CHECK(self->height()==46);
@@ -143,10 +145,10 @@ struct VoiceChecks {
         CHECK(side&&content);
         QTest::mouseMove(win,{12,24});
         desk.preference("light",true);
-        CHECK(QMetaObject::invokeMethod(self,"viewRequested",Q_ARG(QString,"auto")));
+        CHECK(QMetaObject::invokeMethod(layout,"selectMode",Q_ARG(QString,"auto")));
         talk();capture("members-light");
         CHECK(self->height()==152&&other->property("glowColor").value<QColor>()==QColor("#7357d6"));
-        CHECK(QMetaObject::invokeMethod(self,"viewRequested",Q_ARG(QString,"compact")));
+        CHECK(QMetaObject::invokeMethod(layout,"selectMode",Q_ARG(QString,"compact")));
         win->resize(1100,720);QTest::qWait(260);
         CHECK(content->x()==78);
         for(int i=0;i<2;++i){
@@ -159,9 +161,11 @@ struct VoiceChecks {
             CHECK(content->x()==(i?78:78+side->width()));
             capture(i?"channels-closed":"channels-open");
         }
+        const bool priorMic=v.mic;
         self->forceActiveFocus();
-        QTest::keyClick(win,Qt::Key_Return);
-        CHECK(!v.mic);
+        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(200);
+        CHECK(get("memberGain1")&&v.mic==priorMic);
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(180);
         other->forceActiveFocus();
         QTest::keyClick(win,Qt::Key_Return);
         CHECK(v.info()["peer"].toInt()==2&&!desk.setting("voiceCards"));

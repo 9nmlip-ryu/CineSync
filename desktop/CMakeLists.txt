@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CineSyncDesktop VERSION 1.3.1 LANGUAGES C CXX)
+project(CineSyncDesktop VERSION 1.3.2 LANGUAGES C CXX)
 include(voice_deps.cmake)
 option(CINESYNC_BETA "Enable solo lab" OFF)
 set(CMAKE_CXX_STANDARD 20)

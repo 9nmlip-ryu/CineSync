@@ -46,8 +46,6 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     tracker=new Tracker(this);
     subs=new Captions(this);
     journal=new Diary(this);
-    undoExpiry.setSingleShot(true);
-    connect(&undoExpiry,&QTimer::timeout,this,[this]{undoStack.clear();emit undoChanged();});
     changeDelay.setSingleShot(true);
     connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
         changedFolders.insert(dir);
@@ -263,16 +261,19 @@ Library::~Library(){
 
     verifier.waitForFinished();
 }
-void Library::offerUndo(QString text,std::function<bool()> restore){
+void Library::offerUndo(QString text,std::function<bool()> restore,int timeout){
     if(undoStack.size()>=16)undoStack.removeFirst();
-    undoStack.append(qMakePair(text,std::move(restore)));
-    undoExpiry.start(10000);emit undoChanged();
+    const int id=++undoId;
+    undoStack.append(UndoEntry{id,text,std::move(restore)});
+    QTimer::singleShot(timeout,Qt::PreciseTimer,this,[this,id]{
+        if(undoStack.removeIf([id](const UndoEntry &entry){return entry.id==id;}))emit undoChanged();
+    });
+    emit undoChanged();
 }
 void Library::undoRemoval(){
     if(undoStack.isEmpty()||quitting||draining)return;
-    auto restore=undoStack.takeLast().second;
+    auto restore=undoStack.takeLast().restore;
     if(!restore())notify("该条目已经更改，未覆盖新内容");
-    if(!undoStack.isEmpty())undoExpiry.start(10000);
     emit undoChanged();
 }
 bool Library::importDrop(const QList<QUrl> &urls){

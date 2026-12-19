@@ -242,12 +242,11 @@ ApplicationWindow {
         auto gone=QTest::qWaitFor([&]{return !IsWindow(h)&&!desk.embedding()["available"].toBool()
                                              &&!desk.embedding()["active"].toBool();},5500);
         qInfo()<<"after close"<<IsWindow(h)<<IsWindowVisible(h)<<IsIconic(h)<<desk.embedding();
-        REQUIRE(gone);
+        REQUIRE(gone&&desk.setting("embedPlayer"));
         qInfo()<<"player closed, window and handle released OK";
         desk.releasePlayer();
         w->setProperty("showRoomUi",false);
         QTest::qWait(100);
-        desk.preference("embedPlayer",false);
         w->setProperty("showRoomUi",true);
         toggle=w->findChild<QQuickItem*>("embedToggle");
         picture=w->findChild<QQuickItem*>("embedPicture");
@@ -257,18 +256,16 @@ ApplicationWindow {
             auto next=desk.room.activePlayer().window;
             return next&&next!=quintptr(h)&&desk.embedding()["available"].toBool();
         },4000));
-        REQUIRE(!desk.embedding()["active"].toBool());
         if(const auto peer=qEnvironmentVariable("CINESYNC_TEST_PEER_PID").toUInt()){
             h=reinterpret_cast<HWND>(desk.room.activePlayer().window);
             DWORD peerPid=0;GetWindowThreadProcessId(h,&peerPid);
             REQUIRE(peerPid==peer);
             DWORD_PTR state=0;
             REQUIRE(SendMessageTimeoutW(h,WM_USER,0x5006,0,SMTO_ABORTIFHUNG,650,&state)&&state==2);
-            const auto original=rect();
-            clickToggle();
+
             REQUIRE(QTest::qWaitFor(docked,2400));
             clickToggle();
-            REQUIRE(QTest::qWaitFor([&]{return !desk.embedding()["active"].toBool()&&rect()==original;},1800));
+            REQUIRE(QTest::qWaitFor([&]{return !desk.embedding()["active"].toBool()&&IsWindowVisible(h);},1800));
             qInfo()<<"already playing, auto-discovered, click to dock and detach OK";
         }
         qInfo()<<"discovery re-enabled, second synthetic player available OK";

@@ -27,17 +27,21 @@ button{cursor:pointer;font-weight:550;transition:background .105s, opacity .105s
 button:hover{background:var(--hover)}button:active{opacity:.78}button:disabled{opacity:.52;cursor:default}
 input,select,textarea{width:100%;background:var(--field);margin:4px 0;padding:8px 10px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-summary{cursor:pointer}details{margin-top:16px}details[open] summary{margin-bottom:8px}
+summary{cursor:pointer}details{margin-top:16px}details[open]>summary{margin-bottom:8px}
 .row{margin:8px 0}.row button{padding:4px 8px;font-size:13px}
-.primary,#save button{background:var(--accent);color:var(--on);border-color:transparent;font-weight:600}
-.primary:hover,#save button:hover{filter:brightness(1.06)}
+.primary,details#together>summary.primary{background:var(--accent);color:var(--on);border-color:transparent;font-weight:600}
+.primary:hover{filter:brightness(1.06)}
 .full{width:100%;margin-top:8px;min-height:40px}.danger,#error{color:var(--red)}
 summary{cursor:pointer}summary:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #nodesk>summary{list-style:none}#nodesk p{margin-bottom:0}
 #server,#save select{appearance:none;padding-right:24px;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 51%),linear-gradient(135deg,var(--dim) 50%,transparent 51%);background-size:5px 5px;background-position:right 13px center,right 8px center;background-repeat:no-repeat}
-#roomSummary{color:var(--text);font-weight:600}
-#together:not([open])>summary::after{content:"⌄";margin-left:6px}
-#save.inline ~ #live #bind{background:var(--btn);color:var(--accent);border-color:var(--accent)}
+#roomSummary{color:var(--ink);font-weight:600}
+details>summary{display:flex;align-items:center;justify-content:space-between;list-style:none}
+details>summary::-webkit-details-marker{display:none}
+details>summary::after{content:"⌄";margin-left:6px;transition:transform .12s}
+details[open]>summary::after{transform:rotate(180deg)}
+#separate{background:none;border:none;color:var(--dim);font-size:13px}
+#separate:hover{color:var(--accent)}
 #error:empty{display:none}#error{background:var(--card);padding:8px 12px;border-radius:10px}
 .warn{background:color-mix(in srgb,#f2b56b 16%,var(--card));color:var(--warn,#f2b56b);border-radius:10px;padding:8px 12px;font-size:13px;margin:8px 0}
 @media(prefers-color-scheme:light){.warn{--warn:#9a5410}}
@@ -54,16 +58,16 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
     (toolbar?'':modes)+
     '<div id="start" hidden>'+(toolbar?'<details id="together"><summary>一起看…</summary>'+modes:'')+'<div class="row" id="aliasRow"><small>房间昵称</small><span id="aliasText"></span><button id="editAlias" type="button">修改</button></div>'+
     '<div class="row" id="tabs"><button id="makeTab">创建房间</button><button id="joinTab">加入房间</button></div><select aria-label="同步服务器" id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建房间</button><textarea rows="2" id="link" aria-label="房间邀请链接" autocomplete="off" spellcheck="false" placeholder="粘贴房间邀请链接"></textarea><button class="primary full" id="join">加入网页房间</button>'+(toolbar?'</details>':'')+'</div>'+
-    '<div id="live" hidden><p id="roomSummary"></p><button class="full" id="separate" hidden>单独创建或加入网页房间</button><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="unbind">解除网页绑定</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">离开房间</button></div><p id="error" role="status"></p>'+
+    '<div id="live" hidden><p id="roomSummary"></p><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="unbind">解除网页绑定</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">离开房间</button><button class="full" id="separate" hidden>单独创建或加入网页房间</button></div><p id="error" role="status"></p>'+
     (toolbar?
-    '<details id="manage" hidden><summary>同步服务器</summary><div id="slist"></div><input id="sorigin" autocomplete="off" placeholder="服主提供的地址，如 sync.example.com">'+
+    '<details id="manage" hidden><summary>管理同步服务器</summary><div id="slist"></div><input id="sorigin" autocomplete="off" placeholder="服主提供的地址，如 sync.example.com">'+
     '<input id="scode" autocomplete="off" type="password" placeholder="建房码（没有可留空）"><button id="sadd" class="full">保存</button>'+
     '<div id="sconfirm" hidden><p id="sconfirmText"></p><button id="strust" class="primary full">确认信任并添加</button></div></details>':'')+'</section>';
   $('img').src=chrome.runtime.getURL('icon48.png');
   // The toolbar popup leads with the page's own actions; room buttons stay secondary there.
   if(toolbar){
     const prefs=document.createElement('details'),title=document.createElement('summary');
-    title.textContent='昵称和同步服务器';
+    title.textContent='房间设置';
     prefs.id='roomOptions';prefs.append(title,$('#aliasRow'),$('#server'));
     $('#tabs').before(prefs);
   }
@@ -230,8 +234,16 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
     $('#unbind').hidden=!desktop||s.bound==null;
     const count=s.active?s.members?.length:s.memberCount;
     const label=s.active?'独立网页房间':s.roomLabel||'同步观影';
-    const exitHint=desktop&&live&&!s.cloudDesktop?' · 请在桌面版离开房间':'';
-    $('#roomSummary').textContent=live?label+(count?' · '+count+' 人':'')+exitHint:'';
+    $('#roomSummary').title=desktop&&live&&!s.cloudDesktop?'请在桌面版离开房间':'';
+    $('#roomSummary').textContent=live?label+(count?' · '+count+' 人':''):'';
+    if(toolbar){
+      const section=$('section');
+      section.dataset.desktop=s.desktop?'yes':'no';
+      section.dataset.live=live?'yes':'no';
+      $('#bind').classList.toggle('primary',!!live&&!s.here);
+      $('#together summary').classList.toggle('primary',!s.desktop&&!live);
+      section.dispatchEvent(new Event('roomstatus'));
+    }
     $('#stop').hidden=!s.active&&!s.cloudDesktop;
     $('#stop').textContent='离开房间';
     $('#copy').hidden=!s.link;

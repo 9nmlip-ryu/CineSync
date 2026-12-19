@@ -87,11 +87,13 @@ void Diary::record(const QVariantMap &row,double position,double duration,bool d
             {"pos",int(position)},{"dur",int(duration)},{"done",done},{"at",now.toSecsSinceEpoch()},{"with",companions()}};
     }
     lib->prefs.setValue(key,list);
+    if(progressReady&&duration>0)progressCache[QString::number(id)]=qBound(0.,position/duration,1.);
     markSeen();
     // Progress shown on the home page moves at most once a minute.
     if(added||flipped||now.toSecsSinceEpoch()-lastBump>=60)bump();
 }
 void Diary::clearLog(){
+    removals.clear();progressReady=false;progressCache.clear();
     lib->prefs.remove("diary/webDone");
     lib->prefs.beginGroup("diary/log");
     const auto months=lib->prefs.childKeys();
@@ -218,6 +220,7 @@ QList<QVariantMap> Diary::subjects()const{
         if(rule["group"].toString().isEmpty())continue;
         const int season=qMax(1,rule["season"].toInt());
         const auto key=rule["group"].toString()+"#"+QString::number(season);
+        if(hidden.contains(hash(key))&&!rule["enabled"].toBool())continue;
         out[key]={{"key",key},{"title",rule["title"]},{"providerId",rule["providerId"]},{"season",season},
                   {"names",QStringList{rule["title"].toString()}+rule["aliases"].toStringList()},{"rule",id},{"enabled",rule["enabled"]},
                   {"anime",Titles::animated(rule["title"].toString())}};
@@ -284,16 +287,71 @@ int number(QString text){
 }
 }
 
+// Tickets live with the diary so changing the selected day or unloading
+// the calendar view cannot cancel a deletion or delete a different delegate.
+namespace {
+QString watchKey(QString date,int id,QString ep){
+    return date+"/"+QString::number(id)+"/"+ep;
+}
+}
+void Diary::deferRemoval(QString date,int id,QString episode){
+    const auto day=inputDate(date);
+    if(!day.isValid()||!id)return;
+    const auto key=watchKey(date,id,episode);
+    if(removals.contains(key))return;
+    const auto path=logPrefix+day.toString("yyyy-MM");
+    for(const auto &v:lib->prefs.value(path).toList()){
+        const auto e=v.toMap();
+        if(e["day"].toInt()!=day.day()||e["id"].toInt()!=id||e["ep"].toString()!=episode)continue;
+        const int ticket=++ticketId;
+        removals.insert(key,ticket);
+        QTimer::singleShot(6000,Qt::PreciseTimer,this,[=,this]{
+            if(removals.value(key)!=ticket)return;
+            removals.remove(key);
+            // Never discard a fresh playback event received during the grace period.
+            if(lib->prefs.value(path).toList().contains(v))removeWatch(date,id,episode);
+            else bump();
+        });
+        bump();return;
+    }
+}
+void Diary::undoWatch(int ticket){
+    if(ticket>0&&removals.remove(removals.key(ticket)))bump();
+}
+QVariantMap Diary::progress()const{
+    if(progressReady)return progressCache;
+    QVariantMap result;
+    lib->prefs.beginGroup("diary/log");
+    auto months=lib->prefs.childKeys();
+    lib->prefs.endGroup();
+    months.sort();
+    for(const auto &month:months)for(const auto &v:lib->prefs.value(logPrefix+month).toList()){
+        const auto e=v.toMap();
+        const double dur=e["dur"].toDouble();
+        if(!e["web"].toBool()&&dur>0)
+            result[e["id"].toString()]=qBound(0.,e["pos"].toDouble()/dur,1.);
+    }
+    progressReady=true;progressCache=result;
+    return result;
+}
+bool Diary::removeWatch(QString date,int id,QString episode){
+    return changeWatch(date,id,episode,false,true);
+}
 bool Diary::setWatchDone(QString date,int id,QString episode,bool done){
+    return changeWatch(date,id,episode,done,false);
+}
+bool Diary::changeWatch(QString date,int id,QString episode,bool done,bool remove){
     const auto day=inputDate(date);
     if(!day.isValid()||!id)return false;
     const auto path=logPrefix+day.toString("yyyy-MM");
     auto rows=lib->prefs.value(path).toList();
-    for(auto &row:rows){
-        auto e=row.toMap();
+    for(int index=0;index<rows.size();++index){
+        auto e=rows.at(index).toMap();
         if(e["id"].toInt()!=id||e["day"].toInt()!=day.day()||e["ep"].toString()!=episode)continue;
-        if(e["done"].toBool()==done)return true;
-        e["done"]=done;e["manualDone"]=true;row=e;
+        if(!remove&&e["done"].toBool()==done)return true;
+        removals.remove(watchKey(date,id,episode));
+        if(remove){rows.removeAt(index);progressReady=false;}
+        else {e["done"]=done;e["manualDone"]=true;rows[index]=e;}
         lib->prefs.setValue(path,rows);
         // Only this diary row changes. A different viewing may still count
         // towards the work's aggregate watched flag. Never move the resume point.
@@ -380,10 +438,13 @@ QVariantMap Diary::month(int year,int month)const{
         const auto [season,n]=episodeOf(e["ep"].toString());
         const auto work=e["work"].toString();
         const bool done=e["done"].toBool();
+        const auto date=first.addDays(e["day"].toInt()-1).toString(Qt::ISODate);
+        const QString note=done?QDateTime::fromSecsSinceEpoch(e["at"].toLongLong()).toString("M月d日 HH:mm"):
+            e["web"].toBool()?QStringLiteral("网页"):QStringLiteral("看到 ")+clock(e["pos"].toInt())+
+            (e["dur"].toInt()>0?" / "+clock(e["dur"].toInt()):QString());
         push(e["day"].toInt(),"watched",QVariantMap{{"title",work+episodeName(season,n)},{"short",work+shortCode(season,n)},
-            {"date",first.addDays(e["day"].toInt()-1).toString(Qt::ISODate)},{"episode",e["ep"].toString()},
-            {"note",(e["web"].toBool()?QStringLiteral("网页"):QStringLiteral("看到 ")+clock(e["pos"].toInt()))
-                +(e["with"].toStringList().isEmpty()?QString():" · 和 "+e["with"].toStringList().join("、")+" 一起")},
+            {"date",date},{"episode",e["ep"].toString()},{"note",note},
+            {"ticket",removals.value(watchKey(date,e["id"].toInt(),e["ep"].toString()))},
             {"id",e["id"]},{"done",done},{"with",e["with"]}});
     }
     QVariantList follows;
@@ -452,7 +513,6 @@ QVariantMap Diary::month(int year,int month)const{
                 if(aired[aired.size()-2].daysTo(aired.last())==7)note=QStringLiteral("每周")+weekdays[next.dayOfWeek()-1]+"更新 · "+note;
             }
         }else note="已全部播出";
-        if(!s["rule"].toString().isEmpty())note+=s["enabled"].toBool()?" · 自动下载":" · 已暂停";
         auto form=draft(closest);
         form["series"]=true;
         if(!plan.isEmpty()){
@@ -554,12 +614,19 @@ void Diary::rematch(QString key){
 void Diary::hide(QString key){
     auto hidden=lib->prefs.value("diary/hidden").toStringList();
     if(key.isEmpty()||hidden.contains(hash(key)))return;
+    const auto s=subject(key);
+    const auto rule=s["rule"].toString();
+    const bool resume=!rule.isEmpty()&&s["enabled"].toBool();
+    if(resume)lib->tracker->enable(rule,false);
+    const auto paused=lib->prefs.value("tracking/rules/"+rule);
     hidden<<hash(key);
-    lib->offerUndo("已从日历移除",[this,key]{
+    lib->offerUndo(resume?"已停止追番并暂停下载":"已停止追番",[this,key,rule,resume,paused]{
         auto current=lib->prefs.value("diary/hidden").toStringList();
         if(!current.removeAll(hash(key)))return false;
-        lib->prefs.setValue("diary/hidden",current);bump();return true;
-    });
+        lib->prefs.setValue("diary/hidden",current);
+        if(resume&&lib->prefs.value("tracking/rules/"+rule)==paused)lib->tracker->enable(rule,true);
+        bump();return true;
+    },6000);
     lib->prefs.setValue("diary/hidden",hidden);
     bump();
 }

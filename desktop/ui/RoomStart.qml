@@ -186,6 +186,7 @@ ColumnLayout {
             ColumnLayout {
                 id:createBox;anchors.fill:parent;anchors.margins:dialog.inlineView?21:0;spacing:12
                 Txt {visible:dialog.inlineView;text:"创建房间";font.pixelSize:18;font.bold:true}
+                Txt {visible:nickname.visible;text:"昵称";color:Theme.dim;font.pixelSize:Theme.textSmall}
                 Field {id:nickname;objectName:"roomNickname";visible:dialog.inlineView||!dialog.viaMumble
                     Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称";enabled:!dialog.busy}
                 Btn {

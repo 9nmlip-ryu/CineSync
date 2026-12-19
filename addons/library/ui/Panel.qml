@@ -14,7 +14,11 @@ Library {
     aliases:provider.aliases
     artwork:provider.artwork
     rows:provider.movies
-    summary:rows.length+" 项资源"
+    summary:{
+        let files=0,links=0
+        for(const w of found) for(const file of w.files) {if(file.web)++links;else ++files}
+        return workCount+" 部作品 · "+files+" 个文件"+(links?" · "+links+" 个在线入口":"")
+    }
     posters:provider.posters
     filterName:provider.filter
     status:provider.status

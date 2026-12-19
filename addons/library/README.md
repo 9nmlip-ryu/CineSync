@@ -1,6 +1,6 @@
 # 影视库原生模组
 
-CineSync v1.3.1，Windows x64，模组版本 1.2.1。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
+CineSync v1.3.2，Windows x64，模组版本 1.2.2。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
 
 1.1.2 改进附加内容和跨年份归组，并通过宿主的 media.catalogue 与 media.play 传递作品编号及规范化别名。开启自动图片和 Wikidata 查询后，模组按作品编号或已解析的中文片名查找元数据，向外部服务发送的查询不含文件路径。IMDb 编号使用 [P345](https://www.wikidata.org/wiki/Property:P345)，TMDB 电影和剧集分别使用 [P4947](https://www.wikidata.org/wiki/Property:P4947) 和 [P4983](https://www.wikidata.org/wiki/Property:P4983)。本地 titles.ini 缓存命中 90 天，无唯一结果 3 天。网络失败不写识别结果，已手动修正的文件优先。
 

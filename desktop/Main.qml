@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.3.1  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.3.2  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -608,10 +608,8 @@ ApplicationWindow {
             id:roomLobby;objectName:"roomLobby";anchors.fill:parent;anchors.margins:16
             visible:win.mode===2&&!win.room.online&&win.hasSync
             onVisibleChanged:if(visible&&roomStart&&!roomStart.openedSync&&!roomStart.busy)roomStart.openRoom(false)
-            B.Txt {x:22;height:64;text:"同步观影";font.pixelSize:B.Theme.textHeading}
-            Rectangle {y:64;width:parent.width;height:1;color:B.Theme.line}
             Flickable {
-                y:65;width:parent.width;height:Math.max(0,parent.height-y)
+                anchors.fill:parent
                 clip:true;boundsBehavior:Flickable.StopAtBounds;contentHeight:roomStart.implicitHeight+48
                 ScrollBar.vertical:B.Scroll {}
                 B.RoomStart {

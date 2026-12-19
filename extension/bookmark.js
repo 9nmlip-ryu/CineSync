@@ -6,7 +6,7 @@ async function bookmarkKey(host,title){
 function libraryCall(data){
   return new Promise((resolve,reject)=>{
     const s=new WebSocket('ws://127.0.0.1:52522');
-    const finish=r=>{clearTimeout(timer);s.close();r?resolve(r):reject(Error('请打开原生版 CineSync 并启用影视库'))};
+    const finish=r=>{clearTimeout(timer);s.close();r?resolve(r):reject(Error('请在桌面版启用影视库'))};
     const timer=setTimeout(()=>finish(),3000);
     s.onopen=()=>s.send(JSON.stringify(data));s.onerror=()=>finish();
     s.onmessage=e=>{try{finish(JSON.parse(e.data))}catch{finish()}};

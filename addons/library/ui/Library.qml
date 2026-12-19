@@ -68,6 +68,15 @@ Rectangle {
     readonly property color dim:B.Theme.dim||(day?"#536073":"#9aa3b2")
     readonly property color panel:B.Theme.card||(day?"#ffffff":"#161920")
     readonly property color line:B.Theme.stroke||(day?"#d8dee6":"#2a2f3a")
+    readonly property color seenBg:day?"#e1f2e9":"#192d26"
+    readonly property color seenInk:day?"#08784d":"#5fd69a"
+    readonly property color warnBg:day?"#fff4dc":"#2e2615"
+    readonly property color warnInk:day?"#8a5a00":"#f3c66b"
+    readonly property var progress:{
+        if(!diary||!local||!visible||!work?.series)return ({})
+        const revision=diary.revision
+        return diary.progress()
+    }
     readonly property color active:B.Theme.selected
     readonly property color accent:B.Theme.accent
     readonly property bool narrow:width<870
@@ -100,6 +109,16 @@ Rectangle {
     signal action(string key,int ident)
     signal search(string query)
     color:day?"#f3f5f8":"#0e1014"
+    function showDiaryItem(id) {
+        query.clear()
+        if(filterName!=="全部影片")action("clearFilter",0)
+        const match=works.find(w=>w.files.some(f=>f.ident===id))
+        if(!match){missingEntry.open();return}
+        switchPage(1);home=false;choose(match.id);fileId=id;reveal()
+        const index=items.findIndex(w=>w.id===match.id)
+        if(index>=0)shelf.positionViewAtIndex(index,GridView.Contain)
+    }
+    Controls.ToolTip {id:missingEntry;text:"该作品已不在影视库中";timeout:2200;anchors.centerIn:parent}
     function choose(id) {
         managedEpisode="";chosen=id;seasonId=-1;fileId=work?work.lastId:0
         if(work && query.text) {
@@ -113,7 +132,9 @@ Rectangle {
         Qt.callLater(function(){
             if(!picked)return
             let n=picked.season.entries.indexOf(picked.episode)
-            if(n>=0) episodes.positionViewAtIndex(n,ListView.Contain)
+            if(n<0||!episodes.visible){detailScroll.contentY=0;return}
+            const y=Math.floor(n/Math.max(1,Math.round(episodes.width/episodes.cellWidth)))*episodes.cellHeight
+            detailScroll.contentY=Math.max(0,Math.min(detailScroll.contentHeight-detailScroll.height,y-episodes.cellHeight))
         })
     }
     function activate(w) {home=false;choose(w.id);if(w.web)play()}
@@ -140,19 +161,21 @@ Rectangle {
         property string label
         property bool primary:false
         property bool selected:false
+        property bool seen:false
         property bool menu:false
         signal go()
         signal doubleGo()
         Behavior on color {ColorAnimation{duration:B.Theme.fast}}
         implicitWidth:txt.implicitWidth+(menu?18:0)+(page.narrow?15:22);implicitHeight:32;radius:10
-        color:primary?(hot.containsMouse?B.Theme.bright:B.Theme.brand):selected?page.active:hot.containsMouse?page.line:page.panel
-        border.color:activeFocus?page.accent:primary?color:page.line
+        color:seen?page.seenBg:primary?(hot.containsMouse?B.Theme.bright:B.Theme.brand):selected?page.active:hot.containsMouse?page.line:page.panel
+        border.color:activeFocus||selected?page.accent:seen?page.seenBg:primary?color:page.line
+        border.width:selected?2:1
         activeFocusOnTab:true
         Accessible.name:label;Accessible.role:Accessible.Button
         Keys.onReturnPressed:go()
         Row {
             anchors.centerIn:parent;spacing:6
-            Label {id:txt;anchors.verticalCenter:parent.verticalCenter;text:b.label;font.weight:Font.DemiBold;color:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
+            Label {id:txt;anchors.verticalCenter:parent.verticalCenter;text:b.label;font.weight:Font.DemiBold;color:b.seen?page.seenInk:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
             B.Icon {visible:b.menu;name:"down";size:12;tint:txt.color;opacity:.8;anchors.verticalCenter:parent.verticalCenter}
         }
         Hit {id:hot;onClicked:b.go();onDoubleClicked:b.doubleGo()}
@@ -361,7 +384,7 @@ Rectangle {
                                     }
                                     Rectangle {
                                         visible:page.posters && tile.modelData.favorite
-                                        x:7;y:7;width:24;height:24;radius:12;color:"#b00e1624"
+                                        anchors.right:parent.right;anchors.rightMargin:7;y:7;width:24;height:24;radius:12;color:"#b00e1624"
                                         Label {anchors.centerIn:parent;text:"★";color:"#ffc27e"}
                                     }
                                     FilmTitle {
@@ -480,35 +503,49 @@ Rectangle {
                                     captionPopup.present(page.selectedId,page.work.title,ids)
                                 }
                             }
-                            Btn {label:page.detailsWidth<428?"管理":"管理作品";onGo:page.manageFile(page.selectedId)}
+                            Btn {label:"管理";onGo:page.manageFile(page.selectedId)}
                         }
                         Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
                         Item {
-                            Layout.fillWidth:true;Layout.preferredHeight:seasons.contentWidth>seasons.width?53:42;Layout.leftMargin:12
+                            Layout.fillWidth:true;Layout.preferredHeight:seasons.visible&&seasons.contentWidth>seasons.width?53:42;Layout.leftMargin:12
                             visible:!!page.work&&(page.work.series||page.work.extraCount>0)
+                            Label {
+                                visible:!!page.work&&page.work.seasons.length===1
+                                anchors.verticalCenter:parent.verticalCenter
+                                width:Math.max(0,parent.width-(seasonTools.visible?seasonTools.width+18:0))
+                                text:visible?page.seasonLabel(page.work.seasons[0]):"";color:page.dim
+                            }
                             ListView {
+                                visible:!!page.work&&page.work.seasons.length>1
                                 id:seasons;anchors.fill:parent;anchors.rightMargin:seasonTools.visible?seasonTools.width+18:0;clip:true;orientation:ListView.Horizontal;spacing:6
                                 model:page.work?page.work.seasons:[]
                                 delegate:Btn {
                                     required property var modelData
                                     y:5;label:page.seasonLabel(modelData)
                                     selected:page.picked?page.picked.season.id===modelData.id:false
-                                    onGo:{page.seasonId=modelData.id;page.fileId=0;episodes.positionViewAtBeginning()}
+                                    onGo:{page.seasonId=modelData.id;page.fileId=0;detailScroll.contentY=0}
                                 }
                             }
                             DragBar {view:seasons;day:page.day;horizontal:true}
                             Btn {
-                                id:seasonTools;objectName:"trackSeason";label:"补集 / 追更"
+                                id:seasonTools;objectName:"trackSeason";label:"补集 / 自动下载"
                                 anchors.right:parent.right;anchors.rightMargin:11;anchors.verticalCenter:parent.verticalCenter
                                 visible:!!trackingPopup.service&&page.searchEnabled&&page.downloadEnabled&&!!page.work&&page.work.series&&!!page.file&&!page.file.web&&!!page.picked&&page.picked.season.id>0
                                 onGo:trackingPopup.present(page.selectedId)
                             }
                         }
+                        Flickable {
+                            id:detailScroll;Layout.fillWidth:true;Layout.fillHeight:true
+                            clip:true;boundsBehavior:Flickable.StopAtBounds
+                            contentWidth:width;contentHeight:detailBody.implicitHeight
+                            Controls.ScrollBar.vertical:Controls.ScrollBar {}
+                            ColumnLayout {
+                                id:detailBody;width:detailScroll.width;spacing:4
                         Item {
-                            Layout.fillWidth:true;Layout.fillHeight:true;Layout.leftMargin:12
+                            Layout.fillWidth:true;Layout.preferredHeight:episodes.contentHeight;Layout.leftMargin:12
                             visible:!!page.picked&&(page.work.series||page.picked.season.id===-2)
                             GridView {
-                                id:episodes;anchors.fill:parent;anchors.rightMargin:3;clip:true;boundsBehavior:Flickable.StopAtBounds
+                                id:episodes;interactive:false;anchors.fill:parent;anchors.rightMargin:3;clip:true;boundsBehavior:Flickable.StopAtBounds
                                 cellWidth:(width-12)/Math.max(2,Math.min(7,Math.floor((width-12)/78)));cellHeight:45
                                 model:StableRows {id:episodeRows;entries:page.picked?page.picked.season.entries:[];keyField:"key"}
                                 delegate:Item {
@@ -528,26 +565,31 @@ Rectangle {
                                             anchors.bottom:parent.bottom;anchors.right:parent.right;anchors.margins:3
                                         }
                                         selected:!!page.picked&&page.picked.episode.num===ep.modelData.num&&page.picked.episode.kind===ep.modelData.kind
-                                        label:(page.picked&&page.picked.season.id===-2?ep.modelData.label:(ep.modelData.kind?ep.modelData.kind+" ":"")+Series.pad(ep.modelData.num))+(ep.modelData.seen?"  √":"")
+                                        label:(page.picked&&page.picked.season.id===-2?ep.modelData.label:(ep.modelData.kind?ep.modelData.kind+" ":"")+Series.pad(ep.modelData.num))
+                                        seen:!!ep.modelData.seen
+                                        Rectangle {
+                                            objectName:"episodeProgress"+ep.index
+                                            readonly property real ratio:ep.modelData.files.reduce((max,f)=>Math.max(max,page.progress[f.ident]||0),0)
+                                            visible:!parent.seen&&ratio>0
+                                            x:4;y:parent.height-5;height:3;radius:1.5;width:Math.max(0,parent.width-8)*ratio;color:page.warnInk
+                                        }
                                         onGo:page.fileId=ep.modelData.files[0].ident
                                         onDoubleGo:{page.fileId=ep.modelData.files[0].ident;page.play()}
                                         Rectangle {visible:ep.modelData.files.length>1;width:5;height:5;radius:3;color:page.accent;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:5}
                                     }
                                 }
                             }
-                            DragBar {objectName:"episodeBar";view:episodes;day:page.day}
                         }
                         RowLayout {
                             Layout.fillWidth:true;Layout.leftMargin:14;Layout.rightMargin:14;Layout.preferredHeight:37
-                            Label {Layout.fillWidth:true;text:page.file&&page.file.web?"已收藏的观看入口":page.picked?page.picked.episode.label+"    /    "+page.versionCount+" 个版本":""}
+                            Label {Layout.fillWidth:true;text:page.file&&page.file.web?"已收藏的观看入口":page.picked?page.picked.episode.label+" · "+page.versionCount+" 个版本":""}
                             Btn {label:page.file&&page.file.web?"复制地址":"文件位置";onGo:page.action("folder",page.selectedId)}
                         }
                         Item {
                             Layout.fillWidth:true;Layout.leftMargin:12
-                            Layout.fillHeight:!!page.picked&&!page.work.series&&page.picked.season.id!==-2
-                            Layout.preferredHeight:Math.min(page.versionCount,Math.max(1,Math.floor(page.height/280)))*53
+                            Layout.preferredHeight:page.versionCount*51
                             ListView {
-                                id:versions;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
+                                id:versions;interactive:false;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
                                 model:StableRows {id:fileRows;entries:page.picked?page.picked.episode.files:[];keyField:"ident"}
                                 delegate:Rectangle {
                                     id:version;required property string rowKey;required property int index
@@ -555,9 +597,10 @@ Rectangle {
                                     objectName:"version"+index;width:versions.width-14;height:51
                                     readonly property bool selected:!!page.file && page.file.ident===modelData.ident
                                     color:selected?page.active:fileHit.containsMouse?page.line:page.panel
-                                    FilmTitle {x:10;y:5;width:parent.width-20;text:(version.selected? "√    ":"      ")+version.modelData.filename;color:version.selected?page.accent:page.ink;elide:Text.ElideMiddle}
+                                    Rectangle {x:8;y:7;width:3;height:parent.height-14;radius:1.5;visible:version.selected;color:page.accent}
+                                    FilmTitle {x:20;y:5;width:parent.width-32;text:version.modelData.filename;color:version.selected?page.accent:page.ink;elide:Text.ElideMiddle}
                                     Label {
-                                        x:30;y:27;font.pixelSize:12;width:parent.width-42;color:page.dim;elide:Text.ElideMiddle
+                                        x:20;y:27;font.pixelSize:12;width:parent.width-32;color:page.dim;elide:Text.ElideMiddle
                                         text:(version.modelData.size||"")+"   ·   "+
                                              (version.modelData.retainedDownload?"保留的下载原件   ·   ":version.modelData.downloadSource?"下载原件   ·   ":"")+
                                              (version.modelData.location||version.modelData.folder)
@@ -575,7 +618,8 @@ Rectangle {
                                     }
                                 }
                             }
-                            DragBar {objectName:"versionBar";view:versions;day:page.day}
+                        }
+                            }
                         }
                         Item {Layout.preferredHeight:10}
                     }

@@ -7,11 +7,9 @@ Rectangle {
     id:card
     required property var person
     required property var info
-    required property string viewMode
     required property bool compact
     property var shell:null
     signal chatRequested()
-    signal viewRequested(string mode)
     readonly property bool me:person.id===info.session
     readonly property string label:person.note||person.name||""
     readonly property string initial:{
@@ -52,13 +50,13 @@ Rectangle {
     activeFocusOnTab:true
     Accessible.role:Accessible.Button
     Accessible.name:label+(me?" 我":"")
-    Accessible.onPressAction:primary()
+    Accessible.onPressAction:me?openMenu():primary()
     Keys.onPressed:event=>{
         if(event.key===Qt.Key_Menu||(event.key===Qt.Key_F10&&(event.modifiers&Qt.ShiftModifier))){
             event.accepted=true;menu.popup(card,8,card.height-4)
         }else if(event.key===Qt.Key_Return||event.key===Qt.Key_Enter){
             event.accepted=true
-            if(!event.isAutoRepeat)primary()
+            if(!event.isAutoRepeat){if(me)openMenu();else primary()}
         }
     }
     HoverHandler {
@@ -223,12 +221,6 @@ Rectangle {
         MenuItem {visible:!card.me;height:visible?implicitHeight:0;text:card.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:voice.action("ignore",card.person.id)}
         MenuItem {visible:!card.me;height:visible?implicitHeight:0;text:card.person.friendMark?"取消好友标记":"标记为好友";onTriggered:voice.action("friend",card.person.id)}
         MenuItem {visible:!card.me;height:visible?implicitHeight:0;text:"成员详情与管理…";onTriggered:voice.action("person",card.person.id)}
-        MenuSeparator {}
-        ActionMenu {
-            title:"成员显示"
-            MenuItem {text:"自动";checkable:true;checked:card.viewMode==="auto";onTriggered:card.viewRequested("auto")}
-            MenuItem {text:"卡片";checkable:true;checked:card.viewMode==="cards";onTriggered:card.viewRequested("cards")}
-            MenuItem {text:"紧凑";checkable:true;checked:card.viewMode==="compact";onTriggered:card.viewRequested("compact")}
-        }
+
     }
 }

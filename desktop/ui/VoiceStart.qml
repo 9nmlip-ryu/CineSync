@@ -99,7 +99,7 @@ Flickable {
             id:actions
             MenuItem {text:"编辑";onTriggered:voice.server("edit",tile.server.id)}
             MenuItem {text:"复制地址";onTriggered:voice.server("copy",tile.server.id)}
-            MenuItem {text:"删除";onTriggered:voice.server("remove",tile.server.id)}
+            MenuItem {text:"移除";onTriggered:voice.server("remove",tile.server.id)}
         }
         ColumnLayout {
             id:box;anchors.fill:parent;anchors.margins:17;spacing:10

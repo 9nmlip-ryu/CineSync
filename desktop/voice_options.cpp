@@ -373,7 +373,7 @@ void Voice::options(QString op){
             if(!title.isEmpty())label=title+"  ·  "+label;
             if(config.value(key+"private").toBool())label="私人  ·  "+label;
             auto sub=menu.addMenu(label);
-            for(QString action:{"连接或编辑","身份与证书","移除入口"})sub->addAction(action)->setData(id);
+            for(QString action:{"连接或编辑","身份与证书","移除"})sub->addAction(action)->setData(id);
         }
         auto a=menu.exec(QCursor::pos());if(!a)return;
         if(a==add)return connectionDialog("",64738,-1,nick);
@@ -382,8 +382,8 @@ void Voice::options(QString op){
 #endif
         auto id=a->data().toString(),key="profiles/"+id+"/";
         if(a->text()=="身份与证书")return manageIdentity(id);
-        if(a->text()=="移除入口"){
-            if(QMessageBox::question(nullptr,"移除入口","移除此入口，保留身份备份？")==QMessageBox::Yes)config.remove(key.chopped(1));
+        if(a->text()=="移除"){
+            if(QMessageBox::question(nullptr,"移除","移除此入口，保留身份备份？")==QMessageBox::Yes)config.remove(key.chopped(1));
             emit profilesChanged();
             return;
         }
@@ -453,7 +453,7 @@ void Voice::serverAction(QString op,QString id){
         auto k="profiles/"+id+"/";
         if(op=="identity"){manageIdentity(id);return;}
         if(op=="remove"){
-            if(QMessageBox::question(nullptr,"移除入口","移除此入口并保留身份备份？")==QMessageBox::Yes){
+            if(QMessageBox::question(nullptr,"移除","移除此入口并保留身份备份？")==QMessageBox::Yes){
                 config.remove(k.chopped(1));emit profilesChanged();
             }
             return;

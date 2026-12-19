@@ -194,7 +194,7 @@ void Tracker::save(QVariantMap opts){
     if(!panel||lib->quitting||lib->draining)return;
     rule["enabled"]=true;rule["next"]=0;rule["status"]="等待自动检查";
     store(rule);offers.clear();
-    message="追更已开启，每 60 分钟检查一次。仅下载符合条件的新集。";
+    message="自动下载已开启，每 60 分钟检查一次。仅下载符合条件的新集。";
     notify();
     if(timer.isActive())QTimer::singleShot(100,this,&Tracker::poll);
 }
@@ -208,13 +208,13 @@ void Tracker::remove(QString key){
     const auto original=saved(key);
     if(original.isEmpty())return;
     if(job["id"]==key)cancel();
-    lib->offerUndo("已取消追更",[this,key,original]{
+    lib->offerUndo("已删除自动下载规则",[this,key,original]{
         if(lib->prefs.contains(prefix+key))return false;
         store(original);notify();return true;
     });
     lib->prefs.remove(prefix+key);lib->prefs.sync();
     if(selected["id"]==key){selected.clear();offers.clear();}
-    message="已取消追更，下载任务和文件均保留";notify();
+    message="已删除自动下载规则，下载任务和文件均保留";notify();
 }
 bool Tracker::allowed()const{
     if(lib->draining||lib->quitting||lib->offlineTransfers||lib->queuePaused||!lib->enabled()||

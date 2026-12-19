@@ -351,7 +351,6 @@ Item {
                 width:Math.min(parent.width-24,455)
                 spacing:13
                 RowLayout {B.Txt {text:"房间与连接";font.pixelSize:B.Theme.textHeading;Layout.fillWidth:true} B.Btn {symbol:"close";onClicked:roomPage.dismiss()}}
-                B.Txt {text:"选择局域网、Tailscale 或网页房间，两端各自播放";font.pixelSize:B.Theme.textSmall;color:B.Theme.dim}
                 RowLayout {
                     B.Btn {kind:"normal";text:"单机定时播放";enabled:!roomPage.info.connecting;onClicked:desk.roomMenu("solo")}
                     B.Btn {kind:"normal";text:"Tailscale 重建";onClicked:{desk.saveName(nickname.text);desk.roomMenu("tailscale")}}
@@ -380,7 +379,8 @@ Item {
             id:player;objectName:"playbackCard"
             anchors.bottom:parent.bottom;anchors.bottomMargin:32
             width:parent.width
-            height:!visible?0:roomPage.folded?50:152
+            readonly property bool splitTools:roomPage.embedded&&roomPage.embedState.available&&width<900
+            height:!visible?0:roomPage.folded?50:splitTools?187:152
             visible:!roomPage.saved("hallNoPlayer")
             Behavior on height {NumberAnimation{duration:B.Theme.motion;easing.type:Easing.OutCubic}}
             clip:true
@@ -454,7 +454,7 @@ Item {
                 }
                 // 全屏 acts on the picture, so it stays with the player controls.
                 Row {
-                    id:viewTools;anchors.right:parent.right;y:38+(52-32)/2;height:32;spacing:roomPage.small?2:4
+                    id:viewTools;anchors.right:parent.right;y:player.splitTools?90:38+(52-32)/2;height:32;spacing:roomPage.small?2:4
                     B.Btn {
                         anchors.verticalCenter:parent.verticalCenter
                         objectName:"playerFullscreen";visible:roomPage.embedded&&roomPage.embedState.available
@@ -464,12 +464,12 @@ Item {
                     B.Btn {
                         objectName:"closeEmbeddedPlayer";visible:roomPage.embedded&&roomPage.embedState.active
                         anchors.verticalCenter:parent.verticalCenter
-                        symbol:"close";size:16;tip:"关闭 PotPlayer";ink:B.Theme.dim
-                        onClicked:{desk.closeEmbeddedPlayer();desk.preference("embedPlayer",false)}
+                        text:"关闭 PotPlayer";pixels:B.Theme.textSmall;tip:"关闭播放器，保留嵌入偏好";ink:B.Theme.dim
+                        onClicked:desk.closeEmbeddedPlayer()
                     }
                 }
                 Row {
-                    id:sound;anchors.right:viewTools.left;anchors.rightMargin:viewTools.width>0?(roomPage.small?6:12):0
+                    id:sound;anchors.right:player.splitTools?parent.right:viewTools.left;anchors.rightMargin:!player.splitTools&&viewTools.width>0?(roomPage.small?6:12):0
                     y:38+(52-29)/2;height:29;spacing:roomPage.small?4:7
                     property int last:65
                     readonly property int level:roomPage.time.volume??-1

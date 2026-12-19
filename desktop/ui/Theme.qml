@@ -49,6 +49,8 @@ QtObject {
     readonly property color green: day ? "#08784d" : "#5fd69a"
     readonly property color whisper: day ? "#7357d6" : "#a98bff"
     readonly property color greenSoft: day ? "#e1f2e9" : "#192d26"
+    readonly property color dangerBg: day ? "#fce5e8" : "#331c1f"
+    readonly property color dangerInk: day ? "#ac2734" : "#ff8a8a"
     readonly property color red: day ? "#b5323e" : "#ff9386"
     readonly property color outline: colors.outline
     readonly property color bubble: day ? "#e9edf2" : "#1f232c"

@@ -74,6 +74,23 @@ Item {
                     model:["成员","聊天"];currentIndex:page.cards?0:1
                     onPicked:i=>{page.cards=i===0;desk.preference("voiceCards",page.cards)}
                 }
+                B.Btn {
+                    id:memberLayout;objectName:"memberLayout"
+                    visible:page.stateInfo.online&&page.cards
+                    text:"布局";menu:true;kind:"normal";tip:"成员显示";pixels:B.Theme.textSmall;implicitHeight:34
+                    function selectMode(mode:string) {
+                        desk.navigation("memberView",mode)
+                        page.memberView=mode
+                        voiceCards.contentY=0
+                    }
+                    onClicked:layoutMenu.popup(memberLayout,0,height+4)
+                    B.ActionMenu {
+                        id:layoutMenu
+                        MenuItem {text:"自动";checkable:true;checked:page.memberView==="auto";onTriggered:memberLayout.selectMode("auto")}
+                        MenuItem {text:"卡片";checkable:true;checked:page.memberView==="cards";onTriggered:memberLayout.selectMode("cards")}
+                        MenuItem {text:"紧凑";checkable:true;checked:page.memberView==="compact";onTriggered:memberLayout.selectMode("compact")}
+                    }
+                }
                 Flow {
                     id:target;objectName:"chatTarget";visible:page.stateInfo.online&&!page.cards
                     Layout.fillWidth:true;Layout.minimumWidth:110;spacing:4
@@ -99,7 +116,7 @@ Item {
                         }
                     }
                 }
-                B.Txt {text:"语音聊天";visible:!page.stateInfo.online;font.pixelSize:B.Theme.textHeading;Layout.fillWidth:true}
+                Item {visible:!page.stateInfo.online;Layout.fillWidth:true}
                 B.Btn {
                     objectName:"listenChip"
                     visible:page.stateInfo.online&&!page.cards&&(page.stateInfo.listeners.length>0||page.stateInfo.listenCount>0)
@@ -190,8 +207,6 @@ Item {
                             required property string rowKey
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
                             info:page.stateInfo;shell:page.shell;compact:voiceCards.compact
-                            viewMode:page.memberView
-                            onViewRequested:mode=>{desk.navigation("memberView",mode);page.memberView=mode;voiceCards.contentY=0}
                             width:Math.floor((cardFlow.width+cardFlow.spacing)/voiceCards.countAcross)-cardFlow.spacing
                             onChatRequested:{page.cards=false;desk.preference("voiceCards",false)}
                         }

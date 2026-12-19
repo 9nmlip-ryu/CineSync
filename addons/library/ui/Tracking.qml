@@ -54,8 +54,8 @@ Popup {
             anchors.fill:parent
             spacing:10
             RowLayout {
-                Btn {visible:panel.editing; text:"全部追更";enabled:!panel.s.busy;onClicked:panel.present(0)}
-                Line {font.pixelSize:19;font.bold:true;text:panel.editing?(panel.rule.title+"   ·   第 "+panel.rule.season+" 季"):"追更管理"}
+                Btn {visible:panel.editing; text:"全部规则";enabled:!panel.s.busy;onClicked:panel.present(0)}
+                Line {font.pixelSize:19;font.bold:true;text:panel.editing?(panel.rule.title+"   ·   第 "+panel.rule.season+" 季"):"自动下载规则"}
                 Btn {text:"关闭";onClicked:panel.close()}
             }
             Hint {
@@ -82,14 +82,14 @@ Popup {
             }
             Hint {
                 visible:panel.editing
-                text:"查缺从第 1 集开始。开启追更后，每小时检索已启用的内置来源，仅自动下载指定范围内符合条件的单集。"
+                text:"查缺从第 1 集开始。开启后，每小时检索已启用的内置来源，仅自动下载指定范围内符合条件的单集。"
                 wrapMode:Text.Wrap;elide:Text.ElideNone
             }
             RowLayout {
                 visible:panel.editing;enabled:!panel.s.busy
-                Btn {objectName:"saveTracking";text:panel.rule.enabled?"保存追更条件":"开启自动追更";kind:"normal";ink:Theme.accent;enabled:startAt.acceptableInput&&!!term.text.trim()&&(!endAt.text||endAt.acceptableInput)
+                Btn {objectName:"saveTracking";text:panel.rule.enabled?"保存条件":"开启自动下载";kind:"normal";ink:Theme.accent;enabled:startAt.acceptableInput&&!!term.text.trim()&&(!endAt.text||endAt.acceptableInput)
                     onClicked:{panel.picks=[];panel.service.save(panel.options())}}
-                Btn {visible:!!panel.rule.enabled;text:"暂停追更";onClicked:panel.service.enable(panel.rule.id,false)}
+                Btn {visible:!!panel.rule.enabled;text:"暂停下载";onClicked:panel.service.enable(panel.rule.id,false)}
                 Item {Layout.fillWidth:true}
                 Btn {text:"全选";visible:panel.rows.length>0&&!panel.stale;onClicked:panel.picks=panel.rows.slice(0,24).map((_,i)=>i)}
                 Btn {text:"下载所选 ("+panel.picks.length+")";kind:"primary";enabled:panel.picks.length>0&&!panel.stale
@@ -122,18 +122,18 @@ Popup {
                         }
                         ColumnLayout {
                             spacing:2;Layout.fillWidth:true;Layout.minimumWidth:0
-                            Line {font.bold:true;text:panel.editing?modelData.code+"   "+(modelData.episode<=panel.rule.last?"缺集":"新集")+"   ·   "+modelData.summary:modelData.title+"   ·   第 "+modelData.season+" 季   ·   "+(modelData.enabled?"追更中":"已暂停")}
+                            Line {font.bold:true;text:panel.editing?modelData.code+"   "+(modelData.episode<=panel.rule.last?"缺集":"新集")+"   ·   "+modelData.summary:modelData.title+"   ·   第 "+modelData.season+" 季   ·   "+(modelData.enabled?"自动下载":"已暂停")}
                             Hint {text:panel.editing?modelData.why:modelData.status||""}
                             Hint {visible:panel.editing;text:modelData.title||""}
                         }
                         Btn {visible:!panel.editing;text:"查看";onClicked:if(panel.service.select(modelData.id))panel.restore()}
                         Btn {visible:!panel.editing;text:modelData.enabled?"暂停":"恢复";onClicked:panel.service.enable(modelData.id,!modelData.enabled)}
-                        Btn {visible:!panel.editing;text:"取消追更";onClicked:panel.service.remove(modelData.id)}
+                        Btn {visible:!panel.editing;text:"删除规则";onClicked:panel.service.remove(modelData.id)}
                     }
                 }
                 ScrollBar.vertical: ScrollBar {}
                 Txt {anchors.centerIn:parent;color:Theme.dim;visible:list.count===0&&!panel.s.busy
-                    text:panel.editing?"查找缺集后可逐集选择推荐版本":"在本地剧集的季列表旁点击「补集 / 追更」"}
+                    text:panel.editing?"查找缺集后可逐集选择推荐版本":"在本地剧集的季列表旁点击「补集 / 自动下载」"}
             }
         }
     }

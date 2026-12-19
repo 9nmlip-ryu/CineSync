@@ -235,7 +235,7 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
         p.profile={{"uid",uid},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
                    {"tz",qBound(-720,o["tz"].toInt(),840)},{"src",o["src"].toString().left(20)},
                    {"offset",0},{"offset_on",false},{"requesting",false}};
-        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","1.3.1"}});
+        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","1.3.2"}});
         publish();
         if(!page.isEmpty()&&uid!=leader)send(s,{{"t","page"},{"from",leader},{"page",page}});
         if (!media.isEmpty() && uid!=leader) send(s,{{"t","media"},{"from",leader},{"data",media}});

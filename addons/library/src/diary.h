@@ -34,6 +34,10 @@ public:
     static bool finished(double position,double duration,double runtime,bool web);
     Q_INVOKABLE QVariantMap month(int year,int month)const;
     Q_INVOKABLE bool setWatchDone(QString date,int id,QString episode,bool done);
+    Q_INVOKABLE bool removeWatch(QString date,int id,QString episode);
+    Q_INVOKABLE void deferRemoval(QString date,int id,QString episode);
+    Q_INVOKABLE void undoWatch(int ticket);
+    Q_INVOKABLE QVariantMap progress()const;
     // Empty result means success. The plan snapshot is checked again before writing.
     Q_INVOKABLE QString editPlan(QVariantMap original,QVariantMap fields,bool restore);
     // 继续观看 on the host's home page: one card per work, newest first.
@@ -55,6 +59,11 @@ private:
     QStringList queue;
     QSet<QString> failed,unmatched;
     QVariantMap pending;
+    QHash<QString,int> removals;
+    mutable QVariantMap progressCache;
+    mutable bool progressReady=false;
+    int ticketId=0;
+    bool changeWatch(QString date,int id,QString episode,bool done,bool remove);
     int serial=0,running=0;
     qint64 lastBump=0;
     bool online=false;

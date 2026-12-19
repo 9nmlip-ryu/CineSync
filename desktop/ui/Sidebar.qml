@@ -191,7 +191,7 @@ Rectangle {
         MenuItem {text:"编辑服务器";onTriggered:voice.server("edit",rail.profile)}
         MenuItem {text:"身份与证书";onTriggered:voice.server("identity",rail.profile)}
         MenuItem {visible:Qt.platform.os==="windows";text:"从 Mumble 导入…";onTriggered:voice.importMumble()}
-        MenuItem {text:"移除入口";onTriggered:voice.server("remove",rail.profile)}
+        MenuItem {text:"移除";onTriggered:voice.server("remove",rail.profile)}
     }
     Item {
         id:sections
@@ -243,10 +243,10 @@ Rectangle {
                             size:13;tint:Theme.dim;Layout.preferredWidth:15
                         }
                         Icon {visible:!!row.channel;name:"speaker";size:18;tint:current?Theme.accent:Theme.dim}
-                        Rectangle {visible:!!row.active||!!row.profile;width:8;height:8;radius:4;color:row.active?Theme.green:Theme.dim}
+                        Rectangle {visible:!!row.active||!!row.profile;implicitWidth:8;implicitHeight:8;radius:4;color:row.active?Theme.green:Theme.dim}
                         Item {visible:!!row.person;implicitWidth:15}
                         Rectangle {
-                            visible:!!row.person;width:22;height:22;radius:11
+                            visible:!!row.person;implicitWidth:22;implicitHeight:22;radius:11
                             color:row.id===rail.talk.session?Theme.deep:["#396a68","#695386","#466089","#665986"][Number(row.id||0)%4]
                             Txt {anchors.centerIn:parent;text:row.name.slice(0,1);color:"#eef2f6";font.pixelSize:Theme.textCaption}
                             Image {anchors.fill:parent;visible:!!row.avatar;source:row.avatar?"data:image/jpeg;base64,"+row.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:44;sourceSize.height:44}

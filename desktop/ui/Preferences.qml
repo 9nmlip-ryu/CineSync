@@ -281,7 +281,7 @@ Item {
             }
             Btn {
                 visible:!row.bundled&&!row.removed&&(!row.dormant||row.subscribed)
-                kind:"normal";text:row.expanded?"收起":"更多"
+                kind:"normal";text:row.expanded?"收起":"组件"
                 onClicked:row.expanded=!row.expanded
             }
             Btn {
@@ -324,13 +324,28 @@ Item {
         Flow {
             visible:row.expanded&&!row.removed;enabled:!row.busy
             Layout.fillWidth:true;spacing:5
-            Btn {text:"取消订阅";visible:row.subscribed;onClicked:prefs.moduleDialog(row.manager,"unsubscribe",[row.key])}
-            Btn {text:"移除记录";visible:!!row.plugin&&!row.present&&!!row.manager;onClicked:prefs.moduleDialog(row.manager,"forget",[row.key])}
-            Btn {text:"更新源";visible:row.present&&!!row.plugin;onClicked:prefs.moduleDialog(row.plugin,"configureUpdates",[])}
-            Btn {text:row.plugin?.updateReady?"安装更新":"检查组件更新";visible:row.present&&!!row.plugin;onClicked:prefs.moduleDialog(row.plugin,row.plugin.updateReady?"applyRelease":"checkOnline",[])}
-            Btn {text:"本地组件更新";visible:row.present&&!!row.plugin;onClicked:prefs.moduleDialog(row.plugin,"openRelease",[])}
-            Btn {text:"回退";visible:row.present&&!!row.plugin?.canRollback;onClicked:prefs.moduleDialog(row.plugin,"rollback",[])}
+            Btn {text:row.plugin?.updateReady?"安装更新":"检查更新";kind:row.plugin?.updateReady?"primary":"normal"
+                visible:row.present&&!!row.plugin;onClicked:prefs.moduleDialog(row.plugin,row.plugin.updateReady?"applyRelease":"checkOnline",[])}
+            Btn {
+                menu:true;kind:"normal";text:"更多";onClicked:componentMenu.popup()
+                visible:!!row.plugin||row.subscribed
+                ActionMenu {
+                    id:componentMenu
+                    MoreItem {text:"更新源";visible:row.present&&!!row.plugin;onTriggered:prefs.moduleDialog(row.plugin,"configureUpdates",[])}
+                    MoreItem {text:"本地组件更新";visible:row.present&&!!row.plugin;onTriggered:prefs.moduleDialog(row.plugin,"openRelease",[])}
+                    MoreItem {text:"回退到上一版";visible:row.present&&!!row.plugin?.canRollback;onTriggered:prefs.moduleDialog(row.plugin,"rollback",[])}
+                    MenuSeparator {visible:row.present&&row.subscribed;height:visible?implicitHeight:0}
+                    MoreItem {text:"取消订阅";destructive:true;visible:row.subscribed;onTriggered:prefs.moduleDialog(row.manager,"unsubscribe",[row.key])}
+                    MoreItem {text:"移除记录";destructive:true;visible:!!row.plugin&&!row.present&&!!row.manager;onTriggered:prefs.moduleDialog(row.manager,"forget",[row.key])}
+                }
+            }
         }
+    }
+    component MoreItem:MenuItem {
+        property bool destructive:false
+        height:visible?implicitHeight:0
+        palette.text:destructive?Theme.dangerInk:Theme.ink
+        palette.highlightedText:destructive?Theme.dangerInk:Theme.ink
     }
     component SoundFlag:Flag {audioKey:true}
     component Level:Line {
@@ -699,7 +714,7 @@ Item {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.3.1  ·  "+(desk.betaBuild?"测试版":"正式版")
+                visible:prefs.page===10;title:"CineSync v1.3.2  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {
@@ -749,25 +764,25 @@ Item {
                                 RowLayout {
                                     Layout.fillWidth:true;spacing:4
                                     Txt {text:pkg.label;font.pixelSize:Theme.textSubtitle;Layout.maximumWidth:175}
-                                    Btn {
-                                        objectName:"subscription-"+pkg.id
-                                        visible:pkg.present&&(pkg.subscribed||pkg.defaultFeed)
-                                        enabled:!moduleGroup.manager.busy
-                                        text:pkg.subscribed?"已订阅":"恢复订阅"
-                                        tip:pkg.subscribed?"取消订阅，保留已安装的版本":"使用预装模组的官方地址检查更新"
-                                        Accessible.name:pkg.subscribed?"取消订阅":"恢复订阅"
-                                        pixels:Theme.textCaption;implicitHeight:24;ink:pkg.subscribed?Theme.dim:Theme.accent
-                                        onClicked:if(pkg.subscribed)prefs.moduleDialog(moduleGroup.manager,"unsubscribe",[pkg.id])
-                                                  else moduleGroup.manager.restoreSubscription(pkg.id)
-                                    }
+                                    Txt {visible:pkg.present&&pkg.subscribed;text:"已订阅";color:Theme.dim;font.pixelSize:Theme.textCaption}
                                     Item {Layout.fillWidth:true}
                                 }
                                 Txt {Layout.fillWidth:true;text:pkg.status+"  ·  v"+pkg.version+(pkg.latest?"  →  v"+pkg.latest:"");color:pkg.enabled&&pkg.present?Theme.accent:Theme.dim;font.pixelSize:Theme.textCaption}
                             }
-                            Btn {objectName:"checkUpdate-"+pkg.id;kind:"normal";visible:pkg.present&&pkg.subscribed;enabled:!moduleGroup.manager.busy&&!pkg.ready;text:pkg.ready?"待重启":pkg.latest?"获取更新":"检查更新";onClicked:moduleGroup.manager.refresh(pkg.id)}
-                            Btn {kind:"normal";visible:pkg.rollback;text:"回滚";onClicked:moduleGroup.manager.manage(pkg.id,"rollback")}
-                            Btn {kind:"normal";objectName:"toggleLocalAddon-"+pkg.id;visible:pkg.present;text:pkg.enabled?"停用":"启用";onClicked:moduleGroup.manager.manage(pkg.id,"toggle")}
-                            Btn {kind:"normal";objectName:"installLocalAddon-"+pkg.id;text:pkg.present?"卸载":"安装";enabled:!moduleGroup.manager.busy;onClicked:prefs.moduleDialog(moduleGroup.manager,"manage",[pkg.id,pkg.present?"remove":"install"])}
+                            Btn {objectName:"checkUpdate-"+pkg.id;kind:pkg.latest&&!pkg.ready?"primary":"normal";visible:pkg.present&&pkg.subscribed;enabled:!moduleGroup.manager.busy&&!pkg.ready;text:pkg.ready?"待重启":pkg.latest?"安装更新":"检查更新";onClicked:moduleGroup.manager.refresh(pkg.id)}
+                            Btn {
+                                objectName:"more-"+pkg.id;kind:"normal";menu:true;text:"更多";enabled:!moduleGroup.manager.busy
+                                onClicked:workspaceMenu.popup()
+                                ActionMenu {
+                                    id:workspaceMenu
+                                    MoreItem {objectName:"toggleLocalAddon-"+pkg.id;visible:pkg.present;text:pkg.enabled?"停用":"启用";onTriggered:moduleGroup.manager.manage(pkg.id,"toggle")}
+                                    MoreItem {visible:pkg.rollback;text:"回退到上一版";onTriggered:moduleGroup.manager.manage(pkg.id,"rollback")}
+                                    MoreItem {objectName:"restore-"+pkg.id;visible:pkg.present&&!pkg.subscribed&&pkg.defaultFeed;text:"恢复订阅";onTriggered:moduleGroup.manager.restoreSubscription(pkg.id)}
+                                    MenuSeparator {visible:pkg.present;height:visible?implicitHeight:0}
+                                    MoreItem {objectName:"subscription-"+pkg.id;visible:pkg.present&&pkg.subscribed;text:"取消订阅";destructive:true;onTriggered:prefs.moduleDialog(moduleGroup.manager,"unsubscribe",[pkg.id])}
+                                    MoreItem {objectName:"installLocalAddon-"+pkg.id;text:pkg.present?"卸载":"安装";destructive:pkg.present;onTriggered:prefs.moduleDialog(moduleGroup.manager,"manage",[pkg.id,pkg.present?"remove":"install"])}
+                                }
+                            }
                         }
                         Txt {
                             Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:Theme.textCaption

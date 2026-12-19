@@ -16,38 +16,54 @@ async function bookmarkToolbar(tab){
   panel.hidden=false;title.value=proposed.title;cat.value=proposed.category;
   // The page's own action comes first: right under the status, above the room controls.
   const section=document.querySelector('main section'),rule=section?.querySelector('hr');
-  if(rule){rule.after(panel);panel.classList.add('inline');
-    for(const id of ['#create','#join'])section.querySelector(id).classList.remove('primary');
-    btn.classList.add('primary');}
-  panel.querySelector('span').textContent=proposed.episode+'  '+host.slice(0,26);
-  note.textContent=proposed.basis+' · 仅更新集数和观看链接';
-  btn.disabled=tracking.disabled=true;
+  rule.after(panel);panel.classList.add('inline');
+  for(const id of ['#create','#join'])section.querySelector(id).classList.remove('primary');
+  panel.querySelector('span').textContent=new URL(tab.url).hostname.replace(/^www\./i,'');
   const key=await bookmarkKey(host,proposed.title);
-  let existing=0;
-  try{
-    const r=await libraryCall({op:'lookup',key,title:proposed.title});
-    if(r.id<0){
-      existing=r.id;title.value=r.title;cat.value=r.category;
-      tracking.checked=r.tracking!==false;
-      btn.textContent='更新观看入口';note.textContent='已收藏'+(r.episode?' · '+r.episode:'')+' · 回看旧集不会自动回退';
-    }else if(r.suggested&&proposed.basis!=='网页类型'&&cat.value===proposed.category){
-      cat.value=r.suggested;note.textContent=r.basis+' · 仅保存当前页面链接';
-    }
-  }catch(e){note.textContent=e.message;}
-  btn.disabled=tracking.disabled=false;
+  let existing=0,connected=false,busy=false,generation=0;
+  function render(){
+    btn.disabled=tracking.disabled=!connected||busy;
+    btn.classList.toggle('primary',connected&&section.dataset.live!=='yes');
+    note.hidden=!connected;
+  }
+  async function changed(){
+    const online=section.dataset.desktop==='yes';
+    if(connected===online){render();return;}
+    connected=online;
+    const request=++generation;
+    busy=online;
+    render();
+    if(!online)return;
+    note.textContent=proposed.basis+' · 仅更新集数和观看链接';
+    try{
+      const r=await libraryCall({op:'lookup',key,title:proposed.title});
+      if(request!==generation)return;
+      if(r.id<0){
+        existing=r.id;if(title.value===proposed.title)title.value=r.title;
+        if(cat.value===proposed.category)cat.value=r.category;
+        tracking.checked=r.tracking!==false;
+        btn.textContent='更新观看入口';note.textContent='已收藏'+(r.episode?' · '+r.episode:'')+' · 回看旧集不会自动回退';
+      }else if(r.suggested&&proposed.basis!=='网页类型'&&cat.value===proposed.category){
+        cat.value=r.suggested;note.textContent=r.basis+' · 仅保存当前页面链接';
+      }
+    }catch(e){if(request===generation)note.textContent=e.message;}
+    finally{if(request===generation){busy=false;render();}}
+  }
+  section.addEventListener('roomstatus',changed);
+  void changed();
   tracking.onchange=async()=>{
     if(!existing)return;
-    btn.disabled=tracking.disabled=true;
+    busy=true;render();
     try{
       const r=await libraryCall({op:'tracking',id:existing,key,tracking:tracking.checked});
       if(!r.ok)throw Error('设置未保存，请检查桌面版是否已更新');
       note.textContent=tracking.checked?'已开启自动追集 · 仅在桌面影视库运行时更新':'已关闭自动追集';
     }catch(e){tracking.checked=!tracking.checked;note.textContent=e.message;}
-    finally{btn.disabled=tracking.disabled=false;}
+    finally{busy=false;render();;}
   };
   btn.onclick=async()=>{
     if(!title.value.trim()||!cat.value){note.textContent='请确认片名和分类';return;}
-    btn.disabled=tracking.disabled=true;
+    busy=true;render();
     try{
       const current=await chrome.tabs.get(tab.id);
       if(current.url!==tab.url)throw Error('页面已经切换，请重新打开弹窗');
@@ -56,6 +72,6 @@ async function bookmarkToolbar(tab){
       if(r.conflict&&confirm('已有同名作品，更新它的观看地址？'))r=await libraryCall({...data,id:r.conflict});
       if(!r.ok)throw Error(r.error||'未保存，可修改作品名后重试');
       existing=r.id;note.textContent='已保存到影视库 · 本地资源';btn.textContent='更新观看入口';
-    }catch(e){note.textContent=e.message;}finally{btn.disabled=tracking.disabled=false}
+    }catch(e){note.textContent=e.message;}finally{busy=false;render();}
   };
 }

@@ -416,7 +416,10 @@ static int workspaceUpdates(QApplication &app,const QString &home,const QString 
         CHECK(manager.subscriptions().contains(id)==subscribed);
         CHECK(listed()["subscribed"].toBool()==subscribed&&net.urls.isEmpty());
         CHECK(control("checkUpdate")&&control("checkUpdate")->isVisible()==subscribed);
-        if(subscribed)CHECK(control("subscription")->property("text")=="已订阅");
+        auto openMore=[&](QString which){
+            return control("more")&&QMetaObject::invokeMethod(control("more"),"clicked")&&
+                QTest::qWaitFor([&]{return control(which)&&control(which)->isVisible();},1500);
+        };
         if(phase==0){
             CHECK(desk.workspace()&&state.value(source)==url);
             CHECK(manager.manage(id,"toggle"));
@@ -433,14 +436,15 @@ static int workspaceUpdates(QApplication &app,const QString &home,const QString 
             CHECK(manager.pending().contains(id)&&state.value(key+"staged").toByteArray()==header(fresh));
             CHECK(state.value(key+"index").toByteArray()==header(old)&&listed()["ready"].toBool());
             CHECK(!desk.workspace()&&state.value(key+"disabled").toBool());
-            CHECK(QMetaObject::invokeMethod(control("subscription"),"clicked"));
+            CHECK(openMore("subscription")&&control("subscription")->property("text")=="取消订阅");
+            CHECK(QMetaObject::invokeMethod(control("subscription"),"triggered"));
             // The confirmation is deferred until the delegate's click handler returns.
             CHECK(manager.subscriptions().contains(id));
             CHECK(QTest::qWaitFor([&]{return !manager.subscriptions().contains(id);},3000));
         }else if(phase==2){
-            CHECK(!desk.workspace()&&control("subscription")->property("text")=="恢复订阅");
+            CHECK(!desk.workspace()&&openMore("restore")&&control("restore")->property("text")=="恢复订阅");
             manager.refresh("");CHECK(net.urls.isEmpty());
-            CHECK(QMetaObject::invokeMethod(control("subscription"),"clicked")&&settle());
+            CHECK(QMetaObject::invokeMethod(control("restore"),"triggered")&&settle());
             CHECK(net.urls.size()==1&&net.urls.first()==QUrl(url)&&manager.status().contains("已是最新"));
         }else if(phase==3){
             manager.refresh(id);CHECK(settle());
