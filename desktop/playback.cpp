@@ -51,7 +51,8 @@ static LRESULT CALLBACK receive(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
 static QString queryPath(HWND reply,HWND hwnd,QString &actual) {
     actual.clear();
     DWORD_PTR out=0;
-    SendMessageTimeoutW(hwnd,WM_USER,fileRequest,reinterpret_cast<LPARAM>(reply),SMTO_ABORTIFHUNG,400,&out);
+    if(!SendMessageTimeoutW(hwnd,WM_USER,fileRequest,reinterpret_cast<LPARAM>(reply),
+                            SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT,400,&out))return {};
     MSG msg;
     while (PeekMessageW(&msg,reply,0,0,PM_REMOVE)) DispatchMessageW(&msg);
     return QDir::fromNativeSeparators(actual);
@@ -154,25 +155,38 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
 }
 // Read-only hint. dispatch() still verifies the bound window and file, and
 // rereads both status and position before a change can be published.
-bool potControlHint(quintptr window,PotReading last,qint64 now){
+PotHint potControlHint(quintptr window,PotReading last,qint64 now,bool readPosition){
     auto h=reinterpret_cast<HWND>(window);
-    if(!h||last.changed<0)return false;
+    if(!h||last.changed<0)return {};
     constexpr UINT flags=SMTO_ABORTIFHUNG|SMTO_BLOCK;
     DWORD_PTR status=0,position=0;
-    if(!SendMessageTimeoutW(h,WM_USER,0x5006,0,flags,12,&status)||(status!=1&&status!=2))return false;
-    if((status==2)!=last.moving)return true;
-    if(!SendMessageTimeoutW(h,WM_USER,0x5004,0,flags,12,&position)||qintptr(position)<0)return false;
-    return last.needsPoll(status==2,position/1000.,now);
+    if(!SendMessageTimeoutW(h,WM_USER,0x5006,0,flags,12,&status)||(status!=1&&status!=2))return {};
+    if((status==2)!=last.moving)return {true};
+    if(!readPosition)return {};
+    if(!SendMessageTimeoutW(h,WM_USER,0x5004,0,flags,12,&position)||qintptr(position)<0)return {};
+    return {last.needsPoll(status==2,position/1000.,now),position/1000.,now};
 }
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation) {
     auto hwnd=reinterpret_cast<HWND>(target.window);
     if (epoch->load()!=generation || !IsWindow(hwnd)) return {};
-    QString actual;
-    HWND reply=receiver(actual);
-    if (!reply) return {};
-    const bool match=queryPath(reply,hwnd,actual).compare(target.path,Qt::CaseInsensitive)==0;
-    DestroyWindow(reply);
-    if (!match) return {};
+    // Keep a reply window on its owning pool thread. Verify the path on
+    // every command and full poll, including when the HWND was reused.
+    struct PathReceiver {
+        QString path;
+        HWND reply=receiver(path);
+        ~PathReceiver(){if(reply)DestroyWindow(reply);}
+    };
+    thread_local PathReceiver channel;
+    if(!channel.reply)channel.reply=receiver(channel.path);
+    if(!channel.reply)return {};
+    const auto path=queryPath(channel.reply,hwnd,channel.path);
+    if(path.isEmpty()){
+        // A late synchronous COPYDATA must never wait for an idle pool thread.
+        DestroyWindow(channel.reply);
+        channel.reply=nullptr;
+        return {};
+    }
+    if(path.compare(target.path,Qt::CaseInsensitive)!=0)return {};
     bool ok=true;
     auto message=[&](WPARAM op,LPARAM param=0) {
         DWORD_PTR value=0;

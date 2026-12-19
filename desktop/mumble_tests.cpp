@@ -267,6 +267,15 @@ static int simultaneousEight(){
     CHECK(until([&]{return allAt(40);}));
     for(int pos=50;pos<=120;++pos)peers.front()->seek(pos);
     CHECK(until([&]{return allAt(120);}));
+    // No common server sequence on the plugin bus. Check a tie without
+    // allowing an authoritative heartbeat to conceal the losing operation.
+    for(auto &r:peers)r->correct=false;
+    peers.front()->setLocked(false);
+    CHECK(until([&]{for(auto &r:peers)if(r->info()["locked"].toBool())return false;return true;}));
+    peers[1]->seek(190);peers[2]->seek(245);
+    CHECK(until([&]{return allAt(245)||allAt(190);}));
+    peers[3]->seek(310);
+    CHECK(until([&]{return allAt(310);}));
     CHECK(hub.dropped==0&&hub.oversize==0);
     std::cout<<"eight simultaneous joins and coalesced seeks OK\n";
     return 0;

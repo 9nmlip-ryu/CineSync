@@ -1,4 +1,6 @@
+#include <QStyleHints>
 #include "library.h"
+#include "diary.h"
 #include "organize.h"
 #include "apm.h"
 #include <random>
@@ -240,6 +242,23 @@ int main(int argc,char **argv){
             item["url"]=bad;ENSURE(!call(item)["ok"].toBool());
         }
         ENSURE(web.movies().size()==1);
+        auto journal=qobject_cast<Diary*>(web.diary());
+        ENSURE(journal);
+        const int webId=saved["id"].toInt();
+        const auto today=QDate::currentDate();
+        const auto date=today.toString(Qt::ISODate);
+        web.markWeb(webId,2,1);web.markWeb(webId,2,2);
+        ENSURE(journal->setWatchDone(date,webId,"S02E01",false));
+        ENSURE(!journal->webDone(webId,20001)&&journal->webDone(webId,20002));
+        web.markWeb(webId,2,1);
+        const auto yesterday=today.addDays(-1);
+        QSettings logs(dir+"/online/native.ini",QSettings::IniFormat);
+        const auto path="diary/log/"+yesterday.toString("yyyy-MM");
+        auto rows=logs.value(path).toList();
+        rows<<QVariantMap{{"id",webId},{"day",yesterday.day()},{"web",true},{"ep","S02E01"},{"done",true}};
+        logs.setValue(path,rows);
+        ENSURE(journal->setWatchDone(date,webId,"S02E01",false));
+        ENSURE(journal->webDone(webId,20001)&&journal->webDone(webId,20002));
     }
     {
         Library web(dir+"/online","");web.scan();
@@ -348,10 +367,27 @@ int main(int argc,char **argv){
     ENSURE(!engine.rootObjects().isEmpty());
     auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());ENSURE(win);win->show();QTest::qWait(160);qInfo()<<"Loaded";
     auto before=win->size();ENSURE(before==QSize(1180,810));
-    // Below 1200 px the channel column folds by itself; a toggle overrides it until the width crosses back.
-    ENSURE(win->property("narrowWindow").toBool()&&win->property("channelsFolded").toBool());
-    QMetaObject::invokeMethod(win,"toggleChannels");ENSURE(!win->property("channelsFolded").toBool());
-    win->resize(1300,810);QTest::qWait(60);ENSURE(!win->property("narrowWindow").toBool());
+    auto content=win->findChild<QQuickItem*>("pageContent");
+    auto sidebar=win->findChild<QQuickItem*>("channelSidebar");
+    ENSURE(content&&sidebar&&win->property("channelsFolded").toBool());
+    win->resize(1100,700);win->requestActivate();QTest::qWait(120);
+    const auto area=content->width();
+    QTest::keyClick(win,Qt::Key_B,Qt::ControlModifier);
+    ENSURE(QTest::qWaitFor([&]{return win->property("floatingOpen").toBool()&&sidebar->x()>=77;},1500));
+    ENSURE(content->x()==78&&content->width()==area);
+    if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("rail-floating.png");
+    QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(90);
+    ENSURE(win->property("channelsFolded").toBool());
+    QMetaObject::invokeMethod(win,"toggleChannels");QTest::qWait(180);
+    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPoint(980,350));
+    ENSURE(win->property("channelsFolded").toBool()&&content->width()==area);
+    win->resize(1400,810);
+    ENSURE(QTest::qWaitFor([&]{return content->x()>360;},1400));
+    ENSURE(!win->property("narrowWindow").toBool());
+    win->resize(1280,672);QTest::qWait(170);
+    ENSURE(!win->findChild<QQuickItem*>("railModulesCaption")->isVisible());
+    auto outputButton=win->findChild<QQuickItem*>("gainOutput");
+    ENSURE(outputButton&&outputButton->mapToScene({0,outputButton->height()}).y()<=672);
     win->resize(before);QTest::qWait(60);ENSURE(win->property("channelsFolded").toBool());
     // The rest of this test drives the channel column at 1180 and 795 px.
     win->setProperty("autoFoldChannels",false);QTest::qWait(60);ENSURE(!win->property("channelsFolded").toBool());
@@ -390,8 +426,7 @@ int main(int argc,char **argv){
     // appears as an active task and the icon goes away once scanning ends.
     auto railLight=item("activity-@0");
     ENSURE(QTest::qWaitFor([&]{return !railLight->isVisible();},5000));
-    click(item("foldModules"));
-    ENSURE(win->property("entryFold").toBool());
+    ENSURE(item("railModulesCaption")->isVisible()&&!find("moduleDivider"));
     QSettings testSources(dir+"/native.ini",QSettings::IniFormat);
     const auto priorRoots=testSources.value("roots");
     testSources.setValue("roots",QStringList{dir+"/Mixed"});
@@ -400,13 +435,55 @@ int main(int argc,char **argv){
     if(priorRoots.isValid())testSources.setValue("roots",priorRoots);
     else testSources.remove("roots");
     testSources.sync();
-    auto shortcut=item("mini-@0");
+    auto shortcut=item("libraryTab");
     ENSURE(shortcut->isVisible()&&shortcut->property("tip").toString().contains("扫描"));
     ENSURE(!win->property("libraryOpen").toBool());
     click(shortcut);
-    ENSURE(win->property("mode").toInt()==0&&win->property("entryFold").toBool());
-    click(item("foldModules"));QTest::qWait(60);
+    ENSURE(win->property("mode").toInt()==0);QTest::qWait(360);
     auto lib=item("library");ENSURE(lib&&warnings.isEmpty());
+    // Exercise the watch toggle and schedule editor through the actual lazy-loaded page and popup.
+    {
+        const auto now=QDateTime::currentDateTime();
+        const auto path="diary/log/"+now.toString("yyyy-MM");
+        testSources.setValue(path,QVariantList{QVariantMap{{"id",93421},{"day",now.date().day()},
+            {"work","Fixture"},{"group","diary-ui"},{"ep","S01E03"},{"pos",600},{"dur",1250},{"at",now.toSecsSinceEpoch()}}});
+        testSources.sync();
+        click(item("calendarTab"));QTest::qWait(180);
+        ENSURE(item("calendarPage")->isVisible());
+        auto dayCell=[&]{return item("calendarDay"+QString::number(now.date().day()));};
+        ENSURE(!item("watchDone")->property("checked").toBool()&&dayCell()->property("hasPartial").toBool());
+        ENSURE(item("watchStatus")->property("text")=="未看完");
+        if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-partial.png");
+        auto sw=item("watchDone");
+        const auto from=sw->mapToScene({9,16}).toPoint();
+        QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,from);
+        for(int dx:{12,18,24})QTest::mouseMove(win,from+QPoint(dx,0),20);
+        QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,from+QPoint(24,0));
+        QTest::qWait(100);
+        ENSURE(item("watchStatus")->property("text")=="已看完");
+        ENSURE(item("watchDone")->property("checked").toBool()&&dayCell()->property("hasDone").toBool()&&!dayCell()->property("hasPartial").toBool());
+        ENSURE(testSources.value(path).toList().first().toMap()["pos"].toInt()==600);
+        if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-watch.png");
+        click(item("watchDone"));ENSURE(!item("watchDone")->property("checked").toBool()&&!dayCell()->property("hasDone").toBool()&&dayCell()->property("hasPartial").toBool());
+        ENSURE(!item("editFollow")->isVisible());
+        item("calendarPage")->setProperty("planEditing",true);QTest::qWait(60);
+        click(item("editFollow"));
+        if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-plan.png");
+        ENSURE(item("diaryTitle")->property("text")=="Fixture");
+        item("diaryTime")->setProperty("text","25:99");
+        click(item("diarySave"));ENSURE(item("diaryError")->isVisible());
+        item("diaryTime")->setProperty("text","18:40");
+        click(item("diarySave"));QTest::qWait(100);
+        item("calendarPage")->setProperty("planEditing",false);QTest::qWait(60);
+        ENSURE(!item("editAir")->isVisible()&&!item("editFollow")->isVisible());
+        item("calendarPage")->setProperty("planEditing",true);QTest::qWait(60);
+        click(item("editAir"));
+        ENSURE(item("diaryTime")->property("text")=="18:40");
+        click(item("diaryRestore"));ENSURE(item("diaryError")->isVisible());
+        click(item("diaryRestore"));QTest::qWait(120);
+        ENSURE(!find("editAir"));
+        testSources.remove(path);
+    }
     click(item("searchTab"));ENSURE(lib->property("online").toBool());
     ENSURE(item("searchTerm")->mapToScene({0,0}).y()>140&&item("searchTerm")->mapToScene({0,0}).y()<win->height()-80);
     QVariantList releases;
@@ -637,10 +714,14 @@ int main(int argc,char **argv){
         QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,start+delta);QTest::qWait(270);
     };
     // Right strip: clicking the open entry closes the panel and the chat takes its room.
-    auto chatCard=item("roomChatCard");const auto withPanel=chatCard->width();
+    auto chatCard=item("roomChatCard");
+    // The spring may still be settling from the earlier window resize.
+    auto settled=[&]{return qAbs(chatCard->width()-stage->property("mainWidth").toReal())<=1;};
+    ENSURE(QTest::qWaitFor(settled,850));
+    const auto withPanel=chatCard->width();
     click(item("seatsTab"));QTest::qWait(320);
     ENSURE(desk.setting("hallMembersFold")&&!find("roomPanel")->isVisible()&&chatCard->width()>withPanel);
-    click(item("timeTab"));QTest::qWait(320);
+    click(item("timeTab"));ENSURE(QTest::qWaitFor(settled,850));
     ENSURE(!desk.setting("hallMembersFold")&&item("roomPanel")->isVisible()&&qAbs(chatCard->width()-withPanel)<=1);
     openHall();ENSURE(item("seatD5")->isVisible());
     dragPoint(item("hallDivider"),QPoint(-30,0));
@@ -791,6 +872,16 @@ int main(int argc,char **argv){
     });
     desk.shellOptions("addServer");
     ENSURE(serverSaved&&!desk.voice.profiles().isEmpty()&&!desk.voice.info()["busy"].toBool());
+    QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(100);
+    ENSURE(item("roomLobby")&&item("roomLobby")->isVisible());
+    ENSURE(item("roomInvitation")->isVisible()&&!item("roomMethod")->isVisible());
+    for(auto window:app.allWindows())ENSURE(window->objectName()!="connectionWindow"||!window->isVisible());
+    click(item("roomAdvanced"));
+    ENSURE(item("roomMethod")->isVisible());
+    item("roomMethod")->setProperty("currentIndex",5);
+    QTest::qWait(100);
+    ENSURE(item("syncHost")->isVisible()&&!item("joinVoice")->isVisible());
+    QMetaObject::invokeMethod(win,"resizePanel");
     QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(100);
     bool syncFields=false;
     for(auto window:app.allWindows())if(window->objectName()=="connectionWindow"&&window->isVisible()){

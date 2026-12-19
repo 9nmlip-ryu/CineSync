@@ -22,6 +22,28 @@ static DWORD potProcess(HWND h) {
     GetWindowThreadProcessId(h,&pid);
     return pid;
 }
+// The skin, including any docked playlist, is drawn inside the top-level
+// window. Locate the video container, not the renderer (which may letterbox).
+static bool videoInsets(HWND pot,QMargins &insets){
+    RECT frame{};
+    if(!GetWindowRect(pot,&frame))return false;
+    for(auto child=GetWindow(pot,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+        const auto style=GetWindowLongPtrW(child,GWL_STYLE);
+        if((style&(WS_VISIBLE|WS_CLIPSIBLINGS|WS_CLIPCHILDREN))!=(WS_VISIBLE|WS_CLIPSIBLINGS))continue;
+        wchar_t name[64]={};
+        RECT r{};
+        if(!GetClassNameW(child,name,64)||wcsncmp(name,L"AfxWnd",6)!=0||!GetWindowRect(child,&r))continue;
+        if(r.right-r.left<80||r.bottom-r.top<45||r.top<frame.top||r.left<frame.left||
+           r.right>frame.right||r.bottom>frame.bottom||r.left-frame.left>(frame.right-frame.left)/2)continue;
+        insets=QMargins(r.left-frame.left,r.top-frame.top,frame.right-r.right,frame.bottom-r.bottom);
+        return true;
+    }
+    return false;
+}
+static void restoreRegion(HWND pot,const QByteArray &saved){
+    HRGN original=saved.isEmpty()?nullptr:ExtCreateRegion(nullptr,DWORD(saved.size()),reinterpret_cast<const RGNDATA*>(saved.constData()));
+    if(!SetWindowRgn(pot,original,TRUE)&&original)DeleteObject(original);
+}
 #endif
 
 bool Desktop::snapAvailable() const {
@@ -42,7 +64,6 @@ void Desktop::embedPlayer(qreal x,qreal y,qreal width,qreal height) {
         snapTimer=new QTimer(this);
         snapTimer->setInterval(60);
         connect(snapTimer,&QTimer::timeout,this,&Desktop::placePlayer);
-        connect(&room,&Room::changed,this,[this]{if(snap.held)placePlayer();else emit embeddingChanged();});
         connect(qApp,&QCoreApplication::aboutToQuit,this,&Desktop::releasePlayer);
         if(primary){
             for(auto signal:{&QWindow::xChanged,&QWindow::yChanged,&QWindow::widthChanged,&QWindow::heightChanged})
@@ -68,6 +89,7 @@ void Desktop::freePlayer() {
 #ifdef Q_OS_WIN
     auto pot=reinterpret_cast<HWND>(snap.window);
     if(snap.pid&&potProcess(pot)==snap.pid){
+        if(!snap.clip.isNull())restoreRegion(pot,snap.originalRegion);
         SetWindowLongPtrW(pot,GWL_STYLE,snap.style);
         SetWindowLongPtrW(pot,GWL_EXSTYLE,snap.exStyle);
         SetWindowPos(pot,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_SHOWWINDOW|SWP_ASYNCWINDOWPOS);
@@ -79,6 +101,7 @@ void Desktop::freePlayer() {
         }
     }
 #endif
+    snap.clip={};snap.chrome={};snap.originalRegion.clear();
     snap.window=0;snap.pid=0;snap.placement.clear();snap.placed={};snap.full=false;snap.shown=false;
 }
 
@@ -116,6 +139,16 @@ void Desktop::placePlayer() {
         WINDOWPLACEMENT wp{};wp.length=sizeof(wp);
         if(!GetWindowPlacement(pot,&wp)){finish();return;}
         snap.placement=QByteArray(reinterpret_cast<const char*>(&wp),sizeof(wp));
+        snap.originalRegion.clear();snap.clip={};snap.chrome={};
+        if(auto original=CreateRectRgn(0,0,0,0)){
+            if(GetWindowRgn(pot,original)!=ERROR){
+                const auto size=GetRegionData(original,0,nullptr);
+                snap.originalRegion.resize(size);
+                if(size&&!GetRegionData(original,size,reinterpret_cast<RGNDATA*>(snap.originalRegion.data())))snap.originalRegion.clear();
+            }
+            DeleteObject(original);
+        }
+        videoInsets(pot,snap.chrome);
         snap.style=GetWindowLongPtrW(pot,GWL_STYLE);
         snap.exStyle=GetWindowLongPtrW(pot,GWL_EXSTYLE);
         if(IsIconic(pot)||IsZoomed(pot))ShowWindowAsync(pot,SW_SHOWNOACTIVATE);
@@ -126,20 +159,45 @@ void Desktop::placePlayer() {
     const qreal ratio=primary->devicePixelRatio();
     POINT corner{LONG(qRound(snap.area.x()*ratio)),LONG(qRound(snap.area.y()*ratio))};
     ClientToScreen(main,&corner);
-    const QRect wanted(corner.x,corner.y,qRound(snap.area.width()*ratio),qRound(snap.area.height()*ratio));
+    const QRect picture(corner.x,corner.y,qRound(snap.area.width()*ratio),qRound(snap.area.height()*ratio));
     RECT now{};GetWindowRect(pot,&now);
     const QRect current(now.left,now.top,now.right-now.left,now.bottom-now.top);
     // PotPlayer's own fullscreen or maximize: leave it alone until it comes back.
     MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
     GetMonitorInfoW(MonitorFromWindow(pot,MONITOR_DEFAULTTONEAREST),&monitor);
     const auto &m=monitor.rcMonitor;
+    const bool wasFull=snap.full;
     snap.full=IsZoomed(pot)||(current!=snap.placed&&now.left<=m.left&&now.top<=m.top&&now.right>=m.right&&now.bottom>=m.bottom);
-    if(snap.full){snap.shown=true;finish();return;}
-    const bool show=wanted.width()>=8&&wanted.height()>=8&&primary->isVisible()&&
+    if(snap.full){
+        if(!snap.clip.isNull()){restoreRegion(pot,snap.originalRegion);snap.clip={};}
+        snap.shown=true;finish();return;
+    }
+    if(wasFull){
+        // Fullscreen transitions can rebuild the skinned top-level frame.
+        SetWindowLongPtrW(pot,GWL_STYLE,snap.style&~qintptr(WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX));
+        SetWindowLongPtrW(pot,GWL_EXSTYLE,(snap.exStyle|WS_EX_TOOLWINDOW)&~qintptr(WS_EX_APPWINDOW));
+        snap.placed={};
+    }
+    // Do not measure while an asynchronous resize is pending. Re-evaluate
+    // after it settles, including after a skin, DPI or playlist change.
+    if(current==snap.placed&&!IsIconic(pot))videoInsets(pot,snap.chrome);
+    const auto wanted=picture.marginsAdded(snap.chrome);
+    const bool show=picture.width()>=8&&picture.height()>=8&&primary->isVisible()&&
                     primary->visibility()!=QWindow::Minimized&&primary->visibility()!=QWindow::Hidden&&!covered(primary,snap.area);
     if(!show){
         if(IsWindowVisible(pot))SetWindowPos(pot,nullptr,0,0,0,0,SWP_HIDEWINDOW|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
         snap.shown=false;finish();return;
+    }
+    const QRect clip(QPoint(snap.chrome.left(),snap.chrome.top()),picture.size());
+    RECT bounds{};
+    const auto shape=GetWindowRgnBox(pot,&bounds);
+    if(clip!=snap.clip||shape!=SIMPLEREGION||bounds.left!=clip.x()||bounds.top!=clip.y()||
+       bounds.right!=clip.right()+1||bounds.bottom!=clip.bottom()+1){
+        auto region=CreateRectRgn(clip.x(),clip.y(),clip.right()+1,clip.bottom()+1);
+        if(region){
+            if(SetWindowRgn(pot,region,TRUE))snap.clip=clip;
+            else DeleteObject(region);
+        }
     }
     // Keep PotPlayer directly above the main window and below anything that is above both,
     // including CineSync's own dialogs.
@@ -156,6 +214,17 @@ void Desktop::placePlayer() {
         SetWindowPos(pot,reorder?(above?above:HWND_TOP):nullptr,wanted.x(),wanted.y(),wanted.width(),wanted.height(),flags);
     snap.placed=wanted;snap.shown=true;
     finish();
+#endif
+}
+
+void Desktop::closeEmbeddedPlayer(){
+#ifdef Q_OS_WIN
+    const auto handle=snap.window;
+    auto pot=reinterpret_cast<HWND>(handle);
+    const auto pid=snap.pid;
+    if(!snap.held||!pid||handle!=room.activePlayer().window||potProcess(pot)!=pid)return;
+    releasePlayer();
+    if(potProcess(pot)==pid)PostMessageW(pot,WM_CLOSE,0,0);
 #endif
 }
 

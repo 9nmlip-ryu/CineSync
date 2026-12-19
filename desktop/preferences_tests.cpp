@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTcpServer>
 
 #define CHECK(c) do{if(!(c)){qCritical()<<"Failed"<<__LINE__<<#c;return false;}}while(false)
 
@@ -48,6 +49,29 @@ struct VoiceChecks {
         win->show();
         QTest::qWait(280);
         auto get=[&](QString name){return findVisible(win->contentItem(),name);};
+        auto tab=get("voiceTab");auto card=win->findChild<QObject*>("connectionCard");
+        CHECK(tab&&card&&!win->findChild<QObject*>("brandButton")&&get("homeTab"));
+        CHECK(get("homeTab")->y()==10&&get("homeTab")->mapToScene(QPointF()).y()<tab->mapToScene(QPointF()).y());
+        const auto center=tab->mapToScene(tab->boundingRect().center()).toPoint();
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
+        v.speaking.insert(3);v.unread[-1]=7;v.mic=false;emit v.changed();
+        CHECK(tab->property("count")==7&&tab->property("pulse").toBool()&&get("railMicMuted"));
+        QTest::mouseMove(win,center);QTest::qWait(460);
+        CHECK(!card->property("visible").toBool());
+        QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,center);QTest::qWait(100);
+        CHECK(card->property("visible").toBool());
+        CHECK(QMetaObject::invokeMethod(card,"close"));
+        QTest::mouseMove(win,QPoint(18,24));QTest::qWait(100);
+        CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(230);
+        QTest::mouseMove(win,center);QTest::qWait(520);
+        CHECK(card->property("visible").toBool());
+        if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(qEnvironmentVariable("CINESYNC_VOICE_SHOT"));
+        QTest::mouseMove(win,QPoint(18,24));CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));
+        v.speaking.remove(3);v.mic=true;emit v.changed();
+        QTest::qWait(380);QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center);
+        QTest::qWait(240);
+        CHECK(win->property("mode")==3&&tab->property("count")==0&&!tab->property("pulse").toBool());
+        QTest::mouseMove(win,QPoint(18,24));
         auto tree=get("voiceTree");
         CHECK(tree&&tree->property("count").toInt()>48);
         CHECK(QMetaObject::invokeMethod(tree,"positionViewAtEnd"));
@@ -113,6 +137,95 @@ struct VoiceChecks {
         QTest::qWait(260);
         CHECK(get("voiceTree")&&get("movieSection")&&qAbs(tree->height()-normalHeight)<1);
         CHECK(refresh(desk,win));
+        desk.room.leave();
+        win->resize(1280,760);
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+        QTest::qWait(350);
+        CHECK(get("roomLobby")&&get("channelRoomBanner")&&get("createRoomNow")&&get("joinRoomNow"));
+        CHECK(!get("syncHost")&&!get("roomMethod"));
+        const auto folder=QFileInfo(qEnvironmentVariable("CINESYNC_VOICE_SHOT")).absolutePath();
+        auto snapshot=[&](QString file){
+            if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(folder+"/"+file+".png");
+        };
+        snapshot("room-offline");
+        v.leave();
+        QTest::qWait(300);
+        win->resize(1280,760);
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+        win->resize(1280,760);
+        QTest::qWait(320);
+        CHECK(get("voiceStart")&&get("temporaryServer")&&get("addVoiceServer")&&!get("recentServer"));
+        snapshot("voice-empty");
+        for(int i=0;i<3;++i){
+            const QString host=QString("voice%1.example").arg(i);
+            const QString k="profiles/"+v.profileKey(host,64738)+"/";
+            v.config.setValue(k+"server",host);
+            v.config.setValue(k+"name","小刘");
+            v.config.setValue(k+"port",64738);
+            v.config.setValue(k+"title",QStringList{"同步影院","朋友的服务器","东京节点"}.at(i));
+            v.config.setValue(k+"lastChannel","放映厅");
+        }
+        v.config.setValue("server","voice1.example");v.config.setValue("port",64738);
+        v.host="voice2.example";v.port=64738;v.notice="需要密码";v.passwordNeeded=true;
+        emit v.profilesChanged();emit v.changed();QTest::qWait(300);
+        CHECK(get("recentServer")&&get("serverTile")&&get("重新验证密码")&&get("addVoiceServer"));
+        CHECK(findVisible(get("recentServer"),"朋友的服务器"));
+        snapshot("voice-offline");
+        v.passwordNeeded=false;v.pending=QString(64,'a');emit v.changed();QTest::qWait(140);
+        CHECK(get("已核对指纹，信任并连接")&&!get("重新验证密码"));
+        snapshot("voice-trust");
+        v.pending.clear();v.notice.clear();emit v.changed();QTest::qWait(120);
+        CHECK(!get("已核对指纹，信任并连接")&&get("recentServer"));
+        snapshot("voice-saved");
+        // Exercise the actual form buttons, restricting both listeners to loopback.
+        desk.room.discoverPlayers=false;
+        auto press=[&](const QString &key){
+            auto item=get(key);if(!item)return false;
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,item->mapToScene(item->boundingRect().center()).toPoint());
+            QTest::qWait(160);
+            return true;
+        };
+        CHECK(press("movieTab")&&get("roomLobby")&&press("roomAdvanced"));
+        CHECK(get("roomMethod")&&get("roomStart"));
+        get("roomStart")->setProperty("addresses",QStringList{"127.0.0.1"});
+        get("roomMethod")->setProperty("currentIndex",3);
+        QTest::qWait(100);
+        CHECK(get("roomInterface")&&get("roomInterface")->property("currentText")=="127.0.0.1");
+        QTcpServer reserve;
+        CHECK(reserve.listen(QHostAddress::LocalHost,0));
+        CHECK(get("roomPort"));
+        get("roomPort")->setProperty("text",QString::number(reserve.serverPort()));
+        reserve.close();
+        CHECK(press("createRoomNow")&&QTest::qWaitFor([&]{return desk.room.online();},2500));
+        CHECK(desk.room.invitation().startsWith("cinesync://127.0.0.1:"));
+        Room applicant;
+        applicant.join("小林",desk.room.invitation());
+        CHECK(QTest::qWaitFor([&]{return applicant.online()&&desk.room.info()["members"].toList().size()==2;},2500));
+        auto lamp=get("movieLamp");
+        CHECK(lamp&&get("navRail"));
+        const auto normal=lamp->property("color").value<QColor>();
+        const auto busy=get("navRail")->property("busyColor").value<QColor>();
+        CHECK(normal.isValid()&&busy.isValid()&&normal!=busy);
+        win->resize(1280,760);QTest::qWait(400);
+        snapshot("rail-idle");
+        applicant.requestLead(true);
+        CHECK(QTest::qWaitFor([&]{return lamp->property("color").value<QColor>()==busy;},2000));
+        CHECK(!desk.room.info()["waiting"].toBool());
+        QTest::qWait(230);
+        snapshot("rail-request");
+        applicant.requestLead(false);
+        CHECK(QTest::qWaitFor([&]{return lamp->property("color").value<QColor>()==normal;},2000));
+        applicant.leave();
+        desk.room.leave();
+        Room guestHost;
+        guestHost.host("Test","127.0.0.1",0);
+        CHECK(QTest::qWaitFor([&]{return guestHost.online();},2500));
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+        QTest::qWait(300);
+        CHECK(get("roomInvitation"));
+        get("roomInvitation")->setProperty("text",guestHost.invitation());
+        CHECK(press("joinRoomNow")&&QTest::qWaitFor([&]{return desk.room.online();},2500));
+        desk.room.leave();guestHost.leave();
         CHECK(warnings.isEmpty());
         qInfo()<<"PASS voice tree updates, listener changes, filtering and rapid section clicks";
         return true;

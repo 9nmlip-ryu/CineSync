@@ -199,7 +199,6 @@ void Library::eventFromHost(QString topic,QVariantMap data){
             const bool end=duration>0&&pos>=duration*.96;
             const bool done=Diary::finished(pos,duration,0,false);
             prefs.setValue(key+"position",end?0.:pos);
-            if(done)prefs.setValue(key+"seen",true);
             journal->record(decorate(v.toMap()),pos,duration,done);
             prefs.sync();break;
         }
@@ -325,7 +324,8 @@ void Library::scanFolders(QStringList dirs) {
         indexedRows.clear();indexedDirs.clear();
         tracker->indexed(false);
         watchFolders({});library.clear();subs->index();
-        note="添加目录后即可搜索本机影片";
+        // The empty page already offers 添加目录; no hint in the footer.
+        note.clear();
         render();
         return;
     }

@@ -235,13 +235,17 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
         p.profile={{"uid",uid},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
                    {"tz",qBound(-720,o["tz"].toInt(),840)},{"src",o["src"].toString().left(20)},
                    {"offset",0},{"offset_on",false},{"requesting",false}};
-        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","1.2.6"}});
+        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","1.3.0"}});
         publish();
         if(!page.isEmpty()&&uid!=leader)send(s,{{"t","page"},{"from",leader},{"page",page}});
         if (!media.isEmpty() && uid!=leader) send(s,{{"t","media"},{"from",leader},{"data",media}});
         return;
     }
     const bool lead=p.uid==leader;
+    if(t=="snapshot"&&!virtualMode&&!lead){
+        for(auto it=peers.cbegin();it!=peers.cend();++it)if(it->uid==leader){send(it.key(),{{"t","snapshot"}});break;}
+        return;
+    }
     if (t=="ping") {
         if (o["ts"].isDouble()) send(s,{{"t","pong"},{"ts",o["ts"]},{"utc",QDateTime::currentMSecsSinceEpoch()/1000.}});
         return;

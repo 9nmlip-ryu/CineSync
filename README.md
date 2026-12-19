@@ -2,9 +2,9 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-**CineSync v1.2.5 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.5/CineSync-v1.2.5-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.5/CineSync-v1.2.5-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.2.5/CineSync-v1.2.5-SHA256SUMS.txt)
+**CineSync v1.3.0 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.3.0/CineSync-v1.3.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.3.0/CineSync-v1.3.0-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.3.0/CineSync-v1.3.0-SHA256SUMS.txt)
 
-[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.2.5) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
+[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.3.0) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
 
 当前提供 Windows 10 和 11 的 64 位版本。可在「设置 → 关于与更新」检查新版。macOS 暂停维护。
 
@@ -12,25 +12,28 @@
 
 ## 第一次一起看
 
-1. 在 Windows 10 或 11 上使用安装包，或完整解压便携包后打开 `CineSync.exe`。Windows 包暂未签署 Authenticode，请用发行页的 SHA-256 清单核对文件。首次启动为精简侧栏，点顶部布局按钮展开。
+1. 在 Windows 10 或 11 上使用安装包，或完整解压便携包后打开 `CineSync.exe`。Windows 包暂未签署 Authenticode，请用发行页的 SHA-256 清单核对文件。在左侧导航切换首页、语音、同步观影和模组。若只显示迷你窗口，点击「展开」。
 2. 打开「同步观影」创建房间，私下发送邀请。可信局域网或 Tailscale 可以直连，也可以使用网页房间服务。已在同一 Mumble 频道的朋友可选「Mumble 频道」创建或加入，支持仅连接同步。
 3. 各自选择本地文件，或绑定浏览器视频。本地播放使用 PotPlayer。同步播放、暂停和跳转。片头长度不同可以做音频对齐或手动微调。房间不会把本地视频传给其他人。
 4. 想一起聊天时连接 Mumble，首次连接请核对服务器证书指纹。可按键说话、单独调整成员音量，或在影厅里选座，开启空间音效。
 
 两人以上的房间可在成员栏打开「同步详情」，查看相对主控的播放偏差估算值。开播前留意「核对片源」提示。文件指纹不同可能只是编码不同，请结合集号、年份和时长判断。自托管网页房间需要更新配套服务才能转发新增的片源信息。
 
+在 Windows 观影房间里，点击观影功能栏底部的「嵌入画面」，可以把 PotPlayer 放进影厅。再次点击可恢复独立窗口。
+
 ## 语音和模组
 
 - 「语音网络诊断」分别显示网络往返抖动和语音包到达抖动。
 
 - 在「设置 → 语音设置 → 数据迁移」预览 Mumble 的服务器和身份，确认后再导入。原配置保留。加入和退出提示音可分别选择或关闭。
-- 顶部标签可拖动排序、固定或关闭。折叠侧栏的模组区后，每个正在工作的模组占一个图标。绿灯表示运行中，蓝灯表示处理中，红灯表示需要处理，空闲时熄灯。
+- 左侧导航上方固定显示首页及已启用的语音和同步观影入口。下方的模组可以拖动排序，空间不足时可滚动或点「全部模组」。切换页面会保留当前会话。
 - 在「设置 → 模组管理」选择运行方式。模组可按需加载、随任务在后台运行或保持常驻，实际选项由模组提供。
 
 ## 影视库
 
-随附[影视库 1.1.1](addons/library/README.md)和下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
+随附[影视库 1.2.0](addons/library/README.md)和下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
 
+- **追番日历**可查看播出计划和观看记录。切换「已看完」后，日历会即时更新，原有进度保留。
 - **本地资源**按作品、季和集归组，双击集号播放。也能把网页收藏为观看入口，下次从同一部作品回到保存的网址。
 - **补集与追更**可在本地剧集的季列表旁打开。影视库按本地版本推荐资源，支持限定发布组、画质、字幕和编码。自动追更默认关闭，开启后可从顶部「追更」管理。详见[追更说明](addons/library/RELEASE-1.1.0.md)。
 - **字幕**支持识别内嵌字幕和外挂文件。选好影片或集数，点击「字幕」可在线查找、导入或整季补全。默认提供三个免密钥来源，详见[字幕使用说明](addons/library/SUBTITLES.md)。
@@ -43,7 +46,7 @@
 
 只看本地文件可以跳过此步骤。在「设置 → 浏览器扩展」找到 Chrome 或 Edge，点击「加载扩展」。在浏览器扩展管理页开启开发者模式，选择「加载已解压的扩展程序」，粘贴已复制的目录路径，再刷新视频页。
 
-随附浏览器扩展 1.2.0。桌面端启动时会更新固定目录下的扩展，浏览器在扩展空闲时重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
+随附浏览器扩展 1.2.3。桌面端启动时会更新固定目录下的扩展，浏览器在扩展空闲时重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
 
 首次追剧时点击工具栏的「收藏当前页」，确认片名和分类。保持桌面影视库运行，在同一站点播放后面的集数，扩展会更新观看入口和集号。回看旧集不自动回退。可在扩展弹窗里单独关闭某部作品的自动追集。自动追集不记录播放秒数。
 

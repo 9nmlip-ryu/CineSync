@@ -431,7 +431,9 @@ QVariantList Voice::profiles(){
         const auto k="profiles/"+id+"/";
         auto address=config.value(k+"server").toString();
         auto title=config.value(k+"title").toString();
-        if(!address.isEmpty())list<<QVariantMap{{"id",id},{"title",title.isEmpty()?address:title},
+        if(!address.isEmpty())list<<QVariantMap{{"id",id},
+            {"recent",id==profileKey(config.value("server").toString(),config.value("port",64738).toInt())},
+            {"lastChannel",config.value(k+"lastChannel").toString()},{"title",title.isEmpty()?address:title},
             {"address",address},{"nick",config.value(k+"name").toString()},{"channels",config.value(k+"channels").toList()},{"port",config.value(k+"port",64738)}};
     }
     return list;
@@ -448,6 +450,10 @@ void Voice::server(QString op,QString id){
         }
         auto h=config.value(k+"server").toString(),n=config.value(k+"name").toString();
         int p=config.value(k+"port",64738).toInt();
+        if(op=="copy"){
+            if(h.contains(':')&&!h.startsWith('['))h="["+h+"]";
+            QGuiApplication::clipboard()->setText(h+":"+QString::number(p));return;
+        }
         if(op=="join"&&online()&&dataOnly&&h.compare(host,Qt::CaseInsensitive)==0&&p==port)setAudioEnabled(true);
         else if(op=="join"&&!socket){
             enter(h,p,n,{});

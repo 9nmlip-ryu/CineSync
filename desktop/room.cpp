@@ -32,6 +32,20 @@ Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
     // Do not run a full poll at input cadence: that would change heartbeat
     // timing and the sampled trajectory. Only a changed transport or a
     // discontinuity requests a full, file-verified read. One hint at a time.
+    alignWake.setSingleShot(true);
+    alignWake.setTimerType(Qt::PreciseTimer);
+    connect(&alignWake,&QTimer::timeout,this,[this]{
+        const auto now=clock.elapsed();
+        if(!online()||!ready||!correct||browser||simulated||waiting||calibrating||
+           pending.active||(applying&&pollTicket)||!state.valid||!state.playing||
+           !remote.active||!remote.playing||now-alignStamp>75||now-remoteTime>3000)return;
+        const double projected=remote.position+adjust+remoteTransit+(now-remoteTime)/1000.;
+        const double error=projected-currentPosition();
+        if(qAbs(projected-alignTarget)>.15||qAbs(error)<=threshold||
+           (error>0?1:-1)!=direction||!pot.allowCorrection(now,direction))return;
+        deviations=0;
+        enqueue(true,alignTarget+.012,false,PotIntent::Correction);
+    });
     controlProbe.setTimerType(Qt::PreciseTimer);
     controlProbe.setInterval(12);
     const auto mayProbe=[this]{
@@ -41,16 +55,24 @@ Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
     connect(&controlProbe,&QTimer::timeout,this,[this,mayProbe]{
         if(controlTicket||!mayProbe())return;
         controlTicket=epoch->load();
+        const auto now=clock.elapsed();
+        const bool position=now-lastPositionProbe>=(state.playing?29:95);
+        if(position)lastPositionProbe=now;
         controlWatcher.setFuture(QtConcurrent::run(potControlHint,target.window,
-                                                  static_cast<PotReading>(pot),clock.elapsed()));
+                                                  static_cast<PotReading>(pot),now,position));
     });
     connect(&controlWatcher,&QFutureWatcherBase::finished,this,[this,mayProbe]{
-        if(controlTicket==epoch->load()&&controlWatcher.result()&&mayProbe())dispatch();
+        if(controlTicket==epoch->load()&&mayProbe()){
+            const auto hint=controlWatcher.result();
+            if(hint.poll)dispatch();
+            else if(hint.position>=0&&clock.elapsed()-hint.at<24)pot.edge(hint.at,hint.position);
+        }
         controlTicket=0;
     });
     connect(this,&Room::timeChanged,this,[this]{
         const bool active=ready&&!browser&&!simulated&&state.valid&&target.window&&online();
-        if(active&&!controlProbe.isActive())controlProbe.start();
+        const int interval=state.playing?12:24;
+        if(active&&(!controlProbe.isActive()||interval!=controlProbe.interval()))controlProbe.start(interval);
         if(!active)controlProbe.stop();
     });
 #endif
@@ -79,7 +101,7 @@ QVariantMap Room::info() const {
         {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
         {"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
-        {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()},{"channelRoom",nearbyRoom()}};
+        {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()},{"channelRoom",nearbyRoom()},{"correctionDelayed",correct&&pot.delayed()}};
 }
 QVariantMap Room::timeline() const {
     return {{"ready",ready&&state.valid},{"playing",state.playing},{"position",state.position},{"duration",state.duration},
@@ -105,6 +127,7 @@ bool Room::validBinding(QString address)const{
 }
 void Room::resync(bool publish){
     if(!online()||!ready||!state.valid||calibrating)return;
+    pot.converged();emit changed();
     if(publish||leading())push(currentPosition(),state.playing,"seek");
     else follow(true);
 }
@@ -223,7 +246,7 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
     connect(s,&QTcpSocket::disconnected,this,&Room::lost);
     if(!handshake)return;
-    write({{"t","hello"},{"proto",5},{"version","1.2.6"},{"uid",uid},{"token",token},
+    write({{"t","hello"},{"proto",5},{"version","1.3.0"},{"uid",uid},{"token",token},
                    {"key",key},{"name",nickname},{"src","PotPlayer"},{"tz",QDateTime::currentDateTime().offsetFromUtc()/60},
                    {"caps",QJsonArray{"media","text"}}});
     emit changed();
@@ -253,6 +276,7 @@ void Room::stop(const QString &why) {
     uid=roomId();token=roomId();
     invalidate();
     members.clear(); chat.clear(); leader.clear(); routes.clear();
+    playOwner.clear();playClock=0;
     locked=welcomed=calibrating=waiting=resume=simulated=false;
     scheduledWake.stop();scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
     rtt=jitter=deltaUtc=0;clockSynced=false;clockSamples.clear();reconnects=0;peerState.clear();
@@ -281,6 +305,24 @@ void Room::write(QJsonObject o) {
     if (socket && socket->state()==QAbstractSocket::ConnectedState && socket->bytesToWrite()<512000)
         socket->write(QJsonDocument(o).toJson(QJsonDocument::Compact)+'\n');
 }
+bool Room::acceptOrder(const QJsonObject &packet,const QString &sender){
+    if(viaMumble){
+        const auto tick=packet["order"].toInteger();
+        if(tick<=0)return true; // older peer
+        if(tick>=(1LL<<52)||tick<playClock||(tick==playClock&&sender<=playOwner))return false;
+        playClock=tick;playOwner=sender;
+        return true;
+    }
+    // TCP preserves server order. Until our latest operation is echoed,
+    // another sender's state must precede it. Do not undo the local gesture.
+    if(sender==uid){
+        if(packet["op"].toInt()==awaitingOp)awaitingOp=0;
+        return false;
+    }
+    if(awaitingOp&&clock.elapsed()-lastOwn<echoTimeout())return false;
+    awaitingOp=0;
+    return true;
+}
 void Room::process(const QJsonObject &o) {
     const QString type=o["t"].toString(),sender=o["from"].toString();
     if (type=="error") return stop(o["text"].toString().left(140));
@@ -288,6 +330,7 @@ void Room::process(const QJsonObject &o) {
         if (type=="welcome" && o["you"]==uid) {welcomed=true;return;}
         return stop("房间验证异常");
     }
+    if(type=="snapshot"&&!viaMumble&&leading()){lastBeat=-100000;return;}
     if (type=="room") {
         auto next=o["members"].toArray();
         if (next.isEmpty() || next.size()>8) return stop("房间成员信息无效");
@@ -321,6 +364,7 @@ void Room::process(const QJsonObject &o) {
         members=roster;
         roomFlags(o);
         locked=o["control"]=="leader";
+        if(locked&&!leading()&&awaitingOp){awaitingOp=0;recoveringState=true;}
         if (entering) { lastBeat=-1000;lastPing=-5000; }
         // Over Mumble the leader answers a newcomer with an immediate state snapshot.
         if (newPeer && leading() && viaMumble) lastBeat=-100000;
@@ -393,6 +437,7 @@ void Room::process(const QJsonObject &o) {
             if (seq<=lastSeq) return;
             lastSeq=seq;
         }
+        if(type=="state"&&!viaMumble&&!acceptOrder(o,sender))return;
         if(type=="hb"&&sender!=uid){
             if(o.contains("clip")&&o["clip"].toString()!=(leading()?ownId:remoteId))return;
             for(auto m:members)if(m.toMap()["uid"].toString()==sender){
@@ -406,8 +451,20 @@ void Room::process(const QJsonObject &o) {
         }
         if (sender==uid || sender.isEmpty() || (sender!=leader && (type=="hb"||locked))) return;
         if (o.contains("clip") && o["clip"].toString()!=(leading()?ownId:remoteId)) return;
+        if(viaMumble){
+            if(type=="state"&&!acceptOrder(o,sender))return;
+            if(type=="hb"){
+                const auto tick=o["order"].toInteger();
+                // A peer-to-peer operation may be lost. Do not veto the
+                // leader's recovery heartbeats forever on a gap in delivery.
+                if(tick>0&&tick<playClock&&clock.elapsed()-qMax(lastOwn,remoteTime)<3000)return;
+                if(tick>playClock&&tick<(1LL<<52)){playClock=tick;playOwner.clear();}
+            }
+        }
         // lastOwn==0 means we never pushed; do not drop the first heartbeat of a fresh Room.
-        if (type=="hb" && ((!correct&&state.valid&&state.playing==o["playing"].toBool())||(lastOwn>0&&clock.elapsed()-lastOwn<900))) return;
+        const bool recover=type=="hb"&&recoveringState&&sender==leader;
+        if (type=="hb" && !recover && ((!correct&&state.valid&&state.playing==o["playing"].toBool())||(lastOwn>0&&clock.elapsed()-lastOwn<900))) return;
+        recoveringState=false;
         remoteTime=clock.elapsed();
         // Direct and cloud messages cross sender->server and server->receiver.
         // Mumble pings already include the authority's leg, so don't add it twice.
@@ -417,7 +474,8 @@ void Room::process(const QJsonObject &o) {
         remoteTransit=SyncHealth::transit(peer,rtt,viaMumble);
         remote={true,o["playing"].toBool(),o["pos"].toDouble()};
         const auto reason=o["reason"].toString(o["action"].toString());
-        follow(type=="state",reason=="play"||reason=="pause"||
+        follow(type=="state"||recover,reason=="play"||reason=="pause"||
+               (reason=="schedule"&&!state.playing&&qAbs(state.position-remote.position-adjust)<.60)||
                (reason.isEmpty()&&state.valid&&state.playing!=remote.playing));
         emit receivedState();
     }

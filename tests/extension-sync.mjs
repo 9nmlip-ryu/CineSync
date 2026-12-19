@@ -1,3 +1,4 @@
+import {openFixture} from './local-extension-profile.mjs';
 // node tests/extension-sync.mjs <Chrome for Testing or Edge executable>
 // Drive the production content script with a stand-in worker and a synthetic
 // video on loopback. Small drift must close by playback speed without a seek,
@@ -90,8 +91,9 @@ async function run(path,expected){
   const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
     '--disable-sync','--disable-background-networking','--autoplay-policy=no-user-gesture-required',
     '--user-data-dir='+join(ext,'..',path.replace(/\W/g,'')+'-profile'),
-    '--disable-extensions-except='+ext,'--load-extension='+ext,base+path],{windowsHide:true,stdio:'ignore'});
+    '--disable-extensions-except='+ext,'--load-extension='+ext,'--remote-debugging-pipe','chrome://extensions/'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
   try{
+    await openFixture(browser,base+path);
     for(let i=0;i<300&&steps.length<before+expected.length&&!steps.slice(before).some(s=>s.startsWith('fail'))&&browser.exitCode===null;i++)
       await delay(100);
     const seen=steps.slice(before);

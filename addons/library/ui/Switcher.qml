@@ -17,7 +17,7 @@ Rectangle {
         visible:seg.currentIndex>=0
         x:3+seg.currentIndex*seg.cell;y:3;width:seg.cell;height:seg.height-6;radius:8
         color:seg.day?"#ffffff":"#262b35";border.color:seg.day?"#d8dee6":"transparent"
-        Behavior on x {NumberAnimation {duration:160;easing.type:Easing.OutCubic}}
+        Behavior on x {enabled:B.Theme.still!==true;SpringAnimation {spring:B.Theme.springSnappy||7;damping:B.Theme.dampSnappy||.62;epsilon:.25}}
     }
     Repeater {
         model:seg.model

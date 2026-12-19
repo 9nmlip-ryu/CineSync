@@ -219,6 +219,7 @@ export class Room {
       case 'presence':
         if (!lead && validPlay(m)) this.desktop({t: 'presence', from: a.id, pos: m.pos, playing: m.playing, ...diagnostics(m)}, w);
         return;
+      case 'snapshot': return send(w, this.snapshot());
       case 'ping': return send(w, {t: 'pong', ts: m.ts, at: now});
       case 'request': if (lead) return; a.request = !!m.on; break;
       case 'give': case 'deny': {

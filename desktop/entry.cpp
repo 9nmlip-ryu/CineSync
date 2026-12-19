@@ -51,7 +51,9 @@ int main(int argc,char **argv) {
 #endif
     // Load the same client-certificate provider in development and deployed builds.
 #ifdef Q_OS_WIN
-    QSslSocket::setActiveBackend("openssl");
+    // Qt 6.8.3/MinGW can corrupt the heap on shutdown when reselecting
+    // the default backend. Let Qt resolve it first, then switch only if needed.
+    if(QSslSocket::activeBackend()!="openssl")QSslSocket::setActiveBackend("openssl");
 #endif
     DialogLabels labels;app.installTranslator(&labels);
     const int result=runClient(app);

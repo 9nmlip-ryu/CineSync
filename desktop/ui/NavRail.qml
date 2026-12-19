@@ -1,62 +1,154 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Left navigation rail. It replaces the old header tab strip. Home is fixed
-// at the top; voice, room, library and opened module pages follow and can be
-// reordered by dragging. Entries are not closed from here.
+// Fixed destinations and a separate, scrollable launcher for enabled modules.
 Rectangle {
     id:bar
     required property var shell
-    readonly property var pages:shell.openTabs
-    readonly property bool tight:height<440
+    readonly property string membership:shell.entryPages.join(",")
+    readonly property var pages:membership?membership.split(",").map(Number):[]
+    readonly property var people:shell.talk.online?shell.talk.all.filter(u=>u.channel===shell.talk.channel):[]
+    readonly property var self:people.find(u=>u.id===shell.talk.session)
+    readonly property bool muted:!!shell.talk.online&&(!shell.talk.mic||!!self?.mute||!!shell.talk.blocked)
+    readonly property bool roomAttention:!!shell.room.waiting||!!shell.room.members?.some(m=>m.requesting)
+    readonly property color busyColor:Theme.day?"#2271d2":"#67b1ff"
+    function stamp(seconds){
+        let t=Math.max(0,Math.floor(seconds||0))
+        return Math.floor(t/3600)+":"+String(Math.floor(t/60)%60).padStart(2,"0")+":"+String(t%60).padStart(2,"0")
+    }
+    function quick(page,anchor){
+        const plugin=row(page)?.plugin
+        const service=page===0?desk.workspace:plugin
+        if(typeof service?.popupMenu==="function")service.popupMenu()
+        else if(typeof plugin?.panel?.trayMenu==="function")plugin.panel.trayMenu()
+        else {
+            actions.page=page
+            actions.y=Math.max(0,Math.min(height-actions.height,anchor.mapToItem(bar,0,0).y))
+            actions.open()
+        }
+    }
+    readonly property bool tight:height<510
     readonly property int gap:4
     readonly property int step:(tight?46:58)+gap
-    readonly property bool overflow:pages.length*step-gap>Math.max(0,tools.y-rule.y-rule.height-12)
+    readonly property bool overflow:pages.length*step-gap>Math.max(0,tools.y-track.y-4)
     property int dragTarget:-1
+    property int dragFrom:-1
+    property real pointerY:0
+    property real grabY:0
+    readonly property real dragY:Math.max(0,Math.min(track.contentHeight-step+gap,track.contentY+pointerY-grabY))
+    function aim(){
+        dragTarget=Math.max(0,Math.min(pages.length-1,Math.round(dragY/step)))
+    }
+    function finish(commit){
+        const from=dragFrom,to=dragTarget
+        dragFrom=-1;dragTarget=-1
+        if(commit&&from>=0&&to>=0&&from!==to)shell.reorder(pages,from,to,true)
+    }
+    Timer {
+        running:bar.dragFrom>=0&&bar.overflow
+        interval:32;repeat:true
+        onTriggered:{
+            const dy=bar.pointerY<18?-8:bar.pointerY>track.height-18?8:0
+            if(dy){track.contentY=bar.limit(track.contentY+dy);bar.aim()}
+        }
+    }
     color:Theme.side
     function limit(y){return Math.max(0,Math.min(y,track.contentHeight-track.height))}
     function reveal(){
         const index=pages.indexOf(shell.mode)
-        if(index<0)return
+        if(index<0){track.contentY=limit(track.contentY);return}
         const top=index*step,bottom=top+step-gap
         track.contentY=limit(Math.min(top,Math.max(track.contentY,bottom-track.height)))
     }
-    // An offline room opens the connect dialog, like the side panel's button.
     // Clicking the entry of the page already shown folds or unfolds the
     // channel column, like an activity bar.
     function go(page){
-        const room=shell.room
         if(page===shell.mode&&!shell.settingsShown){shell.toggleChannels();return}
-        if(page===shell.mode){shell.openPage(page);return}
-        if(page===2&&!room.online&&!room.connecting&&shell.mode!==2)shell.connection()
-        else shell.openPage(page)
+        shell.openPage(page)
     }
-    readonly property bool talking:!!shell.talk.online&&shell.talk.all.some(u=>u.channel===shell.talk.channel&&u.talking&&!u.mute&&!u.deaf)
+    readonly property bool talking:people.some(u=>u.talking&&!u.mute&&!u.deaf&&!u.muted)
     readonly property var speakers:shell.talk.online?shell.talk.all.filter(u=>u.channel===shell.talk.channel&&u.talking).map(u=>u.name):[]
     function row(page){return shell.providers.find(p=>p.page===page)}
-    onPagesChanged:Qt.callLater(reveal)
+    onPagesChanged:{finish(false);Qt.callLater(reveal)}
     onStepChanged:Qt.callLater(reveal)
     onHeightChanged:Qt.callLater(reveal)
     onVisibleChanged:if(visible)Qt.callLater(reveal)
-    Connections {target:bar.shell;function onModeChanged(){Qt.callLater(bar.reveal)}}
+    Connections {
+        target:bar.shell
+        function onModeChanged(){Qt.callLater(bar.reveal)}
+        function onChannelsFoldedChanged(){delay.stop();card.close()}
+    }
     Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:Theme.line}
 
     component Entry:RailEntry {
         property int page:-1
-        tight:bar.tight;quiet:card.visible
+        tight:bar.tight;quiet:card.visible||bar.dragFrom>=0
         width:bar.width-1;height:bar.step-bar.gap
     }
 
     Entry {
         id:home;objectName:"homeTab";y:10;page:4;title:"首页";glyph:"home"
         selected:bar.shell.mode===4&&!bar.shell.settingsShown
+        Accessible.onPressAction:bar.go(4)
         MouseArea {anchors.fill:parent;onClicked:bar.go(4)}
     }
-    Rectangle {id:rule;y:home.y+home.height+7;width:40;height:1;anchors.horizontalCenter:parent.horizontalCenter;color:Theme.line}
+    Column {
+        id:core;y:home.y+bar.step;spacing:bar.gap
+        Repeater {
+            model:bar.shell.railCore
+            Entry {
+                id:destination
+                required property int modelData
+                page:modelData
+                readonly property bool chat:page===3
+                readonly property bool live:chat?!!bar.shell.talk.online:!!bar.shell.room.online
+                objectName:chat?"voiceTab":"movieTab"
+                title:bar.shell.railName(page)
+                glyph:chat?(bar.talking?"talk":"chat"):"film"
+                pulse:chat&&bar.talking
+                tint:pulse?Theme.green:selected?Theme.accent:Theme.dim
+                selected:bar.shell.mode===page&&!bar.shell.settingsShown
+                count:chat&&!selected?(bar.shell.talk.unread||0):0
+                showTip:!bar.shell.channelsFolded||(!live&&tight)
+                onHoveredChanged:if(live){if(hovered)card.offer(destination);else card.later()}
+                onLiveChanged:if(!live&&card.page===page)card.close()
+                Accessible.onPressAction:bar.go(page)
+                Rectangle {
+                    objectName:destination.chat?"voiceLamp":"movieLamp"
+                    visible:destination.live&&!destination.count
+                    width:10;height:10;radius:5;border.width:2;border.color:Theme.side
+                    color:!destination.chat&&bar.roomAttention?bar.busyColor:Theme.green
+                    x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
+                }
+                Icon {
+                    objectName:"railMicMuted";visible:destination.chat&&bar.muted
+                    name:"mute";tint:Theme.red;size:12
+                    x:parent.width/2+7;y:bar.tight?parent.height/2+3:22
+                }
+                MouseArea {
+                    anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
+                    onClicked:event=>{
+                        if(event.button===Qt.LeftButton)bar.go(destination.page)
+                        else if(destination.live)card.show(destination)
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        id:rule;y:core.y+core.height+7;width:40;height:1
+        anchors.horizontalCenter:parent.horizontalCenter;color:Theme.line
+    }
+    Txt {
+        id:caption;objectName:"railModulesCaption"
+        visible:bar.shell.height>=760&&bar.pages.length>0
+        y:rule.y+9;height:visible?18:0;anchors.horizontalCenter:parent.horizontalCenter
+        text:"模组";font.pixelSize:11;color:Theme.dim
+    }
 
     Flickable {
         id:track;objectName:"tabViewport";clip:true
-        anchors {left:parent.left;right:parent.right;top:rule.bottom;topMargin:8;bottom:more.top;bottomMargin:4}
+        anchors {left:parent.left;right:parent.right;top:caption.bottom;topMargin:caption.visible?4:0;bottom:more.top;bottomMargin:4}
         contentHeight:Math.max(0,bar.pages.length*bar.step-bar.gap);contentWidth:width
         boundsBehavior:Flickable.StopAtBounds;interactive:false
         WheelHandler {
@@ -75,56 +167,80 @@ Rectangle {
                 required property int index
                 readonly property var provider:page>=5?bar.row(page):null
                 page:modelData
-                title:bar.shell.pageName(page)
-                glyph:page===0?"library":page===2?"film":page===3?(bar.talking?"talk":"chat"):Theme.bundledGlyph(provider?.glyph)
-                tint:page===3&&bar.talking?Theme.green:selected?Theme.accent:Theme.dim
-                readonly property bool live:page===3?!!bar.shell.talk.online:page===2?!!bar.shell.room.online:false
-                onHoveredChanged:if(live){if(hovered)card.offer(tab);else card.later()}
+                title:bar.shell.railName(page)
                 readonly property var service:page===0?desk.workspace:provider?.plugin
-                readonly property string stage:service?.railActivity?.state||""
-                logo:glyph?"":provider?.logo||String(service?.railIcon||service?.panel?.moduleIcon||"")
+                readonly property bool sleeping:!!provider?.dormant
+                readonly property string stage:sleeping?"":service?.railActivity?.state||""
+                readonly property string detail:sleeping?"休眠":service?.railActivity?.detail||
+                    (stage==="error"?"运行异常":stage==="busy"?"处理中":stage==="running"?"运行中":"")
+                tip:detail?title+" · "+detail:title
+                glyph:page===0?"library":Theme.bundledGlyph(provider?.glyph)
+                logo:String(provider?.logo||service?.railIcon||service?.panel?.moduleIcon||"")
+                tint:sleeping?Theme.dim:selected?Theme.accent:Theme.dim
+                opacity:sleeping?.6:1
                 selected:bar.shell.mode===page&&!bar.shell.settingsShown
-                objectName:page===0?"libraryTab":page===2?"movieTab":page===3?"voiceTab":"addonTab-"+bar.shell.pageKey(page)
-                y:index*bar.step
+                objectName:page===0?"libraryTab":"addonTab-"+bar.shell.pageKey(page)
+                function launch(){bar.go(page)}
+                readonly property bool moving:bar.dragFrom===index
+                readonly property int offset:bar.dragFrom<0?0:
+                    index>bar.dragFrom&&index<=bar.dragTarget?-1:
+                    index<bar.dragFrom&&index>=bar.dragTarget?1:0
+                z:moving?2:0
+                y:moving?bar.dragY:(index+offset)*bar.step
+                Behavior on y {enabled:!tab.moving&&bar.dragFrom>=0;NumberAnimation{duration:100;easing.type:Easing.OutCubic}}
+                Rectangle {
+                    z:-1;visible:tab.moving;anchors.fill:parent;anchors.margins:1
+                    color:Theme.card;border.color:Theme.accent;radius:Theme.cornerControl
+                }
                 Accessible.onPressAction:bar.go(page)
                 Rectangle {
-                    // Keep the status visible when the channel column is folded.
-                    visible:tab.live||["running","busy","error"].includes(tab.stage)
+                    objectName:"activity-"+bar.shell.pageKey(tab.page)
+                    visible:["running","busy","error"].includes(tab.stage)
                     width:9;height:9;radius:4.5;border.width:2;border.color:Theme.side
-                    color:tab.stage==="error"?Theme.red:tab.stage==="busy"?(Theme.day?"#2271d2":"#67b1ff"):Theme.green
+                    color:tab.stage==="error"?Theme.red:tab.stage==="busy"?bar.busyColor:Theme.green
                     x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
                 }
                 MouseArea {
                     id:hit;anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
-                    cursorShape:dragging?Qt.ClosedHandCursor:Qt.PointingHandCursor
+                    preventStealing:true
+                    cursorShape:tab.moving?Qt.ClosedHandCursor:Qt.PointingHandCursor
                     property real origin
-                    property bool dragging:false
                     onPressed:e=>{
                         origin=mapToItem(track,e.x,e.y).y
-                        dragging=false
-                        if(e.button===Qt.RightButton&&tab.live)card.show(tab)
+                        bar.grabY=e.y
+                        if(e.button===Qt.RightButton)bar.quick(tab.page,tab)
                     }
                     onPositionChanged:e=>{
+                        if(!(e.buttons&Qt.LeftButton))return
                         const y=mapToItem(track,e.x,e.y).y
-                        if(!(pressedButtons&Qt.LeftButton)||(!dragging&&Math.abs(y-origin)<7))return
-                        dragging=true
-                        if(y<16||y>track.height-16)track.contentY=bar.limit(track.contentY+(y<16?-12:12))
-                        const to=Math.max(0,Math.min(bar.pages.length-1,Math.floor((track.contentY+y)/bar.step)))
-                        bar.dragTarget=to
+                        if(!tab.moving&&Math.abs(y-origin)<6)return
+                        if(!tab.moving){delay.stop();card.close();bar.dragFrom=tab.index}
+                        bar.pointerY=y
+                        bar.aim()
                     }
-                    onCanceled:{dragging=false;bar.dragTarget=-1}
+                    onCanceled:if(tab.moving)bar.finish(false)
                     onReleased:e=>{
-                        const to=bar.dragTarget,dragged=dragging
-                        dragging=false;bar.dragTarget=-1
-                        if(dragged){if(to>=0)bar.shell.reorder(bar.pages,tab.index,to,false);return}
-                        if(!containsMouse||e.button!==Qt.LeftButton)return
-                        bar.go(tab.page)
+                        if(e.button!==Qt.LeftButton)return
+                        if(tab.moving){
+                            bar.pointerY=mapToItem(track,e.x,e.y).y
+                            bar.aim();bar.finish(true)
+                        }else if(containsMouse)bar.go(tab.page)
                     }
                 }
-                Rectangle {
-                    visible:bar.dragTarget===tab.index;x:12;width:parent.width-24;height:3;radius:1.5;color:Theme.accent
-                    y:bar.dragTarget>=0&&bar.dragTarget<tab.index||!hit.dragging?-3:parent.height
-                }
+            }
+        }
+        // Follow the destination slot, not the dragged item's pointer.
+        // The leading edge marks an upward move, the trailing edge a downward move.
+        Rectangle {
+            objectName:"moduleInsertionLine"
+            visible:bar.dragFrom>=0&&bar.dragTarget>=0&&bar.dragFrom!==bar.dragTarget
+            readonly property int boundary:bar.dragTarget+(bar.dragTarget>bar.dragFrom?1:0)
+            z:3;x:9;width:track.width-18;height:3;radius:1.5;color:Theme.accent
+            y:Math.round(Math.max(track.contentY+2,Math.min(track.contentY+track.height-height-2,
+                boundary*bar.step-(bar.gap+height)/2)))
+            Rectangle {
+                anchors.verticalCenter:parent.verticalCenter;x:-2
+                width:7;height:7;radius:3.5;color:parent.color
             }
         }
     }
@@ -132,14 +248,24 @@ Rectangle {
         id:more;objectName:"tabListButton"
         visible:bar.overflow
         anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:tools.top;anchors.bottomMargin:visible?6:0
-        width:44;height:visible?28:0;symbol:"more";size:16;tip:"所有已打开的页面"
+        width:44;height:visible?28:0;symbol:"more";size:16;tip:"全部模组"
         onClicked:{picker.open();list.positionViewAtIndex(Math.max(0,bar.pages.indexOf(bar.shell.mode)),ListView.Contain)}
+    }
+    Popup {
+        id:actions;objectName:"moduleActions";property int page:-1
+        x:bar.width+4;width:164;padding:6
+        background:Card{}
+        contentItem:Column {
+            Btn {width:parent.width;alignLeft:true;text:"打开";onClicked:{actions.close();bar.go(actions.page)}}
+            Btn {width:parent.width;alignLeft:true;text:"模组管理";onClicked:{actions.close();bar.shell.preferences(11)}}
+        }
     }
     Column {
         id:tools;width:parent.width-1;anchors.bottom:parent.bottom;anchors.bottomMargin:10;spacing:6
         Entry {
             id:settings;objectName:"settingsButton";title:"设置";glyph:"settings"
             selected:!!bar.shell.settingsShown
+            Accessible.onPressAction:if(bar.shell.settingsShown)bar.shell.closePreferences();else bar.shell.preferences(updateBadge.visible?11:0)
             Accessible.role:Accessible.Button
             Accessible.name:updateBadge.visible?"设置，模组有更新":"设置"
             MouseArea {anchors.fill:parent;onClicked:if(bar.shell.settingsShown)bar.shell.closePreferences();else bar.shell.preferences(updateBadge.visible?11:0)}
@@ -161,21 +287,31 @@ Rectangle {
             anchors.horizontalCenter:parent.horizontalCenter
             implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
         }
+        Btn {
+            objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
+            width:36;height:36;rounding:18;kind:"normal";anchors.horizontalCenter:parent.horizontalCenter
+            text:Array.from(bar.self?.name||bar.shell.talk.nick||bar.shell.nickname||"我")[0]
+            tip:"语音与身份";Accessible.name:tip
+            onClicked:bar.shell.preferences(3)
+            Rectangle {anchors.fill:parent;radius:18;color:"transparent";border.width:2;border.color:Theme.green;visible:!!bar.self?.talking}
+        }
     }
     // Status card for a live voice or room entry: what it is connected to,
     // who is talking, and an exit that names the connection.
     Popup {
         id:card;objectName:"connectionCard"
+        // Native video sits above the main Quick scene. Do not hide it for a hover preview.
+        popupType:desk.embedding.active?Popup.Window:Popup.Item
         property int page:-1
         property var anchorItem:null
         readonly property bool movie:page===2
         readonly property bool viaChannel:!movie&&!!bar.shell.room.mumble&&!!bar.shell.room.online
-        function offer(item){if(!visible){anchorItem=item;page=item.page;delay.restart()}else if(page===item.page)hide.stop();else show(item)}
+        function offer(item){if(!bar.shell.channelsFolded)return;if(!visible){anchorItem=item;page=item.page;delay.restart()}else if(page===item.page)hide.stop();else show(item)}
         function show(item){delay.stop();anchorItem=item;page=item.page;y=Math.max(0,Math.min(bar.height-height,item.mapToItem(bar,0,0).y-6));open();hide.stop()}
         function later(){delay.stop();hide.restart()}
         x:bar.width+6;width:248;padding:14
         background:Card{}
-        Timer {id:delay;interval:380;onTriggered:if(card.anchorItem?.hovered)card.show(card.anchorItem)}
+        Timer {id:delay;interval:380;onTriggered:if(bar.shell.channelsFolded&&card.anchorItem?.hovered)card.show(card.anchorItem)}
         Timer {id:hide;interval:280;onTriggered:if(cardHover.hovered||card.anchorItem?.hovered)restart();else card.close()}
         contentItem:Column {
             spacing:6
@@ -188,6 +324,11 @@ Rectangle {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textCaption;color:Theme.dim
                 text:card.movie?(bar.shell.room.members?.length||0)+" / 8 人 · "+(bar.shell.room.route||"")+" · "+Math.max(0,bar.shell.room.rtt||0)+" ms"
                     :(bar.shell.talk.udp?"UDP":"TCP")+" · "+Math.max(0,bar.shell.talk.rtt||0)+" ms"
+            }
+            Txt {
+                width:parent.width;font.pixelSize:Theme.textSmall;color:Theme.dim
+                text:card.movie?bar.stamp(screening.timeline.position)+" / "+bar.stamp(screening.timeline.duration):
+                    "当前频道 "+bar.people.length+" 人 · "+(!bar.shell.talk.mic?"已闭麦":bar.muted?"麦克风已静音":"麦克风已开启")
             }
             Txt {
                 visible:!card.movie&&bar.speakers.length>0;width:parent.width;wrapMode:Text.Wrap
@@ -221,7 +362,7 @@ Rectangle {
             ScrollBar.vertical:Scroll {interactive:true}
             delegate:Btn {
                 required property int modelData
-                width:list.width-9;height:37;alignLeft:true;text:bar.shell.pageName(modelData)
+                width:list.width-9;height:37;alignLeft:true;text:bar.shell.railName(modelData)
                 checked:modelData===bar.shell.mode
                 onClicked:{picker.close();bar.go(modelData)}
             }

@@ -87,7 +87,7 @@ Item {
                             Rectangle {
                                 visible:!!parent.row.badge;anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
                                 height:18;width:Math.max(18,count.implicitWidth+10);radius:9;color:B.Theme.brand
-                                B.Txt {id:count;anchors.centerIn:parent;text:parent.parent.row.badge;font.pixelSize:11;font.bold:true;color:B.Theme.onBrand}
+                                B.Txt {id:count;anchors.centerIn:parent;text:parent.parent.row.badge;font.pixelSize:B.Theme.textCaption;font.bold:true;color:B.Theme.onBrand}
                             }
                         }
                     }
@@ -146,13 +146,11 @@ Item {
                         MenuItem {text:"服务器回环试音";enabled:!page.stateInfo.guard;onTriggered:voice.action("loop")}
                     }
                 }
+                B.Btn {visible:!page.stateInfo.online;text:"语音设置";onClicked:page.shell.preferences(3)}
                 B.Btn {visible:!page.stateInfo.online;text:"服务器";onClicked:voice.options("servers")}
-                B.Btn {visible:page.stateInfo.retrying;text:"立即重试";onClicked:voice.retryNow()}
-                B.Btn {visible:page.stateInfo.passwordNeeded;text:"取消重试";onClicked:{secret.clear();voice.leave()}}
-                B.Btn {visible:!page.stateInfo.connected&&page.stateInfo.busy;text:"取消";onClicked:voice.leave()}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line}
-            B.Txt {visible:!!text;Layout.fillWidth:true;Layout.margins:12;Layout.leftMargin:22;wrapMode:Text.Wrap;color:B.Theme.dim;text:page.stateInfo.notice}
+            B.Txt {visible:page.stateInfo.connected&&!!text;Layout.fillWidth:true;Layout.margins:12;Layout.leftMargin:22;wrapMode:Text.Wrap;color:B.Theme.dim;text:page.stateInfo.notice}
             RowLayout {
                 Layout.margins:10;Layout.leftMargin:22;Layout.rightMargin:16
                 visible:page.stateInfo.online&&!!page.stateInfo.focus
@@ -162,29 +160,10 @@ Item {
             B.Btn {Layout.margins:10;Layout.leftMargin:22;visible:page.stateInfo.online&&page.stateInfo.guard;enabled:!page.stateInfo.moving;kind:"outline";text:"确认当前频道并保持闭麦";onClicked:voice.action("confirm")}
         B.Btn {visible:page.stateInfo.connected&&page.stateInfo.syncOnly;kind:"primary";Layout.fillWidth:true;Layout.margins:12
             text:"在当前同步频道加入语音（默认闭麦）";onClicked:voice.setAudioEnabled(true)}
-        ColumnLayout {
-            Layout.alignment:Qt.AlignHCenter|Qt.AlignVCenter
-            Layout.preferredWidth:460;Layout.maximumWidth:460;Layout.fillHeight:true;spacing:12
-            visible:!page.stateInfo.connected
-            Item {Layout.fillHeight:true}
-            B.Txt {text:"连接语音服务器";font.pixelSize:18;font.bold:true}
-            RowLayout {
-                Layout.fillWidth:true
-                B.Field {id:address;Layout.fillWidth:true;placeholderText:"服务器地址或 mumble:// 频道链接";text:page.stateInfo.host;enabled:!page.stateInfo.busy&&!page.stateInfo.passwordNeeded}
-                B.Field {id:port;Layout.preferredWidth:90;text:String(page.stateInfo.port);placeholderText:"端口";validator:IntValidator{bottom:1;top:65535} enabled:!page.stateInfo.busy&&!page.stateInfo.passwordNeeded}
+            B.VoiceStart {
+                visible:!page.stateInfo.connected
+                Layout.fillWidth:true;Layout.fillHeight:true
             }
-            B.Field {id:nick;Layout.fillWidth:true;text:page.stateInfo.nick;placeholderText:"昵称";enabled:!page.stateInfo.busy&&!page.stateInfo.passwordNeeded}
-            B.Field {id:secret;Layout.fillWidth:true;echoMode:TextInput.Password;placeholderText:page.stateInfo.identityRejected?"用户密码（使用证书时留空）":"服务器密码（可选，不保存）";enabled:!page.stateInfo.busy}
-            B.Btn {visible:page.stateInfo.identityRejected;objectName:"recoverVoiceIdentity";text:"恢复本机 Beta 2.6 身份…";kind:"outline";Layout.fillWidth:true
-                onClicked:{secret.clear();voice.recoverIdentity()}}
-            B.Btn {visible:!page.stateInfo.busy;text:page.stateInfo.identityRejected?"重新连接":page.stateInfo.passwordNeeded?"重新验证密码":"连接";kind:"primary";Layout.fillWidth:true
-                onClicked:{if(page.stateInfo.passwordNeeded)voice.retryPassword(secret.text);else voice.enter(address.text,Number(port.text),nick.text,secret.text);secret.clear()}}
-            B.Txt {visible:!!page.stateInfo.pending;Layout.fillWidth:true;text:"服务器证书 SHA-256\n"+page.stateInfo.pending;wrapMode:Text.WrapAnywhere}
-            B.Btn {visible:!!page.stateInfo.pending;text:"已核对指纹，信任并连接";kind:"primary";onClicked:voice.trust(page.stateInfo.pending)}
-            B.Txt {text:"可在语音设置中选择设备、开麦方式与降噪";color:B.Theme.dim;font.pixelSize:12}
-            Item {Layout.fillHeight:true}
-        }
-
             // Member cards.
             Flickable {
                 objectName:"voiceCards";visible:page.stateInfo.online&&page.cards
@@ -216,14 +195,6 @@ Item {
                 placeholder:"发送到"+page.stateInfo.recipient
                 onSubmitted:msgs.positionViewAtEnd()
             }
-        }
-    }
-    Connections {
-        target:voice
-        function onChanged(){
-            if(!page.stateInfo.passwordNeeded)return
-            address.text=page.stateInfo.host;port.text=String(page.stateInfo.port);nick.text=page.stateInfo.nick
-            secret.forceActiveFocus()
         }
     }
     onVisibleChanged:if(visible&&stateInfo.online)Qt.callLater(()=>compose.input.forceActiveFocus())

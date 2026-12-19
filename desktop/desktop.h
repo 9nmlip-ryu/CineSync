@@ -43,6 +43,9 @@ public:
     // Number of open player windows; the room menu offers choosing one only when there are several.
     Q_INVOKABLE bool dropSource(const QList<QUrl> &urls);
     Q_INVOKABLE int playerWindows()const;
+    Q_INVOKABLE void refreshPlayers();
+    Q_INVOKABLE bool playerInstalled()const;
+    Q_INVOKABLE void bindPlayer(const QString &window);
     Q_INVOKABLE void openExtension();
     Q_INVOKABLE QVariantMap extensionInfo()const;
     Q_INVOKABLE bool copyExtensionPath();
@@ -61,6 +64,7 @@ public:
     Q_INVOKABLE void releasePlayer();
     // Ask the bound PotPlayer to toggle its own fullscreen.
     Q_INVOKABLE void playerFullscreen();
+    Q_INVOKABLE void closeEmbeddedPlayer();
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;
@@ -89,7 +93,7 @@ public:
     Q_INVOKABLE bool switchRoom(QString nick,QString invite,QString address,int port,bool withVoice);
     Q_INVOKABLE void uiValue(const QString &key,int value);
     Q_INVOKABLE void navigation(QString key,QString value){
-        if(QStringList{"tabs","pins","entries","entryHeight","entryFold","lastPage"}.contains(key)&&value.size()<=16384)
+        if(QStringList{"tabs","pins","entries","lastPage"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
     Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
@@ -99,6 +103,7 @@ public:
     Q_INVOKABLE QString preferenceText(const QString &key) const {return prefs.value(key).toString();}
     Q_INVOKABLE void saveName(const QString &name) {prefs.setValue("nickname",name.trimmed().left(20));emit updated();}
 signals:
+    void playersReady(QVariantList rows);
     void extensionChanged();
     void themeChanged();
     void playbackChanged();
@@ -115,14 +120,20 @@ private:
         quintptr window=0;
         quint32 pid=0;
         qintptr style=0,exStyle=0;
-        QByteArray placement;
+        QByteArray placement,originalRegion;
+        QRect clip;
+        QMargins chrome;
         QRectF area;
         QRect placed;
         bool held=false,full=false,shown=false;
     } snap;
+    quintptr lastEmbedTarget=0;
     QTimer *snapTimer=nullptr;
     void placePlayer();
     void freePlayer();
+    void takePlayer(const PotTarget &chosen);
+    bool scanningPlayers=false,bindingPlayer=false;
+    QList<PotTarget> candidates;
     bool snapAvailable() const;
     QPointer<QWindow> primary;
     QObject *hotkeys=nullptr;

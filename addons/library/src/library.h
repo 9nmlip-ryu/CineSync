@@ -54,6 +54,8 @@ class Library final : public QObject {
     Q_PROPERTY(QObject *captions READ captionService CONSTANT)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
     Q_PROPERTY(QObject *diary READ diary CONSTANT)
+    Q_PROPERTY(bool hasDirectories READ hasDirectories NOTIFY updated)
+    bool hasDirectories()const{return !prefs.value("roots").toStringList().isEmpty();}
     Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
     Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
     Q_PROPERTY(int titleRevision READ titleRevision NOTIFY titlesChanged)

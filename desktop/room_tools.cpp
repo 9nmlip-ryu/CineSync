@@ -92,7 +92,11 @@ void Room::syncTick(){
     scheduled=utc;
     if(late<10){
         double start=qBound(0.,schedule["start"].toDouble()+adjust+late,1e7);
-        enqueue(true,start);
+        // A late wakeup alone must not turn an already cued resume into
+        // a keyframe seek. A different start point still needs positioning.
+        const bool cued=state.valid&&!state.playing&&!pending.active&&late<.60&&
+                        qAbs(state.position-(schedule["start"].toDouble()+adjust))<=.04;
+        enqueue(true,start,false,cued?PotIntent::Toggle:PotIntent::Position);
         if(leading())push(start,true,"schedule");
         dialogMessage("已按计划播放");
     }

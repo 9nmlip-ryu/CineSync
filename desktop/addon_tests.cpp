@@ -93,6 +93,18 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(w);
     desk.shell(w);w->setProperty("autoFoldChannels",false);w->show();
     manager.attach(w,nullptr);
+    auto item=[&](QString name)->QQuickItem*{
+        QList<QQuickItem*> stack{w->contentItem()};
+        while(!stack.isEmpty()){
+            auto v=stack.takeLast();if(v->objectName()==name)return v;
+            stack+=v->childItems();
+        }
+        return nullptr;
+    };
+    auto click=[&](QQuickItem *target,Qt::MouseButton button){
+        QTest::mouseClick(w,button,Qt::NoModifier,target->mapToScene(target->boundingRect().center()).toPoint());
+        QTest::qWait(70);
+    };
     QString address;
     QTimer respond;
     QObject::connect(&respond,&QTimer::timeout,&app,[&]{
@@ -128,6 +140,8 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         CHECK(manager.pending()==QStringList{"alpha"}&&!panel(a)&&panel(b)==second);
         CHECK(QMetaObject::invokeMethod(a,"setEnabled",Q_ARG(bool,true))&&panel(a));
         CHECK(panel(b)==second);
+        CHECK(item("addonTab-bravo")&&item("addonTab-alpha"));
+        CHECK(item("addonTab-bravo")->y()<item("addonTab-alpha")->y());
         CHECK(QMetaObject::invokeMethod(b,"openRequested")&&w->property("mode")==6);
         CHECK(QMetaObject::invokeMethod(b,"setInstalled",Q_ARG(bool,false)));
         CHECK(!panel(b)&&panel(a)&&w->property("mode")!=6);
@@ -142,12 +156,15 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
             CHECK(stub["glyph"]=="route");
             CHECK(stub["id"]==id&&stub["dormant"].toBool()&&!stub["plugin"].value<QObject*>());
             CHECK(!QFileInfo::exists(dir+"/external/"+id+"/sidebar.qml"));
-            manager.panelAction(id,false,false);CHECK(!manager.wake(id));
+            auto dormant=item("addonTab-"+id);
+            CHECK(dormant&&dormant->opacity()<.7&&!item("activity-"+id)->isVisible());
+            manager.panelAction(id,false,false);CHECK(!manager.wake(id)&&!item("addonTab-"+id));
             manager.panelAction(id,false,true);
-            CHECK(QMetaObject::invokeMethod(w,"openPage",Q_ARG(QVariant,stub["page"])));
+            if(!n){QTest::qWait(60);click(item("addonTab-"+id),Qt::LeftButton);}
+            else CHECK(QMetaObject::invokeMethod(w,"openPage",Q_ARG(QVariant,stub["page"])));
             CHECK(w->property("mode")==stub["page"]&&QFileInfo::exists(dir+"/external/"+id+"/sidebar.qml"));
         }
-        w->resize(795,560);QTest::qWait(170);
+        w->resize(1024,640);QTest::qWait(170);
         auto viewport=w->findChild<QQuickItem*>("tabViewport");
         if(!qEnvironmentVariableIsEmpty("CINESYNC_TAB_TEST_IMAGE"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_TAB_TEST_IMAGE"));
         CHECK(viewport&&viewport->height()>0&&viewport->property("contentY").toReal()>0);
@@ -162,12 +179,38 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         auto rail=w->findChild<QQuickItem*>("navRail");
         auto step=rail?rail->property("step").toInt():0;
         CHECK(step>0);
-        auto tabs=[&]{return w->property("openTabs").value<QJSValue>().toVariant().toList();};
+        auto tabs=[&]{return w->property("entryPages").value<QJSValue>().toVariant().toList();};
         const auto count=tabs().size();
-        CHECK(count>1&&tabs().last()==14);
+        CHECK(count==10&&tabs().last()==14);
+        auto voice=item("voiceTab"),movie=item("movieTab");
+        CHECK(voice&&movie&&voice->property("title")=="语音");
+        CHECK(!item("railModulesCaption")->isVisible()&&!item("moduleEntries"));
+        const auto order=tabs();
+        drag(voice->mapToScene(voice->boundingRect().center()).toPoint(),movie->mapToScene(movie->boundingRect().center()).toPoint());
+        CHECK(tabs()==order&&w->property("mode")==14);
         auto last=viewport->mapToScene({viewport->width()/2,viewport->height()-22}).toPoint();
-        drag(last,last-QPoint(0,step));
+        auto marker=item("moduleInsertionLine");
+        CHECK(marker&&!marker->isVisible());
+        QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,last);
+        const auto up=last-QPoint(0,step);
+        QTest::mouseMove(w,up,40);
+        QTest::qWait(150);
+        CHECK(marker->isVisible()&&rail->property("dragTarget").toInt()==count-2);
+        CHECK(marker->mapToScene(QPointF()).y()<up.y()&&tabs()==order);
+        if(!qEnvironmentVariableIsEmpty("CINESYNC_DRAG_SHOT"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_DRAG_SHOT"));
+        QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,up);
+        QTest::qWait(80);
+        CHECK(!marker->isVisible());
         CHECK(tabs().size()==count&&tabs().at(count-2)==14);
+        CHECK(desk.preferenceText("layout/entries").split(',').at(count-2)=="lazy7");
+        CHECK(w->property("mode")==14);
+        QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,up);
+        QTest::mouseMove(w,last,40);QTest::qWait(120);
+        CHECK(marker->isVisible()&&marker->mapToScene(QPointF()).y()>last.y());
+        QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,last);QTest::qWait(80);
+        CHECK(!marker->isVisible()&&tabs().last()==14);
+        drag(last,last-QPoint(0,step));
+        CHECK(tabs().at(count-2)==14);
         // Rail entries are not closed: a middle click leaves them in place.
         QTest::mouseClick(w,Qt::MiddleButton,Qt::NoModifier,last);
         CHECK(tabs().size()==count);
@@ -191,62 +234,41 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         CHECK(w->property("mode")==7&&panel(active)==stillLoaded&&!stillLoaded->isVisible());
         CHECK(invoke("openPage",14)&&stillLoaded->isVisible());
         CHECK(QTest::qWaitFor([&]{return active->property("foreground").toBool();}));
-        auto fold=w->findChild<QQuickItem*>("foldModules"),entries=w->findChild<QQuickItem*>("moduleEntries");
-        CHECK(fold&&entries&&QMetaObject::invokeMethod(fold,"clicked")&&!entries->isVisible());
-        auto strip=w->findChild<QQuickItem*>("activeModules");
-        auto more=w->findChild<QQuickItem*>("moreModules");
-        auto lamp=w->findChild<QQuickItem*>("activity-alpha");
-        CHECK(strip&&more&&lamp&&!lamp->isVisible()&&!more->isVisible());
+        auto more=item("tabListButton"),lamp=item("activity-alpha");
+        CHECK(more&&lamp&&!lamp->isVisible()&&more->isVisible());
         auto report=[](QObject *p,QString state,QString detail={}){
             return p->setProperty("railActivity",QVariantMap{{"state",state},{"detail",detail}});
         };
         auto sim=manager.providers();
         CHECK(report(a,"running","传输中")&&report(b,"busy","检查中"));
         QTest::qWait(80);
-        // A Repeater gives its visual children the row as parentItem.
-        auto icon=[&](QString key)->QQuickItem*{
-            for(auto *i:strip->childItems())if(i->objectName()=="mini-"+key)return i;
-            return nullptr;
-        };
-        CHECK(icon("alpha")&&icon("bravo")&&!more->isVisible()&&icon("alpha")->property("tip").toString().contains("传输中"));
-        auto click=[&](QQuickItem *item,Qt::MouseButton button){
-            QTest::mouseClick(w,button,Qt::NoModifier,item->mapToScene(item->boundingRect().center()).toPoint());
-            QTest::qWait(50);
-        };
-        click(icon("alpha"),Qt::RightButton);
+        auto alpha=item("addonTab-alpha");
+        CHECK(alpha&&lamp->isVisible()&&alpha->property("tip").toString().contains("传输中"));
+        CHECK(item("activity-bravo")->isVisible());
+        viewport->setProperty("contentY",0.);QTest::qWait(70);
+        click(alpha,Qt::RightButton);
         CHECK(a->property("quickInvoked").toBool()&&w->property("mode")==14);
-        click(icon("alpha"),Qt::LeftButton);
-        CHECK(w->property("mode")==5&&w->property("entryFold").toBool());
-        CHECK(report(a,"error","任务出错")&&icon("alpha")->property("tip").toString().contains("任务出错"));
+        click(alpha,Qt::LeftButton);
+        CHECK(w->property("mode")==5);
+        CHECK(report(a,"error","任务出错")&&alpha->property("tip").toString().contains("任务出错"));
         for(int i=2;i<sim.size();i++)CHECK(report(sim[i].toMap()["plugin"].value<QObject*>(),"running","运行中"));
         QTest::qWait(80);
-        CHECK(more->isVisible()&&more->property("text").toString().startsWith("+"));
-        CHECK(strip->width()<=strip->parentItem()->width()-34);
         click(more,Qt::LeftButton);
-        auto popup=w->findChild<QObject*>("moduleOverflow");
+        auto popup=w->findChild<QObject*>("openedTabs");
         CHECK(popup&&popup->property("visible").toBool());
         auto view=popup->property("contentItem").value<QQuickItem*>();
-        CHECK(view);
+        CHECK(view&&view->property("count")==count);
         QTest::qWait(120);
         auto delegate=view->property("currentItem").value<QQuickItem*>();
         CHECK(delegate&&delegate->isVisible());
         if(!qEnvironmentVariableIsEmpty("CINESYNC_RAIL_SHOT"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_RAIL_SHOT"));
-        auto row=delegate->property("row").value<QQuickItem*>();CHECK(row);
-        const int picked=row->property("page").toInt();
+        const int picked=delegate->property("modelData").toInt();
         CHECK(picked>=5);
         click(delegate,Qt::LeftButton);QTest::qWait(240);
         CHECK(!popup->property("visible").toBool()&&w->property("mode").toInt()==picked);
         for(int i=1;i<sim.size();i++)CHECK(report(sim[i].toMap()["plugin"].value<QObject*>(),""));
-        CHECK(icon("alpha")&&!icon("bravo")&&!more->isVisible());
-        CHECK(QMetaObject::invokeMethod(fold,"clicked")&&entries->isVisible());
         CHECK(lamp->isVisible()&&report(a,"")&&!lamp->isVisible());
         CHECK(invoke("openPage",14));
-        CHECK(w->setProperty("entryHeight",110)&&entries->height()==110);
-        auto divider=w->findChild<QQuickItem*>("moduleDivider");
-        CHECK(divider);
-        const auto point=divider->mapToScene(divider->boundingRect().center()).toPoint();
-        drag(point,point-QPoint(0,32));
-        CHECK(entries->height()>110&&desk.preferenceText("layout/entryHeight").toInt()>110);
         QList<int> cues;
         const auto observeCues=QObject::connect(&desk,&Desktop::cuePlayed,&desk,[&](bool in,int effect,int volume){
             if(volume>0)cues.append(in?effect:-effect);
@@ -267,15 +289,23 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(manager.subscriptions().size()==2);
     CHECK(panel(a)&&panel(a)->parentItem()->objectName()=="addonContainer-alpha");
     auto first=panel(a);
+    // Persist a real drag across the destruction and recreation of the host.
+    auto alphaItem=item("addonTab-alpha"),bravoItem=item("addonTab-bravo");
+    CHECK(alphaItem&&bravoItem);
+    auto center=[](QQuickItem *button){return button->mapToScene(button->boundingRect().center()).toPoint();};
+    QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,center(alphaItem));
+    const auto drop=center(bravoItem);
+    QTest::mouseMove(w,drop,40);
+    QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,drop);
+    QTest::qWait(100);
+    CHECK(desk.preferenceText("layout/entries")=="bravo,alpha");
     auto open=[&](QString button){
-        auto entry=w->findChild<QQuickItem*>(button);
-        if(!entry)return false;
-        auto row=entry->property("item").value<QObject*>();
-        return row&&QMetaObject::invokeMethod(row,"requested");
+        auto entry=item(button);
+        return entry&&QMetaObject::invokeMethod(entry,"launch");
     };
-    CHECK(open("addonEntry")&&w->property("mode")==5&&first->isVisible()&&!second->isVisible());
-    CHECK(open("addonEntry-bravo")&&w->property("mode")==6&&!first->isVisible()&&second->isVisible());
-    CHECK(open("addonEntry")&&panel(a)==first&&panel(b)==second);
+    CHECK(open("addonTab-alpha")&&w->property("mode")==5&&first->isVisible()&&!second->isVisible());
+    CHECK(open("addonTab-bravo")&&w->property("mode")==6&&!first->isVisible()&&second->isVisible());
+    CHECK(open("addonTab-alpha")&&panel(a)==first&&panel(b)==second);
     CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
     auto toggle=w->findChild<QQuickItem*>("toggleLocalAddon");
     auto other=w->findChild<QQuickItem*>("toggleLocalAddon-bravo");
@@ -289,7 +319,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
     CHECK(!settings->isVisible()&&toggle->isVisible());
     CHECK(w->property("mode")==6&&second->isVisible());
-    CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&panel(a)&&settings->isVisible()&&open("addonEntry"));
+    CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&panel(a)&&settings->isVisible()&&open("addonTab-alpha"));
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
     net.requested.clear();
     net.files["alpha.json"]=net.files["bravo.json"];

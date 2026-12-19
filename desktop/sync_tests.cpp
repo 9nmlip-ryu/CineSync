@@ -1,5 +1,7 @@
 #include "room.h"
 #include "sync_health.h"
+#include "pot_keyframes.h"
+#include <future>
 #include "routes.h"
 #include <QCoreApplication>
 #include <QThread>
@@ -286,13 +288,114 @@ static int testPotClock(){
     CHECK(!limits.allowCorrection(2300,1));
     CHECK(limits.firstLimitNotice()&&!limits.firstLimitNotice());
     CHECK(limits.allowCorrection(2310,-1));
-    CHECK(limits.allowCorrection(12300,1));
+    CHECK(!limits.allowCorrection(31209,1)&&limits.allowCorrection(31210,1)&&limits.delayed());
+    limits.start(31210,71.,true,true,1);
+    limits.observe(31600,69.5,true);limits.observe(32110,70.,true);
+    CHECK(!limits.allowCorrection(91209,1)&&limits.allowCorrection(91210,1));
+    limits.start(91210,131.,true,true,1);
+    limits.observe(91600,129.5,true);limits.observe(92110,130.,true);
+    CHECK(limits.confirmedLanding(92110)&&!limits.confirmedLanding(95000));
+    CHECK(!limits.allowCorrection(211209,1)&&limits.allowCorrection(211210,1));
+    limits.converged();
+    CHECK(limits.allowCorrection(212500,1));
+    PotSync edge;
+    edge.observe(0,8,true);
+    edge.observe(450,8,true);
+    edge.edge(480,8);edge.edge(516,8.5);
+    CHECK(edge.observe(600,8.5,true).event==Event::Sample&&edge.changed==498);
+    CHECK(!edge.issueSeek(PotIntent::Toggle,false,true,8.,8.06,.3,700));
+    CHECK(edge.issueSeek(PotIntent::Position,false,true,8.,8.06,.3,700));
+    PotSync delayed;
+    delayed.observe(0,8,true);delayed.start(10,8,false,false,0);
+    CHECK(delayed.observe(700,8.7,true).event==Event::Hold);
+    CHECK(delayed.observe(940,8.9,true).event==Event::Timeout);
+    CHECK(delayed.observe(1100,8.95,false).event==Event::Sample);
+    CHECK(delayed.observe(1200,8.95,true).event==Event::Toggle);
+    PotSync coarse;
+    coarse.observe(0,30,true);coarse.start(10,48,true,true,1);
+    CHECK(coarse.observe(410,40.4,true).event==Event::Sample);
+    CHECK(coarse.settling(2200,8)&&!coarse.keepPausedFrame(8));
     std::cout<<"PotPlayer startup, cached progress, landing and correction limits OK\n";
     return 0;
 }
+// Drive two explicit seeks before the event loop delivers either echo.
+// Even with drift correction disabled, server order must settle all peers.
+static int concurrentSeeks(){
+    Room a,b,c;
+    a.host("A","127.0.0.1",0);
+    CHECK(until([&]{return a.leading();}));
+    b.join("B",a.invitation());c.join("C",a.invitation());
+    CHECK(until([&]{return b.online()&&c.online()&&a.info()["members"].toList().size()==3;}));
+    a.setLocked(false);
+    for(Room *r:{&a,&b,&c}){
+        r->correct=false;
+        r->useSimulator({true,false,8,400});
+        r->opened(r->beginOpen(),{},1,false);
+    }
+    CHECK(until([&]{
+        for(Room *r:{&a,&b,&c})if(!r->timeline()["ready"].toBool()||r->info()["locked"].toBool())return false;
+        return true;
+    }));
+    auto pos=[](Room &r){return r.timeline()["position"].toDouble();};
+    for(int i=0;i<100;++i){
+        QThread::msleep(24); // stay below the 60 packets/s per-peer limit
+        if(i%2){b.seek(220+i);a.seek(48+i);}
+        else{a.seek(48+i);b.seek(220+i);}
+        CHECK(until([&]{
+            return (pos(c)==48+i||pos(c)==220+i)&&pos(a)==pos(c)&&pos(b)==pos(c);
+        },1000));
+    }
+    return 0;
+}
+#ifdef Q_OS_WIN
+// The sender's thread has no event loop after the timeout. A delayed
+// synchronous path reply must fail immediately, not wait for pool reuse.
+static int testLateReply(){
+    std::promise<HWND> ready;
+    auto handle=ready.get_future();
+    auto mock=std::async(std::launch::async,[&]{
+        WNDCLASSW wc{};
+        wc.lpfnWndProc=[](HWND h,UINT m,WPARAM w,LPARAM l)->LRESULT{
+            if(m==WM_USER&&w==0x6020){
+                Sleep(1000);
+                DWORD_PTR ignored=0;
+                COPYDATASTRUCT reply{0x6020,0,nullptr};
+                const auto start=GetTickCount64();
+                SendMessageTimeoutW(HWND(l),WM_COPYDATA,0,LPARAM(&reply),SMTO_BLOCK,850,&ignored);
+                PostQuitMessage(int(GetTickCount64()-start));return 0;
+            }
+            return DefWindowProcW(h,m,w,l);
+        };
+        wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"CineSyncDelayedReplyTest";
+        RegisterClassW(&wc);
+        auto h=CreateWindowExW(0,wc.lpszClassName,nullptr,0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
+        ready.set_value(h);
+        if(!h)return -1;
+        MSG msg{};
+        while(GetMessageW(&msg,nullptr,0,0)>0)DispatchMessageW(&msg);
+        DestroyWindow(h);return int(msg.wParam);
+    });
+    auto h=handle.get();CHECK(h);
+    auto read=exchangePlayer({quintptr(h),"test.mp4"},{},std::make_shared<std::atomic_uint64_t>(1),1);
+    auto delay=mock.get();
+    CHECK(!read.valid&&delay>=0&&delay<500);
+    std::cout<<"Delayed COPYDATA sender waited "<<delay<<" ms\n";
+    return 0;
+}
+#endif
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    if(testPotClock())return 1;
+    if(argc==3&&app.arguments()[1]=="--index"){
+        const auto clip=app.arguments()[2];
+        auto index=PotSeek::profile(clip,QFileInfo(clip).size());
+        std::cout.precision(13);
+        for(auto v:index.points)std::cout<<v<<"\n";
+        return index.points.isEmpty()?1:0;
+    }
+#ifdef Q_OS_WIN
+    if(testLateReply())return 1;
+#endif
+    if(testPotClock()||concurrentSeeks())return 1;
     {
         Room old,guest,failed,target;
         old.host("Old","127.0.0.1",0);

@@ -268,7 +268,9 @@ struct VoiceChecks {
 int main(int argc,char **argv){
     QApplication app(argc,argv);app.setProperty("offlineArtwork",true);
     QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
-    QSslSocket::setActiveBackend("openssl");
+    // Qt 6.8.3/MinGW can corrupt the heap on shutdown when reselecting
+    // the default backend. Let Qt resolve it first, then switch only if needed.
+    if(QSslSocket::activeBackend()!="openssl")QSslSocket::setActiveBackend("openssl");
     QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
     app.setFont(QFont("Microsoft YaHei UI",10));
     app.setStyle("Fusion");

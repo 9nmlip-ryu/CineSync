@@ -63,10 +63,11 @@ Rectangle {
     property int fileId:0
     property string managedEpisode:""
     property int sortMode:0
-    readonly property color ink:day?"#1c2534":"#eef1f6"
-    readonly property color dim:day?"#536073":"#9aa3b2"
-    readonly property color panel:day?"#ffffff":"#161920"
-    readonly property color line:day?"#d8dee6":"#2a2f3a"
+    // Host theme first; the literals only serve hosts older than the v4 theme.
+    readonly property color ink:B.Theme.ink||(day?"#1c2534":"#eef1f6")
+    readonly property color dim:B.Theme.dim||(day?"#536073":"#9aa3b2")
+    readonly property color panel:B.Theme.card||(day?"#ffffff":"#161920")
+    readonly property color line:B.Theme.stroke||(day?"#d8dee6":"#2a2f3a")
     readonly property color active:B.Theme.selected
     readonly property color accent:B.Theme.accent
     readonly property bool narrow:width<870
@@ -139,16 +140,21 @@ Rectangle {
         property string label
         property bool primary:false
         property bool selected:false
+        property bool menu:false
         signal go()
         signal doubleGo()
-        Behavior on color {ColorAnimation{duration:105}}
-        implicitWidth:txt.implicitWidth+(page.narrow?15:22);implicitHeight:32;radius:10
+        Behavior on color {ColorAnimation{duration:B.Theme.fast}}
+        implicitWidth:txt.implicitWidth+(menu?18:0)+(page.narrow?15:22);implicitHeight:32;radius:10
         color:primary?(hot.containsMouse?B.Theme.bright:B.Theme.brand):selected?page.active:hot.containsMouse?page.line:page.panel
         border.color:activeFocus?page.accent:primary?color:page.line
         activeFocusOnTab:true
         Accessible.name:label;Accessible.role:Accessible.Button
         Keys.onReturnPressed:go()
-        Label {id:txt;anchors.centerIn:parent;text:b.label;font.weight:Font.DemiBold;color:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
+        Row {
+            anchors.centerIn:parent;spacing:6
+            Label {id:txt;anchors.verticalCenter:parent.verticalCenter;text:b.label;font.weight:Font.DemiBold;color:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
+            B.Icon {visible:b.menu;name:"down";size:12;tint:txt.color;opacity:.8;anchors.verticalCenter:parent.verticalCenter}
+        }
         Hit {id:hot;onClicked:b.go();onDoubleClicked:b.doubleGo()}
     }
     property bool online:false
@@ -159,13 +165,25 @@ Rectangle {
     // 0 search, 1 local, 2 downloads, 3 calendar
     readonly property int pageIndex:downloading?2:online?0:calendar?3:1
     property Component downloadView
-    NumberAnimation {id:tabFade;target:page;property:"opacity";from:.83;to:1;duration:165;easing.type:Easing.OutCubic}
+    NumberAnimation {id:tabFade;target:page;property:"opacity";from:.83;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
     function focusSearch(){
         if(online)resourceSearch.focusTerm()
         else if(downloading)downloadsLoader.item?.item?.focusSearch()
         else {if(calendar)switchPage(1);query.forceActiveFocus();query.selectAll()}
     }
+    // Back (mouse back button, Alt+Left, the header arrow): the full-page detail first, then earlier pages.
+    property var pageTrail:[]
+    property bool backing:false
+    readonly property bool canGoBack:(local&&stacked&&!!work)||pageTrail.length>0
+    function goBack(){
+        if(local&&stacked&&work){home=true;choose("");return true}
+        if(!pageTrail.length)return false
+        const trail=pageTrail.slice(),target=trail.pop()
+        pageTrail=trail;backing=true;switchPage(target);backing=false
+        return true
+    }
     function switchPage(index) {
+        if(index!==pageIndex&&!backing)pageTrail=pageTrail.filter(n=>n!==pageIndex).concat([pageIndex]).slice(-8)
         if(index!==pageIndex)tabFade.restart()
         downloading=index===2 && downloadEnabled
         online=index===0 && searchEnabled
@@ -181,7 +199,7 @@ Rectangle {
     // The host keeps this small, session-only state while the QML tree is idle.
     readonly property bool canReleaseView:!waiting
     function saveView(){
-        return {tab:pageIndex,query:query.text,home:home,work:chosen,season:seasonId,
+        return {tab:pageIndex,trail:pageTrail.slice(),query:query.text,home:home,work:chosen,season:seasonId,
             file:fileId,episode:managedEpisode,y:shelf.contentY-shelf.originY,results:results,response:response,
             search:resourceSearch.saveSearch()}
     }
@@ -189,7 +207,7 @@ Rectangle {
         query.text=s.query;home=s.home;chosen=s.work;seasonId=s.season;fileId=s.file;managedEpisode=s.episode
         results=s.results;response=s.response
         resourceSearch.restoreSearch(s.search)
-        switchPage(s.tab)
+        backing=true;switchPage(s.tab);backing=false;pageTrail=s.trail||[]
         Qt.callLater(function(){shelf.contentY=shelf.originY+Math.max(0,Math.min(s.y,shelf.contentHeight-shelf.height))})
     }
     property var selected:work?picked:null
@@ -309,7 +327,7 @@ Rectangle {
                     Btn {label:"筛选";implicitHeight:28;onGo:page.action("filter",0)}
                     Item {Layout.fillWidth:true}
                     Btn {
-                        label:"排序 · "+["最近","名称","添加时间"][page.sortMode]+" ▼";implicitHeight:28;onGo:orderMenu.popup()
+                        label:"排序 · "+["最近","名称","添加时间"][page.sortMode];menu:true;implicitHeight:28;onGo:orderMenu.popup()
                         B.ActionMenu {
                             id:orderMenu
                             Controls.MenuItem {text:"最近观看";onTriggered:page.sortMode=0}
@@ -335,7 +353,7 @@ Rectangle {
                                     anchors.fill:parent;anchors.rightMargin:14;anchors.bottomMargin:page.posters?12:6;radius:10
                                     readonly property bool chosen:tile.modelData.id===page.chosen
                                     color:!page.posters&&chosen?page.active:hover.containsMouse&&!page.posters?page.line:page.posters?"transparent":page.panel
-                                    Behavior on color {ColorAnimation {duration:105}}
+                                    Behavior on color {ColorAnimation {duration:B.Theme.fast}}
                                     Art {id:cover;work:page.currentArt(tile.modelData);x:page.posters?0:8;y:page.posters?0:6;width:page.posters?parent.width:38;height:page.posters?parent.height-46:parent.height-12}
                                     Rectangle {
                                         visible:page.posters&&(parent.chosen||hover.containsMouse);width:cover.width;height:cover.height;radius:4
@@ -432,7 +450,7 @@ Rectangle {
                     ColumnLayout {
                         id:localDetail
                         anchors.fill:parent;spacing:0
-                        NumberAnimation {id:workFade;target:localDetail;property:"opacity";from:.76;to:1;duration:165;easing.type:Easing.OutCubic}
+                        NumberAnimation {id:workFade;target:localDetail;property:"opacity";from:.76;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
                         Connections {target:page;function onChosenChanged(){if(page.visible&&page.chosen)workFade.restart()}}
                         Art {
                             Layout.fillWidth:true;Layout.preferredHeight:Math.max(98,Math.min(220,page.height*.295))

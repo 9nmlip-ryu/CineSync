@@ -196,6 +196,20 @@ void Desktop::shell(QWindow *window){
         QTimer::singleShot(4500,this,[this]{updates(this,prefs,true);});
     primary=window;hotkeys=new Keys(*this);
 #ifdef Q_OS_WIN
+    // The QML placement timer itself waits on embedding.available. Observe
+    // player changes before the first embed request, including late binding.
+    auto syncTarget=[this] {
+        const auto handle=room.activePlayer().window;
+        if(handle==lastEmbedTarget)return;
+        lastEmbedTarget=handle;
+        if(snap.held)placePlayer();
+        emit embeddingChanged();
+    };
+    connect(&room,&Room::changed,this,syncTarget);
+    connect(&room,&Room::timeChanged,this,syncTarget);
+    syncTarget();
+#endif
+#ifdef Q_OS_WIN
     if(qApp->platformName()=="windows"){
         auto round=[](QWindow *w){
             if(!w||!w->flags().testFlag(Qt::FramelessWindowHint))return;

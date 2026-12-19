@@ -91,7 +91,13 @@ struct PotTarget {
 };
 QString playerTitle(quintptr window);
 #ifdef Q_OS_WIN
-bool potControlHint(quintptr window,PotReading last,qint64 now);
+struct PotHint {
+    bool poll=false;
+    double position=-1;
+    qint64 at=0;
+    operator bool() const{return poll;}
+};
+PotHint potControlHint(quintptr window,PotReading last,qint64 now,bool readPosition=true);
 #endif
 QList<PotTarget> openPlayers();
 bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next);
@@ -326,11 +332,24 @@ private:
     double adjust=0,rtt=0;
     qint64 lastPing=-5000,lastSeen=0,lastBeat=-1000,lastSample=0,lastSeq=-1;
     qint64 commandAt=0,lastOwn=0;
-    int op=0;
+    int op=0,awaitingOp=0;
+    bool recoveringState=false;
+    qint64 echoTimeout()const{return qBound(1500.,3000.*rtt,8000.);}
+    // Direct and cloud rooms echo the authoritative order. Plugin messages
+    // are peer to peer, so simultaneous operations need a stable tie break.
+    qint64 playClock=0;
+    QString playOwner;
+    bool acceptOrder(const QJsonObject &packet,const QString &sender);
     QFutureWatcher<Transport> poller;
 #ifdef Q_OS_WIN
     QTimer controlProbe;
-    QFutureWatcher<bool> controlWatcher;
+    QFutureWatcher<PotHint> controlWatcher;
+    qint64 lastPositionProbe=-1000;
+    QList<double> syncPoints;
+    QTimer alignWake;
+    bool alignAtKeyframe(double target,double error);
+    double alignTarget=0;
+    qint64 alignStamp=0;
     quint64 controlTicket=0;
 #endif
     PotTarget target;

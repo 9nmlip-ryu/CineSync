@@ -453,7 +453,7 @@ async function handle(m,sender){
     const {name}=await prefs.get(['name']);
     const alias=roomAlias(name||ds.nickname);
     const unsupported=active&&me===room?.leader&&manualRequested&&Date.now()-manualRequested>5000;
-    return {ok:true,bound,here:id===bound,desktop:online(desktop)&&!!ds.ok,connected:ready()&&!unsupported,inRoom:ds.connected,
+    return {ok:true,bound,here:id===bound,desktop:online(desktop)&&!!ds.ok,connected:ready()&&!unsupported,inRoom:ds.connected,roomLabel:ds.roomLabel,memberCount:ds.memberCount,
       active:!!active,name:phoneAlias(alias)?'朋友':alias,cloudDesktop:ds.cloud,localRoom:(room?.page?.id==='local'||ds.localRoom),link:active?.link||ds.room_link||'',
       me,leader:room?.leader,host:room?.host,all:room?.all,members:room?.members,waiting:room?.waiting,
       error:unsupported?'此服务器尚不支持普通网页建房，请使用桌面版建房或升级同步服务':lastError||ds.error,

@@ -12,6 +12,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {start,config} from '../server/src/server.js';
+import {openFixture} from './local-extension-profile.mjs';
 const {WebSocketServer}=createRequire(new URL('../server/package.json',import.meta.url))('ws');
 if(!process.argv[2])throw Error('Browser executable required');
 const work=mkdtempSync(join(tmpdir(),'cinesync-episodes-')),ext=join(work,'extension');
@@ -81,9 +82,10 @@ if(!fixture)writeFileSync(join(ext,'content.js'),`
 `,{flag:'a'});
 const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
   '--disable-sync','--disable-background-networking','--user-data-dir='+join(work,'profile'),
-  '--disable-extensions-except='+ext,'--load-extension='+ext,'http://'+address+'/vodplay/12-1-2.html'],
-  {windowsHide:true,stdio:'ignore'});
+  '--remote-debugging-pipe','--disable-extensions-except='+ext,'--load-extension='+ext,'chrome://extensions/'],
+  {windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
 try{
+  await openFixture(browser,'http://'+address+'/vodplay/12-1-2.html');
   if(fixture){
     for(let i=0;i<240&&!requests.some(r=>r.op==='watched')&&browser.exitCode===null;i++)await delay(200);
     await delay(4000);

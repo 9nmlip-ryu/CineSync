@@ -118,8 +118,10 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
                 agent.contains("Chrome/")&&!agent.contains("OPR/")&&!agent.contains("Vivaldi/")?"Chrome":"";
             browserVersion=msg["version"].toString();emit changed();
         }
-        send({{"t","status"},{"rid",rid},{"ok",true},{"version","1.2.6"},{"connected",room.online()},
-              {"nickname",room.info()["nickname"].toString()},{"error",!room.connected()?room.info()["status"].toString():QString()},
+        const auto status=room.info();
+        send({{"t","status"},{"rid",rid},{"memberCount",int(status["members"].toList().size())},
+              {"roomLabel",room.online()?(status["channelRoom"].toBool()?"频道观影":status["cloud"].toBool()?"网页房间":"同步观影"):""},{"ok",true},{"version","1.3.0"},{"connected",room.online()},
+              {"nickname",status["nickname"].toString()},{"error",!room.connected()?status["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
               {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});
     }else if(t=="leave_cloud"&&room.info()["cloud"].toBool()){

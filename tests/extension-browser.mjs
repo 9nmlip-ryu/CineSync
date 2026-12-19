@@ -1,3 +1,4 @@
+import {openFixture} from './local-extension-profile.mjs';
 // node tests/extension-browser.mjs <Chrome for Testing or Edge executable>
 // Exercise the production update checker with an isolated unpacked MV3 worker.
 import {spawn} from 'node:child_process';
@@ -36,35 +37,8 @@ for(const [dir,version] of [[live,previous],[next,current]]){
 const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
   '--remote-debugging-pipe','--disable-sync','--disable-background-networking','--user-data-dir='+join(work,'profile'),
   '--disable-extensions-except='+live,'--load-extension='+live,'chrome://extensions/'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
-// Only control this isolated child through inherited pipes. No debugging port.
-let seq=0, incoming='';
-const calls=new Map();
-browser.stdio[4].setEncoding('utf8').on('data',data=>{
-  const frames=(incoming+data).split('\0');incoming=frames.pop();
-  for(const frame of frames){
-    const message=JSON.parse(frame);
-    calls.get(message.id)?.(message);calls.delete(message.id);
-  }
-});
-function call(method,params={},sessionId){
-  const id=++seq;
-  return new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>reject(Error('Timeout '+method)),5000);
-    calls.set(id,r=>{clearTimeout(timer);r.error?reject(Error(r.error.message)):resolve(r.result);});
-    browser.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
-  });
-}
 try {
-  const {targetId}=await call('Target.createTarget',{url:'chrome://extensions/'});
-  const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
-  let enabled=false;
-  for(let i=0;i<45&&!enabled;i++){
-    await delay(120);
-    const {result}=await call('Runtime.evaluate',{expression:'(()=>{const b=document.querySelector("extensions-manager")?.shadowRoot?.querySelector("extensions-toolbar")?.shadowRoot?.querySelector("#devMode"); if(!b)return false; if(!b.checked){b.click();return false;} return true;})()'},sessionId);
-    enabled=result.value;
-  }
-  if(!enabled)throw Error('Unable to enable developer mode in test profile');
-  await call('Target.createTarget',{url:base+'/fixture'});
+  await openFixture(browser,base+'/fixture');
   for(const expected of [previous,current]){
     for(let n=0;n<100&&seen!==expected&&browser.exitCode===null;n++)await delay(150);
     if(seen!==expected)throw Error('Browser did not activate '+expected+' (saw '+(seen||'no extension')+')');

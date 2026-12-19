@@ -7,7 +7,11 @@ const source=fileURLToPath(new URL("../",import.meta.url));
 const version=read(join(source,"CMakeLists.txt"),"utf8").match(/project\(CineSyncLibrary VERSION (\d+\.\d+\.\d+)/)[1];
 const parts=version.split(".").map(Number);
 if(parts.some(x=>x>999))throw Error("Version must use three fields 0-999");
-const serial=parts.reduce((value,n)=>value*1000+n,0);
+// Reserve two digits for distinct signed builds of the same release.
+const versionCode=parts.reduce((value,n)=>value*1000+n,0);
+const revision=Number(process.env.CINESYNC_LIBRARY_REVISION??0);
+if(!Number.isInteger(revision)||revision<0||revision>99)throw Error("Expected build revision 0-99");
+const serial=versionCode>=1002000?versionCode*100+revision:versionCode;
 const sha=data=>createHash("sha256").update(data).digest("hex");
 const privateKey=createPrivateKey({key:Buffer.from(read(0,"utf8").trim(),"base64"),format:"der",type:"pkcs8"});
 if(privateKey.asymmetricKeyType!=="ed25519")throw Error("Ed25519 key required");

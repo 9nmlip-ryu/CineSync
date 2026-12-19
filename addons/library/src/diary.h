@@ -33,6 +33,9 @@ public:
     // Watched rule shared by local files and, mirrored in extension/watch.js, web pages.
     static bool finished(double position,double duration,double runtime,bool web);
     Q_INVOKABLE QVariantMap month(int year,int month)const;
+    Q_INVOKABLE bool setWatchDone(QString date,int id,QString episode,bool done);
+    // Empty result means success. The plan snapshot is checked again before writing.
+    Q_INVOKABLE QString editPlan(QVariantMap original,QVariantMap fields,bool restore);
     // 继续观看 on the host's home page: one card per work, newest first.
     Q_INVOKABLE QVariantList recent(int count)const;
     // force=false skips works fetched in the last few hours.

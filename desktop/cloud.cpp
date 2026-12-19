@@ -119,7 +119,7 @@ void Room::fromCloud(QJsonObject o){
         if(!online()||leading())return;
         auto p=o["page"].toObject();
         if(!p.isEmpty())onPage(p);
-        if(previous["seq"]==o["seq"]&&previous["leader"]==o["leader"])return;
+        if(!recoveringState&&previous["seq"]==o["seq"]&&previous["leader"]==o["leader"])return;
         auto st=o["state"].toObject();
         if(st.isEmpty())return;
         auto pos=st["pos"].toDouble();

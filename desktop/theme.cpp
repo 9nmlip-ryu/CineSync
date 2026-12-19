@@ -52,7 +52,13 @@ QVariantMap Desktop::themeColors() const {
         {"edge","#5298ec"},{"muted",day?"#93bdee":"#3567a4"},{"check","#83c1ff"},
         {"toggle",day?"#307bdb":blue},{"screen",day?"#377ece":"#d4eaff"},
         {"glow",day?"#377ece":"#3d91ff"}};
-    if(chosen==blue)return colors;
+    if(chosen==blue){
+        if(day){
+            colors["brand"]="#216bc0";colors["ink"]="#ffffff";
+            colors["hover"]="#185fae";colors["pressed"]="#134d90";
+        }
+        return colors;
+    }
 
     const QColor source(chosen), white(Qt::white), black(Qt::black);
     const QColor card(day?"#eaeef3":"#181b22");

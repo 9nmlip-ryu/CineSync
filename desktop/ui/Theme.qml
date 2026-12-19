@@ -1,9 +1,9 @@
 pragma Singleton
 import QtQuick
 QtObject {
-    readonly property int fast:105
-    readonly property int motion:165
-    readonly property int layoutMotion:205
+    readonly property int fast:still?0:105
+    readonly property int motion:still?0:165
+    readonly property int layoutMotion:still?0:205
     property int revision:0
     readonly property var listener:Connections {
         target:desk
@@ -66,10 +66,27 @@ QtObject {
     readonly property int controlSmall:28
     readonly property int controlRegular:32
     readonly property int controlLarge:40
+    // Motion. Springs keep their velocity when a new target arrives mid-way, so quick
+    // repeated toggles flow on instead of restarting. Windows "显示动画" off: no motion.
+    readonly property bool still:typeof desk!=="undefined"&&!!desk.reduceMotion&&desk.reduceMotion()
+    readonly property real springSnappy:19      // presses, switches, indicators
+    readonly property real dampSnappy:.78
+    readonly property real springSmooth:14    // panels, columns, pages
+    readonly property real dampSmooth:.70
+    readonly property real springGentle:11      // large layout changes
+    readonly property real dampGentle:.62
     function bundledGlyph(key) {
         return key && typeof paths[key] === "string" ? key : ""
     }
     readonly property var paths: ({
+    "power":"M12 2v10 M6 5a9 9 0 1 0 12 0",
+    "swap":"M3 7h17l-4-4 M21 17H4l4 4",
+    "signal":"M4 19v-2 M9 19v-6 M14 19V9 M19 19V5",
+    "lock":"M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
+    "trash":"M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
+    "monitor":"M3 4h18v13H3z M12 17v4 M7 21h10",
+    "importFile":"M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5",
+    "game":"M8 6h8q4 0 5 7l1 5q0 4-5-1l-2-2H9l-2 2q-5 5-5 1l1-5q1-7 5-7 M6 11h4 M8 9v4 M16 10h.2 M18 12h.2",
     "route": "M8 5h9.5a3.5 3.5 0 0 1 0 7h-11a3.5 3.5 0 0 0 0 7H16 M8 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M21 19a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
     "leave": "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M10 12h11 M16 7l5 5-5 5",
     "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",
@@ -102,6 +119,7 @@ QtObject {
     "next": "M18 2l4 4-4 4 M22 6H11a8 8 0 1 0 8 10",
     "pause": "M8.5 5v14 M15.5 5v14",
     "play": "M7 4l13 8-13 8z",
+    "check": "M5 12.5l4.5 4.5L19 7.5",
     "down": "M6 9l6 6 6-6",
     "right": "M9 6l6 6-6 6",
     "left": "M15 6l-6 6 6 6",

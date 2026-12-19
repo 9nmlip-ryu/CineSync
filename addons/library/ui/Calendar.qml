@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as C
 import "qrc:/ui" as B
 
 // 追番日历: month grid with air dates and watch log, day details on the right.
@@ -10,6 +11,8 @@ Item {
     property var service:null
     property var tracking:null
     property bool canTrack:false
+    // Kept off in the shipped UI. Integration tests explicitly opt in.
+    property bool planEditing:false
     signal manageTracking()
     readonly property bool day:library?library.day:false
     readonly property color ink:day?"#1c2534":"#eef1f6"
@@ -94,11 +97,12 @@ Item {
     component Chip:Rectangle {
         property string text
         property bool seen:false
+        property bool partial:false
         implicitHeight:18;radius:5
         implicitWidth:Math.min(chipText.implicitWidth+10,400)
-        color:seen?cal.seenBg:cal.updateBg
+        color:seen?cal.seenBg:partial?cal.warnBg:cal.updateBg
         Label {id:chipText;anchors.fill:parent;anchors.leftMargin:5;anchors.rightMargin:5;text:parent.text;font.pixelSize:11
-            color:parent.seen?cal.seenInk:cal.accent}
+            color:parent.seen?cal.seenInk:parent.partial?cal.warnInk:cal.accent}
     }
     component Entry:RowLayout {
         id:entry
@@ -107,6 +111,7 @@ Item {
         property color mark
         property string action
         property var webItem:null
+        property var watch:null
         signal go()
         spacing:10
         Rectangle {Layout.preferredWidth:4;Layout.fillHeight:true;radius:2;color:entry.mark}
@@ -115,8 +120,146 @@ Item {
             Label {Layout.fillWidth:true;text:entry.title;font.weight:Font.DemiBold}
             Label {Layout.fillWidth:true;text:entry.note;color:cal.dim;font.pixelSize:12;visible:text.length>0}
         }
-        Btn {visible:!!entry.webItem?.canMark;label:"标为已看";size:12;onGo:cal.library.provider.markWeb(entry.webItem.ident,entry.webItem.season,entry.webItem.episode)}
+        RowLayout {
+            visible:!!entry.watch;spacing:6
+            Label {objectName:"watchStatus";text:statusSwitch.checked?"已看完":"未看完";font.pixelSize:12;color:statusSwitch.checked?cal.seenInk:cal.warnInk}
+            C.Switch {
+                id:statusSwitch;objectName:entry.watch?"watchDone":""
+                checked:!!entry.watch?.done
+                Accessible.name:entry.title+" · 已看完"
+                implicitWidth:42;implicitHeight:32;padding:0
+                contentItem:Item {}
+                indicator:Rectangle {
+                    width:42;height:23;y:(statusSwitch.height-height)/2;radius:12
+                    color:statusSwitch.checked?cal.seenInk:(cal.day?"#b9c2d0":"#4a5260")
+                    border.width:statusSwitch.visualFocus?2:0;border.color:cal.accent
+                    Rectangle {
+                        width:17;height:17;radius:9;y:3;color:"white"
+                        x:3+19*statusSwitch.visualPosition
+                        Behavior on x {enabled:!statusSwitch.pressed&&!B.Theme.still;NumberAnimation {duration:B.Theme.fast}}
+                    }
+                }
+                HoverHandler {cursorShape:Qt.PointingHandCursor}
+                onToggled:{
+                    const w=entry.watch
+                    cal.service.setWatchDone(w.date,w.id,w.episode,checked)
+                }
+            }
+        }
+        Btn {objectName:entry.webItem?"editAir":"";visible:cal.planEditing&&!!entry.webItem;label:"编辑";size:12;onGo:editor.show(entry.webItem.edit)}
+        Btn {visible:!!entry.webItem?.canMark;label:"已看";size:12;Accessible.name:"标为已看";onGo:cal.library.provider.markWeb(entry.webItem.ident,entry.webItem.season,entry.webItem.episode)}
         Btn {visible:entry.action.length>0;label:entry.action;size:12;onGo:entry.go()}
+    }
+
+    component Input:ColumnLayout {
+        id:input
+        property string caption
+        property alias value:field.text
+        property alias name:field.objectName
+        property alias hint:field.placeholderText
+        property alias limit:field.maximumLength
+        Layout.fillWidth:true;Layout.minimumWidth:0;spacing:5
+        Label {text:input.caption;color:cal.dim;font.pixelSize:12;Layout.fillWidth:true}
+        B.Field {
+            id:field
+            Accessible.name:input.caption
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
+            maximumLength:10
+        }
+    }
+    C.Popup {
+        id:editor
+        objectName:"diaryEditor"
+        property var sourceRow:({})
+        property string error:""
+        readonly property string restorePrompt:"再点一次恢复，清除本季的手动排期"
+        parent:C.Overlay.overlay
+        anchors.centerIn:parent
+        width:Math.min(440,parent.width-24)
+        height:Math.min(body.implicitHeight+2*padding,parent.height-24)
+        padding:20;modal:true;focus:true;closePolicy:C.Popup.CloseOnEscape
+        background:Rectangle {radius:14;color:cal.panel;border.color:cal.line}
+        function show(row){
+            if(!cal.planEditing)return
+            sourceRow=row;error=""
+            titleInput.value=row.title
+            dateInput.value=row.date
+            episodeInput.value=String(row.episode)
+            timeInput.value=row.time||""
+            endInput.value=String(row.end||1)
+            intervalInput.value=String(row.interval??7)
+            scroll.contentY=0;open()
+        }
+        function save(restore){
+            if(restore&&error!==restorePrompt){
+                error=restorePrompt
+                Qt.callLater(()=>scroll.contentY=Math.max(0,scroll.contentHeight-scroll.height))
+                return
+            }
+            const fields={title:titleInput.value,date:dateInput.value,episode:episodeInput.value,
+                time:timeInput.value,end:endInput.value,interval:intervalInput.value}
+            error=cal.service.editPlan(sourceRow,fields,restore)
+            if(error){Qt.callLater(()=>scroll.contentY=Math.max(0,scroll.contentHeight-scroll.height));return}
+            if(!restore){
+                const d=fields.date.split("-").map(Number)
+                cal.year=d[0];cal.month=d[1];cal.picked=d[2]
+            }
+            close()
+        }
+        contentItem:Flickable {
+            id:scroll;clip:true;boundsBehavior:Flickable.StopAtBounds
+            contentHeight:body.implicitHeight;contentWidth:width
+            // Older ABI 2 hosts do not export the desktop Scroll type.
+            C.ScrollBar.vertical:C.ScrollBar {
+                id:editorBar
+                hoverEnabled:true;implicitWidth:10;padding:2;minimumSize:.08
+                background:Item {}
+                contentItem:Rectangle {
+                    implicitWidth:editorBar.hovered||editorBar.pressed?6:4
+                    radius:3;color:B.Theme.dim
+                    opacity:editorBar.size>=1?0:editorBar.pressed?.55:editorBar.hovered?.42:editorBar.active?.28:0
+                    Behavior on opacity {NumberAnimation {duration:B.Theme.motion}}
+                }
+            }
+            ColumnLayout {
+                id:body;width:scroll.width-6;spacing:13
+                Label {
+                    text:"编辑播出计划 · 第 "+editor.sourceRow.season+" 季"
+                    font.pixelSize:18;font.bold:true
+                }
+                Input {id:titleInput;name:"diaryTitle";caption:"片名";limit:512}
+                RowLayout {
+                    Layout.fillWidth:true;spacing:12
+                    Input {id:dateInput;name:"diaryDate";caption:"起播日期";hint:"YYYY-MM-DD"}
+                    Input {id:timeInput;name:"diaryTime";caption:"本地时间（可选）";hint:"HH:mm";limit:5}
+                }
+                RowLayout {
+                    Layout.fillWidth:true;spacing:12
+                    Input {
+                        id:episodeInput;name:"diaryEpisode";caption:"起始集";limit:4
+                        onValueChanged:if(editor.opened&&editor.sourceRow.episode===editor.sourceRow.end)endInput.value=value
+                    }
+                    Input {id:endInput;name:"diaryEnd";caption:"结束集";limit:4}
+                    Input {id:intervalInput;name:"diaryInterval";caption:"间隔天数";limit:3}
+                }
+                Label {
+                    Layout.fillWidth:true;wrapMode:Text.Wrap;color:cal.dim;font.pixelSize:12
+                    text:"起止集相同只改一集。间隔填 7 表示每周更新，填 0 表示同日播出。只修改日历，不改下载规则。"
+                }
+                Label {objectName:"diaryError";Layout.fillWidth:true;visible:!!text;text:editor.error;wrapMode:Text.Wrap;color:cal.warnInk}
+                RowLayout {
+                    Layout.fillWidth:true
+                    B.Btn {
+                        visible:!!editor.sourceRow.manual
+                        objectName:"diaryRestore";text:"恢复本季自动排期";pixels:12
+                        onClicked:editor.save(true)
+                    }
+                    Item {Layout.fillWidth:true}
+                    B.Btn {text:"取消";onClicked:editor.close()}
+                    B.Btn {objectName:"diarySave";kind:"primary";text:"保存";onClicked:editor.save(false)}
+                }
+            }
+        }
     }
 
     GridLayout {
@@ -137,7 +280,8 @@ Item {
                     Btn {label:"今天";size:12;Layout.leftMargin:4;onGo:cal.goToday()}
                     Item {Layout.fillWidth:true}
                     Chip {text:"更新"}
-                    Chip {text:"✓ 看过";seen:true}
+                    Chip {text:"未看完";partial:true}
+                    Chip {text:"已看完";seen:true}
                 }
                 Rectangle {
                     objectName:"calendarAlert"
@@ -173,7 +317,9 @@ Item {
                             readonly property bool inMonth:dayNo>=1&&dayNo<=cal.length
                             readonly property var info:inMonth?(cal.days[String(dayNo)]||({})):({})
                             readonly property var events:(info.updates||[]).map(u=>({text:u.short,seen:false}))
-                                .concat((info.watched||[]).map(w=>({text:"✓ "+w.short,seen:true})))
+                                .concat((info.watched||[]).map(w=>({text:w.short,seen:!!w.done,partial:!w.done})))
+                            readonly property bool hasDone:(info.watched||[]).some(w=>w.done)
+                            readonly property bool hasPartial:(info.watched||[]).some(w=>!w.done)
                             readonly property int room:Math.max(0,Math.floor((height-32)/21))
                             readonly property bool chosen:inMonth&&dayNo===cal.picked
                             objectName:inMonth?"calendarDay"+dayNo:""
@@ -192,9 +338,10 @@ Item {
                             }
                             Row {
                                 // Too small for chips: a dot per kind beside the date.
-                                visible:cell.room<1;x:32;y:13;spacing:3
+                                visible:cell.room<1||cell.events.length>cell.room;x:32;y:13;spacing:2
                                 Rectangle {visible:!!(cell.info.updates||[]).length;width:6;height:6;radius:3;color:cal.accent}
-                                Rectangle {visible:!!(cell.info.watched||[]).length;width:6;height:6;radius:3;color:cal.seenInk}
+                                Rectangle {visible:cell.hasPartial;width:6;height:6;radius:3;color:cal.warnInk}
+                                Rectangle {visible:cell.hasDone;width:6;height:6;radius:3;color:cal.seenInk}
                             }
                             Column {
                                 visible:cell.room>0
@@ -202,7 +349,11 @@ Item {
                                 height:Math.max(0,parent.height-34)
                                 Repeater {
                                     model:cell.events.length>cell.room?cell.events.slice(0,Math.max(0,cell.room-1)):cell.events
-                                    Chip {required property var modelData;text:modelData.text;seen:modelData.seen;width:parent.width}
+                                    Chip {
+                                        required property var modelData
+                                        text:modelData.text;seen:modelData.seen;partial:!!modelData.partial;width:parent.width
+                                        Accessible.name:text+" · "+(seen?"已看完":partial?"未看完":"更新")
+                                    }
                                 }
                                 Label {visible:cell.events.length>cell.room&&cell.room>0;text:"+"+(cell.events.length-Math.max(0,cell.room-1));color:cal.dim;font.pixelSize:11}
                             }
@@ -246,11 +397,11 @@ Item {
                     }
                     ColumnLayout {
                         visible:cal.watched.length>0;spacing:8;Layout.fillWidth:true
-                        Label {text:"看过";color:cal.dim;font.pixelSize:12}
+                        Label {text:"观看记录";color:cal.dim;font.pixelSize:12}
                         Repeater {
                             model:cal.watched
                             Entry {required property var modelData;Layout.fillWidth:true
-                                title:modelData.title;note:modelData.note;mark:cal.seenInk}
+                                watch:modelData;title:modelData.title;note:modelData.note;mark:modelData.done?cal.seenInk:cal.warnInk}
                         }
                     }
                     Label {visible:!cal.updates.length&&!cal.watched.length;text:"这天没有更新，也没有观看记录";color:cal.dim}
@@ -270,6 +421,7 @@ Item {
                                     Label {Layout.fillWidth:true;text:modelData.note;font.pixelSize:12;wrapMode:Text.Wrap;maximumLineCount:2
                                         color:modelData.unmatched?cal.warnInk:cal.dim}
                                 }
+                                Btn {objectName:"editFollow";visible:cal.planEditing;label:"编辑";size:12;onGo:editor.show(modelData.edit)}
                                 Btn {visible:!!modelData.unmatched;label:"重新匹配";size:12;onGo:cal.service.rematch(modelData.key)}
                                 Btn {visible:!modelData.unmatched&&!!modelData.rule&&!!cal.tracking;label:modelData.enabled?"暂停":"恢复";size:12
                                     onGo:cal.tracking.enable(modelData.rule,!modelData.enabled)}

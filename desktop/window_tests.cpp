@@ -8,6 +8,8 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <windows.h>
 
@@ -50,11 +52,35 @@ int main(int argc,char **argv){
     // lets discovery bind the second before the released state can be read.
     desk.room.discoverPlayers=false;
     QQmlApplicationEngine e;
+    e.rootContext()->setContextProperty("desk",&desk);
+    e.rootContext()->setContextProperty("screening",&desk.room);
+    e.rootContext()->setContextProperty("voice",&desk.voice);
+    e.rootContext()->setContextProperty("webPlayer",&desk.web);
     e.loadData(R"(
 import QtQuick
 import QtQuick.Controls.Basic
+import "qrc:/ui" as B
 ApplicationWindow {
     width:800;height:530;visible:true
+    id:win
+    property string nickname:"test"
+    property int mode:2
+    property bool settingsShown:false
+    property bool floatingOpen:false
+    property bool previewChat:false
+    property bool theater:false
+    property real roomTime:0
+    property bool showRoomUi:false
+    Loader {anchors.fill:parent;active:win.showRoomUi;source:"qrc:/Screening.qml";onLoaded:item.shell=win}
+    property var room:screening.info
+    property var talk:voice.info
+    property var railCore:[2]
+    property var providers:[]
+    property var entryPages:[]
+    property bool hasVoice:false
+    property bool channelsFolded:true
+    function railName(page){return "同步观影"}
+    B.NavRail {shell:win;width:78;height:parent.height;visible:win.showRoomUi}
     property alias pop:popup.visible
     Popup {id:popup; x:105;y:85;width:250;height:110}
 })");
@@ -86,19 +112,97 @@ ApplicationWindow {
     qInfo()<<"dialog native move, keys and labels OK";
     desk.room.host("Test","127.0.0.1",0);
     REQUIRE(QTest::qWaitFor([&]{return desk.room.online();},2200));
+    // Load Screening before opening the fixture: the first read of
+    // desk.embedding must be false for this regression test to be useful.
+    w->setProperty("showRoomUi",true);
+    auto toggle=w->findChild<QQuickItem*>("embedToggle");
+    auto picture=w->findChild<QQuickItem*>("embedPicture");
+    REQUIRE(toggle&&picture&&!desk.embedding()["available"].toBool());
     desk.room.opened(desk.room.beginOpen(),{{"path",video.absoluteFilePath()},{"bytes",video.size()}},quintptr(h),false);
     QTest::qWait(300);
     auto rect=[&]{RECT r={};GetWindowRect(h,&r);return QRect(r.left,r.top,r.right-r.left,r.bottom-r.top);};
     ShowWindowAsync(h,SW_RESTORE);QTest::qWait(280);
     const auto start=rect();const auto style=GetWindowLongPtrW(h,GWL_STYLE);
     auto guard=qScopeGuard([&]{desk.releasePlayer();});
+    auto clickToggle=[&]{
+        QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+    };
+    clickToggle();
+    auto visiblePicture=[&]{
+        RECT clip{};
+        if(GetWindowRgnBox(h,&clip)!=SIMPLEREGION)return QRect();
+        const auto frame=rect();
+        QRect visible(frame.x()+clip.left,frame.y()+clip.top,clip.right-clip.left,clip.bottom-clip.top);
+        if(visible==frame)return QRect();
+        for(auto child=GetWindow(h,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+            RECT r{};
+            if(!IsWindowVisible(child)||!GetWindowRect(child,&r))continue;
+            if(QRect(r.left,r.top,r.right-r.left,r.bottom-r.top)==visible)return visible;
+        }
+        return QRect();
+    };
+    auto docked=[&]{
+        auto point=picture->mapToScene(QPointF());
+        const auto scale=w->devicePixelRatio();
+        POINT at{qRound(point.x()*scale),qRound(point.y()*scale)};
+        ClientToScreen(reinterpret_cast<HWND>(w->winId()),&at);
+        return picture->isVisible()&&desk.embedding()["shown"].toBool()&&IsWindowVisible(h)
+            &&visiblePicture()==QRect(at.x,at.y,qRound(picture->width()*scale),qRound(picture->height()*scale));
+    };
+    REQUIRE(QTest::qWaitFor(docked,2400));
+    std::function<QQuickItem*(QQuickItem*,QString)> entry=[&](QQuickItem* root,QString key)->QQuickItem*{
+        if(root->objectName()==key)return root;
+        for(auto item:root->childItems())if(auto found=entry(item,key))return found;
+        return nullptr;
+    };
+    auto hover=[&](QString key,QString name){
+        auto item=entry(w->contentItem(),key);
+        auto popup=w->findChild<QObject*>(name);
+        if(!item||!popup)return false;
+        QTest::mouseMove(w,item->mapToScene(item->boundingRect().center()).toPoint());
+        if(!QTest::qWaitFor([&]{return popup->property("visible").toBool();},1100))return false;
+        auto body=popup->property("contentItem").value<QQuickItem*>();
+        if(!body||!body->window()||body->window()==w)return false;
+        for(int i=0;i<10;++i){QTest::qWait(32);if(!docked()||!popup->property("visible").toBool())return false;}
+        // Move across the rail gap onto the native preview, then leave.
+        auto window=body->window();
+        const auto inside=body->mapToScene(QPointF(55,16)).toPoint();
+        QTest::mouseMove(w,QPoint(310,470));
+        QTest::mouseMove(window,inside);
+        QTest::qWait(440);
+        if(!docked()||!popup->property("visible").toBool())return false;
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(window,&leave);
+        QTest::mouseMove(w,QPoint(340,470));
+        return QTest::qWaitFor([&]{return !popup->property("visible").toBool();},1100)&&docked();
+    };
+    REQUIRE(hover("movieTab","connectionCard"));
+    REQUIRE(hover("seatsTab","roomPreview"));
+    REQUIRE(hover("chatTab","roomPreview"));
+    REQUIRE(hover("timeTab","roomPreview"));
+    qInfo()<<"both hover rails over native video OK";
+    w->setProperty("settingsShown",true);
+    REQUIRE(QTest::qWaitFor([&]{return !IsWindowVisible(h);},1500));
+    w->setProperty("settingsShown",false);
+    REQUIRE(QTest::qWaitFor(docked,1800));
+    clickToggle();
+    REQUIRE(QTest::qWaitFor([&]{return !desk.embedding()["active"].toBool()&&rect()==start;},1600));
+    w->setProperty("showRoomUi",false);
+    qInfo()<<"Screening first click after opening media, hide, resume, detach OK";
     auto aligns=[&]{
         auto ratio=w->devicePixelRatio();
         POINT at{qRound(64*ratio),qRound(54*ratio)};
         ClientToScreen(reinterpret_cast<HWND>(w->winId()),&at);
         const QRect want(at.x,at.y,qRound((w->width()-128)*ratio),qRound(320*ratio));
-        const bool ok=QTest::qWaitFor([&]{return IsWindowVisible(h)&&rect()==want;},1600);
-        if(!ok)qWarning()<<"actual"<<rect()<<"want"<<want<<desk.embedding();
+        const bool ok=QTest::qWaitFor([&]{return IsWindowVisible(h)&&visiblePicture()==want;},1600);
+        if(!ok){
+            RECT clip{};auto type=GetWindowRgnBox(h,&clip);
+            qWarning()<<"actual"<<rect()<<"want"<<want<<desk.embedding()<<type<<clip.left<<clip.top<<clip.right<<clip.bottom;
+            for(auto child=GetWindow(h,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){
+                RECT r{};if(!IsWindowVisible(child)||!GetWindowRect(child,&r))continue;
+                qWarning()<<"child"<<QRect(r.left,r.top,r.right-r.left,r.bottom-r.top)<<Qt::hex<<GetWindowLongPtrW(child,GWL_STYLE);
+            }
+        }
         return ok;
     };
     desk.embedPlayer(64,54,w->width()-128,320);REQUIRE(aligns());
@@ -117,22 +221,48 @@ ApplicationWindow {
     REQUIRE(start==rect()&&GetWindowLongPtrW(h,GWL_STYLE)==style);
     qInfo()<<"fullscreen and placement restored OK";
     if(w->devicePixelRatio()>1.2){
-        desk.embedPlayer(64,54,w->width()-128,320);REQUIRE(aligns());
-        // Only the last run closes the disposable synthetic player.
+        w->setProperty("showRoomUi",true);
+        toggle=w->findChild<QQuickItem*>("embedToggle");
+        picture=w->findChild<QQuickItem*>("embedPicture");
+        REQUIRE(toggle&&picture);
+        clickToggle();REQUIRE(QTest::qWaitFor(docked,2400));
+        // Each scale gets fresh disposable synthetic players.
         DWORD owner=0;GetWindowThreadProcessId(h,&owner);
-        REQUIRE(owner==pid&&PostMessageW(h,WM_CLOSE,0,0));
+        auto close=w->findChild<QQuickItem*>("closeEmbeddedPlayer");
+        REQUIRE(owner==pid&&close&&close->isVisible());
+        QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,close->mapToScene(close->boundingRect().center()).toPoint());
         auto gone=QTest::qWaitFor([&]{return !IsWindow(h)&&!desk.embedding()["available"].toBool()
                                              &&!desk.embedding()["active"].toBool();},5500);
         qInfo()<<"after close"<<IsWindow(h)<<IsWindowVisible(h)<<IsIconic(h)<<desk.embedding();
         REQUIRE(gone);
         qInfo()<<"player closed, window and handle released OK";
         desk.releasePlayer();
+        w->setProperty("showRoomUi",false);
+        QTest::qWait(100);
+        desk.preference("embedPlayer",false);
+        w->setProperty("showRoomUi",true);
+        toggle=w->findChild<QQuickItem*>("embedToggle");
+        picture=w->findChild<QQuickItem*>("embedPicture");
+        REQUIRE(toggle&&picture);
         desk.room.discoverPlayers=true;
         REQUIRE(QTest::qWaitFor([&]{
             auto next=desk.room.activePlayer().window;
             return next&&next!=quintptr(h)&&desk.embedding()["available"].toBool();
         },4000));
         REQUIRE(!desk.embedding()["active"].toBool());
+        if(const auto peer=qEnvironmentVariable("CINESYNC_TEST_PEER_PID").toUInt()){
+            h=reinterpret_cast<HWND>(desk.room.activePlayer().window);
+            DWORD peerPid=0;GetWindowThreadProcessId(h,&peerPid);
+            REQUIRE(peerPid==peer);
+            DWORD_PTR state=0;
+            REQUIRE(SendMessageTimeoutW(h,WM_USER,0x5006,0,SMTO_ABORTIFHUNG,650,&state)&&state==2);
+            const auto original=rect();
+            clickToggle();
+            REQUIRE(QTest::qWaitFor(docked,2400));
+            clickToggle();
+            REQUIRE(QTest::qWaitFor([&]{return !desk.embedding()["active"].toBool()&&rect()==original;},1800));
+            qInfo()<<"already playing, auto-discovered, click to dock and detach OK";
+        }
         qInfo()<<"discovery re-enabled, second synthetic player available OK";
     }
     return 0;

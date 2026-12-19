@@ -194,7 +194,7 @@ void Desktop::preference(const QString &key,bool value) {
         prefs.setValue(key,value);
         syncExtension();
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer"}.contains(key)) prefs.setValue(key,value);
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","homeSetupHidden"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){
@@ -295,7 +295,10 @@ QVariant Desktop::invokeService(QString op,QVariantMap a){
     if(op=="media.generation")return QVariant::fromValue(room.mediaGeneration());
     if(op=="media.play"){
         if(a.value("generation").toULongLong()!=room.mediaGeneration()||!opening.isEmpty())return false;
-        play(a["record"].toMap(),a["announce"].toBool(),a["automatic"].toBool());return !opening.isEmpty();
+        play(a["record"].toMap(),a["announce"].toBool(),a["automatic"].toBool());
+        // Played from the library while in a room: show the room, which embeds the picture when that is on.
+        if(!opening.isEmpty()&&room.online()&&!a["automatic"].toBool())emit showRoom();
+        return !opening.isEmpty();
     }
     if(op=="media.subtitle"){
         auto exe=locatePlayer(prefs.value("player").toString()),file=a["file"].toString();

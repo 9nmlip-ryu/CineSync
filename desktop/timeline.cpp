@@ -1,6 +1,7 @@
 #include "room.h"
 #ifdef Q_OS_WIN
-#include "pot_seek.h"
+#include "pot_keyframes.h"
+#include <algorithm>
 #endif
 #include "mumble_wire.h"
 #include <QJsonArray>
@@ -198,6 +199,10 @@ void Room::invalidate() {
     runId.clear();alignFile.clear();alignTrack=-1;
     ownId.clear();remoteId.clear();matches.clear();hint={};work={};local.clear();target={};
     state={};pending={};remote={};
+    awaitingOp=0;recoveringState=false;
+#ifdef Q_OS_WIN
+    alignWake.stop();syncPoints.clear();lastPositionProbe=-1000;
+#endif
     pot={};
     lastSample=lastOwn=commandAt=0;
     rememberedOffset=adjust=0;
@@ -213,6 +218,10 @@ quint64 Room::beginOpen() {
     runId.clear();alignFile.clear();alignTrack=-1;rememberedOffset=adjust=0;
     browser=false;
     auto ticket=++*epoch;
+    awaitingOp=0;recoveringState=false;
+#ifdef Q_OS_WIN
+    alignWake.stop();syncPoints.clear();lastPositionProbe=-1000;
+#endif
     pot={};commandAt=lastSample=0;
     pending={};state={};ready=false;target={};local.clear();
     if (leading()&&!ownId.isEmpty()) {
@@ -232,12 +241,16 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
     target={window,record["path"].toString()};
 #ifdef Q_OS_WIN
     if(!simulated&&!browser&&!target.path.isEmpty()){
-        auto *probe=new QFutureWatcher<bool>(this);
-        connect(probe,&QFutureWatcher<bool>::finished,this,[this,ticket,probe]{
-            if(ticket==epoch->load())pot.frameSeekable=probe->result();
+        auto *probe=new QFutureWatcher<PotSeek::Profile>(this);
+        connect(probe,&QFutureWatcher<PotSeek::Profile>::finished,this,[this,ticket,probe]{
+            if(ticket==epoch->load()){
+                const auto index=probe->result();
+                pot.frameSeekable=index.exact;
+                syncPoints=index.points;
+            }
             probe->deleteLater();
         });
-        probe->setFuture(QtConcurrent::run(PotSeek::frameSeekable,target.path,record["bytes"].toLongLong()));
+        probe->setFuture(QtConcurrent::run(PotSeek::profile,target.path,record["bytes"].toLongLong()));
     }
 #endif
     opening=false;previousPlayer=window;
@@ -315,8 +328,15 @@ void Room::push(double pos,bool playing,const QString &reason) {
     auto id=leading()?ownId:remoteId;
     if (!id.isEmpty()) packet["clip"]=id;
     emit event(QString("发送%1 · %2 秒").arg(reason=="seek"?"跳转":playing?"播放":"暂停").arg(pos,0,'f',2));
-    write(packet);
+    if(viaMumble){
+        packet["order"]=++playClock;
+        playOwner=uid;
+    }else {awaitingOp=op;recoveringState=false;}
     lastOwn=clock.elapsed();
+    write(packet);
+#ifdef Q_OS_WIN
+    alignWake.stop();
+#endif
     remote={};
 }
 double Room::currentPosition()const{
@@ -328,6 +348,9 @@ double Room::currentPosition()const{
 void Room::enqueue(bool playing,double position,bool soft,PotIntent intent){
     // Coalesce same-turn changes. If a PotPlayer read is in flight its completion
     // drains this slot instead of making the command wait for another poll.
+#ifdef Q_OS_WIN
+    alignWake.stop();
+#endif
     bool posted=pending.active;
     // Drift folded into a queued seek or play/pause keeps it a hard command.
     soft=soft&&(!posted||pending.soft);
@@ -349,6 +372,21 @@ void Room::toggle() {
     enqueue(playing,pos,false,PotIntent::Toggle);
     push(pos,playing,playing?"play":"pause");
 }
+#ifdef Q_OS_WIN
+// A coarse player rounds down to the preceding sync sample. Meet the room
+// as it crosses a known point instead of seeking backwards into the same GOP.
+bool Room::alignAtKeyframe(double targetPos,double error){
+    if(syncPoints.isEmpty()||pot.frameSeekable||!state.playing||!remote.playing||
+       !correct||waiting||calibrating||!pot.allowCorrection(clock.elapsed(),error>0?1:-1))return false;
+    if(alignWake.isActive())return true;
+    auto it=std::lower_bound(syncPoints.cbegin(),syncPoints.cend(),targetPos+.025);
+    if(it==syncPoints.cend()||*it-targetPos>10.5||*it>=state.duration-.25)return false;
+    alignTarget=*it;
+    alignStamp=clock.elapsed()+qRound64((*it-targetPos)*1000.);
+    alignWake.start(qMax(1,int(alignStamp-clock.elapsed())));
+    return true;
+}
+#endif
 void Room::follow(bool exact,bool toggle) {
     if (!remote.active || !ready) return;
 #ifdef Q_OS_WIN
@@ -363,16 +401,27 @@ void Room::follow(bool exact,bool toggle) {
     const int sign=error>0?1:-1;
 #ifdef Q_OS_WIN
     if(native&&!exact&&state.valid&&state.playing==remote.playing){
+        if(qAbs(error)<=threshold){
+            alignWake.stop();
+            pot.converged();
+        }
+        // A large landing error can outlive the initial settling window.
+        // Use two consistent beats before lining up an indexed correction.
+        if(state.playing&&qAbs(error)>threshold&&sign==direction&&
+           (alignWake.isActive()||deviations>=1)&&alignAtKeyframe(position,error))return;
+        if(alignWake.isActive())alignWake.stop();
         // One cached progress interval can resemble drift. Require the normal
         // three consistent heartbeats for these errors, even on a quiet link.
+        if(pot.settling(clock.elapsed(),error)&&state.playing&&!syncPoints.isEmpty()&&qAbs(error)>threshold){
+            direction=sign;deviations=1;return;
+        }
         if((!state.playing&&pot.keepPausedFrame(error))||pot.settling(clock.elapsed(),error)){
             deviations=direction=0;
             return;
         }
         if(state.playing)limit=qMax(limit,threshold+.50);
-        if(qAbs(error)<=threshold)pot.converged();
-        else if(!pot.allowCorrection(clock.elapsed(),sign)){
-            if(pot.firstLimitNotice())emit event("PotPlayer 连续两次校正未收敛，暂停同方向自动校正 10 秒");
+        if(qAbs(error)>threshold&&!pot.allowCorrection(clock.elapsed(),sign)){
+            if(pot.firstLimitNotice()){emit event("PotPlayer 暂未对齐，将退避重试");emit changed();}
             return;
         }
     }
@@ -383,6 +432,9 @@ void Room::follow(bool exact,bool toggle) {
     // Commands, pause/play transitions and large errors are always immediate.
     // Permit at most two noisy heartbeats before correcting a persistent drift.
     if (exact || !state.valid || state.playing!=remote.playing || qAbs(error)>limit || deviations>=3){
+#ifdef Q_OS_WIN
+        if(native&&!exact&&state.valid&&qAbs(error)>threshold&&alignAtKeyframe(position,error))return;
+#endif
         deviations=0;
         if(clock.elapsed()-lastCorrection>=3000){
             emit event(QString("跟随主控 · 校正 %1 ms").arg(qRound((position-currentPosition())*1000)));
@@ -401,6 +453,15 @@ void Room::pulse() {
     if ((ws||socket) && now-lastSeen>(online()?14500:5500)) {lost();return;}
     if(viaMumble)mumbleTick();
     if (!online()) return;
+    if(awaitingOp&&now-lastOwn>=echoTimeout()){
+        awaitingOp=0;
+        if(!leading()&&!viaMumble){
+            // Legacy servers ignore this request. Accept the next authoritative
+            // heartbeat once, even with automatic drift correction disabled.
+            recoveringState=true;
+            write({{"t","snapshot"}});
+        }
+    }
     if (now-lastPing>=(viaMumble?5000:2500)) {
         write({{"t","ping"},{"ts",now/1000.},{"last",rtt}});
         lastPing=now;
@@ -492,6 +553,8 @@ void Room::ingest(Transport st,bool applied) {
             emit timeChanged();
             return;
         }
+        if(sample.event==PotSync::Event::Timeout)
+            emit event("播放器未确认播放状态，等待同步复核");
         applied=false;
         publish=sample.event==PotSync::Event::Toggle||sample.event==PotSync::Event::Seek;
         st.position=st.duration>0?qBound(0.,sample.position,st.duration):qMax(0.,sample.position);
@@ -508,10 +571,23 @@ void Room::ingest(Transport st,bool applied) {
         else follow(true);
     }
     state=st;lastSample=at;
+#ifdef Q_OS_WIN
+    // Two distinct, verified landing samples can schedule an indexed correction
+    // before two more heartbeats. Do not act on stale state after a local edit.
+    if(!simulated&&!browser&&!leading()&&!publish&&!pending.active&&!awaitingOp&&
+       remote.active&&remote.playing&&state.playing&&remoteTime>lastOwn&&now-remoteTime<2000&&
+       !alignWake.isActive()&&pot.confirmedLanding(now)){
+        const double goal=remote.position+adjust+remoteTransit+(now-remoteTime)/1000.;
+        const double diff=goal-currentPosition();
+        if(qAbs(diff)>threshold&&qAbs(diff)<=pot.landingRange()&&alignAtKeyframe(goal,diff))
+            direction=diff>0?1:-1;
+    }
+#endif
     // Mumble plugin data is limited to about 4 messages per second per user.
     if (heartbeat&&!pending.active&&now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
         QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
         auto clip=leading()?ownId:remoteId;
+        if(viaMumble&&leading()&&playClock>0)frame["order"]=playClock;
         frame["check"]=SyncHealth::source(local,leader,browser);
         if (!clip.isEmpty()) frame["clip"]=clip;
         write(frame);

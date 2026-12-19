@@ -69,7 +69,7 @@ struct PotReading {
 // One per bound PotPlayer. Clock values use the room's monotonic millisecond
 // epoch. Only the GUI thread updates this state. The worker gets a reading copy.
 struct PotSync : PotReading {
-    enum class Event { Hold, Cached, Sample, Toggle, Seek };
+    enum class Event { Hold, Cached, Sample, Toggle, Seek, Timeout };
     struct Result { Event event; double position; };
 
     bool busy(qint64 at)const {
@@ -77,29 +77,40 @@ struct PotSync : PotReading {
     }
     // A near-target heartbeat cannot distinguish keyframe landing from
     // sustained drift yet. Count consistent beats only after settling.
+    // The landing estimate is evidence about this seek only. Never inflate
+    // paused tolerance or a user's explicit seek threshold from GOP length.
+    double landingRange()const {return qBound(2.5,landingGap+.45,12.0);}
     bool settling(qint64 at,double error)const {
         if(started<0)return false;
-        return landing ? at-started<3000 && std::abs(error)<=2.5
+        return landing ? at-started<3000 && std::abs(error)<=landingRange()
                        : at-started<cacheMs && std::abs(error)<=cacheMs/1000.;
     }
     bool allowCorrection(qint64 at,int direction)const {
-        return !busy(at) && (direction!=lastDirection || attempts<2 || at-lastAttempt>=10000);
+        return !busy(at) && (direction!=lastDirection || attempts<2 || at>=retryAt);
+    }
+    bool confirmedLanding(qint64 at)const{
+        return landing && !awaiting && !timedOut && fresh>=2 && at-started<3000 && !busy(at);
+    }
+    bool delayed()const{
+        return notified&&attempts>=2;
     }
     bool firstLimitNotice(){
         if(notified)return false;
         notified=true;
         return true;
     }
-    void converged(){ attempts=lastDirection=0;notified=false; }
+    void converged(){ retryAt=0;attempts=lastDirection=0;notified=false; }
     void start(qint64 at,double target,bool play,bool seek,int correction){
         if(!correction)converged();
         else if(seek){
-            attempts=lastDirection==correction&&at-lastAttempt<10000?attempts+1:1;
+            attempts=lastDirection==correction?qMin(attempts+1,4):1;
+            retryAt=attempts<2?0:at+(30000LL<<(attempts-2));
             notified=false;
             lastDirection=correction;
-            lastAttempt=at;
         }
-        started=lastPoll=at;
+        lastRepeat=firstNew=-1;started=lastPoll=at;
+        landingGap=0;
+        timedOut=false;
         wanted=target;
         wantPlaying=play;
         awaiting=true;
@@ -107,10 +118,22 @@ struct PotSync : PotReading {
         fresh=0;
         candidate=-1;
     }
+    // A fast probe only narrows a refresh interval. Never treat it as an
+    // authoritative transport sample or publish an unverified position.
+    void edge(qint64 at,double value){
+        if(at<=lastPoll||awaiting||!moving||value<0)return;
+        if(value==raw){lastRepeat=at;firstNew=-1;}
+        else if(firstNew<0){firstNew=at;newValue=value;}
+    }
     Result observe(qint64 at,double value,bool play){
         if(candidate>=0&&at-candidate>900)candidate=-1;
         const auto pollGap=qBound(qint64(0),at-lastPoll,qint64(300));
-        const auto middle=lastPoll<0?at:at-pollGap/2;
+        auto middle=lastPoll<0?at:at-pollGap/2;
+        if(play&&moving&&!awaiting&&firstNew>lastPoll&&lastRepeat>lastPoll&&
+           lastRepeat<firstNew&&firstNew<=at&&firstNew-lastRepeat<=70&&value==newValue&&
+           std::abs(value-estimate(middle))<.4)
+            middle=lastRepeat+(firstNew-lastRepeat)/2;
+        lastRepeat=firstNew=-1;
         lastPoll=at;
         const bool known=changed>=0;
         const bool same=known&&value==raw&&play==moving;
@@ -124,12 +147,23 @@ struct PotSync : PotReading {
                 (same&&std::abs(value-expected)>.04));
             if(elapsed<900 && (play!=wantPlaying||oldPosition))return {Event::Hold,expected};
             awaiting=false;
-            // A real state change after a failed/timed-out command must propagate.
-            if(play!=wantPlaying)return accept(at,value,play,Event::Toggle,middle);
+            // A stale status after a command is not evidence of a gesture.
+            // Establish the observed baseline; consume a late acknowledgement
+            // only for this command. An explicit new command resets the guard.
+            if(play!=wantPlaying){
+                timedOut=true;landing=false;
+                return accept(at,value,play,Event::Timeout,middle);
+            }
+            if(landing&&!same&&!frameSeekable)
+                landingGap=qBound(0.,expected-value,11.55);
             return accept(at,value,play,Event::Sample,middle);
         }
         if(!known)return accept(at,value,play,Event::Sample,middle);
-        if(play!=moving)return accept(at,value,play,Event::Toggle,middle);
+        if(play!=moving){
+            const bool ack=timedOut&&elapsed<1650&&play==wantPlaying;
+            timedOut=false;
+            return accept(at,value,play,ack?Event::Sample:Event::Toggle,middle);
+        }
 
         if(same)return {Event::Cached,estimate(at)};
         // The refresh occurred between the last poll and this one. Do not
@@ -151,8 +185,12 @@ struct PotSync : PotReading {
         return accept(at,value,play,Event::Sample,middle);
     }
 private:
-    qint64 lastPoll=-1,started=-1,lastAttempt=0,candidate=-1;
-    double wanted=0,candidatePos=0;
+    qint64 retryAt=0;
+    qint64 lastRepeat=-1,firstNew=-1;
+    double newValue=0;
+    qint64 lastPoll=-1,started=-1,candidate=-1;
+    double wanted=0,candidatePos=0,landingGap=0;
+    bool timedOut=false;
     bool wantPlaying=false,awaiting=false,landing=false,notified=false;
     int fresh=0,attempts=0,lastDirection=0;
     double estimate(qint64 at)const {
@@ -160,7 +198,7 @@ private:
     }
     Result accept(qint64 at,double value,bool play,Event event,qint64 middle){
         if(event==Event::Toggle||event==Event::Seek){
-            landing=false;
+            landing=timedOut=false;
             converged();
         }
         candidate=-1;

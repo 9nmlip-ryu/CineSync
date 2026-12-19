@@ -123,10 +123,10 @@ Item {
                     leftPadding:10;bottomPadding:5
                     height:(sidebar.compact?25:29)+(index===0?0:sidebar.compact?6:10)
                     verticalAlignment:Text.AlignBottom
-                    text:modelData.group;color:Theme.dim;font.pixelSize:12;font.weight:Font.DemiBold
+                    text:modelData.group;color:Theme.dim;font.pixelSize:Theme.textCaption;font.weight:Font.DemiBold
                 }
                 Btn {
-                    width:parent.width;height:sidebar.compact?33:36;alignLeft:true;symbol:modelData.icon;text:modelData.name;pixels:14;size:17
+                    width:parent.width;height:sidebar.compact?33:36;alignLeft:true;symbol:modelData.icon;text:modelData.name;pixels:Theme.textBody;size:17
                     checked:prefs.currentEntry.page===modelData.page;ink:checked?Theme.accent:Theme.ink
                     iconColor:checked?Theme.accent:Theme.dim
                     objectName:"preference"+modelData.page
@@ -141,11 +141,11 @@ Item {
         }
     }
     Btn {x:sidebar.x;y:parent.height-47;width:sidebar.width;height:34;visible:prefs.windowed;kind:"primary";text:"完成";objectName:"finishOptions";onClicked:prefs.close()}
-    Txt {x:201;y:15;height:30;font.pixelSize:22;font.weight:Font.DemiBold;text:prefs.currentEntry.name}
+    Txt {x:201;y:15;height:30;font.pixelSize:Theme.textHeading;font.weight:Font.DemiBold;text:prefs.currentEntry.name}
     Rectangle {
         visible:tabs.count>0
         x:parent.width-width-25;y:12;width:tabRow.width+6;height:36
-        color:Theme.segment;radius:10;border.color:Theme.line
+        color:Theme.segment;radius:Theme.cornerControl;border.color:Theme.line
         Row {
             id:tabRow;x:3;y:3;spacing:2
             Repeater {
@@ -153,7 +153,7 @@ Item {
                 Btn {
                     required property var modelData
                     objectName:"settingsTab"+modelData.page
-                    height:30;pixels:13;rounding:6;text:modelData.name
+                    height:30;pixels:Theme.textSmall;rounding:6;text:modelData.name
                     checked:prefs.page===modelData.page
                     fill:checked?Theme.checked:"transparent";ink:checked?Theme.accent:Theme.dim
                     onClicked:prefs.go(modelData.page)
@@ -167,7 +167,7 @@ Item {
         Layout.fillWidth:true;implicitHeight:fields.implicitHeight+30
         ColumnLayout {
             id:fields;x:17;y:14;width:parent.width-34;spacing:10
-            Txt {text:parent.parent.title;font.pixelSize:15}
+            Txt {text:parent.parent.title;font.pixelSize:Theme.textSubtitle}
         }
     }
     component Line:RowLayout {
@@ -201,23 +201,24 @@ Item {
         property bool lazy:false
         readonly property bool extended:typeof service?.setRunMode==="function"
         Layout.fillWidth:true
-        Txt {text:"运行模式";color:Theme.dim;font.pixelSize:13}
+        Txt {text:"运行模式";color:Theme.dim;font.pixelSize:Theme.textSmall}
         Combo {
             objectName:"policy-"+policy.moduleId
             implicitWidth:126
             model:policy.extended?["后台常驻","按需加载","任务驱动"]:["后台常驻","按需加载"]
+            // What each mode does lives in the tooltip, not as text under the row.
+            ToolTip.visible:hovered&&!popup.visible
+            ToolTip.delay:650
+            ToolTip.text:policy.lazy?(policy.service?"下次启动生效，不中断当前任务":"首次打开时启动"):
+                policy.service?.runMode==="tasks"?"保留后台任务，闲置时释放界面":
+                policy.service?.runMode==="demand"?"首次打开时恢复任务":"随客户端启动"
             currentIndex:policy.lazy||policy.service?.runMode==="demand"?1:policy.service?.runMode==="tasks"?2:0
             onActivated:index=>{
                 if(policy.panel)prefs.shell.signedAddons.startup(policy.moduleId,index===1)
                 if(policy.extended)policy.service.setRunMode(["resident","demand","tasks"][index])
             }
         }
-        Txt {
-            Layout.fillWidth:true;color:Theme.dim;font.pixelSize:12;wrapMode:Text.Wrap;elide:Text.ElideNone
-            text:policy.lazy?(policy.service?"下次启动生效，不中断当前任务":"首次打开时启动"):
-                policy.service?.runMode==="tasks"?"保留后台任务，闲置时释放界面":
-                policy.service?.runMode==="demand"?"首次打开时恢复任务":"随客户端启动"
-        }
+        Item {Layout.fillWidth:true}
     }
     component ModuleRow:ColumnLayout {
         id:row
@@ -245,9 +246,9 @@ Item {
             Layout.fillWidth:true;spacing:8;Layout.topMargin:4
             ColumnLayout {
                 spacing:2;Layout.fillWidth:true;Layout.minimumWidth:60
-                Txt {Layout.fillWidth:true;text:row.plugin?.label||row.dataRow.label||"";font.pixelSize:15}
+                Txt {Layout.fillWidth:true;text:row.plugin?.label||row.dataRow.label||"";font.pixelSize:Theme.textSubtitle}
                 Txt {
-                    Layout.fillWidth:true;font.pixelSize:12
+                    Layout.fillWidth:true;font.pixelSize:Theme.textCaption
                     color:row.plugin?.failed?Theme.red:row.running&&row.present&&!row.dataRow.pending&&!row.dataRow.blocked?Theme.accent:Theme.dim
                     text:row.bundled?row.dataRow.status:row.removed?"重启后移除":row.waiting?"重启后更新":
                         (row.plugin?.failed?"加载异常":!row.present?"未安装":row.running?(row.dormant?"等待打开":"已启用"):"已停用")
@@ -258,7 +259,7 @@ Item {
                 objectName:"addonSettings"+row.suffix
                 visible:typeof row.activePanel?.openSettings==="function"||row.settingsIndex>=0
                 enabled:!row.busy
-                text:"设置"
+                kind:"normal";text:"设置"
                 onClicked:{
                     if(!row.activePanel)return
                     prefs.close()
@@ -269,7 +270,7 @@ Item {
             }
             Btn {
                 visible:!row.bundled&&!row.removed&&(!row.dormant||row.subscribed)
-                text:row.expanded?"收起":"更多"
+                kind:"normal";text:row.expanded?"收起":"更多"
                 onClicked:row.expanded=!row.expanded
             }
             Btn {
@@ -300,7 +301,7 @@ Item {
             moduleId:row.key;service:row.plugin;lazy:!!row.dataRow.lazy;panel:true
         }
         Txt {
-            visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:12
+            visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:Theme.textCaption
             color:row.plugin?.failed?Theme.red:Theme.dim
             text:row.plugin?(row.plugin.failed?row.plugin.status:(row.plugin.notice||"")):""
         }
@@ -363,7 +364,7 @@ Item {
     }
     Rectangle {
         visible:!!prefs.feedback;z:6
-        width:feedbackLabel.implicitWidth+30;height:36;radius:10
+        width:feedbackLabel.implicitWidth+30;height:36;radius:Theme.cornerControl
         x:flick.x+(flick.width-width)/2;y:parent.height-height-20
         color:Theme.btn;border.color:Theme.edge
         Txt {id:feedbackLabel;anchors.centerIn:parent;text:prefs.feedback;color:Theme.accent}
@@ -383,7 +384,7 @@ Item {
                 Line {
                     label:"界面模式"
                     Rectangle {
-                        implicitWidth:235;implicitHeight:40;radius:10;color:Theme.segment;border.color:Theme.line
+                        implicitWidth:235;implicitHeight:40;radius:Theme.cornerControl;color:Theme.segment;border.color:Theme.line
                         Row {
                             x:4;y:4;spacing:3
                             Repeater {
@@ -437,7 +438,7 @@ Item {
                         }
                     }
                 }
-                Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:"功能键可单独使用，其他键需配合修饰键。退格清除，Esc 取消。";color:Theme.dim;font.pixelSize:13}
+                Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:"功能键可单独使用，其他键需配合修饰键。退格清除，Esc 取消。";color:Theme.dim;font.pixelSize:Theme.textSmall}
                 Link {visible:prefs.shell.hasVoice;label:"按键说话";caption:"设置说话按键";onRun:prefs.go(3)}
                 Line {label:"切换标签页";Txt{text:"Ctrl + Tab  /  Ctrl + Shift + Tab";color:Theme.dim}}
             }
@@ -629,7 +630,7 @@ Item {
                     text:[prefs.shell.hasSync?(screening.info.online?"观影往返  "+screening.info.rtt+" ms":"观影未连接"):"",
                           prefs.shell.hasVoice?(voice.info.online?"语音  "+(voice.info.udp?"UDP":"TLS")+"    "+Math.max(0,voice.info.rtt)+" ms":"语音未连接"):""].filter(Boolean).join("      ")
                 }
-                Txt {text:"最近 60 秒往返延迟  ·  ms";font.pixelSize:13;color:Theme.dim}
+                Txt {text:"最近 60 秒往返延迟  ·  ms";font.pixelSize:Theme.textSmall;color:Theme.dim}
                 Canvas {
                     id:chart;Layout.fillWidth:true;implicitHeight:112
                     onPaint:{
@@ -687,7 +688,7 @@ Item {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.2.6  ·  "+(desk.betaBuild?"测试版":"正式版")
+                visible:prefs.page===10;title:"CineSync v1.3.0  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {
@@ -716,7 +717,7 @@ Item {
                     }
                 }
                 Txt {
-                    Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:Theme.dim;font.pixelSize:13
+                    Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:Theme.dim;font.pixelSize:Theme.textSmall
                     text:moduleGroup.manager?.status||"语音聊天和同步观影可独立停用。影视库包含资源搜索与下载。更改在重启后生效。"
                 }
                 Repeater {
@@ -736,7 +737,7 @@ Item {
                                 Layout.fillWidth:true;spacing:2
                                 RowLayout {
                                     Layout.fillWidth:true;spacing:4
-                                    Txt {text:pkg.label;font.pixelSize:15;Layout.maximumWidth:175}
+                                    Txt {text:pkg.label;font.pixelSize:Theme.textSubtitle;Layout.maximumWidth:175}
                                     Btn {
                                         objectName:"subscription-"+pkg.id
                                         visible:pkg.present&&(pkg.subscribed||pkg.defaultFeed)
@@ -744,13 +745,13 @@ Item {
                                         text:pkg.subscribed?"已订阅":"恢复订阅"
                                         tip:pkg.subscribed?"取消订阅，保留已安装的版本":"使用预装模组的官方地址检查更新"
                                         Accessible.name:pkg.subscribed?"取消订阅":"恢复订阅"
-                                        pixels:12;implicitHeight:24;ink:pkg.subscribed?Theme.dim:Theme.accent
+                                        pixels:Theme.textCaption;implicitHeight:24;ink:pkg.subscribed?Theme.dim:Theme.accent
                                         onClicked:if(pkg.subscribed)moduleGroup.manager.unsubscribe(pkg.id)
                                                   else moduleGroup.manager.restoreSubscription(pkg.id)
                                     }
                                     Item {Layout.fillWidth:true}
                                 }
-                                Txt {Layout.fillWidth:true;text:pkg.status+"  ·  v"+pkg.version+(pkg.latest?"  →  v"+pkg.latest:"");color:pkg.enabled&&pkg.present?Theme.accent:Theme.dim;font.pixelSize:12}
+                                Txt {Layout.fillWidth:true;text:pkg.status+"  ·  v"+pkg.version+(pkg.latest?"  →  v"+pkg.latest:"");color:pkg.enabled&&pkg.present?Theme.accent:Theme.dim;font.pixelSize:Theme.textCaption}
                             }
                             Btn {objectName:"checkUpdate-"+pkg.id;kind:"normal";visible:pkg.present&&pkg.subscribed;enabled:!moduleGroup.manager.busy&&!pkg.ready;text:pkg.ready?"待重启":pkg.latest?"获取更新":"检查更新";onClicked:moduleGroup.manager.refresh(pkg.id)}
                             Btn {kind:"normal";visible:pkg.rollback;text:"回滚";onClicked:moduleGroup.manager.manage(pkg.id,"rollback")}
@@ -758,7 +759,7 @@ Item {
                             Btn {kind:"normal";objectName:"installLocalAddon-"+pkg.id;text:pkg.present?"卸载":"安装";onClicked:moduleGroup.manager.manage(pkg.id,pkg.present?"remove":"install")}
                         }
                         Txt {
-                            Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:12
+                            Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:Theme.textCaption
                             textFormat:Text.PlainText;color:Theme.dim
                             text:[pkg.warning,pkg.notes].filter(Boolean).join("\n");visible:pkg.present&&!!text
                         }

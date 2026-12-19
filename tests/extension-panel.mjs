@@ -1,3 +1,4 @@
+import {openFixture} from './local-extension-profile.mjs';
 // Synthetic room service and desktop on loopback. Never bind production ports
 // or reuse browser profiles. Only the test copy of the extension is instrumented.
 import assert from 'node:assert/strict';
@@ -81,6 +82,7 @@ async function exercise(){
   try{
     await waitFor(()=>$('#status').textContent.includes('独立网页'),'offline default');
     check(!$('input')&&!$('#manage')&&!$('textarea[aria-label="房间昵称"]'),'login controls on video page');
+    check(!$('#nodesk').hidden,'no desktop warning');
     await send('start');
     await waitFor(()=>$('#status').textContent.includes('桌面版'),'desktop discovery');
     check($('#aliasText').textContent==='朋友','phone-like desktop name exposed');
@@ -91,11 +93,12 @@ async function exercise(){
     check(!$('textarea[aria-label="房间昵称"]'),'editor persisted');
     $('#create').click();
     await waitFor(()=>!$('#live').hidden&&!$('#unbind').hidden,'desktop room');
+    check($('#modes').hidden&&!$('#roomSummary').hidden,'room mode or summary');
     $('#webMode').click();
     check($('#error').textContent.includes('解除网页绑定'),'overrode a bound desktop room');
     $('#unbind').click();
     await waitFor(()=>!$('#live').hidden&&$('#unbind').hidden&&!$('#bind').hidden,'preserve desktop room');
-    $('#webMode').click();
+    check(!$('#separate').hidden,'standalone access');$('#separate').click();
     await waitFor(()=>!$('#start').hidden&&$('#create').textContent==='独立网页建房','independent option after unbind');
     $('#desktopMode').click();
     await waitFor(()=>!$('#live').hidden,'return to desktop room');
@@ -126,8 +129,9 @@ async function exercise(){
 writeFileSync(join(ext,'content.js'),'\nif (window===top) ('+exercise.toString()+')();',{flag:'a'});
 const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
   '--disable-sync','--disable-background-networking','--user-data-dir='+join(work,'profile'),
-  '--disable-extensions-except='+ext,'--load-extension='+ext,'http://'+host+'/watch'],{windowsHide:true,stdio:'ignore'});
+  '--disable-extensions-except='+ext,'--load-extension='+ext,'--remote-debugging-pipe','chrome://extensions/'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
 try{
+    await openFixture(browser,'http://'+host+'/watch');
   for(let i=0;i<200&&!finished&&browser.exitCode===null;i++)await delay(100);
   assert.deepEqual(results,['start','stop','start','stop','done']);
   assert.equal(bindings.length,2);assert.equal(bindings[0].name,'Viewer');assert.equal(bindings[0].create,true);

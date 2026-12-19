@@ -109,19 +109,19 @@ int main(int argc,char **argv){
         QTest::qWait(680);
         CHECK(ready());
         // Older signed providers do not expose railActivity. Check the actual
-        // provider and the host's folded view together when upgrading.
+        // provider and the host's module rail together when upgrading.
         if(plugin->metaObject()->indexOfProperty("railActivity")>=0){
-            auto strip=win->findChild<QQuickItem*>("activeModules");
-            CHECK(strip&&win->setProperty("entryFold",true));
+            auto strip=win->findChild<QQuickItem*>("tabViewport");
+            CHECK(strip);
             CHECK(QTest::qWaitFor([&]{
                 const auto status=plugin->property("railActivity").toMap();
                 if(status.value("state")!="running"||!status.value("detail").toString().contains("做种"))return false;
-                for(auto icon:strip->childItems())
-                    if(icon->objectName()=="mini-@0"&&icon->isVisible())
+                for(auto icon:strip->property("contentItem").value<QQuickItem*>()->childItems())
+                    if(icon->objectName()=="libraryTab"&&icon->isVisible())
                         return icon->property("tip").toString().contains("做种");
                 return false;
             },5000));
-            qInfo()<<"PASS folded activity and seeding tooltip";
+            qInfo()<<"PASS navigation activity and seeding tooltip";
         }
         for(auto child:plugin->findChildren<QProcess*>())CHECK(child->state()==QProcess::Running);
         qInfo()<<"Loaded"<<expect<<title->property("text").toString()<<"native OK, connection limit"<<limit<<"partial 16384/32768 + seed";

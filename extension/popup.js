@@ -5,6 +5,8 @@ chrome.tabs.query({active:true,currentWindow:true}).then(([tab])=>{
 
 });
 async function bookmarkToolbar(tab){
+  // No page to save: open the room controls directly.
+  if(!/^https?:\/\//i.test(tab.url||'')){const t=document.querySelector('#together');if(t)t.open=true;}
   if(!/^https?:\/\//i.test(tab.url)||tab.url.length>8192||tab.incognito)return;
   const panel=document.querySelector('#save'),title=panel.querySelector('input'),cat=panel.querySelector('select'),
         note=panel.querySelector('small'),btn=panel.querySelector('button');
@@ -12,6 +14,11 @@ async function bookmarkToolbar(tab){
   const tracking=panel.querySelector('input[type=checkbox]');
   const proposed=inferBookmark({...meta,href:tab.url},tab.title),host=new URL(tab.url).host;
   panel.hidden=false;title.value=proposed.title;cat.value=proposed.category;
+  // The page's own action comes first: right under the status, above the room controls.
+  const section=document.querySelector('main section'),rule=section?.querySelector('hr');
+  if(rule){rule.after(panel);panel.classList.add('inline');
+    for(const id of ['#create','#join'])section.querySelector(id).classList.remove('primary');
+    btn.classList.add('primary');}
   panel.querySelector('span').textContent=proposed.episode+'  '+host.slice(0,26);
   note.textContent=proposed.basis+' · 仅更新集数和观看链接';
   btn.disabled=tracking.disabled=true;
