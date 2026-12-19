@@ -11,6 +11,8 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QDir>
 #include <QFontDatabase>
 #include <QDesktopServices>
 #include <QTemporaryDir>
@@ -123,6 +125,7 @@ Desktop::Desktop(const QString &base):
     connect(&voice,&Voice::changed,this,sessionChange);
 }
 Desktop::~Desktop() {
+    releasePlayer();
     stop->store(true);sampling.waitForFinished();
     rememberPlayback(true);
     disconnect(&room,nullptr,this,nullptr);
@@ -191,7 +194,7 @@ void Desktop::preference(const QString &key,bool value) {
         prefs.setValue(key,value);
         syncExtension();
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat"}.contains(key)) prefs.setValue(key,value);
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){
@@ -203,6 +206,22 @@ void Desktop::preference(const QString &key,bool value) {
     if(key=="skipHistory"){prefs.setValue(key,value);if(value)rememberPlayback();}
     if (key=="light") emit themeChanged();
     emit updated();
+}
+bool Desktop::dropSource(const QList<QUrl> &urls){
+    if(manual.isRunning()||urls.size()!=1||!urls.first().isLocalFile()){notify("请拖入一个本地视频或目录");return false;}
+    const QString filter="视频 (*.mkv *.mp4 *.avi *.ts *.m2ts *.mov *.webm *.wmv *.flv *.m4v *.mpg *.mpeg)";
+    QFileInfo fi(urls.first().toLocalFile());
+    if(fi.isDir()){
+        auto name=QFileDialog::getOpenFileName(nullptr,"选择片源",fi.absoluteFilePath(),filter);
+        if(name.isEmpty())return false;
+        fi.setFile(name);
+    }
+    if(!fi.isFile()||!fi.isReadable()||!QDir::match(filter.mid(filter.indexOf('(')+1).chopped(1).split(' '),fi.fileName())){
+        notify("请选择支持的本地视频");return false;
+    }
+    if(manual.isRunning())return false;
+    manual.setFuture(QtConcurrent::run(manualMedia,fi.absoluteFilePath()));
+    return true;
 }
 void Desktop::action(const QString &key,int id) {
 
@@ -260,6 +279,16 @@ void Desktop::publish(QString topic,QVariantMap data){
 }
 QVariant Desktop::invokeService(QString op,QVariantMap a){
     auto target=room.activePlayer();if(!target.window)target=watching;
+    if(op=="state"&&a.value("companions").toBool()){
+        // Names of the other people in the room, for the library's watch log.
+        QStringList names;
+        if(room.online()){
+            const auto info=room.info();
+            for(const auto &m:info["members"].toList())
+                if(m.toMap()["uid"]!=info["me"])names<<m.toMap()["name"].toString().left(20);
+        }
+        return names.mid(0,8);
+    }
     if(op=="state")return QVariantMap{{"online",room.online()},{"leading",room.leading()},{"busy",room.online()||voice.online()},
         {"voice",voice.online()},{"sync",installed("sync")},{"path",target.path},{"window",qulonglong(target.window)},{"opening",!opening.isEmpty()}};
     if(op=="media.catalogue"){room.catalogue(a["rows"].toList(),a["automatic"].toBool());return true;}

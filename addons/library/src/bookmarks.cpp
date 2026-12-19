@@ -18,6 +18,7 @@
 #include <QRegularExpression>
 #include <QCheckBox>
 #include "vault.h"
+#include "diary.h"
 
 namespace {
 bool safePage(const QString &text){
@@ -114,10 +115,24 @@ QJsonObject Library::bookmark(QJsonObject request){
         if(op=="track")render();
         return {{"ok",true},{"updated",true}};
     }
+    if(op=="watched"){
+        // The extension reports only that an episode was finished, never a position.
+        const int id=request["id"].toInt();
+        const auto item=links.value(id);
+        const auto episode=request["episode"].toString().simplified();
+        const int order=episodeOrder(episode);
+        if(id>=0||key.isEmpty()||item["key"]!=key||!item["tracking"].toBool(true)||episode.size()>36||order<=0||setting("skipHistory"))return {};
+        journal->recordWeb(id,order/10000,order%10000);
+        return {{"ok",true}};
+    }
     if(op=="lookup"){
-        for(auto it=links.cbegin();it!=links.cend();++it)if(!key.isEmpty()&&it->value("key")==key)
+        for(auto it=links.cbegin();it!=links.cend();++it)if(!key.isEmpty()&&it->value("key")==key){
+            // Online episode length lets the extension ignore clips appended after the episode.
+            const int order=episodeOrder(request["episode"].toString().simplified());
+            const int runtime=order>0?journal->runtime("web/"+QString::number(-it.key())+"#1",order%10000):0;
             return {{"id",it.key()},{"title",it->value("title")},{"category",it->value("category")},
-                    {"episode",it->value("episode")},{"tracking",it->value("tracking").toBool(true)}};
+                    {"episode",it->value("episode")},{"tracking",it->value("tracking").toBool(true)},{"runtime",runtime}};
+        }
         auto title=request["title"].toString().simplified();
         if(!title.isEmpty()&&title.size()<=160){
             const auto key=workKey(Titles::names(title).value(0,title),true);
@@ -171,9 +186,20 @@ void Library::addWebRows(){
         const auto aliases=Titles::names(title);
         if(!Titles::matches(title+" "+site+" "+display+" "+label,query,aliases+QStringList{title,display}))continue;
         visible<<QVariantMap{{"aliases",aliases},{"ident",i.key()},{"displayTitle",display.isEmpty()?title:display},{"title",title},{"seriesName",title},{"groupId",key},{"customEpisode",true},
-            {"customTitle",true},{"web",true},{"ep",""},{"category",kind},{"favorite",true},{"played",r["played"].toInteger()},
+            {"customTitle",true},{"web",true},{"watched",journal->webDone(i.key(),qMax(0,episodeOrder(label)))},{"ep",""},{"category",kind},{"favorite",true},{"played",r["played"].toInteger()},
             {"filename",label.isEmpty()?title:label},{"folder",site},{"size","在线"},{"sub",site+" "+label},{"quality",label}};
     }
+}
+void Library::markWeb(int id,int season,int episode){
+    if(!links.contains(id)||id>=0||quitting||draining)return;
+    if(setting("skipHistory")){notify("已关闭观看记录");return;}
+    if(episode<=0){
+        int order=qMax(0,episodeOrder(links.value(id)["episode"].toString()));
+        season=qMax(1,order/10000);episode=order%10000;
+    }
+    if(season<1||season>99||episode>9999)return;
+    journal->recordWeb(id,season,episode);
+    render();
 }
 void Library::linkAction(int id,QString op){
     if(id&&!links.contains(id))return;
@@ -192,10 +218,19 @@ void Library::linkAction(int id,QString op){
         QMenu menu;
         auto edit=menu.addAction("编辑片名、分类与地址…");
         auto copy=menu.addAction("复制观看地址");
-        auto remove=menu.addAction("移除在线入口…");
+        auto remove=menu.addAction("移除在线入口");
         auto a=menu.exec(QCursor::pos());
         if(a==copy){linkAction(id,"folder");return;}
-        if(a==remove&&QMessageBox::question(nullptr,"移除收藏","只移除此在线入口？",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+        if(a==remove&&links.value(id)==entry){
+            const auto stored=prefs.value("webItems/"+QString::number(id));
+            if(!stored.isValid())return;
+            offerUndo("已移除在线入口",[this,id,stored,entry]{
+                if(links.contains(id))return false;
+                for(const auto &other:std::as_const(links))
+                    if(other["url"]==entry["url"]||(!entry["key"].toString().isEmpty()&&other["key"]==entry["key"]))return false;
+                links.insert(id,entry);prefs.setValue("webItems/"+QString::number(id),stored);
+                render();refreshPictures();return true;
+            });
             links.remove(id);prefs.remove("webItems/"+QString::number(id));render();refreshPictures();return;
         }
         if(a!=edit)return;

@@ -48,7 +48,9 @@ Sheet {
         if(plan&&desk.installed("voice"))voice.joinChoice(plan.profile,plan.channel,plan.nick,plan.password)
     }
     onProfileChanged:if(secret){secret.clear();channel.currentIndex=restoreChannel()}
-    function openRoom(){
+    // viaChannel: preselect "Mumble 频道" to sync inside the current voice channel.
+    function openRoom(viaChannel){
+        if(viaChannel===true&&!connected){join=false;method.currentIndex=5}
         notice="";switching=false;waitReset();saved=voice.jointPreference()
         server.currentIndex=Qt.binding(()=>restoreServer())
         channel.currentIndex=restoreChannel()
@@ -122,7 +124,7 @@ Sheet {
     ColumnLayout {
         visible:!dialog.connected&&!dialog.state.connecting;spacing:10;Layout.fillWidth:true
         Rectangle {
-            Layout.fillWidth:true;implicitHeight:40;radius:11;color:Theme.segment;border.color:Theme.line
+            Layout.fillWidth:true;implicitHeight:40;radius:10;color:Theme.segment;border.color:Theme.line
             Row {
                 x:4;y:4;spacing:3
                 Repeater {

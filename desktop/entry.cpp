@@ -30,22 +30,7 @@
 #include "addon_manager.h"
 #endif
 
-// The portable build omits the full Qt language packs. Keep native dialog
-// actions consistent with the QML buttons even on non-Chinese Windows.
-class DialogLabels final:public QTranslator {
-public:
-    bool isEmpty()const override{return false;}
-    QString translate(const char *context,const char *source,const char *,int)const override{
-        if(!context||!source)return {};
-        QByteArray ctx(context);
-        if(ctx!="QPlatformTheme"&&ctx!="QMessageBox"&&ctx!="QDialogButtonBox")return {};
-        static const QHash<QString,QString> labels{
-            {"OK","确定"},{"Cancel","取消"},{"Yes","是"},{"No","否"},{"Save","保存"},
-            {"Open","打开"},{"Close","关闭"},{"Reset","重置"},{"Apply","应用"},
-            {"Retry","重试"},{"Discard","放弃"},{"Remove","移除"},{"Abort","中止"}};
-        return labels.value(QString::fromUtf8(source).remove('&'));
-    }
-};
+#include "dialog_labels.h"
 static int runClient(QApplication &app);
 int main(int argc,char **argv) {
 #ifdef Q_OS_WIN
@@ -163,12 +148,13 @@ static int runClient(QApplication &app){
                     else if (app.arguments().contains("--test-host")) desktop.room.host("本机","127.0.0.1",0);
                 }
                 if(app.arguments().contains("--show-day"))desktop.preference("light",true);
+                if(app.arguments().contains("--show-volume"))desktop.voice.preview();
                 if(app.arguments().contains("--show-idle"))window->setProperty("mode",4);
                 if(app.arguments().contains("--small"))window->resize(795,560);
                 if(app.arguments().contains("--show-settings"))QMetaObject::invokeMethod(window,"preferences",Q_ARG(QVariant,QVariant(app.arguments().value(app.arguments().indexOf("--show-settings")+1).toInt())));
                 QTimer::singleShot(580,&app,[&,ok,window]{
                     if(app.arguments().contains("--show-compact")&&!window->property("compact").toBool())QMetaObject::invokeMethod(window,"resizePanel");
-                    if(app.arguments().contains("--show-connect"))QMetaObject::invokeMethod(window,"connection");
+                    if(app.arguments().contains("--show-connect"))QMetaObject::invokeMethod(window,"connection",Q_ARG(QVariant,QVariant(false)));
                     if(app.arguments().contains("--show-solo"))window->setProperty("theater",true);
                     if(app.arguments().contains("--show-voice"))window->setProperty("mode",3);
                     if(app.arguments().contains("--show-chat"))window->setProperty("previewChat",true);

@@ -30,6 +30,7 @@ class Desktop final : public QObject {
     Q_PROPERTY(QVariantList modules READ modules NOTIFY modulesChanged)
     Q_PROPERTY(bool betaBuild READ betaBuild CONSTANT)
     Q_PROPERTY(QString extensionStatus READ extensionStatus NOTIFY extensionChanged)
+    Q_PROPERTY(QVariantMap embedding READ embedding NOTIFY embeddingChanged)
 public:
     explicit Desktop(const QString &directory);
     ~Desktop() override;
@@ -39,6 +40,9 @@ public:
     QString extensionStatus() const {return browserStatus;}
     QString extensionPath() const;
     Q_INVOKABLE bool syncExtension(bool manual=false);
+    // Number of open player windows; the room menu offers choosing one only when there are several.
+    Q_INVOKABLE bool dropSource(const QList<QUrl> &urls);
+    Q_INVOKABLE int playerWindows()const;
     Q_INVOKABLE void openExtension();
     Q_INVOKABLE QVariantMap extensionInfo()const;
     Q_INVOKABLE bool copyExtensionPath();
@@ -47,6 +51,16 @@ public:
     QVariantList modules() const;
     Q_INVOKABLE bool installed(const QString &key)const{return active.contains(key);}
     Q_INVOKABLE QUrl modulePage(const QString &key) const;
+    // System "reduce motion" / "show animations" preference.
+    Q_INVOKABLE bool reduceMotion() const;
+    // PotPlayer picture snapped onto an area of the main window (Windows only).
+    // PotPlayer stays its own top-level window: borderless, hidden from the taskbar,
+    // kept directly above CineSync in z-order and moved with the area. Never reparented.
+    QVariantMap embedding() const;
+    Q_INVOKABLE void embedPlayer(qreal x,qreal y,qreal width,qreal height);
+    Q_INVOKABLE void releasePlayer();
+    // Ask the bound PotPlayer to toggle its own fullscreen.
+    Q_INVOKABLE void playerFullscreen();
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;
@@ -55,7 +69,7 @@ public:
     Q_INVOKABLE bool setThemeColor(QString hex, bool custom);
     Q_INVOKABLE void screeningConnect(QString nick,QString invite,QString address,int port,bool withVoice);
     Q_INVOKABLE void roomMenu(QString op);
-    Q_INVOKABLE bool picture(bool channel,bool paste);
+    Q_INVOKABLE bool picture(bool channel,bool paste,bool channelOnly=false);
     Q_INVOKABLE void viewPicture(QString image);
     Q_INVOKABLE void action(const QString &key,int id=0);
     Q_INVOKABLE void preference(const QString &key,bool value);
@@ -75,10 +89,10 @@ public:
     Q_INVOKABLE bool switchRoom(QString nick,QString invite,QString address,int port,bool withVoice);
     Q_INVOKABLE void uiValue(const QString &key,int value);
     Q_INVOKABLE void navigation(QString key,QString value){
-        if(QStringList{"tabs","pins","entries","entryHeight","entryFold"}.contains(key)&&value.size()<=16384)
+        if(QStringList{"tabs","pins","entries","entryHeight","entryFold","lastPage"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
-    Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
+    Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
     Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge").toBool();}
     Room room;
     WebPlayer web{room};
@@ -94,7 +108,22 @@ signals:
     void modulesChanged();
     void updated();
     void showRoom();
+    void showPreferences(int section);
+    void embeddingChanged();
 private:
+    struct Snap {
+        quintptr window=0;
+        quint32 pid=0;
+        qintptr style=0,exStyle=0;
+        QByteArray placement;
+        QRectF area;
+        QRect placed;
+        bool held=false,full=false,shown=false;
+    } snap;
+    QTimer *snapTimer=nullptr;
+    void placePlayer();
+    void freePlayer();
+    bool snapAvailable() const;
     QPointer<QWindow> primary;
     QObject *hotkeys=nullptr;
     QVariantList lastVoice,lastRoom;

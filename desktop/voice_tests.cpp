@@ -99,6 +99,10 @@ struct VoiceChecks {
         v.action("ignore",2);v.dispatch(11,num(1,2)+num(2,1)+str(5,"ignore"));CHECK(!v.unread.contains(2));
         v.action("ignore",2);v.dispatch(11,num(1,2)+num(2,1)+str(5,"dm"));CHECK(v.unread.value(2)==1);
         v.privateChat(2);const auto first=v.destination();CHECK(v.messages().size()==1);
+        const auto channel=v.channelMessages();
+        CHECK(!channel.isEmpty()&&first!=v.channelTarget());
+        for(const auto &line:channel)CHECK(line.toMap()["peer"].toInt()==-1);
+        v.readingChannel(true);CHECK(v.destination()==first);v.readingChannel(false);
         const auto key=v.userKey(2);v.action("mute",2);
         v.dispatch(9,num(1,2)+str(3,"Renamed"));CHECK(v.userKey(2)==key&&v.users[2].muted);
         QList<int> amplitudes;

@@ -3,10 +3,15 @@ import CineSync.Frames 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-Window {
+// Settings content. Shown as a page of the main window, or inside
+// PreferencesWindow when the main window is in a compact mode.
+Item {
     id: prefs
-    objectName:"optionsWindow"
+    objectName:windowed?"optionsPane":"optionsPage"
     required property var shell
+    property bool windowed:false
+    signal done()
+    function close(){done()}
     property int requestedPage:0
     // Page numbers are also used by the main window, the theatre and --show-settings.
     // Keep them independent of the visible order and of pending module changes.
@@ -34,13 +39,7 @@ Window {
     readonly property var currentEntry:navigation[indexOfPage(page)]||navigation[0]
     property var samples:[]
     property int serial:0
-    width:Math.min(772,screen.width);height:Math.min(692,screen.height-30)
-    minimumWidth:650;minimumHeight:588
-    title:"设置  ·  CineSync"
-    color:Theme.bg
-    transientParent:shell
-    modality:Qt.WindowModal
-    flags:Qt.Dialog|Qt.FramelessWindowHint
+    Rectangle {anchors.fill:parent;z:-1;color:Theme.bg}
     property string feedback:""
     property int captureIndex:-1
     property bool testingVolume:false
@@ -78,14 +77,14 @@ Window {
         if(visible){serial++;flick.contentY=0;opening.restart()}
         else {dissolve.stop();still.clear();stopTests()}
     }
-    NumberAnimation {id:opening;target:prefs.contentItem;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
+    NumberAnimation {id:opening;target:prefs;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     onPageChanged:{
         if(!flick)return
         captureIndex=-1;feedback="";stopTests();flick.contentY=0
         if(visible){slide.restart();fade.restart()}
     }
     Connections {target:desk;function onUpdated(){prefs.serial++}}
-    Shortcut {sequence:"Escape";onActivated:if(prefs.captureIndex>=0)prefs.captureIndex=-1;else prefs.close()}
+    Shortcut {sequence:"Escape";enabled:prefs.visible;onActivated:if(prefs.captureIndex>=0)prefs.captureIndex=-1;else prefs.close()}
     function saved(key,fallback){
         let revision=serial
         return desk.preferenceText(key)===""?fallback:desk.setting(key)
@@ -102,8 +101,11 @@ Window {
         return String(value)
     }
     function action(op){desk.shellOptions(op);serial++}
-    MouseArea {anchors.fill:parent;onPositionChanged:if(pressed)prefs.startSystemMove()}
+    MouseArea {anchors.fill:parent;enabled:prefs.windowed;onPositionChanged:if(pressed)prefs.Window.window.startSystemMove()}
+    // In its own window the group list sits on a side panel; as a page it
+    // shares the main window's background, like the other pages.
     Rectangle {
+        visible:prefs.windowed
         width:184;height:parent.height;color:Theme.side
         Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:Theme.line}
     }
@@ -138,8 +140,8 @@ Window {
             }
         }
     }
-    Btn {x:sidebar.x;y:parent.height-47;width:sidebar.width;height:34;kind:"primary";text:"完成";objectName:"finishOptions";onClicked:prefs.close()}
-    Txt {x:201;y:15;height:30;font.pixelSize:21;font.weight:Font.DemiBold;text:prefs.currentEntry.name}
+    Btn {x:sidebar.x;y:parent.height-47;width:sidebar.width;height:34;visible:prefs.windowed;kind:"primary";text:"完成";objectName:"finishOptions";onClicked:prefs.close()}
+    Txt {x:201;y:15;height:30;font.pixelSize:22;font.weight:Font.DemiBold;text:prefs.currentEntry.name}
     Rectangle {
         visible:tabs.count>0
         x:parent.width-width-25;y:12;width:tabRow.width+6;height:36
@@ -151,7 +153,7 @@ Window {
                 Btn {
                     required property var modelData
                     objectName:"settingsTab"+modelData.page
-                    height:30;pixels:13;rounding:7;text:modelData.name
+                    height:30;pixels:13;rounding:6;text:modelData.name
                     checked:prefs.page===modelData.page
                     fill:checked?Theme.checked:"transparent";ink:checked?Theme.accent:Theme.dim
                     onClicked:prefs.go(modelData.page)
@@ -353,7 +355,7 @@ Window {
         property bool input
         readonly property string key:input?"input":"output"
         Combo {
-            Layout.preferredWidth:Math.min(prefs.width-490,300)
+            Layout.preferredWidth:Math.max(0,Math.min(prefs.width-490,300))
             model:prefs.visible&&prefs.page===3?voice.devices(device.input):["系统默认"]
             currentIndex:Math.max(0,model.indexOf(prefs.audio(device.key,"")))
             onActivated:voice.option(device.key,currentIndex?currentText:"")
@@ -373,7 +375,7 @@ Window {
         transform:Translate {id:pageShift}
         NumberAnimation {id:slide;target:pageShift;property:"x";to:0;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
         NumberAnimation {id:fade;target:flick;property:"opacity";from:.66;to:1;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
-        ScrollBar.vertical:ScrollBar{interactive:true}
+        ScrollBar.vertical:Scroll {interactive:true}
         ColumnLayout {
             id:body;width:flick.width-16;spacing:12
             Group {
@@ -381,7 +383,7 @@ Window {
                 Line {
                     label:"界面模式"
                     Rectangle {
-                        implicitWidth:235;implicitHeight:40;radius:11;color:Theme.segment;border.color:Theme.line
+                        implicitWidth:235;implicitHeight:40;radius:10;color:Theme.segment;border.color:Theme.line
                         Row {
                             x:4;y:4;spacing:3
                             Repeater {
@@ -608,8 +610,6 @@ Window {
                 visible:prefs.page===7;title:"座位与银幕"
                 Flag {label:"显示银幕";key:"hallNoScreen";inverted:true}
                 Flag {label:"显示座位昵称";key:"hallNoNames";inverted:true}
-                Flag {visible:prefs.shell.hasVoice;label:"同时连接语音时默认显示聊天";key:"movieBothChat"}
-                Flag {label:"单独观影时默认显示聊天";key:"movieSoloChat";fallback:true}
                 Link {label:"影厅卡片与侧栏";caption:"恢复默认布局";onRun:prefs.shell.resetLayout()}
             }
             ExtensionManager {
@@ -687,7 +687,7 @@ Window {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.2.5  ·  "+(desk.betaBuild?"测试版":"正式版")
+                visible:prefs.page===10;title:"CineSync v1.2.6  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {
@@ -788,5 +788,4 @@ Window {
             }
         }
     }
-    ResizeFrame{}
 }

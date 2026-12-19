@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic as Controls
 
 Rectangle {
     id: page
+    function focusSearch(){query.forceActiveFocus();query.selectAll()}
     property bool downloads: false
     property bool downloadEnabled: true
     property bool closable: true
@@ -23,15 +24,15 @@ Rectangle {
     property string summary: ""
     property string status: ""
     property string filterName: "全部影片"
-    readonly property color ink: day ? "#1d2736" : "#edf0f5"
-    readonly property color dim: day ? "#4e5b70" : "#a9b0bd"
-    readonly property color line: day ? "#c6ced9" : "#303441"
-    readonly property color panel: day ? "#eaeef3" : "#181b22"
+    readonly property color ink: day ? "#1c2534" : "#eef1f6"
+    readonly property color dim: day ? "#536073" : "#9aa3b2"
+    readonly property color line: day ? "#d8dee6" : "#2a2f3a"
+    readonly property color panel: day ? "#ffffff" : "#161920"
     readonly property color accent: B.Theme.accent
     readonly property bool grid: posters && !downloads
     signal action(string key, int ident)
     signal search(string query)
-    color: day ? "#dfe3e9" : "#101216"
+    color: day ? "#f3f5f8" : "#0e1014"
     component Txt: Text {
         color: page.ink
         font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI"
@@ -40,32 +41,6 @@ Rectangle {
         elide: Text.ElideRight
         verticalAlignment: Text.AlignVCenter
     }
-    component GroupTab: Rectangle {
-        id: tab
-        required property bool completed
-        readonly property bool selected: page.completedTab===completed
-        objectName: completed?"completedDownloads":"activeDownloads"
-        radius: 6
-        implicitWidth: tabText.implicitWidth+28
-        implicitHeight: 32
-        color: selected ? B.Theme.selected : groupHit.containsMouse ? page.line : "transparent"
-        activeFocusOnTab: true
-        Accessible.role: Accessible.PageTab
-        Accessible.name: tabText.text
-        Accessible.selected: selected
-        Keys.onReturnPressed: page.setGroup(completed)
-        Txt {
-            id:tabText
-            anchors.centerIn:parent
-            font.weight:tab.selected ? Font.DemiBold : Font.Normal
-            text:tab.completed ? "已完成  "+page.completedCount : "下载中  "+page.activeCount
-            color:tab.selected ? page.accent : page.dim
-        }
-        MouseArea {
-            id:groupHit;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor
-            onClicked:page.setGroup(tab.completed)
-        }
-    }
     component Button: Rectangle {
         id: button
         property string caption
@@ -73,7 +48,7 @@ Rectangle {
         property bool accent: false
         implicitHeight: 34
         implicitWidth: content.implicitWidth+24
-        radius: 6
+        radius: 10
         color: accent ? (hit.containsMouse ? B.Theme.bright : B.Theme.brand)
                       : (hit.containsMouse ? page.line : page.panel)
         border.color: accent ? color : page.line
@@ -128,7 +103,7 @@ Rectangle {
                 implicitHeight: 35
                 color: page.panel
                 border.color: query.activeFocus ? page.accent : page.line
-                radius: 6
+                radius: 10
                 TextInput {
                     id: query
                     objectName: "search"
@@ -162,8 +137,13 @@ Rectangle {
             visible: page.downloads
             Layout.fillWidth:true
             spacing:6
-            GroupTab {completed:false}
-            GroupTab {completed:true}
+            Switcher {
+                day:page.day
+                model:[{label:"下载中  "+page.activeCount,name:"activeDownloads"},{label:"已完成  "+page.completedCount,name:"completedDownloads"}]
+                implicitWidth:220
+                currentIndex:page.completedTab?1:0
+                onPicked:index=>{page.setGroup(index===1);currentIndex=Qt.binding(()=>page.completedTab?1:0)}
+            }
             Txt {
                 objectName:"queueSummary"
                 Layout.fillWidth:true;Layout.minimumWidth:0

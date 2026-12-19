@@ -327,7 +327,7 @@ void Desktop::roomMenu(QString op){
             if(confirm("约定码","复制可发给朋友的播放约定码？"))
                 QApplication::clipboard()->setText(at->dateTime().toUTC().toString("'T-'yyyyMMdd-HHmmss'Z-'")+QString::number(qRound(pos->value())));
         }
-    }else if(a==effect)voice.options("audio");
+    }else if(a==effect)emit showPreferences(4);
     else if(a==code){
         auto text=QInputDialog::getText(nullptr,"定时播放","输入约定码").trimmed();
         auto time=QDateTime::fromString(text.section('-',0,2),"'T-'yyyyMMdd-HHmmss'Z'");time.setTimeZone(QTimeZone::UTC);
@@ -379,4 +379,8 @@ void Desktop::roomMenu(QString op){
                 QMessageBox::warning(nullptr,"保存失败","请选择新的同类型文件名");
         }
     }
+}
+int Desktop::playerWindows()const{
+    extern QList<PotTarget> openPlayers();
+    return int(openPlayers().size());
 }

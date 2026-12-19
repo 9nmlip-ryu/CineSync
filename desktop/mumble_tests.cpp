@@ -187,8 +187,12 @@ static int election(){
     // A newcomer asks for a snapshot (hello) and lands on the leader's state.
     auto *busC=hub.join("Gamma");
     Room c;c.useMumble(busC);c.useSimulator({true,false,0,600});
+    // Before joining, the newcomer only learns from the silent beacon that a room exists.
+    CHECK(until([&]{return c.info()["channelRoom"].toMap()["count"]==2;},9500));
+    CHECK(c.info()["channelRoom"].toMap()["host"]=="Alpha"&&!c.online()&&a.info()["members"].toList().size()==2);
     c.mumble("ignored");
     CHECK(until([&]{return c.online()&&a.info()["members"].toList().size()==3;}));
+    CHECK(c.info()["channelRoom"].toMap().isEmpty());
     c.opened(c.beginOpen(),film(),1,false);
     // Faster than the 1.5 s leader heartbeat: the newcomer got an immediate snapshot.
     CHECK(until([&]{return near(c,position(a));},1000));

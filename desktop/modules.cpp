@@ -1,4 +1,7 @@
 #include "desktop.h"
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #include <QFile>
 #include <QSaveFile>
@@ -54,4 +57,12 @@ void Desktop::setModuleEnabled(const QString &key,bool enabled){
         prefs.setValue("disabled/"+key,!enabled);
         prefs.sync();emit modulesChanged();return;
     }
+}
+
+bool Desktop::reduceMotion() const{
+#ifdef Q_OS_WIN
+    BOOL animate=TRUE;
+    if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0))return !animate;
+#endif
+    return false;
 }

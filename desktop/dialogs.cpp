@@ -6,6 +6,12 @@
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QWindow>
+#include <QBoxLayout>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <algorithm>
 
 namespace {
 // Keep the original dialog's layout, default button, tab order and reject logic.
@@ -47,6 +53,41 @@ public:
         arrange();
     }
 };
+// Shared look for every dialog: roomy margins, one primary (default) button that
+// Enter always triggers, styled by the :default rule in dark.qss / light.qss.
+void polish(QDialog *dialog){
+    if(dialog->inherits("QFileDialog"))return;
+    if(auto layout=dialog->layout()){
+        const auto m=layout->contentsMargins();
+        if(m.left()<18||m.top()<16)layout->setContentsMargins(qMax(22,m.left()),qMax(20,m.top()),qMax(22,m.right()),qMax(18,m.bottom()));
+        if(auto form=qobject_cast<QFormLayout*>(layout)){
+            form->setVerticalSpacing(qMax(12,form->verticalSpacing()));
+            form->setHorizontalSpacing(qMax(14,form->horizontalSpacing()));
+            form->setLabelAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+        }else if(qobject_cast<QBoxLayout*>(layout)&&layout->spacing()<10)layout->setSpacing(10);
+    }
+    if(qobject_cast<QMessageBox*>(dialog)||qobject_cast<QInputDialog*>(dialog))dialog->setMinimumWidth(qMax(dialog->minimumWidth(),380));
+    for(auto box:dialog->findChildren<QDialogButtonBox*>()){
+        // A dialog that names no default still gets one primary button.
+        const auto buttons=box->buttons();
+        const bool hasDefault=std::any_of(buttons.cbegin(),buttons.cend(),[](QAbstractButton *b){
+            auto p=qobject_cast<QPushButton*>(b);return p&&p->isDefault();});
+        if(!hasDefault)for(auto b:buttons){
+            const auto role=box->buttonRole(b);
+            if(role==QDialogButtonBox::AcceptRole||role==QDialogButtonBox::YesRole){
+                if(auto p=qobject_cast<QPushButton*>(b))p->setDefault(true);
+                break;
+            }
+        }
+    }
+    // Enter always means the primary action; focus no longer moves the default.
+    const auto pushes=dialog->findChildren<QPushButton*>();
+    const bool anyDefault=std::any_of(pushes.cbegin(),pushes.cend(),[](QPushButton *b){return b->isDefault();});
+    for(auto b:pushes){
+        if(!anyDefault&&b->objectName()=="brand"){b->setDefault(true);continue;}
+        if(!b->isDefault())b->setAutoDefault(false);
+    }
+}
 class DialogStyle final : public QObject {
 public:
     using QObject::QObject;
@@ -61,6 +102,7 @@ public:
         if(box->objectName()=="pictureDialog"||box->inherits("QFileDialog"))
             box->setSizeGripEnabled(true);
         new Heading(box);
+        polish(box);
         return false;
     }
 };

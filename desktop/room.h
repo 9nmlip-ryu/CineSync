@@ -257,6 +257,13 @@ private:
     bool flushQueued=false;
     qint64 term=0,localSeq=0,joinedAt=0,helloAt=0,heardAuthority=0,electedAt=-1;
     QHash<int,qint64> knocking,nudged;
+    // A room in our voice channel that we have not joined, learned from its silent beacon.
+    struct Nearby {int session=-1,channel=-1,count=0;QString film;qint64 at=-1;} nearby;
+    qint64 beaconAt=-100000;
+    QSet<int> beaconed;
+    void sendBeacon(qint64 now);
+    void hearBeacon(int sender,const QJsonObject &o);
+    QVariantMap nearbyRoom()const;
     QJsonObject lastRoom;
     PluginOutbox outbox;
     PluginLimiter limiter{3,9};

@@ -145,7 +145,7 @@ QNetworkReply *Library::fetch(const QUrl &url,int limit,std::function<void(QByte
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
     request.setRawHeader("User-Agent","CineSync/1.0 (desktop media library)");
-    if(url.host()=="www.wikidata.org"){
+    if(url.host()=="www.wikidata.org"||url.host()=="api.bgm.tv"||url.host()=="v3-cinemeta.strem.io"||url.host()=="graphql.anilist.co"){
         request.setRawHeader("User-Agent","CineSync/" LIBRARY_VERSION " (https://github.com/9nmlip-ryu/CineSync)");
         request.setTransferTimeout(4500);
     }

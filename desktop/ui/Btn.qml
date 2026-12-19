@@ -11,9 +11,9 @@ AbstractButton {
     property color ink: kind==="primary"?Theme.onBrand:kind==="danger"?Theme.red:checked||kind==="outline"?Theme.accent:Theme.ink
     property color iconColor:ink
     property color fill: kind==="primary"?Theme.brand:kind==="danger"?(Theme.day?"#fae4e2":"#301e23"):checked?Theme.selected:kind==="normal"?Theme.btn:kind==="outline"?Theme.outline:"transparent"
-    property int rounding: 8
+    property int rounding: Theme.cornerControl
     implicitWidth: text ? label.implicitWidth+(symbol?size+7:0)+22 : Math.max(32,size+10)
-    implicitHeight: 32
+    implicitHeight: Theme.controlRegular
     padding: 0
     opacity: enabled?1:.46
     hoverEnabled: true

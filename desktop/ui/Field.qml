@@ -11,5 +11,5 @@ TextField {
     font.pixelSize:14
     selectByMouse:true
     leftPadding:12;rightPadding:10
-    background: Rectangle {color:Theme.side;border.color:input.activeFocus?Theme.accent:Theme.edge;radius:8}
+    background: Rectangle {color:Theme.side;border.color:input.activeFocus?Theme.accent:Theme.edge;radius:10}
 }

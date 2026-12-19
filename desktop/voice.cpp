@@ -161,7 +161,7 @@ QVariantMap Voice::info()const{
     for(auto it=users.cbegin();it!=users.cend();++it){
         QVariantMap person{{"id",it.key()},{"badge",unread.value(it.key())},{"name",it->name},{"mute",it->selfMute||it->mute||it->suppressed},
             {"channel",it->channel},{"talking",speaking.contains(it.key())},{"deaf",it->deaf||it->selfDeaf}};
-        person["serial"]=it->serial;person["muted"]=it->muted;person["ignored"]=it->ignored;
+        person["serial"]=it->serial;person["muted"]=it->muted;person["volume"]=memberPreference("people",it.key(),100).toInt();person["ignored"]=it->ignored;
         person["friendMark"]=it->friendMark;person["note"]=it->note;person["avatar"]=it->avatar;
         person["priority"]=it->priority;person["recording"]=it->recording;person["registered"]=it->registration>=0;
         person["directed"]=speaking.contains(it.key())&&elapsed.elapsed()-it->directed<600;
@@ -174,7 +174,7 @@ QVariantMap Voice::info()const{
     const auto title=config.value("profiles/"+endpoint+"/title").toString();
     const auto net=link.stats();
     return {{"focus",focus},{"monitoring",monitoring},{"offlineBadge",unread.value(-2)},
-            {"offlineDM",std::any_of(chat.cbegin(),chat.cend(),[](auto &m){return m.toMap().value("peer").toInt()==-2;})},{"destination",destination()},{"moving",pendingChannel>=0},{"canListen",serverVersion>=0x010400||!listeners.isEmpty()},
+            {"offlineDM",std::any_of(chat.cbegin(),chat.cend(),[](auto &m){return m.toMap().value("peer").toInt()==-2;})},{"destination",destination()},{"channelTarget",channelTarget()},{"moving",pendingChannel>=0},{"canListen",serverVersion>=0x010400||!listeners.isEmpty()},
             {"listenCount",me.listening.size()},{"listeners",listeners.value(current())},{"unread",badge},{"channelBadge",unread.value(-1)},{"html",html},{"trial",bool(trial)},
             {"tcpOnly",!settings.value("udp",true).toBool()||config.value("profiles/"+endpoint+"/tcp").toBool()},
             {"online",online()&&!dataOnly},{"connected",online()},{"syncOnly",dataOnly},
@@ -361,7 +361,7 @@ QString Voice::summary()const{
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
     const auto net=link.stats();
-    return QString("CineSync v1.2.5 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v1.2.6 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),net.active?"UDP":"TCP",ms(tunnelPing.ms),ms(net.ping),line("up"),line("down"))
         .arg(net.sentUdp).arg(net.sent-net.sentUdp).arg(net.received).arg(tunnelCount).arg(net.switches).arg(net.history.mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(jitterMs(net))+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
@@ -479,6 +479,16 @@ QVariantList Voice::messages()const{
     for(auto &v:chat)if(v.toMap()["peer"].toInt()==peerId)out<<v;
     return out;
 }
+QString Voice::channelTarget()const{return QString("channel/%1/%2").arg(generation).arg(current());}
+QVariantList Voice::channelMessages()const{
+    QVariantList out;
+    for(auto &v:chat)if(v.toMap()["peer"].toInt()==-1)out<<v;
+    return out;
+}
+void Voice::readingChannel(bool active){
+    channelVisible=active;
+    if(active&&unread.remove(-1))emit changed();
+}
 void Voice::privateChat(int id){
     if(id!=-1&&id!=-2&&(!users.contains(id)||id==session))return;
     peerId=id;if(chatVisible)unread.remove(id);
@@ -492,31 +502,33 @@ void Voice::post(const QString &name,const QString &text,int peer,QString image,
     chat<<QVariantMap{{"lineId",QUuid::createUuid().toString(QUuid::Id128)},{"stamp",QTime::currentTime().toString("HH:mm")},{"mine",mine},{"name",name},{"body",text.left(4096)},{"peer",peer},{"image",image}};
     int bytes=0;for(auto &r:chat)bytes+=r.toMap()["image"].toString().size();
     while(chat.size()>250||bytes>13000000){bytes-=chat.first().toMap()["image"].toString().size();chat.removeFirst();}
-    if(!mine&&(!chatVisible||peer!=peerId)){
+    if(!mine&&(!chatVisible||peer!=peerId)&&!(peer==-1&&channelVisible)){
         unread[peer]=qMin(999,unread.value(peer)+1);
         emit changed();
     }
     emit textChanged();
 }
-bool Voice::submit(QString text){
-    if(dataOnly||peerId==-2)return false;
+bool Voice::submit(QString text,bool channelOnly){
+    const int recipient=channelOnly?-1:peerId;
+    if(dataOnly||recipient==-2)return false;
     text=text.trimmed();
-    if(text.isEmpty()||!online()||(peerId>=0&&!users.contains(peerId)))return false;
-    if(guard&&peerId<0){notice="频道已变化，请先确认频道";emit changed();return false;}
+    if(text.isEmpty()||!online()||(recipient>=0&&!users.contains(recipient)))return false;
+    if(guard&&recipient<0){notice="频道已变化，请先确认频道";emit changed();return false;}
     if(text.size()>1000||(html?text.toHtmlEscaped().replace("\n","<br/>"):text).toUtf8().size()>messageBytes){
         notice="消息超过服务器限制";emit changed();return false;
     }
-    transmitText(text);return true;
+    transmitText(text,{},channelOnly);return true;
 }
 void Voice::say(const QString &text){submit(text);}
-void Voice::sendImage(QString image){transmitText({},image);}
-void Voice::transmitText(QString msg,QString image){
-    if(dataOnly||peerId==-2)return;
-    if(!online()||(msg.isEmpty()&&image.isEmpty())||(peerId>=0&&!users.contains(peerId)))return;
-    if(guard&&peerId<0){notice="频道已变化，请先确认频道";emit changed();return;}
+void Voice::sendImage(QString image,bool channelOnly){transmitText({},image,channelOnly);}
+void Voice::transmitText(QString msg,QString image,bool channelOnly){
+    const int recipient=channelOnly?-1:peerId;
+    if(dataOnly||recipient==-2)return;
+    if(!online()||(msg.isEmpty()&&image.isEmpty())||(recipient>=0&&!users.contains(recipient)))return;
+    if(guard&&recipient<0){notice="频道已变化，请先确认频道";emit changed();return;}
     auto raw=image.isEmpty()?(html?msg.toHtmlEscaped().replace("\n","<br/>"):msg):"<img src=\"data:image/jpeg;base64,"+image+"\" />";
     if(raw.toUtf8().size()>(image.isEmpty()?messageBytes:imageLimit())){notice="消息超过服务器限制";emit changed();return;}
-    send(11,(peerId>=0?num(2,peerId):num(3,current()))+str(5,raw));post(nick,msg,peerId,image,true);
+    send(11,(recipient>=0?num(2,recipient):num(3,current()))+str(5,raw));post(nick,msg,recipient,image,true);
 }
 void Voice::dispatch(int type,const QByteArray &data){
     if(dataOnly&&(type==1||type==11))return;

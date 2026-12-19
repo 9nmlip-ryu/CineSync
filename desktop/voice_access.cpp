@@ -95,7 +95,7 @@ void Voice::accessEditor(int room){
     auto inherit=new QCheckBox("继承上级权限");l.addWidget(inherit);
     auto list=new QListWidget;l.addWidget(list);
     auto actions=new QHBoxLayout;l.addLayout(actions);
-    auto save=new QPushButton("检查并保存");l.addWidget(save);save->setEnabled(false);
+    auto save=new QPushButton("检查并保存");save->setObjectName("brand");l.addWidget(save);save->setEnabled(false);
     QByteArray original,pending;
     bool received=false;
     auto append=[&](int kind,const QByteArray &raw,QListWidgetItem *item=nullptr){

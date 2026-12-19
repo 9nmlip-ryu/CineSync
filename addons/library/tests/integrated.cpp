@@ -348,11 +348,19 @@ int main(int argc,char **argv){
     ENSURE(!engine.rootObjects().isEmpty());
     auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());ENSURE(win);win->show();QTest::qWait(160);qInfo()<<"Loaded";
     auto before=win->size();ENSURE(before==QSize(1180,810));
+    // Below 1200 px the channel column folds by itself; a toggle overrides it until the width crosses back.
+    ENSURE(win->property("narrowWindow").toBool()&&win->property("channelsFolded").toBool());
+    QMetaObject::invokeMethod(win,"toggleChannels");ENSURE(!win->property("channelsFolded").toBool());
+    win->resize(1300,810);QTest::qWait(60);ENSURE(!win->property("narrowWindow").toBool());
+    win->resize(before);QTest::qWait(60);ENSURE(win->property("channelsFolded").toBool());
+    // The rest of this test drives the channel column at 1180 and 795 px.
+    win->setProperty("autoFoldChannels",false);QTest::qWait(60);ENSURE(!win->property("channelsFolded").toBool());
     QMetaObject::invokeMethod(win,"resizePanel");QTest::qWait(70);
     ENSURE(win->width()<400);win->setHeight(610);win->setPosition(0,35);QTest::qWait(60);
     QMetaObject::invokeMethod(win,"resizePanel");QTest::qWait(70);
     ENSURE(win->width()>=790&&win->height()==610&&win->y()==35);
     win->resize(before);QTest::qWait(70);
+    auto click=[&](QQuickItem *target){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,target->mapToScene(target->boundingRect().center()).toPoint());QTest::qWait(90);};
     auto item=[&](const QString &name){
         QList<QQuickItem*> stack{win->contentItem()};
         while(!stack.isEmpty()){
@@ -360,13 +368,24 @@ int main(int argc,char **argv){
         }
         qFatal("Missing %s",qPrintable(name));
     };
+    auto find=[&](const QString &name)->QQuickItem*{
+        QList<QQuickItem*> stack{win->contentItem()};
+        while(!stack.isEmpty()){
+            auto v=stack.takeLast();if(v->objectName()==name)return v;stack+=v->childItems();
+        }
+        return nullptr;
+    };
+    // The 影厅 strip entry toggles its panel, so only click it when the seats are not showing.
+    auto openHall=[&]{
+        auto seat=find("seatD5");
+        if(!seat||!seat->isVisible()){click(item("seatsTab"));QTest::qWait(120);}
+    };
     ENSURE(!desk.setKey(0,Qt::Key_A,0));
     ENSURE(desk.setKey(0,Qt::Key_Up,Qt::AltModifier));
     ENSURE(desk.setKey(0,Qt::Key_F9,Qt::ControlModifier));
     ENSURE(!desk.setKey(1,Qt::Key_F9,Qt::ControlModifier));
     ENSURE(desk.setKey(0,0,0));
     ENSURE(!win->property("libraryOpen").toBool()&&!win->findChild<QQuickItem*>("library"));
-    auto click=[&](QQuickItem *target){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,target->mapToScene(target->boundingRect().center()).toPoint());QTest::qWait(90);};
     // Reading the sidebar must not create a workspace view. A fresh scan
     // appears as an active task and the icon goes away once scanning ends.
     auto railLight=item("activity-@0");
@@ -438,16 +457,16 @@ int main(int argc,char **argv){
     QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,point);QTest::qWait(80);
     ENSURE(localPlay.size()==1&&localPlay[0][0]=="play"&&localPlay[0][1]==5);
     auto split=item("workListDivider");
-    const auto startWidth=item("workList")->width();
+    const auto startWidth=item("workDetail")->width();
     ENSURE(startWidth>=295);
     auto origin=split->mapToScene(split->boundingRect().center()).toPoint();
     QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,origin);
-    QTest::mouseMove(win,origin+QPoint(40,0),35);
-    QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,origin+QPoint(40,0));QTest::qWait(70);
-    ENSURE(item("workList")->width()>=startWidth+35);
-    ENSURE(media.preferenceText("layout/libraryList").toInt()==qRound(item("workList")->width()));
+    QTest::mouseMove(win,origin-QPoint(40,0),35);
+    QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,origin-QPoint(40,0));QTest::qWait(70);
+    ENSURE(item("workDetail")->width()>=startWidth+35);
+    ENSURE(media.preferenceText("layout/libraryList").toInt()==qRound(item("workDetail")->width()));
     QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,split->mapToScene(split->boundingRect().center()).toPoint());
-    QTest::qWait(70);ENSURE(item("workList")->width()==startWidth);
+    QTest::qWait(70);ENSURE(item("workDetail")->width()==startWidth);
     ENSURE(media.preferenceText("layout/libraryList").toInt()==0);
     win->resize(795,560);QTest::qWait(140);
     ENSURE(lib->property("detailsWidth").toInt()>=330);
@@ -461,15 +480,16 @@ int main(int argc,char **argv){
     if(app.arguments().contains("--snapshot"))win->grabWindow().save("online-test.png");
     rows.removeLast();
     for(int i=0;i<65;++i)add("Movie "+QString::number(i)+"X",1);
-    lib->setProperty("rows",rows);lib->setProperty("home",true);choose("");
+    lib->setProperty("rows",rows);lib->setProperty("home",true);choose("");QTest::qWait(250);
     auto drag=[&](QString name){
         auto bar=item(name);if(!bar||!bar->isVisible())return false;
+        if(bar->mapToScene({6,6}).x()>=win->width())return false;
         auto start=bar->mapToScene({6,6}).toPoint(),end=bar->mapToScene({6,bar->height()-2}).toPoint();
         QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,start);
         QTest::mouseMove(win,end,30);QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,end);
         QTest::qWait(70);return bar->property("offset").toDouble()>bar->property("maxScroll").toDouble()*.7;
     };
-    ENSURE(drag("navigationBar"));ENSURE(drag("libraryBar"));
+    ENSURE(drag("libraryBar"));
     click(item("openDownloads"));auto down=item("downloadBar");ENSURE(down);
     auto download=down->parentItem();while(download&&!download->property("downloads").toBool())download=download->parentItem();
     ENSURE(download);for(auto &v:rows){auto r=v.toMap();r["sub"]="";r["detail"]="";r["badge"]="";r["fraction"]=.3;v=r;}
@@ -487,23 +507,25 @@ int main(int argc,char **argv){
     desk.voice.preview();desk.room.demo();
     ENSURE(QTest::qWaitFor([&]{return desk.room.messages().size()>=1&&desk.room.info()["members"].toList().size()==2;},3200));
     QTest::qWait(260);
-    click(item("movieTab"));click(item("seatsTab"));
+    // A click on the entry of the page already shown folds the channel column.
+    if(win->property("mode")!=2)click(item("movieTab"));
+    openHall();
     ENSURE(item("seatD5")->isVisible());
     click(item("seatD5"));
     ENSURE(QTest::qWaitFor([&]{return desk.room.info()["seats"].toList()[22].toMap()["name"]=="我";},1500));
-    ENSURE(item("playerVolume")->isEnabled()&&item("playerLibrary")->isVisible());
+    ENSURE(item("playerVolume")->isEnabled());
     auto balancedControls=[&]{
         auto center=[&](QString name){auto v=item(name);return v->mapToScene(v->boundingRect().center());};
         const auto play=center("togglePlay");
         return qAbs(center("playbackCard").x()-play.x())<=1 &&
-            center("sourceChoice").x()<center("playerLibrary").x()&&center("playerLibrary").x()<play.x()&&
+            center("sourceChoice").x()<play.x()&&
             center("playerVolume").x()>play.x()&&qAbs(center("playerVolume").y()-play.y())<=2;
     };
     ENSURE(balancedControls());
     click(item("playerTitle"));ENSURE(!app.activeModalWidget());
+    click(item("playerLibrary"));
     desk.room.setLocalVolume(33);
-    ENSURE(desk.room.timeline()["volume"].toInt()==33);
-    click(item("playerLibrary"));ENSURE(win->property("mode")==0&&!lib->property("online").toBool()&&!lib->property("downloading").toBool());
+    ENSURE(desk.room.timeline()["volume"].toInt()==33);ENSURE(win->property("mode")==0&&!lib->property("online").toBool()&&!lib->property("downloading").toBool());
     click(item("movieTab"));
     bool playing=desk.room.timeline()["playing"].toBool();
     click(item("togglePlay"));
@@ -549,42 +571,64 @@ int main(int argc,char **argv){
     desk.voice.privateChat(-1);QTest::qWait(90);ENSURE(messageInput->property("text")=="draft");
     click(item("gainInput"));ENSURE(!desk.voice.info()["mic"].toBool());
     click(item("gainOutput"));ENSURE(desk.voice.info()["deaf"].toBool());
-    click(item("movieTab"));click(item("seatsTab"));
+    click(item("movieTab"));openHall();
     ENSURE(item("sourceChoice")->property("count").toInt()==2);
     ENSURE(item("libraryTab")->isVisible());
     auto chosen=lib->property("chosen");
     click(item("libraryTab"));ENSURE(item("library")==lib&&lib->isVisible()&&lib->property("chosen")==chosen);
     click(item("movieTab"));ENSURE(item("libraryTab")->isVisible());
+    QTest::mouseMove(win,QPoint(14,4)); // keep hover tooltips out of the shortcut context
+    win->requestActivate();QTest::qWait(420);
+    auto navigateKey=[&](Qt::Key key,int page){
+        QTest::keyClick(win,key,Qt::ControlModifier);
+        QTest::qWait(260);
+        return win->property("mode").toInt()==page;
+    };
+    ENSURE(navigateKey(Qt::Key_1,4));
+    ENSURE(navigateKey(Qt::Key_2,3));
+    ENSURE(navigateKey(Qt::Key_4,0));
+    ENSURE(navigateKey(Qt::Key_F,0));
+    ENSURE(item("libraryQuery")->hasActiveFocus());
+    ENSURE(navigateKey(Qt::Key_3,2));
+    win->setProperty("autoFoldChannels",true);
+    for(auto size:{QSize(1280,672),QSize(1024,640)}){
+        win->resize(size);QTest::qWait(370);
+        ENSURE(win->property("channelsShown").toBool()==(size.width()>=1200));
+        auto card=item("playbackCard");
+        ENSURE(card&&card->isVisible()&&card->width()>280&&card->mapToScene(QPointF(0,card->height())).y()<=size.height());
+        if(app.arguments().contains("--snapshot"))win->grabWindow().save(QString("room-%1.png").arg(size.width()));
+    }
+    win->setProperty("autoFoldChannels",false);win->resize(before);QTest::qWait(360);
     auto chair=item("seatC3");ENSURE(chair->width()>0&&chair->height()>.5*chair->width());
-    auto board=item("hallBoard");board->setProperty("editing",true);QTest::qWait(100);
-    ENSURE(item("playbackCard")->y()>=board->y()+board->height());
+    auto stage=item("roomStage");
+    ENSURE(item("playbackCard")->y()>=stage->y()+stage->height());
     auto dragPoint=[&](QQuickItem *from,QPoint delta){
         auto start=from->mapToScene(from->boundingRect().center()).toPoint();
         QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,start);
         QTest::mouseMove(win,start+delta/2,20);QTest::mouseMove(win,start+delta,20);
         QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,start+delta);QTest::qWait(270);
     };
-    dragPoint(item("moveCard2"),QPoint(-330,15));
-    ENSURE(desk.preferenceText("layout/hall-order")=="21934");
-    dragPoint(item("sizeCard2"),QPoint(0,24));
-    ENSURE(desk.preferenceText("layout/hall-size-2").toInt()>170);
-    QMetaObject::invokeMethod(board,"reset");
-    ENSURE(board->property("order")=="19234");
-    win->resize(795,560);QTest::qWait(320);ENSURE(board->property("single").toBool());
+    // Right strip: clicking the open entry closes the panel and the chat takes its room.
+    auto chatCard=item("roomChatCard");const auto withPanel=chatCard->width();
+    click(item("seatsTab"));QTest::qWait(320);
+    ENSURE(desk.setting("hallMembersFold")&&!find("roomPanel")->isVisible()&&chatCard->width()>withPanel);
+    click(item("timeTab"));QTest::qWait(320);
+    ENSURE(!desk.setting("hallMembersFold")&&item("roomPanel")->isVisible()&&qAbs(chatCard->width()-withPanel)<=1);
+    openHall();ENSURE(item("seatD5")->isVisible());
+    dragPoint(item("hallDivider"),QPoint(-30,0));
+    ENSURE(!desk.preferenceText("layout/hall-v4-width").isEmpty());
+    // Narrow: the open panel takes the chat's place; closing it brings the chat back.
+    win->resize(795,560);QTest::qWait(320);
+    ENSURE(stage->property("narrow").toBool()&&item("roomPanel")->isVisible()&&!chatCard->isVisible());
     ENSURE(balancedControls());
-    auto lane=item("leftHallLane");auto bottom=item("playbackCard")->mapToScene({0,0});
-    lane->setProperty("contentY",80);QTest::qWait(50);
-    ENSURE(lane->property("contentY").toDouble()>0&&item("playbackCard")->mapToScene({0,0})==bottom);
-    lane->setProperty("contentY",0);QTest::qWait(50);
-    auto tabBottom=item("seatsTab")->mapToScene({0,item("seatsTab")->height()}).y();
-    ENSURE(item("seatNumber5")->mapToScene({0,0}).y()>=tabBottom+8);
-    win->resize(before);QTest::qWait(230);ENSURE(!board->property("single").toBool());
+    click(item("seatsTab"));QTest::qWait(320);ENSURE(chatCard->isVisible()&&chatCard->width()>200);
+    win->resize(before);QTest::qWait(230);ENSURE(!stage->property("narrow").toBool());
+    openHall();
     click(item("settingsButton"));
-    QQuickWindow *options=nullptr;
-    for(auto window:app.allWindows())if(window->objectName()=="optionsWindow")options=qobject_cast<QQuickWindow*>(window);
-    ENSURE(options&&options->isVisible());
+    // The full window shows settings as a page over the current one.
+    auto options=item("optionsPage");
+    ENSURE(options->isVisible()&&win->property("settingsShown").toBool()&&item("settingsButton")->property("selected").toBool());
     {
-        auto mainWindow=win;win=options;
         QTest::qWait(180);
         click(item("preset3"));ENSURE(desk.themeColors()["base"]=="#a38aff");
         ENSURE(lib->property("accent").value<QColor>()==QColor(desk.themeColors()["accent"].toString()));
@@ -602,10 +646,8 @@ int main(int argc,char **argv){
         desk.preference("light",true);ENSURE(desk.themeColors()["accent"]!=darkAccent);
         desk.preference("light",false);
         click(item("resetAccent"));ENSURE(desk.themeColors()["brand"]=="#5aa7ff");
-        win=mainWindow;
     }
     {
-        auto previous=win;win=options;
         for(int i:{0,1,2,3,5,6,7,4,12,13,11,8,9,10}){
 #ifdef Q_OS_MACOS
             if(i==5)continue;
@@ -617,13 +659,13 @@ int main(int argc,char **argv){
             ENSURE(options->property("page").toInt()==i);
             if(app.arguments().contains("--snapshot")){
                 QTest::qWait(180);
-                options->grabWindow().save(QString("settings-%1.png").arg(i));
+                win->grabWindow().save(QString("settings-%1.png").arg(i));
             }
         }
-        win=previous;
     }
-    options->close();QTest::qWait(100);
-    QMetaObject::invokeMethod(win,"connection");QTest::qWait(80);
+    click(item("settingsButton"));QTest::qWait(100);
+    ENSURE(!options->isVisible()&&!win->property("settingsShown").toBool()&&win->property("mode").toInt()==2);
+    QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(80);
     bool connectionOpen=false;
     auto invitation=desk.room.invitation();
     for(auto window:app.allWindows())if(window->objectName()=="connectionWindow"&&window->isVisible()){
@@ -654,7 +696,7 @@ int main(int argc,char **argv){
     desk.room.scheduleAt(0,0);
     ENSURE(QTest::qWaitFor([&]{return !item("scheduleBadge")->isVisible();},1300));
     ENSURE(desk.room.invitation()==invitation);
-    click(item("openLogs"));bool logs=false;
+    click(item("playOptionsButton"));click(item("openLogs"));bool logs=false;
     for(auto w:app.allWindows())if(w->objectName()=="logWindow"&&w->isVisible()){logs=true;w->close();}
     ENSURE(logs);
     bool imageChecked=false,statsChecked=false,sliderChecked=false;
@@ -700,7 +742,7 @@ int main(int argc,char **argv){
     });
     desk.shellOptions("addServer");
     ENSURE(serverSaved&&!desk.voice.profiles().isEmpty()&&!desk.voice.info()["busy"].toBool());
-    QMetaObject::invokeMethod(win,"connection");QTest::qWait(100);
+    QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(100);
     bool syncFields=false;
     for(auto window:app.allWindows())if(window->objectName()=="connectionWindow"&&window->isVisible()){
         auto previous=win;win=qobject_cast<QQuickWindow*>(window);
@@ -716,12 +758,12 @@ int main(int argc,char **argv){
     ENSURE(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(0))));
     item("libraryQuery")->setProperty("text","retained search");
     QTest::qWait(100);
-    ENSURE(QMetaObject::invokeMethod(win,"closeTab",Q_ARG(QVariant,QVariant(0)),Q_ARG(QVariant,QVariant(false))));
+    ENSURE(QMetaObject::invokeMethod(win,"closeTab",Q_ARG(QVariant,QVariant(0))));
     auto view=item("workspaceView");
     ENSURE(QMetaObject::invokeMethod(view,"releaseView"));
     QTest::qWait(100);
     ENSURE(!view->property("active").toBool());
-    click(item("libraryEntry"));
+    click(item("libraryTab"));
     ENSURE(view->property("active").toBool()&&item("libraryQuery")->property("text")=="retained search");
     ENSURE(warnings.isEmpty());
     qInfo()<<"Beta 2.6 desktop interaction checks passed";

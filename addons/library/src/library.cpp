@@ -2,6 +2,7 @@
 #include "platform_paths.h"
 #include "library.h"
 #include "tracker.h"
+#include "diary.h"
 #include "captions.h"
 
 #include "vault.h"
@@ -44,6 +45,9 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     QDir().mkpath(home+"/tasks");
     tracker=new Tracker(this);
     subs=new Captions(this);
+    journal=new Diary(this);
+    undoExpiry.setSingleShot(true);
+    connect(&undoExpiry,&QTimer::timeout,this,[this]{undoStack.clear();emit undoChanged();});
     changeDelay.setSingleShot(true);
     connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
         changedFolders.insert(dir);
@@ -101,12 +105,13 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
 }
 
 QObject *Library::tracking()const{return tracker;}
+QObject *Library::diary()const{return journal;}
 void Library::activate(bool offline){
     if(started||quitting)return;
     started=true;
     if(!offline&&runMode()!="demand"){listenBookmarks();listening=true;}
     offlineTransfers=offline;
-    if(!offline)tracker->start();
+    if(!offline){tracker->start();journal->start();}
     if(enabled()){
         // Older releases understand bt/resume. Park a suspended queue separately
         // so rollback cannot turn a group pause into a request to reconnect.
@@ -178,8 +183,10 @@ void Library::eventFromHost(QString topic,QVariantMap data){
     }else if(topic=="media.opening")opening=data;
     else if(topic=="media.opened"){
         playingPath=data["path"].toString();opening.clear();
-        for(const auto &r:library)if(r.toMap()["path"]==data["path"]&&!setting("skipHistory"))
+        for(const auto &r:library)if(r.toMap()["path"]==data["path"]&&!setting("skipHistory")){
             prefs.setValue("items/"+r.toMap()["ident"].toString()+"/played",QDateTime::currentSecsSinceEpoch());
+            journal->opened(decorate(r.toMap()));
+        }
         render();
     }else if(topic=="media.closed"){playingPath.clear();opening.clear();render();}
     else if(topic=="media.failed"){opening.clear();notify(data["message"].toString());}
@@ -187,13 +194,18 @@ void Library::eventFromHost(QString topic,QVariantMap data){
         for(const auto &v:library)if(v.toMap()["path"]==data["path"]){
             const auto key="items/"+v.toMap()["ident"].toString()+"/";
             double pos=data["position"].toDouble(),duration=data["duration"].toDouble();
-            bool done=duration>0&&pos>=duration*.96;
-            prefs.setValue(key+"position",done?0.:pos);
+            // Credits are often skipped: the last 15% (at most 10 minutes) counts as
+            // watched. The resume point is kept until the very end.
+            const bool end=duration>0&&pos>=duration*.96;
+            const bool done=Diary::finished(pos,duration,0,false);
+            prefs.setValue(key+"position",end?0.:pos);
             if(done)prefs.setValue(key+"seen",true);
+            journal->record(decorate(v.toMap()),pos,duration,done);
             prefs.sync();break;
         }
     }else if(topic=="history.clear"){
         for(const auto &k:prefs.allKeys())if(k.startsWith("items/")&&k.endsWith("/position"))prefs.remove(k);
+        journal->clearLog();
         render();
     }else if(topic=="session.changed"){
         const bool busy=state("busy").toBool();
@@ -206,6 +218,7 @@ bool Library::quiesce(){
     if(filingActive||preparing.isRunning()||!cleaning.isEmpty()||!removals.isEmpty())return false;
     draining=true;checkpointFailed=false;
     tracker->cancel();
+    journal->stop();
     cancelSearch();
     emit railActivityChanged();
     saveTransferOrder();
@@ -250,6 +263,34 @@ Library::~Library(){
     watcher.waitForFinished();
 
     verifier.waitForFinished();
+}
+void Library::offerUndo(QString text,std::function<bool()> restore){
+    if(undoStack.size()>=16)undoStack.removeFirst();
+    undoStack.append(qMakePair(text,std::move(restore)));
+    undoExpiry.start(10000);emit undoChanged();
+}
+void Library::undoRemoval(){
+    if(undoStack.isEmpty()||quitting||draining)return;
+    auto restore=undoStack.takeLast().second;
+    if(!restore())notify("该条目已经更改，未覆盖新内容");
+    if(!undoStack.isEmpty())undoExpiry.start(10000);
+    emit undoChanged();
+}
+bool Library::importDrop(const QList<QUrl> &urls){
+    if(quitting||draining||urls.isEmpty()||urls.size()>256)return false;
+    auto roots=prefs.value("roots").toStringList();
+    int count=0;
+    for(const auto &url:urls){
+        if(!url.isLocalFile())continue;
+        QFileInfo fi(url.toLocalFile());
+        if(fi.isSymLink()||!fi.isReadable()||(!fi.isDir()&&(!fi.isFile()||!videoExtensions.contains(fi.suffix().toLower()))))continue;
+        const auto path=fi.canonicalFilePath();
+        if(path.isEmpty()||path.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive))continue;
+        if(!roots.contains(path,Qt::CaseInsensitive))roots<<path;
+        ++count;
+    }
+    if(!count){notify("请拖入本地视频或目录");return false;}
+    prefs.setValue("roots",roots);scan();return true;
 }
 void Library::saveRoot(const QString &path) {
     auto roots=prefs.value("roots").toStringList();

@@ -17,7 +17,7 @@ Window {
     NumberAnimation {id:reveal;target:sheet.contentItem;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     Shortcut {sequence:"Escape";onActivated:sheet.close()}
     MouseArea {anchors.fill:parent;onPositionChanged:if(pressed)sheet.startSystemMove()}
-    Txt {x:23;y:20;font.pixelSize:21;text:sheet.title}
+    Txt {x:23;y:20;font.pixelSize:22;text:sheet.title}
     Btn {x:sheet.width-50;y:18;symbol:"close";ink:Theme.dim;onClicked:sheet.close()}
     ColumnLayout {id:content;x:24;y:62;width:sheet.width-48;spacing:12}
 }

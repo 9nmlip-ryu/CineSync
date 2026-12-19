@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.2.5  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.2.6  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:14
@@ -25,7 +25,7 @@ ApplicationWindow {
     property real wallTime: Date.now()/1000
     readonly property real roomTime: wallTime+(room.clockOffset||0)
     readonly property bool showSchedule: room.online&&room.utc>0&&room.utc>=roomTime-2
-    readonly property bool shortHeader: width<(theaterOnly?820:985+Math.max(0,addonPages.length-1)*125)
+    readonly property bool shortHeader: width<(theaterOnly?820:985)
     Timer {interval:250;repeat:true;running:win.room.online&&win.room.utc>0;triggeredOnStart:true;onTriggered:win.wallTime=Date.now()/1000}
     readonly property var talk: voice.info
     readonly property bool hasVoice:desk.installed("voice")
@@ -68,7 +68,7 @@ ApplicationWindow {
             }
             onInFrontChanged:Qt.callLater(syncActivity)
             onRunningChanged: {
-                if(!running)win.closeTab(page,true)
+                if(!running)win.closeTab(page)
                 else Qt.callLater(syncActivity)
             }
             Connections {
@@ -80,7 +80,6 @@ ApplicationWindow {
     readonly property bool foreground:visible&&!compact&&visibility!==Window.Minimized&&visibility!==Window.Hidden
     readonly property bool viewingWorkspace:mode===0&&foreground
     property var tabOrder:storedList("tabs")
-    property var pins:storedList("pins")
     property var entryOrder:storedList("entries")
     property var recents:[]
     property bool entryFold:desk.preferenceText("layout/entryFold")==="1"
@@ -97,25 +96,21 @@ ApplicationWindow {
         const p=providers.find(p=>p.page===n)
         return p?.plugin?.label||p?.label||""
     }
-    // Do not rebuild tab delegates on every voice activity or position update.
-    readonly property bool lockedVoice:!!talk.online
-    readonly property bool lockedMovie:!!room.online
-    function locked(n){return (n===2&&lockedMovie)||(n===3&&lockedVoice)}
-    function pinned(n){return locked(n)||pins.includes(pageKey(n))}
-    function ordered(numbers,order,group){
+    function ordered(numbers,order){
         function rank(n){
             const i=order.indexOf(pageKey(n))
             return i<0?order.length+numbers.indexOf(n):i
         }
-        return numbers.slice().sort((a,b)=>(group?(Number(pinned(b))-Number(pinned(a))):0)||rank(a)-rank(b))
+        return numbers.slice().sort((a,b)=>rank(a)-rank(b))
     }
-    readonly property var openTabs:ordered((voiceOpen||mode===3?[3]:[]).concat(roomOpen||mode===2?[2]:[],
-        libraryOpen&&hasLibrary?[0]:[],addonPages),tabOrder,true)
+    // Navigation rail entries. Voice, room and library are always there;
+    // a module page joins when first opened and leaves when the module stops.
+    readonly property var openTabs:ordered((hasVoice?[3]:[]).concat(hasSync?[2]:[],
+        hasLibrary?[0]:[],addonPages),tabOrder)
     readonly property var entryPages:ordered((hasLibrary?[0]:[]).concat(providers.filter(p=>
-        !!p.plugin?.panel||(p.dormant&&!p.disabled)).map(p=>p.page)),entryOrder,false)
+        !!p.plugin?.panel||(p.dormant&&!p.disabled)).map(p=>p.page)),entryOrder)
     function reorder(list,from,to,rail){
         if(from===to||from<0||to<0||from>=list.length||to>=list.length)return
-        if(!rail&&pinned(list[from])!==pinned(list[to]))return
         const next=list.map(pageKey)
         next.splice(to,0,next.splice(from,1)[0])
         const old=rail?entryOrder:tabOrder
@@ -124,14 +119,9 @@ ApplicationWindow {
         else tabOrder=result
         desk.navigation(rail?"entries":"tabs",result.join(","))
     }
-    function togglePin(n){
-        if(locked(n))return
-        const key=pageKey(n)
-        pins=pins.includes(key)?pins.filter(k=>k!==key):pins.concat(key)
-        desk.navigation("pins",pins.join(","))
-    }
-    function closeTab(n,force){
-        if(!force&&pinned(n))return
+    // Leaves a page; the rail no longer offers closing, but stopped modules
+    // and a dismissed room still leave through here.
+    function closeTab(n){
         if(n===0)libraryOpen=false
         if(n===2)roomOpen=false
         if(n===3)voiceOpen=false
@@ -143,12 +133,29 @@ ApplicationWindow {
             mode=prev!==undefined?prev:candidates.length?candidates[0]:4
         }
     }
-    function closeOthers(n){
-        openPage(n)
-        for(const tab of openTabs.slice())if(tab!==n&&!pinned(tab))closeTab(tab)
-    }
     readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
-    readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554))
+    readonly property int navSize:compact||theaterOnly?0:78
+    // The channel column can be folded from the rail; remembered across runs.
+    // The channel column folds by itself in windows narrower than 1200 px.
+    // A toggle while narrow only lasts until the width crosses the line again;
+    // the saved choice applies to wide windows.
+    property bool foldedByUser:desk.preferenceText("layout/channels")==="1"
+    property bool autoFoldChannels:true
+    readonly property bool narrowWindow:autoFoldChannels&&width<1200
+    property int narrowChoice:-1
+    onNarrowWindowChanged:narrowChoice=-1
+    readonly property bool channelsFolded:narrowWindow?narrowChoice!==0:foldedByUser
+    readonly property bool channelsShown:compact||(!theaterOnly&&!channelsFolded)
+    function toggleChannels(){
+        if(narrowWindow){narrowChoice=channelsFolded?0:1;return}
+        foldedByUser=!foldedByUser
+        desk.layoutValue("channels",foldedByUser?1:0)
+    }
+    // 0 = folded, 1 = open. The column slides in under the rail.
+    property real channelsOpen:channelsShown?1:0
+    Behavior on channelsOpen {enabled:win.initialized&&!win.compact;NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    readonly property int sideSpace:compact?width:Math.round(leftSize*channelsOpen)
+    readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554-navSize))
     readonly property string scene:"view-"+(voiceSession?1:0)+(movieSession?1:0)
     property bool closingConfirmed:false
     property bool theater:false
@@ -158,6 +165,7 @@ ApplicationWindow {
     property bool voiceOpen:false
     property bool libraryOpen:false
     onModeChanged:{
+        if(initialized&&pageKey(mode))desk.navigation("lastPage",pageKey(mode))
         if(mode===0&&hasLibrary)libraryOpen=true
         if(mode!==4)recents=[mode].concat(recents.filter(n=>n!==mode))
     }
@@ -193,7 +201,16 @@ ApplicationWindow {
         message:win.room.host&&win.room.members.length>1?"你是直连房主，退出会结束所有成员的同步。确定退出？":"断开语音并退出 CineSync？"
         onAccepted:{win.closingConfirmed=true;win.close()}
     }
-    Component.onCompleted:initialized=true
+    Component.onCompleted:{
+        const id=desk.preferenceText("layout/lastPage")
+        const n=[0,2,3,4].find(i=>pageKey(i)===id)
+        initialized=true
+        if(!id||room.online||talk.online)return
+        if(n===undefined){
+            const slot=providers.find(p=>p.id===id)
+            if(slot&&(slot.plugin?.panel||slot.dormant))openPage(slot.page)
+        } else if((n===0&&hasLibrary)||(n===2&&hasSync)||(n===3&&hasVoice))openPage(n)
+    }
     onSceneChanged:{
         if(!initialized)return
         const preference=desk.preferenceText("layout/"+scene)
@@ -207,6 +224,13 @@ ApplicationWindow {
         theater=preference==="2"&&room.online
     }
     function resizePanel(){resizeKeepingPosition(true)}
+    // 0 full window, 1 side panel only, 2 theatre only (needs an online room).
+    function setView(n){
+        if(n===2&&!room.online)return
+        if(n!==2&&theater){theater=false;if(!compact)desk.layoutValue(scene,0)}
+        if((n===1)!==compact)resizePanel()
+        if(n===2){openPage(2);theater=true;desk.layoutValue(scene,2)}
+    }
     function resizeKeepingPosition(save){
         if(maxed)showNormal()
         let gx=x,gy=y,sw=screen.virtualX+screen.width
@@ -218,8 +242,8 @@ ApplicationWindow {
         x=Math.max(screen.virtualX,Math.min(sw-width,fixed?sw-width:gx));y=gy
     }
     NumberAnimation {id:resizeFade;target:win.contentItem;property:"opacity";from:.8;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-    onTheaterOnlyChanged:if(initialized&&visible)resizeFade.restart()
-    onCompactChanged:if(initialized&&visible)resizeFade.restart()
+    onTheaterOnlyChanged:{if(theaterOnly)settingsShown=false;if(initialized&&visible)resizeFade.restart()}
+    onCompactChanged:{if(compact)settingsShown=false;if(initialized&&visible)resizeFade.restart()}
     function maximize(){if(maxed)showNormal();else showMaximized()}
     function openPage(n){
         if(n>=5){
@@ -228,6 +252,7 @@ ApplicationWindow {
             if(!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
         }
         if((n===0||n===1)&&!hasLibrary)return
+        if(settingsShown){settingsShown=false;if(!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()}
         if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()
         if(n!==2)theater=false
         if(compact)resizePanel()
@@ -239,9 +264,22 @@ ApplicationWindow {
         mode=n
         if(downloads&&lib.item)lib.item.switchPage(2)
     }
-    function connection(){if(hasSync)connectionWindow.openRoom()}
+    function connection(viaChannel){if(hasSync)connectionWindow.openRoom(viaChannel===true)}
     function schedule(){if(room.online)scheduleWindow.setup()}
+    // Settings: a page in the full window, its own window in the compact modes.
+    property bool settingsShown:false
     function preferences(n){
+        if(compact||theaterOnly||!visible){preferencesWindow(n);return}
+        if(options.visible)options.close()
+        optionsPage.go(Number(n)||0)
+        if(!settingsShown&&initialized)pageTransition.restart()
+        settingsShown=true
+    }
+    function closePreferences(){
+        if(settingsShown&&initialized)pageTransition.restart()
+        settingsShown=false
+    }
+    function preferencesWindow(n){
         options.go(Number(n)||0)
         if(!options.visible){
             options.x=Math.max(screen.virtualX,Math.min(screen.virtualX+screen.width-options.width,x+(width-options.width)/2))
@@ -251,7 +289,7 @@ ApplicationWindow {
     }
     function resetLayout(){
         rail=306;split=2/3;voiceFold=false;roomFold=false
-        entryHeight=0;entryFold=false;entryOrder=[];tabOrder=[];pins=[]
+        entryHeight=0;entryFold=false;entryOrder=[];tabOrder=[]
         for(const key of ["entryHeight","entryFold","entries","tabs","pins"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
         if(lib.item)lib.item.resetListWidth()
@@ -264,10 +302,47 @@ ApplicationWindow {
         const options=openTabs
         if(options.length)openPage(options[(options.indexOf(mode)+step+options.length)%options.length])
     }
+    function actionKeysAvailable(item) {
+        for(let p=item;p;p=p.parent){
+            if(p===win.contentItem)return true
+            if(p===win.Overlay.overlay||p instanceof TextInput||p instanceof TextEdit||p instanceof Slider||p instanceof ComboBox||p instanceof SpinBox)return false
+        }
+        return !item
+    }
+    readonly property bool movieKeys:!settingsShown&&!compact&&mode===2&&room.online&&!!screeningView.item&&actionKeysAvailable(activeFocusItem)
+    function volumeStep(delta){
+        const v=screening.timeline.volume
+        if(v>=0)screening.setLocalVolume(Math.max(0,Math.min(100,v+delta)))
+    }
+    function focusSearch(){
+        if((mode===3||compact)&&talk.online&&hasVoice){
+            if(!channelsShown)toggleChannels()
+            if(voiceFold){voiceFold=false;desk.preference("voiceFold",false)}
+            side.focusSearch()
+        }else if(hasLibrary){
+            openPage(0)
+            Qt.callLater(()=>{if(typeof lib.item?.focusSearch==="function")lib.item.focusSearch()})
+        }
+    }
+    Shortcut {sequence:"Ctrl+F";enabled:!win.settingsShown;onActivated:win.focusSearch()}
+    Shortcut {sequence:"Ctrl+1";onActivated:win.openPage(4)}
+    Shortcut {sequence:"Ctrl+2";enabled:win.hasVoice;onActivated:win.openPage(3)}
+    Shortcut {sequence:"Ctrl+3";enabled:win.hasSync;onActivated:win.openPage(2)}
+    Shortcut {sequence:"Ctrl+4";enabled:win.hasLibrary;onActivated:win.openPage(0)}
+    Shortcut {sequence:"Space";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.toggle()}
+    Shortcut {sequence:"Left";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.seek(Math.max(0,screening.timeline.position-10))}
+    Shortcut {sequence:"Right";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.seek(screening.timeline.position+10)}
+    Shortcut {sequence:"Up";enabled:win.movieKeys;onActivated:win.volumeStep(5)}
+    Shortcut {sequence:"Down";enabled:win.movieKeys;onActivated:win.volumeStep(-5)}
+    Shortcut {sequence:"F";enabled:win.movieKeys;onActivated:{
+        if(screeningView.item.embedded&&screeningView.item.embedState.available)desk.playerFullscreen()
+        else win.setView(win.theaterOnly?0:2)
+    }}
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
-    Shortcut {sequence:"Ctrl+W";enabled:!win.compact&&win.mode!==4&&!win.pinned(win.mode);onActivated:win.closeTab(win.mode)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
+    Shortcut {sequence:"Escape";enabled:win.theaterOnly;onActivated:win.setView(0)}
+    Shortcut {sequence:"Ctrl+B";enabled:!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     Connections {
         target:desk
         function onToast(text,joined){if(win.room.demo||win.talk.demo)return;popupText.text=text;popupText.color=joined?B.Theme.green:B.Theme.accent;toast.open();expire.restart()}
@@ -276,6 +351,7 @@ ApplicationWindow {
             history.add(name+" "+what)
             if(!win.room.demo&&!win.talk.demo)win.notifyMember(joined,name,what)
         }
+        function onShowPreferences(section){win.preferences(section)}
         function onShowRoom(){win.openPage(2)}
         function onOpenDownloads(){win.openPage(1)}
     }
@@ -317,11 +393,10 @@ ApplicationWindow {
     }
     Rectangle {
         id:header
-        readonly property int tabCount:(win.libraryOpen?1:0)+(win.theaterOnly?0:Number(win.voiceOpen||win.mode===3)+Number(win.roomOpen||win.mode===2)+win.addonPages.length)
         // Budget for the window buttons and schedule first. On narrower
         // windows the member and player shortcuts can be reached in the page.
-        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.leftSize+30)
-            -tabCount*(win.shortHeader?92:124)-(win.shortHeader?240:260)-(win.showSchedule?150:0)
+        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.sideSpace+30)
+            -(win.shortHeader?240:260)-(win.showSchedule?150:0)-(win.mode===2&&win.room.online&&!win.settingsShown?(win.shortHeader?40:120):0)-(pageTitle.visible?pageTitle.implicitWidth+12:0)
         height:61;width:parent.width;color:B.Theme.side
         MouseArea {
             anchors.fill:parent
@@ -333,15 +408,15 @@ ApplicationWindow {
             anchors.fill:parent;anchors.bottomMargin:1;anchors.leftMargin:win.compact?Math.max(8,(win.width-252)/2):16
             anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
-            B.Txt {text:"CineSync";font.pixelSize:20;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
-            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.leftSize-191,win.width-985));Layout.minimumWidth:0}
-            B.Btn {objectName:"panelButton";visible:!win.theaterOnly;symbol:"sidebar";tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()}
+            B.Txt {text:"CineSync";font.pixelSize:22;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
+            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.sideSpace-191,win.width-985));Layout.minimumWidth:0}
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
-                B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:17}
-                B.TabStrip {
-                    id:tabStrip;shell:win;visible:!win.theaterOnly&&win.openTabs.length>0
-                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true
+                B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:18}
+                B.Txt {
+                    id:pageTitle;objectName:"pageTitle";visible:!win.theaterOnly&&text.length>0
+                    text:win.settingsShown?"设置":win.mode===4?"首页":win.pageName(win.mode);font.pixelSize:B.Theme.textTitle
+                    elide:Text.ElideRight;Layout.maximumWidth:260
                 }
                 B.Btn {
                     visible:win.room.online&&header.freeSpace>=115&&win.mode!==0
@@ -357,21 +432,29 @@ ApplicationWindow {
                     ink:B.Theme.accent;fill:B.Theme.selected
                     enabled:win.room.canControl;onClicked:win.schedule()
                 }
-                Item {visible:!tabStrip.visible;Layout.fillWidth:true}
-                B.Btn {symbol:"layout";objectName:"layoutButton";visible:win.room.online;size:19;tip:"布局与显示";onClicked:{win.openPage(2);screeningView.item.layoutMenu()}}
+                Item {Layout.fillWidth:true}
+                // The room page's theatre switch: it changes the whole window, not the film.
                 B.Btn {
-                    symbol:"settings";objectName:"headerSettings";size:19
-                    tip:updateBadge.visible?"设置 · 模组有更新":"设置"
-                    onClicked:win.preferences(updateBadge.visible?11:0)
-                    Rectangle {
-                        id:updateBadge;objectName:"updatesBadge";width:8;height:8;radius:4;color:"#479fff"
-                        visible:!!win.signedAddons?.updateIds?.length
-                        anchors {right:parent.right;top:parent.top;rightMargin:3;topMargin:3}
-                    }
+                    objectName:"theaterToggle"
+                    visible:win.mode===2&&!win.settingsShown&&win.room.online
+                    symbol:"theater";size:16;pixels:13
+                    text:win.shortHeader?"":win.theaterOnly?"退出影院模式":"影院模式"
+                    tip:win.theaterOnly?"退出影院模式  Esc":"影院模式"
+                    checked:win.theaterOnly
+                    fill:checked?B.Theme.selected:"transparent";ink:checked?B.Theme.accent:B.Theme.dim
+                    onClicked:win.setView(win.theaterOnly?0:2)
                 }
                 Rectangle {color:B.Theme.edge;implicitWidth:1;implicitHeight:20;Layout.leftMargin:4}
             }
             Item {Layout.fillWidth:win.compact;visible:win.compact}
+            // Side-panel-only is a window size, so it sits with the window buttons.
+            // The theatre view is switched from the room page instead.
+            B.Btn {
+                objectName:"panelButton";visible:!win.theaterOnly
+                symbol:"sidebar";size:16;pixels:13;text:win.compact?"展开":"迷你";kind:"normal";implicitHeight:32;rounding:10
+                ink:B.Theme.dim;fill:"transparent";Layout.rightMargin:4
+                tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()
+            }
             Repeater {
                 model:["minimize",win.maxed?"restore":"maximize","close"]
                 delegate:B.Btn {
@@ -386,17 +469,43 @@ ApplicationWindow {
             }
         }
     }
+    B.NavRail {
+        id:nav;objectName:"navRail";z:5
+        shell:win;x:0;y:61;height:parent.height-61;width:win.navSize;visible:win.navSize>0
+    }
     B.Sidebar {
         id:side
-        shell:win;x:0;y:61;height:parent.height-61;width:win.leftSize;visible:!win.theaterOnly
+        shell:win;x:win.navSize-win.leftSize+win.sideSpace;y:61;height:parent.height-61;width:win.leftSize;visible:win.channelsOpen>0
     }
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
-        visible:!win.compact&&!win.theaterOnly
-        x:side.width-2;y:61;height:side.height;width:12
-        onMoved:delta=>win.rail=Math.max(205,Math.min(520,win.width-554,win.leftSize+delta))
+        visible:!win.compact&&win.channelsShown
+        x:side.x+side.width-2;y:61;height:side.height;width:12
+        onMoved:delta=>win.rail=Math.max(205,Math.min(520,win.width-554-win.navSize,win.leftSize+delta))
         onFinished:desk.layoutValue("rail",win.rail)
         onReset:{win.rail=306;desk.layoutValue("rail",306)}
+    }
+    // Fold handle on the channel column's right edge; when folded it stays
+    // at the rail's edge to bring the column back.
+    B.Btn {
+        id:channelsEdge;objectName:"channelsEdge";z:11
+        // Round handle centered on the column's right edge. While open it
+        // shows only when the pointer is near the edge; folded it stays.
+        readonly property bool near:railHandle.containsMouse||hovered
+        readonly property bool shown:win.channelsFolded||near||hold.running
+        visible:!win.compact&&!win.theaterOnly
+        opacity:shown?1:0
+        Behavior on opacity {NumberAnimation {duration:B.Theme.fast}}
+        // Sits just above the resize grip in the middle of the edge.
+        x:win.navSize+win.sideSpace-width/2;y:61+(win.height-61)/2-(win.channelsFolded?height/2:height+34)
+        width:24;height:24;rounding:12;kind:"normal";fill:B.Theme.card
+        symbol:win.channelsFolded?"right":"left";size:14;iconColor:B.Theme.ink
+        tip:win.channelsFolded?"展开频道栏  Ctrl+B":"收起频道栏  Ctrl+B"
+        onClicked:win.toggleChannels()
+        // Keep it visible briefly after the pointer leaves the edge.
+        Timer {id:hold;interval:600;running:false}
+        onNearChanged:if(!near)hold.restart()
+        Rectangle {z:-1;x:0;y:2;width:parent.width;height:parent.height;radius:12;color:"#000000";opacity:B.Theme.day?.10:.28}
     }
     component Page:Loader {
         id:view
@@ -409,8 +518,8 @@ ApplicationWindow {
     Item {
         id:pages
         NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.81;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-        clip:true;visible:!win.compact;x:win.theaterOnly?0:side.width+9;y:61
-        width:Math.max(0,parent.width-x);height:parent.height-y
+        clip:true;visible:!win.compact;x:win.theaterOnly?0:win.navSize+win.sideSpace+Math.round(9*win.channelsOpen);y:61
+        width:Math.max(0,parent.width-x);height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         Page {
             id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
             readonly property bool keep:desk.workspace?.runMode==="resident"
@@ -443,25 +552,136 @@ ApplicationWindow {
                 function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
             }
         }
-        Page {page:3;source:desk.modulePage("voice")}
+        Page {page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
         Item {
             id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
             Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)
             readonly property var themeTokens:({theme:B.Theme.day?"light":"dark",accent:B.Theme.accent,
                 surface:B.Theme.card,text:B.Theme.ink,muted:B.Theme.dim,border:B.Theme.stroke})
         }
-        Item {
-            anchors.fill:parent;visible:win.mode===4
-            Image {
-                source:"qrc:/icon64.png";width:Math.min(164,Math.min(parent.width,parent.height)*.24);height:width
-                anchors.centerIn:parent;opacity:desk.light?.085:.14
+        B.Home {
+            id:homeView;objectName:"homeView";shell:win
+            anchors.fill:parent;visible:win.mode===4;enabled:visible
+        }
+        // Covers the current page while open; any rail entry returns to a page.
+        B.Preferences {
+            id:optionsPage;shell:win;z:2
+            anchors.fill:parent;visible:win.settingsShown;enabled:visible
+            onDone:win.closePreferences()
+        }
+    }
+    // While the room plays but its page is not shown, a bar under the page
+    // keeps the film in reach: the same information as the mini floating window.
+    Rectangle {
+        id:syncBar;objectName:"syncBar"
+        readonly property bool shown:!win.compact&&!win.theaterOnly&&win.room.online&&(win.mode!==2||win.settingsShown)
+        readonly property var time:screening.timeline
+        readonly property var hall:screeningView.item
+        function stamp(v){return hall&&typeof hall.stamp==="function"?hall.stamp(v):""}
+        visible:shown
+        x:pages.x+8;y:pages.y+pages.height+4
+        width:Math.min(620,pages.width-24);height:56;radius:14
+        color:B.Theme.card;border.color:B.Theme.line
+        RowLayout {
+            anchors.fill:parent;anchors.leftMargin:8;anchors.rightMargin:8;spacing:10
+            B.Btn {
+                objectName:"syncBarPlay";symbol:syncBar.time.playing?"pause":"play";size:17
+                implicitWidth:40;implicitHeight:40;rounding:20;kind:"primary"
+                enabled:!!syncBar.time.ready&&win.room.canControl
+                tip:syncBar.time.playing?"暂停":"播放";onClicked:screening.toggle()
             }
+            B.Icon {
+                Layout.preferredWidth:18;Layout.preferredHeight:18;size:18
+                name:webPlayer.selected?"browser":"film";tint:B.Theme.dim
+            }
+            ColumnLayout {
+                Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
+                B.Txt {
+                    Layout.fillWidth:true;font.pixelSize:14;font.weight:Font.DemiBold;elide:Text.ElideRight
+                    text:webPlayer.selected?webPlayer.status:win.room.local||(win.room.film?win.room.film+"  "+(win.room.ep||""):"选择本机片源")
+                }
+                B.Txt {
+                    Layout.fillWidth:true;font.pixelSize:12;color:B.Theme.dim;elide:Text.ElideRight
+                    text:(syncBar.time.ready?syncBar.stamp(syncBar.time.position)+" / "+syncBar.stamp(syncBar.time.duration)+"  ·  ":"")
+                        +(webPlayer.selected?"浏览器":Qt.platform.os==="osx"?"本地播放":desk.embedding?.shown?"PotPlayer 已嵌入":"PotPlayer")
+                        +"  ·  "+(!syncBar.time.ready?"等待片源":win.room.waiting?"等待缓冲":syncBar.time.playing?"正在播放":"已暂停")
+                }
+            }
+            B.Btn {objectName:"syncBarOpen";text:"回到同步观影";kind:"normal";onClicked:win.openPage(2)}
+        }
+    }
+    // Problems float over the top of the page, most serious first, each with
+    // the one action that helps. Nothing shows while all is well.
+    Rectangle {
+        id:alertBar;objectName:"alertBar"
+        // Polled facts the bindings cannot observe: microphones and PotPlayer windows.
+        property bool micOk:true
+        property int players:-1
+        property bool sawPlayer:false
+        // Set when the lead passes to me because the previous one left.
+        property string handover:""
+        property string lastLeader:""
+        Timer {
+            interval:3000;repeat:true;triggeredOnStart:true
+            running:win.visible&&(win.talk.online||win.room.online)
+            onTriggered:{
+                if(win.talk.online)alertBar.micOk=voice.hasInput()
+                if(win.room.online&&Qt.platform.os==="windows"&&!webPlayer.selected){
+                    alertBar.players=desk.playerWindows()
+                    if(alertBar.players>0)alertBar.sawPlayer=true
+                }else{alertBar.players=-1;alertBar.sawPlayer=false}
+            }
+        }
+        Connections {
+            target:screening
+            function onChanged(){
+                const r=win.room,now=r.leader||""
+                if(!r.online){alertBar.lastLeader="";alertBar.handover="";return}
+                if(now===alertBar.lastLeader)return
+                const before=alertBar.lastLeader;alertBar.lastLeader=now
+                const gone=before&&!(r.members||[]).some(m=>m.uid===before)
+                if(gone&&now===r.me){
+                    alertBar.handover=(alertBar.leaderNames[before]||"主控")+" 离开了房间，主控交给了你";handoverReset.restart()
+                }
+            }
+        }
+        // Names of members seen this session, so a departed leader can still be named.
+        property var leaderNames:({})
+        Connections {
+            target:screening
+            function onChanged(){
+                let names=alertBar.leaderNames
+                for(const m of win.room.members||[])if(m.uid&&m.name)names[m.uid]=m.name
+                alertBar.leaderNames=names
+            }
+        }
+        Timer {id:handoverReset;interval:12000;onTriggered:alertBar.handover=""}
+        readonly property var issue:
+            win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"network",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
+            win.room.retrying&&!win.room.online?{tone:"bad",icon:"network",text:"和房间的连接断开，正在重连，播放不受影响",action:"",run:null}:
+            win.room.online&&webPlayer.selected&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
+            win.room.online&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:"打开影视库",run:()=>win.openPage(0)}:
+            win.talk.online&&!micOk?{tone:"warn",icon:"mic",text:"找不到麦克风，别人听不到你",action:"选择麦克风",run:()=>win.preferences(3)}:
+            handover?{tone:"info",icon:"info",text:handover,action:"知道了",run:()=>{alertBar.handover=""}}:null
+        readonly property color ink:!issue?B.Theme.ink:issue.tone==="bad"?(B.Theme.day?"#b5323e":"#ff9386"):issue.tone==="warn"?(B.Theme.day?"#9a5410":"#f2b56b"):(B.Theme.day?"#1f6fd1":"#7db9ff")
+        visible:!!issue&&!win.compact
+        z:12;x:pages.x+(pages.width-width)/2;y:pages.y+8
+        width:Math.min(pages.width-24,alertRow.implicitWidth+28);height:40;radius:12
+        color:!issue?"transparent":issue.tone==="bad"?(B.Theme.day?"#fbe5e3":"#3a1f22"):issue.tone==="warn"?(B.Theme.day?"#fdf0e1":"#3a2c1c"):(B.Theme.day?"#e3eefc":"#1c2a40")
+        border.color:Qt.rgba(ink.r,ink.g,ink.b,.35)
+        RowLayout {
+            id:alertRow;anchors.verticalCenter:parent.verticalCenter;x:14;spacing:10
+            B.Icon {name:alertBar.issue?.icon||"info";size:16;tint:alertBar.ink}
+            B.Txt {text:alertBar.issue?.text||"";color:alertBar.ink;font.pixelSize:13;elide:Text.ElideRight
+                Layout.maximumWidth:pages.width-200}
+            B.Btn {visible:!!alertBar.issue?.action;text:alertBar.issue?.action||"";kind:"normal";implicitHeight:28;pixels:13
+                onClicked:alertBar.issue.run()}
         }
     }
     B.RoomConnect {id:connectionWindow;shell:win}
     B.Schedule {id:scheduleWindow;shell:win}
     B.ResizeFrame {}
-    B.Preferences {id:options;shell:win}
+    B.PreferencesWindow {id:options;shell:win}
     Window {
         id:mini;transientParent:null;visible:win.floating&&!win.closingConfirmed&&(win.talk.online||win.room.online)
         flags:Qt.FramelessWindowHint|Qt.Tool|Qt.WindowStaysOnTopHint

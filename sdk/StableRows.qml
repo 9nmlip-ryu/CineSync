@@ -25,6 +25,16 @@ ListModel {
                 if(rows[order[i]]===undefined)remove(i)
             // Publish new payloads before insert() creates visible delegates.
             byKey=rows
+            // A large reorder (e.g. flipping the sort of a big library) would cost
+            // one linear search per row; rebuilding is cheaper then.
+            let moved=0
+            for(let i=0;i<count&&i<keys.length;++i)if(get(i).rowKey!==keys[i])++moved
+            if(moved>64){
+                clear()
+                for(const key of keys)append({rowKey:key,label:labels?rows[key].name:""})
+                order=keys
+                return
+            }
             for(let i=0;i<keys.length;++i){
                 const key=keys[i]
                 if(i<count&&get(i).rowKey===key)continue

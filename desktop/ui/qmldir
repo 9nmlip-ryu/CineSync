@@ -1,5 +1,10 @@
 singleton Theme 1.0 Theme.qml
-TabStrip 1.0 TabStrip.qml
+NavRail 1.0 NavRail.qml
+RailEntry 1.0 RailEntry.qml
+GainButton 1.0 GainButton.qml
+Home 1.0 Home.qml
+Segmented 1.0 Segmented.qml
+MemberCard 1.0 MemberCard.qml
 AddonRail 1.0 AddonRail.qml
 ThemePicker 1.0 ThemePicker.qml
 Icon 1.0 Icon.qml
@@ -8,6 +13,7 @@ Marquee 1.0 Marquee.qml
 Btn 1.0 Btn.qml
 Field 1.0 Field.qml
 SwitchBar 1.0 SwitchBar.qml
+Scroll 1.0 Scroll.qml
 RangeBar 1.0 RangeBar.qml
 Card 1.0 Card.qml
 Combo 1.0 Combo.qml
@@ -16,17 +22,16 @@ Messages 1.0 Messages.qml
 StableRows 1.0 StableRows.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml
-Tile 1.0 Tile.qml
 HallStyle 1.0 HallStyle.qml
 Seat 1.0 Seat.qml
 ScreenLight 1.0 ScreenLight.qml
-Board 1.0 Board.qml
 Sheet 1.0 Sheet.qml
 Schedule 1.0 Schedule.qml
 RoomConnect 1.0 RoomConnect.qml
 ResizeFrame 1.0 Frame.qml
 Sidebar 1.0 Sidebar.qml
 Preferences 1.0 Preferences.qml
+PreferencesWindow 1.0 PreferencesWindow.qml
 ExtensionManager 1.0 ExtensionManager.qml
 Decision 1.0 Decision.qml
 LogBook 1.0 LogBook.qml

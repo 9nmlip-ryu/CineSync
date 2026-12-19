@@ -1,18 +1,11 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>CineSync</title>
-<style>body{margin:0;background:#191b22}section{max-height:565px!important}</style>
-<style>
-#save{font:13px "Microsoft YaHei UI",sans-serif;color:#d9e1ed;background:#202731;padding:13px 16px;border-bottom:1px solid #394251;min-width:304px}
-#save button,#save input,#save select{font:inherit;border:1px solid #435064;color:inherit;background:#131921;border-radius:5px;box-sizing:border-box;padding:7px;min-width:0}
-#save button{background:#ffac62;color:#24190f;font-weight:bold;cursor:pointer}
-#save button:disabled{opacity:.6} #save input{flex:1}#save small{display:block;color:#b0bfce;margin-top:7px}
-#save label{display:flex;gap:6px;align-items:center;margin-top:8px}
-#save select{width:94px;flex:none}
-#save input[type=checkbox]{flex:none;width:15px;height:15px;accent-color:#ffac62}
-</style></head><body>
-<div id="save" hidden>
-<div style="display:flex;gap:6px"><input aria-label="作品名" maxlength="140" placeholder="作品名"><select aria-label="分类"><option value="">选择分类</option><option>电影</option><option>动画</option><option>电视剧</option><option>纪录片</option></select></div>
-<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><button>收藏当前页</button><span></span></div>
-<label><input type="checkbox" checked>自动更新已观看集数和观看入口</label>
+<meta name="color-scheme" content="dark light">
+<style>body{margin:0;width:356px;max-height:580px;overflow:auto;scrollbar-width:thin;background:#0e1014}@media(prefers-color-scheme:light){body{background:#f3f5f8}}</style></head><body>
+<main></main>
+<div id="save" hidden><h2>在线入口</h2>
+<div class="pair"><input aria-label="作品名" maxlength="140" placeholder="作品名"><select aria-label="分类"><option value="">选择分类</option><option>电影</option><option>动画</option><option>电视剧</option><option>纪录片</option></select></div>
+<div><button>收藏当前页</button><span></span></div>
+<label><input type="checkbox" checked>自动更新集数与观看入口</label>
 <small role="status"></small></div>
-<main></main><script src="server.js"></script><script src="panel.js"></script><script src="bookmark.js"></script><script src="popup.js"></script></body></html>
+<script src="server.js"></script><script src="panel.js"></script><script src="bookmark.js"></script><script src="popup.js"></script></body></html>

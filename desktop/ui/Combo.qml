@@ -5,7 +5,7 @@ ComboBox {
     implicitHeight:34;implicitWidth:210
     leftPadding:12;rightPadding:25;hoverEnabled:true
     contentItem:Txt {text:combo.displayText}
-    background:Rectangle{color:combo.hovered?Theme.hover:Theme.btn;border.color:combo.visualFocus?Theme.accent:Theme.edge;radius:8}
+    background:Rectangle{color:combo.hovered?Theme.hover:Theme.btn;border.color:combo.visualFocus?Theme.accent:Theme.edge;radius:10}
     indicator: Icon {name:"down";size:14;tint:Theme.dim;x:combo.width-23;anchors.verticalCenter:parent.verticalCenter}
     delegate:ItemDelegate {
         required property int index
@@ -21,7 +21,7 @@ ComboBox {
         implicitHeight:Math.min(260,contentItem.implicitHeight+10)
         contentItem:ListView {
             implicitHeight:contentHeight;clip:true;model:combo.delegateModel;currentIndex:combo.highlightedIndex
-            ScrollBar.vertical:ScrollBar{interactive:true}
+            ScrollBar.vertical:Scroll {interactive:true}
         }
         background:Rectangle{color:Theme.card;radius:9;border.color:Theme.edge}
     }

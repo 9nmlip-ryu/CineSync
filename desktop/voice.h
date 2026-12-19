@@ -61,15 +61,21 @@ class Voice final:public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap info READ info NOTIFY changed)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY textChanged)
+    Q_PROPERTY(QVariantList channelMessages READ channelMessages NOTIFY textChanged)
 public:
     explicit Voice(const QString &path,bool simulation=false);
     ~Voice() override;
     QVariantMap info() const;
     QVariantList messages() const;
+    QVariantList channelMessages() const;
+    QString channelTarget() const;
+    Q_INVOKABLE void readingChannel(bool active);
     Q_PROPERTY(QVariantMap audio READ audioPreferences NOTIFY audioChanged)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY profilesChanged)
     Q_INVOKABLE void option(QString key,QVariant value);
     Q_INVOKABLE QStringList devices(bool input);
+    // False when no microphone exists or the chosen one is unplugged.
+    Q_INVOKABLE bool hasInput();
     Q_INVOKABLE void server(QString op,QString id);
     QVariantList profiles();
     void preview();
@@ -83,11 +89,13 @@ public:
 #endif
     Q_INVOKABLE void action(QString op,int id=-1,QString value={});
     Q_INVOKABLE void memberVolume(int id);
+    // Same setting as the member dialog's volume slider, 0-200 %.
+    Q_INVOKABLE void setMemberVolume(int id,int percent);
     Q_INVOKABLE void saveDuck(bool movie);
     Q_INVOKABLE void previewDuck(bool on);
     Q_INVOKABLE void reading(bool visible);
     Q_INVOKABLE bool testInput(bool enabled);
-    Q_INVOKABLE bool submit(QString text);
+    Q_INVOKABLE bool submit(QString text,bool channelOnly=false);
     QVariantList networkHistory()const{return samples;}
     QStringList networkEvents()const{return link.stats().history;}
     QString summary()const;
@@ -98,13 +106,13 @@ public:
     void seats(QVariantList members,QString self,bool sharedMumble=false);
     QString destination()const;
     int imageLimit()const{return html?imageBytes:0;}
-    void sendImage(QString jpeg);
+    void sendImage(QString jpeg,bool channelOnly=false);
     QVariantMap audioPreferences()const{return settings;}
     void applyAudio();
     void arrival();
     void lost(QString why);
     void dial(QString server,int port,QString name,QString secret);
-    void transmitText(QString text,QString jpeg={});
+    void transmitText(QString text,QString jpeg={},bool channelOnly=false);
     Q_INVOKABLE QVariantMap offer(QString invite) const;
     void speakerReference(QByteArray pcm);
     Q_INVOKABLE void retryPassword(QString password);
@@ -195,7 +203,7 @@ private:
     quint64 upLate=0,tunnelCount=0,upGood=0,upLost=0;
     PingTrack tunnelPing;
     QTimer duckPreview;
-    bool chatVisible=false;
+    bool chatVisible=false,channelVisible=false;
     QMap<int,int> unread;
     QMap<int,qint64> utterance;
     void sampleNetwork();

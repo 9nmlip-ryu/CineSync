@@ -15,7 +15,11 @@ QtObject {
     }
     function rgb(name,fallback){return "#"+("000000"+option(name,fallback).toString(16)).slice(-6)}
     readonly property int shape:option("shape",1)
-    readonly property bool realistic:option("style",0)===1
+    // Hall style: 0 简约, 1 写实, 2 弧形 (default). The arc only changes the drawing;
+    // spatial audio still uses rows and columns.
+    readonly property int hallStyle:option("style",2)
+    readonly property bool realistic:hallStyle===1
+    readonly property bool arcHall:hallStyle===2
     readonly property int radius:option("radius",19)
     readonly property int glow:option("glow",78)
     readonly property int curve:option("curve",31)
@@ -29,25 +33,39 @@ QtObject {
     readonly property color deep:colors.deep
     readonly property bool day: desk.light
     readonly property color brand: colors.brand
-    readonly property color bg: day ? "#dfe3e9" : "#101216"
-    readonly property color side: day ? "#e4e8ee" : "#12151b"
-    readonly property color card: day ? "#eaeef3" : "#181b22"
-    readonly property color stroke: day ? "#c6ced9" : "#303441"
-    readonly property color field: day ? "#f1f3f6" : "#111318"
-    readonly property color line: day ? "#cdd4de" : "#2b2e37"
-    readonly property color btn: day ? "#dde3eb" : "#292d35"
-    readonly property color edge: day ? "#bfc9d6" : "#383d47"
-    readonly property color hover: day ? "#d4dce7" : "#303541"
+    readonly property color bg: day ? "#f3f5f8" : "#0e1014"
+    readonly property color side: day ? "#eceff3" : "#121419"
+    readonly property color card: day ? "#ffffff" : "#161920"
+    readonly property color stroke: day ? "#d3dae3" : "#2a2f3a"
+    readonly property color field: day ? "#f1f4f7" : "#0b0d11"
+    readonly property color line: day ? "#d8dee6" : "#232833"
+    readonly property color btn: day ? "#e9edf2" : "#1f232c"
+    readonly property color edge: day ? "#c9d1dc" : "#343a46"
+    readonly property color hover: day ? "#e1e6ed" : "#272c36"
     readonly property color selected: colors.selected
     readonly property color accent: colors.accent
-    readonly property color ink: day ? "#1d2736" : "#edf0f5"
-    readonly property color dim: day ? "#4e5b70" : "#a9b0bd"
-    readonly property color green: day ? "#08784d" : "#68dea1"
+    readonly property color ink: day ? "#1c2534" : "#eef1f6"
+    readonly property color dim: day ? "#536073" : "#9aa3b2"
+    readonly property color green: day ? "#08784d" : "#5fd69a"
+    readonly property color greenSoft: day ? "#e1f2e9" : "#192d26"
     readonly property color red: day ? "#b5323e" : "#ff9386"
     readonly property color outline: colors.outline
-    readonly property color bubble: day ? "#dce2eb" : "#22262e"
-    readonly property color segment: day ? "#d5dce6" : "#0e1014"
-    readonly property color checked: day ? "#e9edf3" : "#2b303a"
+    readonly property color bubble: day ? "#e9edf2" : "#1f232c"
+    readonly property color segment: day ? "#e6eaf0" : "#0b0d11"
+    readonly property color checked: day ? "#ffffff" : "#262b35"
+    // Shared scale for the whole interface: use these instead of new literal values.
+    readonly property int textCaption:12
+    readonly property int textSmall:13
+    readonly property int textBody:14
+    readonly property int textSubtitle:15
+    readonly property int textTitle:18
+    readonly property int textHeading:22
+    readonly property int cornerSmall:6
+    readonly property int cornerControl:10
+    readonly property int cornerCard:16
+    readonly property int controlSmall:28
+    readonly property int controlRegular:32
+    readonly property int controlLarge:40
     readonly property var paths: ({
     "leave": "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M10 12h11 M16 7l5 5-5 5",
     "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",
@@ -56,8 +74,12 @@ QtObject {
     "test": "M9 3h6 M10 3v6l-6 10q-1 2 2 2h12q3 0 2-2L14 9V3 M8 14h8",
     "info": "M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0 M12 11v5 M12 8h.1",
     "bell": "M5 12V9a7 7 0 0 1 14 0v3l2 5H3z M10 20q2 3 4 0",
+    "plus": "M12 5v14 M5 12h14",
+    "home": "M3 11l9-8 9 8 M5 9.5V20h14V9.5 M10 20v-6h4v6",
     "minimize": "M4 12h16",
     "maximize": "M5 5h14v14H5z",
+    "theater": "M2 5h20v12H2z M7 20h10",
+    "fullscreen": "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
     "sidebar": "M3 5h18v14H3z M10 5v14",
     "chat": "M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-6 4v-4a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2 M7 8h10 M7 12h6",
     "talk": "M2 11v2 M6 8v8 M10 4v16 M14 7v10 M18 9v6 M22 11v2",
@@ -78,6 +100,7 @@ QtObject {
     "play": "M7 4l13 8-13 8z",
     "down": "M6 9l6 6 6-6",
     "right": "M9 6l6 6-6 6",
+    "left": "M15 6l-6 6 6 6",
     "close": "M6 6l12 12 M6 18L18 6",
     "drag": "M4 6h16 M4 12h16 M4 18h16",
     "more": "M4 12h1 M11 12h1 M18 12h1",

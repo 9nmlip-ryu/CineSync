@@ -34,9 +34,9 @@
       #dock:hover img,#dock:focus-visible img,#dock[aria-expanded=true] img,#dock.moving img{opacity:1;transition-delay:0s}
       #dock.moving{cursor:grabbing}#dock.moving img{transform:scale(1.06)}
       #dock i{position:absolute;right:-2px;top:-2px;display:block;box-sizing:border-box;width:13px;height:13px;
-        background:#56f29e;border:2px solid #17191f;border-radius:50%;box-shadow:0 0 9px #62f79777;pointer-events:none}
+        background:#5fd69a;border:2px solid #161920;border-radius:50%;box-shadow:0 0 9px #62f79777;pointer-events:none}
       #dock i[hidden],#popover[hidden]{display:none}
-      #popover{position:fixed;max-width:calc(100vw - 20px);border-radius:15px;
+      #popover{position:fixed;max-width:calc(100vw - 20px);border-radius:16px;
         box-shadow:0 8px 36px #0006;overflow:hidden;animation:reveal .15s ease-out}
       #popover section{max-width:calc(100vw - 20px);max-height:min(565px,calc(100vh - 20px))}
       @keyframes reveal{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
@@ -175,7 +175,7 @@
     }
   }
   function command(m){
-    if(m.t==='watchPulse'&&main){observe();return;}
+    if(m.t==='watchPulse'&&main){observe({pos:m.pos,dur:m.dur});return;}
     if(m.t==='frameVideo'&&main){frameSeen=Date.now();return;}
     if(m.t==='light'){light(bound && (m.online??m.state==='ok'));return;}
     if(m.t!=='cmd')return;
@@ -259,7 +259,8 @@
     if(box.width<180||box.height<90||box.bottom<=0||box.right<=0||box.top>=innerHeight||box.left>=innerWidth||
        getComputedStyle(v).visibility==='hidden')return;
     lastPulse=now;
-    if(main)observe();else post({t:'watchPulse'});
+    const progress={pos:v.currentTime,dur:v.duration};
+    if(main)observe(progress);else post({t:'watchPulse',...progress});
   }
   function identity(){
     const m=movie(location.href);

@@ -1,15 +1,48 @@
 function cinePanel(root,tab,title,toolbar=false){
   const $=s=>root.querySelector(s);
-  root.innerHTML='<style>'+
-    '*{box-sizing:border-box}section{font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif;width:322px;background:#191b22;color:#f1f1f4;padding:17px;border-radius:15px;max-height:min(88vh,565px);overflow:auto;scrollbar-width:thin;color-scheme:dark}'+
-    'header,.row{display:flex;align-items:center;gap:9px}header{font-weight:650;font-size:18px;letter-spacing:.2px}img{width:29px}small{font-size:12px;color:#a9aebc}span{flex:1;overflow-wrap:anywhere}p{margin:9px 0;color:#b7bdcc;font-size:13px}input,button{border:0;font:inherit;border-radius:8px;color:#f7f7fb;padding:8px 12px;background:#30333f}button{cursor:pointer;font-weight:550}button:hover{filter:brightness(1.2)}button:disabled{opacity:.6}input,select{width:100%;background:#101218;margin:4px 0;outline-color:#73b6ff}select{border:0;font:inherit;border-radius:8px;color:#f7f7fb;padding:8px 10px}summary{cursor:pointer}details{margin:15px 0 3px}.row{margin:7px 0}.row button{padding:4px 9px;font-size:13px}.primary{background:#5aa7ff;color:#07192e}.full{width:100%;margin-top:8px}.danger,#error{color:#ff9987}#error:empty{display:none}#online{color:#86e2b4}#members{margin-top:11px;max-height:215px;overflow:auto;scrollbar-width:thin}hr{border:0;border-top:1px solid #323542;margin:13px 0}'+
-    '#tabs,#modes{background:#101218;border-radius:10px;padding:3px;gap:3px}#tabs button,#modes button{flex:1;padding:7px 4px;background:transparent;color:#b9c1cf}#tabs button.selected,#modes button.selected{background:#30333e;color:#fff}#modes button.selected{color:#93c8ff}'+
-    'textarea{width:100%;display:block;resize:none;font:inherit;background:#101218;color:inherit;border:0;border-radius:8px;outline-color:#73b6ff;padding:8px 10px}textarea[hidden],#modes[hidden]{display:none}#aliasText{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}'+
-    '</style><section><header><img alt="">CineSync<span></span><small>'+chrome.runtime.getManifest().version+'</small></header><p id="status">连接中…</p><p id="manual" hidden>各自打开同一集，再绑定本页。普通网站仅同步播放，不分享网址。</p><hr>'+
+  root.innerHTML=`<style>\n*{box-sizing:border-box}
+[hidden]{display:none!important}
+section,#save{
+  color-scheme:dark;--bg:#0e1014;--card:#161920;--field:#0b0d11;--btn:#1f232c;--hover:#272c36;
+  --stroke:#2a2f3a;--line:#232833;--ink:#eef1f6;--dim:#9aa3b2;--green:#5fd69a;--red:#ff9386;--accent:#72b7ff;--on:#07192e;
+  color:var(--ink);font:14px/1.5 "Microsoft YaHei UI",system-ui,sans-serif;
+  background:var(--bg);width:356px;padding:16px;scrollbar-width:thin;scrollbar-color:var(--stroke) transparent
+}
+@media(prefers-color-scheme:light){section,#save{color-scheme:light;--bg:#f3f5f8;--card:#fff;--field:#edf1f6;--btn:#e6eaf1;--hover:#dce4ed;--stroke:#cfd7e1;--line:#dee4eb;--ink:#192232;--dim:#536174;--green:#087343;--red:#ad382e;--accent:#236acb;--on:#fff}}
+section{border-radius:16px;max-height:min(88vh,565px);overflow:auto}
+main section{max-height:none;border-radius:0}
+#save{background:var(--card);border-top:1px solid var(--line)}
+#save span{display:block;margin-top:8px;color:var(--dim);font-size:12px}#save h2{margin:0 0 12px;font-size:15px}
+header,.row,#save label,.pair{display:flex;align-items:center;gap:8px}
+header{font-weight:650;font-size:18px}img{width:28px}
+small,#save label{font-size:12px;color:var(--dim)}#save label{margin-top:12px}
+#save small{display:block;overflow-wrap:anywhere}#save small:not(:empty){margin-top:8px}
+#save button{width:100%;margin-top:12px}
+#save select{width:100px;flex:none}#save input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--accent)}
+span{flex:1;min-width:0;overflow-wrap:anywhere}p{margin:8px 0;color:var(--dim);font-size:13px}
+input,button,select,textarea{border:1px solid var(--stroke);font:inherit;border-radius:6px;color:inherit;padding:6px 12px;min-width:0;background:var(--btn);min-height:32px}
+button{cursor:pointer;font-weight:550;transition:background .105s, opacity .105s}
+button:hover{background:var(--hover)}button:active{opacity:.78}button:disabled{opacity:.52;cursor:default}
+input,select,textarea{width:100%;background:var(--field);margin:4px 0;padding:8px 10px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+summary{cursor:pointer}details{margin-top:16px}details[open] summary{margin-bottom:8px}
+.row{margin:8px 0}.row button{padding:4px 8px;font-size:13px}
+.primary,#save button{background:var(--accent);color:var(--on);border-color:transparent;font-weight:600}
+.primary:hover,#save button:hover{filter:brightness(1.06)}
+.full{width:100%;margin-top:8px;min-height:40px}.danger,#error{color:var(--red)}
+#error:empty{display:none}#error{background:var(--card);padding:8px 12px;border-radius:6px}
+#online{color:var(--green)}#members{margin-top:12px;max-height:200px;overflow:auto;scrollbar-width:thin}
+hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+#tabs,#modes{background:var(--field);border:1px solid var(--stroke);border-radius:10px;padding:4px;gap:4px}
+#tabs button,#modes button{flex:1;padding:6px 4px;background:transparent;border:0;color:var(--dim)}
+#tabs button.selected,#modes button.selected{background:var(--hover);color:var(--accent)}
+textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+@media(prefers-reduced-motion:reduce){button{transition:none}}\n`+
+    '</style><section><header><img alt="">CineSync<span></span><small>'+chrome.runtime.getManifest().version+'</small></header><p id="status">连接中…</p><p id="manual" hidden>仅同步播放 · 不分享网址</p><hr>'+
     '<div id="modes" class="row" hidden><button id="desktopMode">桌面版</button><button id="webMode">独立网页</button></div>'+
     '<div id="start" hidden><div class="row"><small>房间昵称</small><span id="aliasText"></span><button id="editAlias" type="button">修改</button></div>'+
-    '<div class="row" id="tabs"><button id="makeTab">创建房间</button><button id="joinTab">加入房间</button></div><select id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建房间</button><textarea rows="2" id="link" autocomplete="off" spellcheck="false" placeholder="粘贴房间邀请链接"></textarea><button class="primary full" id="join">加入网页房间</button></div>'+
-    '<div id="live" hidden><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="unbind">解除网页绑定</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">退出房间</button></div><p id="error" role="status"></p>'+
+    '<div class="row" id="tabs"><button id="makeTab">创建房间</button><button id="joinTab">加入房间</button></div><select aria-label="同步服务器" id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建房间</button><textarea rows="2" id="link" aria-label="房间邀请链接" autocomplete="off" spellcheck="false" placeholder="粘贴房间邀请链接"></textarea><button class="primary full" id="join">加入网页房间</button></div>'+
+    '<div id="live" hidden><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="unbind">解除网页绑定</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">离开房间</button></div><p id="error" role="status"></p>'+
     (toolbar?
     '<details id="manage" hidden><summary>同步服务器</summary><div id="slist"></div><input id="sorigin" autocomplete="off" placeholder="服主提供的地址，如 sync.example.com">'+
     '<input id="scode" autocomplete="off" type="password" placeholder="建房码（没有可留空）"><button id="sadd" class="full">保存</button>'+
@@ -171,7 +204,7 @@ function cinePanel(root,tab,title,toolbar=false){
     $('#bind').hidden=s.here;
     $('#unbind').hidden=!desktop||s.bound==null;
     $('#stop').hidden=!s.active&&!s.cloudDesktop;
-    $('#stop').textContent='退出房间';
+    $('#stop').textContent='离开房间';
     $('#copy').hidden=!s.link;
     $('#ctrl').hidden=!s.active||!s.me;
     $('#ctrl').textContent=lead?(s.all?'所有人可控制进度  ·  点击锁定':'仅主控可操作  ·  点击解锁'):

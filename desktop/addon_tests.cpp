@@ -91,7 +91,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(!qml.rootObjects().isEmpty());
     auto w=qobject_cast<QQuickWindow*>(qml.rootObjects().first());
     CHECK(w);
-    desk.shell(w);w->show();
+    desk.shell(w);w->setProperty("autoFoldChannels",false);w->show();
     manager.attach(w,nullptr);
     QString address;
     QTimer respond;
@@ -149,27 +149,43 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         w->resize(795,560);QTest::qWait(170);
         auto viewport=w->findChild<QQuickItem*>("tabViewport");
         if(!qEnvironmentVariableIsEmpty("CINESYNC_TAB_TEST_IMAGE"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_TAB_TEST_IMAGE"));
-        CHECK(viewport&&viewport->width()>0&&viewport->property("contentX").toReal()>0);
+        CHECK(viewport&&viewport->height()>0&&viewport->property("contentY").toReal()>0);
         auto drag=[&](QPoint from,QPoint to){
             QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,from);
             QTest::mouseMove(w,to,40);
             QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,to);
             QTest::qWait(80);
         };
-        auto last=viewport->mapToScene({viewport->width()-46,32}).toPoint();
-        drag(last,last-QPoint(99,0));
-        CHECK(w->property("openTabs").value<QJSValue>().toVariant().toList().at(6)==14);
+        // The open pages live in the left navigation rail: the active last
+        // entry is revealed at the bottom; drag it up by one slot.
+        auto rail=w->findChild<QQuickItem*>("navRail");
+        auto step=rail?rail->property("step").toInt():0;
+        CHECK(step>0);
+        auto tabs=[&]{return w->property("openTabs").value<QJSValue>().toVariant().toList();};
+        const auto count=tabs().size();
+        CHECK(count>1&&tabs().last()==14);
+        auto last=viewport->mapToScene({viewport->width()/2,viewport->height()-22}).toPoint();
+        drag(last,last-QPoint(0,step));
+        CHECK(tabs().size()==count&&tabs().at(count-2)==14);
+        // Rail entries are not closed: a middle click leaves them in place.
         QTest::mouseClick(w,Qt::MiddleButton,Qt::NoModifier,last);
-        CHECK(w->property("openTabs").value<QJSValue>().toVariant().toList().size()==7);
+        CHECK(tabs().size()==count);
         auto invoke=[&](const char *op,int n){
             return QMetaObject::invokeMethod(w,op,Q_ARG(QVariant,QVariant(n)));
         };
-        CHECK(invoke("togglePin",7)&&invoke("closeOthers",14));QTest::qWait(100);
-        CHECK(w->property("mode")==14&&w->property("openTabs").value<QJSValue>().toVariant().toList().size()==2);
+        CHECK(invoke("openPage",14));QTest::qWait(100);
+        CHECK(w->property("mode")==14);
+        // Clicking the active entry again folds the channel column, and back.
+        auto folded=w->property("channelsFolded").toBool();
+        auto activeEntry=viewport->mapToScene({viewport->width()/2,viewport->height()-step-22}).toPoint();
+        QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,activeEntry);QTest::qWait(300);
+        CHECK(w->property("channelsFolded").toBool()!=folded&&w->property("mode")==14);
+        QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,activeEntry);QTest::qWait(300);
+        CHECK(w->property("channelsFolded").toBool()==folded);
         auto active=manager.providers().last().toMap()["plugin"].value<QObject*>();
         auto stillLoaded=panel(active);
         w->requestActivate();CHECK(QTest::qWaitFor([&]{return w->isActive();},800));
-        QTest::keyClick(w,Qt::Key_W,Qt::ControlModifier);QTest::qWait(100);
+        CHECK(invoke("openPage",7));QTest::qWait(100);
         CHECK(!active->property("foreground").toBool());
         CHECK(w->property("mode")==7&&panel(active)==stillLoaded&&!stillLoaded->isVisible());
         CHECK(invoke("openPage",14)&&stillLoaded->isVisible());
@@ -214,8 +230,11 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         auto delegate=view->property("currentItem").value<QQuickItem*>();
         CHECK(delegate&&delegate->isVisible());
         if(!qEnvironmentVariableIsEmpty("CINESYNC_RAIL_SHOT"))w->grabWindow().save(qEnvironmentVariable("CINESYNC_RAIL_SHOT"));
-        click(delegate,Qt::LeftButton);
-        CHECK(!popup->property("visible").toBool()&&w->property("mode").toInt()>6);
+        auto row=delegate->property("row").value<QQuickItem*>();CHECK(row);
+        const int picked=row->property("page").toInt();
+        CHECK(picked>=5);
+        click(delegate,Qt::LeftButton);QTest::qWait(240);
+        CHECK(!popup->property("visible").toBool()&&w->property("mode").toInt()==picked);
         for(int i=1;i<sim.size();i++)CHECK(report(sim[i].toMap()["plugin"].value<QObject*>(),""));
         CHECK(icon("alpha")&&!icon("bravo")&&!more->isVisible());
         CHECK(QMetaObject::invokeMethod(fold,"clicked")&&entries->isVisible());
@@ -347,7 +366,7 @@ static int workspaceUpdates(QApplication &app,const QString &home,const QString 
         qml.load(QUrl("qrc:/Main.qml"));CHECK(!qml.rootObjects().isEmpty());
         auto w=qobject_cast<QQuickWindow*>(qml.rootObjects().first());CHECK(w);
         w->show();manager.attach(w,nullptr);QTest::qWait(60);
-        CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
+        CHECK(QMetaObject::invokeMethod(w,"preferencesWindow",Q_ARG(QVariant,QVariant(11))));
         auto prefs=w->findChild<QQuickWindow*>("optionsWindow");
         CHECK(prefs&&prefs->isVisible()&&prefs->property("page").toInt()==11);
         // Repeater delegates are visual children, not owned by the window.

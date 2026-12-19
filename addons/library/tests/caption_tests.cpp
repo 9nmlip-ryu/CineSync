@@ -142,7 +142,7 @@ int main(int argc,char **argv){
         QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,i->mapToScene(i->boundingRect().center()).toPoint());
         QTest::qWait(250);return true;
     };
-    CHECK(click("libraryEntry"));auto lib=item("library");CHECK(lib);
+    CHECK(click("libraryTab"));auto lib=item("library");CHECK(lib);
     QMetaObject::invokeMethod(lib,"choose",Q_ARG(QVariant,QVariant("series/show")));QTest::qWait(150);
     {
         QFile catalog(":/SubtitleProviders.js");CHECK(catalog.open(QFile::ReadOnly));
@@ -176,7 +176,7 @@ int main(int argc,char **argv){
     CHECK(item("confirmSubtitles")&&item("confirmSubtitles")->isVisible());
     if(app.arguments().contains("--snapshot"))win->grabWindow().save("subtitle-preview.png");
     CHECK(click("closeSubtitles"));
-    CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(11))));
+    CHECK(QMetaObject::invokeMethod(win,"preferencesWindow",Q_ARG(QVariant,QVariant(11))));
     auto settings=win->findChild<QQuickWindow*>("optionsWindow");
     CHECK(settings&&settings->isVisible());QTest::qWait(300);
     auto button=[&](QString name)->QQuickItem*{

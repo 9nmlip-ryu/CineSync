@@ -102,7 +102,7 @@ Card {
                     Rectangle {
                         x:picker.saturation*plane.width-6;y:(1-picker.brightness)*plane.height-6
                         width:12;height:12;radius:6;color:"transparent";border.color:"white";border.width:2
-                        Rectangle {anchors.fill:parent;anchors.margins:-1;radius:7;color:"transparent";border.color:"#7f000000"}
+                        Rectangle {anchors.fill:parent;anchors.margins:-1;radius:6;color:"transparent";border.color:"#7f000000"}
                     }
                     function movePoint(s,v) {
                         picker.saturation=Math.max(0,Math.min(1,s))
@@ -144,7 +144,7 @@ Card {
             }
             ColumnLayout {
                 Layout.minimumWidth:146;Layout.maximumWidth:146;spacing:8
-                Rectangle {Layout.fillWidth:true;implicitHeight:48;radius:7;color:picker.sample;border.color:Theme.edge}
+                Rectangle {Layout.fillWidth:true;implicitHeight:48;radius:6;color:picker.sample;border.color:Theme.edge}
                 Field {
                     id:code;objectName:"accentCode";Layout.fillWidth:true;implicitWidth:145
                     Accessible.name:"十六进制颜色";maximumLength:7;placeholderText:"#RRGGBB"

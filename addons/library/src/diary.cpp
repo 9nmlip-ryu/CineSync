@@ -1,0 +1,619 @@
+#include "diary.h"
+#include "library.h"
+#include "titles.h"
+#include "tracker.h"
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QUrlQuery>
+#include <QRegularExpression>
+
+namespace {
+const QString logPrefix="diary/log/",airPrefix="diary/air/",matchPrefix="diary/match/";
+constexpr qint64 freshFor=6*3600,missRetry=24*3600;
+const QString bangumi="https://api.bgm.tv",anilist="https://graphql.anilist.co",cinemeta="https://v3-cinemeta.strem.io";
+const QString weekdays=QStringLiteral("一二三四五六日");
+
+// "S01E07" -> {1,7}
+QPair<int,int> episodeOf(const QString &code){
+    if(!code.startsWith('S')||!code.contains('E'))return {0,0};
+    return {code.mid(1).section('E',0,0).toInt(),code.section('E',1).toInt()};
+}
+QString clock(int seconds){
+    return QString("%1:%2:%3").arg(seconds/3600,2,10,QChar('0')).arg(seconds/60%60,2,10,QChar('0')).arg(seconds%60,2,10,QChar('0'));
+}
+QString episodeName(int season,int n){
+    if(n<=0)return {};
+    return season>1?QString(" 第 %1 季 第 %2 集").arg(season).arg(n):QString(" 第 %1 集").arg(n);
+}
+QString shortCode(int season,int n){
+    if(n<=0)return {};
+    return season>1?QString(" S%1E%2").arg(season).arg(n,2,10,QChar('0')):QString(" E%1").arg(n,2,10,QChar('0'));
+}
+// Episode number in a web entry's label ("12", "E12", "第12集"), 0 if unknown.
+int webEpisode(const QString &label){
+    static const QRegularExpression digits(R"((\d{1,4})\s*(?:[话話集回期])?\s*$)");
+    const auto m=digits.match(label.normalized(QString::NormalizationForm_KC).simplified());
+    return m.hasMatch()?m.captured(1).toInt():0;
+}
+bool networkAllowed(){return !QCoreApplication::instance()->property("offlineArtwork").toBool();}
+}
+
+Diary::Diary(Library *owner):QObject(owner),lib(owner){
+    step.setSingleShot(true);
+    connect(&step,&QTimer::timeout,this,&Diary::next);
+    connect(&timer,&QTimer::timeout,this,[this]{refresh(false);});
+    // Library rescans and tracking rule changes alter what the month shows.
+    settle.setSingleShot(true);
+    connect(&settle,&QTimer::timeout,this,&Diary::bump);
+    connect(lib,&Library::updated,&settle,[this]{settle.start(300);});
+    connect(lib->tracker,&Tracker::changed,&settle,[this]{settle.start(300);});
+}
+void Diary::start(){
+    online=true;
+    timer.start(3*3600*1000);
+    QTimer::singleShot(40000,this,[this]{refresh(false);});
+}
+void Diary::stop(){online=false;timer.stop();step.stop();queue.clear();}
+QString Diary::hash(const QString &key){
+    return QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(),QCryptographicHash::Sha1).toHex().left(24));
+}
+QVariantMap Diary::air(const QString &key)const{return lib->prefs.value(airPrefix+hash(key)).toMap();}
+
+void Diary::record(const QVariantMap &row,double position,double duration,bool done){
+    if(row.contains("extraKind")||(position<60&&!done))return;
+    const auto now=QDateTime::currentDateTime();
+    const auto key=logPrefix+now.toString("yyyy-MM");
+    auto list=lib->prefs.value(key).toList();
+    const int day=now.date().day(),id=row["ident"].toInt();
+    bool added=true,flipped=false;
+    for(auto &v:list){
+        auto e=v.toMap();
+        if(e["day"].toInt()!=day||e["id"].toInt()!=id)continue;
+        added=false;flipped=done&&!e["done"].toBool();
+        e["pos"]=int(position);e["dur"]=int(duration);e["done"]=e["done"].toBool()||done;e["at"]=now.toSecsSinceEpoch();
+        v=e;break;
+    }
+    if(added){
+        if(list.size()>=3000)return;
+        auto names=row["aliases"].toStringList().mid(0,6);names.prepend(row["work"].toString());
+        list<<QVariantMap{{"day",day},{"id",id},{"work",row["displayTitle"]},{"group",row["groupId"]},{"ep",row["ep"]},
+            {"providerId",row["autoId"]},{"anime",row["category"]=="动画"},{"names",names},
+            {"pos",int(position)},{"dur",int(duration)},{"done",done},{"at",now.toSecsSinceEpoch()},{"with",companions()}};
+    }
+    lib->prefs.setValue(key,list);
+    // Progress shown on the home page moves at most once a minute.
+    if(added||flipped||now.toSecsSinceEpoch()-lastBump>=60)bump();
+}
+void Diary::clearLog(){
+    lib->prefs.remove("diary/webDone");
+    lib->prefs.beginGroup("diary/log");
+    const auto months=lib->prefs.childKeys();
+    lib->prefs.endGroup();
+    for(const auto &m:months)lib->prefs.remove(logPrefix+m);
+    bump();
+}
+
+bool Diary::finished(double position,double duration,double runtime,bool web){
+    if(duration<=60||position<=0)return false;
+    // Page players often append unrelated clips; the online runtime caps the length.
+    double length=duration;
+    if(runtime>60&&duration>runtime*1.03)length=runtime;
+    if(web)return position>=length*.8;
+    return length-position<=qMin(600.,length*.15);
+}
+void Diary::opened(const QVariantMap &row){
+    const auto [season,n]=episodeOf(row["ep"].toString());
+    if(n<=1||row.contains("extraKind"))return;
+    int previous=0;
+    for(const auto &v:std::as_const(lib->library)){
+        const auto r=v.toMap();
+        if(r["ep"].toString().isEmpty())continue;
+        const auto d=lib->decorate(r);
+        if(d["groupId"]==row["groupId"]&&episodeOf(d["ep"].toString())==qMakePair(season,n-1)&&!d.contains("extraKind")){previous=d["ident"].toInt();break;}
+    }
+    if(!previous||lib->prefs.value("items/"+QString::number(previous)+"/seen").toBool())return;
+    const auto today=QDate::currentDate();
+    for(int back=0;back<2;++back){
+        const auto key=logPrefix+today.addMonths(-back).toString("yyyy-MM");
+        auto list=lib->prefs.value(key).toList();
+        for(int i=list.size()-1;i>=0;--i){
+            auto e=list[i].toMap();
+            if(e["id"].toInt()!=previous)continue;
+            if(e["done"].toBool()||e["dur"].toInt()<=0||e["pos"].toDouble()<e["dur"].toDouble()*.7)return;
+            e["done"]=true;list[i]=e;
+            lib->prefs.setValue(key,list);
+            lib->prefs.setValue("items/"+QString::number(previous)+"/seen",true);
+            lib->prefs.setValue("items/"+QString::number(previous)+"/position",0);
+            bump();return;
+        }
+    }
+}
+bool Diary::webDone(int id,int order)const{
+    const auto token=lib->links.value(id)["key"].toString();
+    return lib->prefs.contains("diary/webDone/"+hash(QString::number(id)+"/"+token)+"/"+QString::number(order));
+}
+void Diary::recordWeb(int id,int season,int episode){
+    const auto item=lib->links.value(id);
+    if(id>=0||item.isEmpty())return;
+    const auto now=QDateTime::currentDateTime();
+    const auto key=logPrefix+now.toString("yyyy-MM");
+    auto list=lib->prefs.value(key).toList();
+    const auto ep=episode>0?QString("S%1E%2").arg(qMax(1,season),2,10,QChar('0')).arg(episode,2,10,QChar('0')):QString();
+    for(const auto &v:std::as_const(list)){
+        const auto e=v.toMap();
+        if(e["day"].toInt()==now.date().day()&&e["id"].toInt()==id&&e["ep"]==ep)return;
+    }
+    if(list.size()>=3000)return;
+    const int order=episode>0?qMax(1,season)*10000+episode:0;
+    lib->prefs.setValue("diary/webDone/"+hash(QString::number(id)+"/"+item["key"].toString())+"/"+QString::number(order),true);
+    const auto title=item["title"].toString();
+    const auto group="web/"+QString::number(-id);
+    const auto display=lib->prefs.value("work/"+pathKey(group)+"/displayName").toString();
+    list<<QVariantMap{{"day",now.date().day()},{"id",id},{"work",display.isEmpty()?title:display},{"group",group},{"ep",ep},
+        {"providerId",QString()},{"anime",item["category"].toString()=="动画"},{"names",Titles::names(title)<<title},
+        {"pos",0},{"dur",0},{"done",true},{"web",true},{"at",now.toSecsSinceEpoch()},{"with",companions()}};
+    lib->prefs.setValue(key,list);
+    bump();
+}
+QStringList Diary::companions()const{
+    // Asked of the host; empty outside a room or in tests without a host.
+    return lib->call("state",{{"companions",true}}).toStringList();
+}
+int Diary::runtime(const QString &key,int episode)const{
+    QList<int> lengths;
+    for(const auto &v:air(key)["eps"].toList()){
+        const auto e=v.toMap();
+        if(e["n"].toInt()==episode&&e["len"].toInt()>0)return e["len"].toInt();
+        if(e["len"].toInt()>0)lengths<<e["len"].toInt();
+    }
+    if(lengths.isEmpty())return 0;
+    std::sort(lengths.begin(),lengths.end());
+    return lengths[lengths.size()/2];
+}
+
+// Library files grouped by work and season.
+static QHash<QString,QVariantMap> libraryIndex(QSettings &prefs,
+                                               const std::function<QVariantMap(QVariantMap)> &decorate,const QVariantList &rows){
+    QHash<QString,QVariantMap> out;
+    for(const auto &v:rows){
+        auto row=v.toMap();
+        if(row["ep"].toString().isEmpty()&&!prefs.contains("items/"+row["ident"].toString()+"/episode"))continue;
+        row=decorate(row);
+        if(row.contains("extraKind")||row["omitted"].toBool()||row["web"].toBool())continue;
+        const auto [season,n]=episodeOf(row["ep"].toString());
+        if(n<=0)continue;
+        const auto key=row["groupId"].toString()+"#"+QString::number(season);
+        auto &entry=out[key];
+        if(entry.isEmpty())entry={{"title",row["displayTitle"]},{"providerId",row["autoId"]},{"names",row["aliases"]},
+                                   {"anime",row["category"]=="动画"},{"group",row["groupId"]},{"season",season}};
+        auto eps=entry["eps"].toMap();
+        const auto ident=row["ident"].toString();
+        eps[QString::number(n)]=QVariantMap{{"ident",row["ident"]},{"seen",prefs.value("items/"+ident+"/seen").toBool()}};
+        entry["eps"]=eps;
+    }
+    return out;
+}
+
+QList<QVariantMap> Diary::subjects()const{
+    const auto hidden=lib->prefs.value("diary/hidden").toStringList();
+    QMap<QString,QVariantMap> out;
+    lib->prefs.beginGroup("tracking/rules");
+    const auto ids=lib->prefs.childKeys();
+    lib->prefs.endGroup();
+    for(const auto &id:ids){
+        const auto rule=lib->prefs.value("tracking/rules/"+id).toMap();
+        if(rule["group"].toString().isEmpty())continue;
+        const int season=qMax(1,rule["season"].toInt());
+        const auto key=rule["group"].toString()+"#"+QString::number(season);
+        out[key]={{"key",key},{"title",rule["title"]},{"providerId",rule["providerId"]},{"season",season},
+                  {"names",QStringList{rule["title"].toString()}+rule["aliases"].toStringList()},{"rule",id},{"enabled",rule["enabled"]},
+                  {"anime",Titles::animated(rule["title"].toString())}};
+    }
+    // Saved web entries that follow episodes.
+    for(auto it=lib->links.cbegin();it!=lib->links.cend();++it){
+        const auto &item=it.value();
+        if(item["episode"].toString().isEmpty()||!item["tracking"].toBool(true))continue;
+        const auto key="web/"+QString::number(-it.key())+"#1";
+        if(hidden.contains(hash(key)))continue;
+        const auto title=item["title"].toString();
+        const auto display=lib->prefs.value("work/"+pathKey("web/"+QString::number(-it.key()))+"/displayName").toString();
+        out[key]={{"key",key},{"title",display.isEmpty()?title:display},{"providerId",QString()},{"season",1},
+                  {"names",Titles::names(title)<<title},{"anime",item["category"].toString()=="动画"},{"web",it.key()}};
+    }
+    // Series watched in the last 60 days.
+    const auto today=QDate::currentDate(),since=today.addDays(-60);
+    for(auto m=QDate(since.year(),since.month(),1);m<=today;m=m.addMonths(1)){
+        for(const auto &v:lib->prefs.value(logPrefix+m.toString("yyyy-MM")).toList()){
+            const auto e=v.toMap();
+            if(QDate(m.year(),m.month(),e["day"].toInt())<since)continue;
+            const auto [season,n]=episodeOf(e["ep"].toString());
+            if(n<=0||e["group"].toString().isEmpty())continue;
+            const auto key=e["group"].toString()+"#"+QString::number(season);
+            if(out.contains(key)||hidden.contains(hash(key))||e["web"].toBool())continue;
+            out[key]={{"key",key},{"title",e["work"]},{"providerId",e["providerId"]},{"season",season},
+                      {"names",e["names"]},{"anime",e["anime"]}};
+        }
+    }
+    QList<QVariantMap> list;
+    for(auto it=out.begin();it!=out.end();++it){
+        auto s=it.value();
+        if(s["anime"].toBool()==false){
+            const auto id=s["providerId"].toString();
+            if(id.startsWith("bangumi:")||id.startsWith("anilist:"))s["anime"]=true;
+        }
+        list<<s;
+    }
+    return list;
+}
+QVariantMap Diary::subject(const QString &key)const{
+    for(const auto &s:subjects())if(s["key"]==key)return s;
+    return {};
+}
+
+QVariantMap Diary::status()const{
+    QVariantList missing;
+    for(const auto &key:failed)if(air(key)["eps"].toList().isEmpty())missing<<key;
+    return {{"loading",running>0||!queue.isEmpty()},{"failed",!missing.isEmpty()},{"unmatched",int(unmatched.size())}};
+}
+
+QVariantMap Diary::month(int year,int month)const{
+    const QDate first(year,month,1);
+    if(!first.isValid())return {};
+    const auto today=QDate::currentDate();
+    const auto index=libraryIndex(lib->prefs,[this](QVariantMap r){return lib->decorate(r);},lib->library);
+    QMap<int,QVariantMap> days;
+    auto push=[&](int day,const QString &list,const QVariantMap &item){
+        auto &d=days[day];
+        auto l=d[list].toList();l<<item;d[list]=l;
+    };
+    for(const auto &v:lib->prefs.value(logPrefix+first.toString("yyyy-MM")).toList()){
+        const auto e=v.toMap();
+        const auto [season,n]=episodeOf(e["ep"].toString());
+        const auto work=e["work"].toString();
+        const bool done=e["done"].toBool();
+        push(e["day"].toInt(),"watched",QVariantMap{{"title",work+episodeName(season,n)},{"short",work+shortCode(season,n)},
+            {"note",(e["web"].toBool()?QStringLiteral("看完 · 网页"):done?QStringLiteral("看完"):QStringLiteral("看到 ")+clock(e["pos"].toInt()))
+                +(e["with"].toStringList().isEmpty()?QString():" · 和 "+e["with"].toStringList().join("、")+" 一起")},
+            {"id",e["id"]},{"done",done},{"with",e["with"]}});
+    }
+    QVariantList follows;
+    for(const auto &s:subjects()){
+        const auto key=s["key"].toString();
+        const int season=s["season"].toInt();
+        const auto local=index.value(key)["eps"].toMap();
+        const auto cached=air(key);
+        const auto eps=cached["eps"].toList();
+        QDate next;QList<QDate> aired;
+        for(const auto &v:eps){
+            const auto ep=v.toMap();
+            const auto date=QDate::fromString(ep["date"].toString(),Qt::ISODate);
+            const int n=ep["n"].toInt();
+            if(!date.isValid())continue;
+            if(date>=today&&(!next.isValid()||date<next))next=date;
+            if(date<=today)aired<<date;
+            if(date.year()!=year||date.month()!=month)continue;
+            QString state,act;QVariant ident;
+            const auto file=local.value(QString::number(n)).toMap();
+            const int web=s["web"].toInt();
+            const qint64 at=ep["at"].toLongLong();
+            const auto time=at>0?QDateTime::fromSecsSinceEpoch(at).toString("HH:mm")+" ":QString();
+            if(date>today){
+                const auto wait=today.daysTo(date);
+                state=time+(wait==1?QStringLiteral("明天更新"):QString("%1 天后更新").arg(wait));
+            }else if(web){
+                state=webDone(web,qMax(1,season)*10000+n)?QStringLiteral("网页入口 · 已看"):QStringLiteral("网页入口 · 还没看");
+                act="web";ident=web;
+            }else if(!file.isEmpty()){
+                state=file["seen"].toBool()?QStringLiteral("已入库 · 已看"):QStringLiteral("已入库 · 还没看");
+                act="play";ident=file["ident"];
+            }else{
+                bool downloading=false;
+                const auto rule=s["rule"].toString();
+                if(!rule.isEmpty())for(const auto &task:std::as_const(lib->tasks))
+                    if(task["episodeKey"].toString()==rule+"/"+QString::number(n)&&!task["complete"].toBool())downloading=true;
+                state=downloading?QStringLiteral("下载中"):date==today?time+QStringLiteral("今天更新 · 未入库"):QStringLiteral("已更新 · 未入库");
+                if(downloading)act="downloads";
+            }
+            push(date.day(),"updates",QVariantMap{{"key",key},{"title",s["title"].toString()+episodeName(season,n)},
+                {"short",s["title"].toString()+shortCode(season,n)},{"state",state},{"season",season},{"episode",n},{"canMark",act=="web"&&!webDone(web,qMax(1,season)*10000+n)},{"act",act},{"ident",ident},{"future",date>today}});
+        }
+        QString note;
+        if(unmatched.contains(key))note="未匹配到在线资料";
+        else if(eps.isEmpty())note=failed.contains(key)?"更新日期暂不可用":cached.isEmpty()?"正在获取更新日期":"暂无播出日期";
+        else if(next.isValid()){
+            note=QString("下次更新 %1 月 %2 日").arg(next.month()).arg(next.day());
+            if(aired.size()>=2){
+                std::sort(aired.begin(),aired.end());
+                if(aired[aired.size()-2].daysTo(aired.last())==7)note=QStringLiteral("每周")+weekdays[next.dayOfWeek()-1]+"更新 · "+note;
+            }
+        }else note="已全部播出";
+        if(!s["rule"].toString().isEmpty())note+=s["enabled"].toBool()?" · 自动下载":" · 已暂停";
+        follows<<QVariantMap{{"key",key},{"title",s["title"].toString()+(season>1?QString(" 第 %1 季").arg(season):QString())},{"note",note},
+            {"rule",s["rule"]},{"enabled",s["enabled"]},{"unmatched",unmatched.contains(key)},{"next",next.isValid()?next.toString(Qt::ISODate):QString()}};
+    }
+    std::sort(follows.begin(),follows.end(),[](const QVariant &a,const QVariant &b){
+        auto x=a.toMap()["next"].toString(),y=b.toMap()["next"].toString();
+        if(x.isEmpty()!=y.isEmpty())return y.isEmpty();
+        return x<y;
+    });
+    QVariantMap byDay;
+    for(auto it=days.cbegin();it!=days.cend();++it)byDay[QString::number(it.key())]=it.value();
+    return {{"days",byDay},{"follows",follows},{"today",today.year()==year&&today.month()==month?today.day():0}};
+}
+
+QVariantList Diary::recent(int count)const{
+    count=qBound(1,count,24);
+    QHash<int,QVariantMap> files;
+    for(const auto &v:std::as_const(lib->library))files.insert(v.toMap()["ident"].toInt(),v.toMap());
+    const auto index=libraryIndex(lib->prefs,[this](QVariantMap r){return lib->decorate(r);},lib->library);
+    QVariantList out;QSet<QString> works;
+    const auto today=QDate::currentDate();
+    for(int back=0;back<4&&out.size()<count;++back){
+        auto list=lib->prefs.value(logPrefix+today.addMonths(-back).toString("yyyy-MM")).toList();
+        std::sort(list.begin(),list.end(),[](const QVariant &a,const QVariant &b){return a.toMap()["at"].toLongLong()>b.toMap()["at"].toLongLong();});
+        for(const auto &v:list){
+            if(out.size()>=count)break;
+            const auto e=v.toMap();
+            const auto group=e["group"].toString();
+            const int id=e["id"].toInt();
+            if(group.isEmpty()||works.contains(group))continue;
+            if(e["web"].toBool()){
+                if(!lib->links.contains(id))continue;
+                works.insert(group);
+                const auto [season,n]=episodeOf(e["ep"].toString());
+                const auto art=lib->pictures.value(group).toMap();
+                out<<QVariantMap{{"title",e["work"]},{"group",group},{"ident",id},{"resume",false},{"progress",0.},{"web",true},
+                    {"note",n>0?QStringLiteral("网页 · 看完")+episodeName(season,n):QStringLiteral("网页")},
+                    {"banner",art.value("banner",art.value("thumb")).toString()},{"poster",art.value("poster").toString()}};
+                continue;
+            }
+            if(!files.contains(id))continue;
+            works.insert(group);
+            const auto [season,n]=episodeOf(e["ep"].toString());
+            const auto work=e["work"].toString();
+            const int position=lib->prefs.value("items/"+QString::number(id)+"/position").toInt();
+            const int duration=e["dur"].toInt();
+            QVariantMap card{{"title",work},{"group",group}};
+            if(!e["done"].toBool()&&position>0){
+                card["ident"]=id;card["resume"]=true;
+                card["progress"]=duration>0?qBound(0.,double(position)/duration,1.):0.;
+                card["note"]=n>0?episodeName(season,n).trimmed()+" · 看到 "+clock(position)
+                    :duration>position?QString("还剩 %1 分钟").arg(qMax(1,(duration-position+59)/60)):QStringLiteral("看到 ")+clock(position);
+            }else if(n>0){
+                const auto next=index.value(group+"#"+QString::number(season))["eps"].toMap().value(QString::number(n+1)).toMap();
+                if(next.isEmpty()||next["seen"].toBool())continue;
+                card["ident"]=next["ident"];card["resume"]=false;card["progress"]=0.;
+                card["note"]=QStringLiteral("下一集 · ")+episodeName(season,n+1).trimmed();
+            }else continue;
+            const auto art=lib->pictures.value(group).toMap();
+            card["banner"]=art.value("banner",art.value("thumb")).toString();
+            card["poster"]=art.value("poster").toString();
+            out<<card;
+        }
+    }
+    return out;
+}
+
+void Diary::refresh(bool force){
+    if(!online||!networkAllowed())return;
+    const auto now=QDateTime::currentSecsSinceEpoch();
+    for(const auto &s:subjects()){
+        const auto key=s["key"].toString();
+        if(queue.contains(key))continue;
+        if(!force&&now-air(key)["fetched"].toLongLong()<freshFor)continue;
+        queue<<key;
+    }
+    if(!queue.isEmpty()&&!step.isActive()&&!running)step.start(0);
+    bump();
+}
+void Diary::rematch(QString key){
+    for(const auto &v:std::as_const(lib->library)){
+        auto row=lib->decorate(v.toMap());
+        if(row["groupId"].toString()+"#"+QString::number(episodeOf(row["ep"].toString()).first)!=key)continue;
+        lib->correctWork(row);
+        break;
+    }
+    lib->prefs.remove(matchPrefix+hash(key));
+    unmatched.remove(key);failed.remove(key);
+    if(!queue.contains(key))queue.prepend(key);
+    if(online&&!running)step.start(400);
+    bump();
+}
+void Diary::hide(QString key){
+    auto hidden=lib->prefs.value("diary/hidden").toStringList();
+    if(key.isEmpty()||hidden.contains(hash(key)))return;
+    hidden<<hash(key);
+    lib->offerUndo("已从日历移除",[this,key]{
+        auto current=lib->prefs.value("diary/hidden").toStringList();
+        if(!current.removeAll(hash(key)))return false;
+        lib->prefs.setValue("diary/hidden",current);bump();return true;
+    });
+    lib->prefs.setValue("diary/hidden",hidden);
+    bump();
+}
+
+void Diary::next(){
+    if(!online||!networkAllowed()){queue.clear();bump();return;}
+    while(!queue.isEmpty()){
+        const auto s=subject(queue.takeFirst());
+        if(s.isEmpty())continue;
+        const auto key=s["key"].toString();
+        const auto match=lib->prefs.value(matchPrefix+hash(key)).toMap();
+        auto id=match["id"].toString();
+        if(id.isEmpty()){
+            const auto own=s["providerId"].toString();
+            if(Titles::validId(own)&&(!own.startsWith("tmdb:")||!lib->apiToken.isEmpty()))id=own;
+        }
+        if(!id.isEmpty()){lookup(s,id);return;}
+        if(match.contains("at")&&QDateTime::currentSecsSinceEpoch()-match["at"].toLongLong()<missRetry){
+            unmatched.insert(key);continue;
+        }
+        resolve(s,s["anime"].toBool()?QStringList{"bangumi","anilist"}:QStringList{"cinemeta"});
+        return;
+    }
+    bump();
+}
+QString Diary::catalogQuery(const QString &title,const QStringList &names){
+    // Cinemeta indexes original titles. Do not send a combined display label,
+    // file name, URL or local path as a fallback. Matching still requires one ID.
+    static const QRegularExpression han(QStringLiteral("[\\p{Han}]"));
+    static const QRegularExpression latin(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9 .,'!?&():’–-]{1,139}$"));
+    if(han.match(title).hasMatch()){
+        for(const auto &name:names){
+            const auto candidate=name.simplified();
+            if(latin.match(candidate).hasMatch()&&candidate.contains(QRegularExpression("[a-zA-Z]"))&&
+               !candidate.endsWith(".mkv",Qt::CaseInsensitive)&&!candidate.endsWith(".mp4",Qt::CaseInsensitive))
+                return candidate;
+        }
+    }
+    return title;
+}
+void Diary::resolve(const QVariantMap &s,QStringList order,bool hadError){
+    const auto key=s["key"].toString();
+    if(order.isEmpty()){
+        // A provider outage is not proof that an episode has no metadata.
+        if(hadError){finish(s,false,true);return;}
+        lib->prefs.setValue(matchPrefix+hash(key),QVariantMap{{"at",QDateTime::currentSecsSinceEpoch()}});
+        unmatched.insert(key);finish(s,false,false);return;
+    }
+    const auto provider=order.takeFirst();
+    const auto title=s["title"].toString();
+    QUrl url;QByteArray body;
+    if(provider=="bangumi"){
+        url=QUrl(bangumi+"/v0/search/subjects?limit=10");
+        body=QJsonDocument(QJsonObject{{"keyword",title},{"filter",QJsonObject{{"type",QJsonArray{2}}}}}).toJson(QJsonDocument::Compact);
+    }else if(provider=="anilist"){
+        url=QUrl(anilist);
+        body=QJsonDocument(QJsonObject{{"query","query($s:String){Page(page:1,perPage:8){media(type:ANIME,search:$s,isAdult:false){id format title{romaji english native} synonyms}}}"},
+                                       {"variables",QJsonObject{{"s",title}}}}).toJson(QJsonDocument::Compact);
+    }else url=QUrl::fromEncoded((cinemeta+"/catalog/series/top/search=").toUtf8()+QUrl::toPercentEncoding(catalogQuery(title,s["names"].toStringList()))+".json");
+    ++running;
+    lib->fetch(url,2*1024*1024,[=,this](QByteArray data,QString error){
+        --running;
+        if(!error.isEmpty()){resolve(s,order,true);return;}
+        const auto id=pick(provider,data,s["names"].toStringList()<<title,true);
+        if(id.isEmpty()){resolve(s,order,hadError);return;}
+        lib->prefs.setValue(matchPrefix+hash(key),QVariantMap{{"id",id},{"at",QDateTime::currentSecsSinceEpoch()}});
+        lookup(s,id);
+    },body);
+}
+void Diary::lookup(const QVariantMap &s,QString source){
+    const auto id=source.section(':',1);
+    const int season=qMax(1,s["season"].toInt());
+    QUrl url;QByteArray body;
+    QString provider=source.section(':',0,0);
+    if(provider=="bangumi")url=QUrl(bangumi+"/v0/episodes?subject_id="+id+"&type=0&limit=200");
+    else if(provider=="anilist"){
+        url=QUrl(anilist);
+        body=QJsonDocument(QJsonObject{{"query","query($id:Int){Media(id:$id){duration airingSchedule(perPage:50){nodes{episode airingAt}}}}"},
+                                       {"variables",QJsonObject{{"id",id.toInt()}}}}).toJson(QJsonDocument::Compact);
+    }else if(provider=="imdb"){provider="cinemeta";url=QUrl(cinemeta+"/meta/series/"+id+".json");}
+    else if(provider=="tmdb")url=QUrl("https://api.themoviedb.org/3/tv/"+id+"/season/"+QString::number(season));
+    else{finish(s,false,false);return;}
+    ++running;
+    lib->fetch(url,4*1024*1024,[=,this](QByteArray data,QString error){
+        --running;
+        if(!error.isEmpty()){finish(s,false,true);return;}
+        const auto eps=episodes(provider,data,season);
+        lib->prefs.setValue(airPrefix+hash(s["key"].toString()),QVariantMap{{"source",source},{"fetched",QDateTime::currentSecsSinceEpoch()},{"eps",eps}});
+        finish(s,true,false);
+    },body);
+}
+void Diary::finish(const QVariantMap &s,bool ok,bool network){
+    const auto key=s["key"].toString();
+    if(network)failed.insert(key);else failed.remove(key);
+    if(ok)unmatched.remove(key);
+    bump();
+    if(!queue.isEmpty())step.start(1500);
+}
+
+QVariantList Diary::episodes(const QString &provider,const QByteArray &json,int season){
+    const auto root=QJsonDocument::fromJson(json).object();
+    QMap<int,QVariantMap> found;
+    auto add=[&](int n,QDate date,qint64 at,int length=0){
+        if(n<=0||n>9999||!date.isValid())return;
+        found[n]={{"n",n},{"date",date.toString(Qt::ISODate)},{"at",at},{"len",length>0&&length<6*3600?length:0}};
+    };
+    auto clockSeconds=[](const QString &text){
+        int total=0;
+        for(const auto &part:text.split(':'))total=total*60+part.toInt();
+        return text.count(':')>=1?total:0;
+    };
+    if(provider=="bangumi"){
+        for(const auto &v:root["data"].toArray()){
+            const auto e=v.toObject();
+            if(e.contains("type")&&e["type"].toInt()!=0)continue;
+            int n=e["ep"].toInt();
+            if(n<=0)n=int(e["sort"].toDouble());
+            const int length=e["duration_seconds"].toInt()>0?e["duration_seconds"].toInt():clockSeconds(e["duration"].toString());
+            add(n,QDate::fromString(e["airdate"].toString(),Qt::ISODate),0,length);
+        }
+    }else if(provider=="anilist"){
+        const auto media=root["data"].toObject()["Media"].toObject();
+        const int length=media["duration"].toInt()*60;
+        const auto nodes=media["airingSchedule"].toObject()["nodes"].toArray();
+        for(const auto &v:nodes){
+            const auto e=v.toObject();
+            const qint64 at=e["airingAt"].toInteger();
+            if(at>0)add(e["episode"].toInt(),QDateTime::fromSecsSinceEpoch(at).date(),at,length);
+        }
+    }else if(provider=="cinemeta"){
+        static const QRegularExpression minutes(R"((\d{1,3})\s*min)");
+        const auto runtime=minutes.match(root["meta"].toObject()["runtime"].toString());
+        const int length=runtime.hasMatch()?runtime.captured(1).toInt()*60:0;
+        for(const auto &v:root["meta"].toObject()["videos"].toArray()){
+            const auto e=v.toObject();
+            if(e["season"].toInt()!=season)continue;
+            const auto when=QDateTime::fromString(e["released"].toString(),Qt::ISODateWithMs);
+            if(when.isValid())add(e["episode"].toInt(),when.toUTC().date(),0,length);
+        }
+    }else if(provider=="tmdb"){
+        for(const auto &v:root["episodes"].toArray()){
+            const auto e=v.toObject();
+            add(e["episode_number"].toInt(),QDate::fromString(e["air_date"].toString(),Qt::ISODate),0,e["runtime"].toInt()*60);
+        }
+    }
+    return {found.cbegin(),found.cend()};
+}
+QString Diary::pick(const QString &provider,const QByteArray &json,const QStringList &names,bool series){
+    QSet<QString> wanted;
+    for(const auto &name:names){
+        const auto key=Titles::key(name);
+        if(key.size()>=2)wanted<<key;
+    }
+    const auto root=QJsonDocument::fromJson(json).object();
+    QStringList hits;
+    auto consider=[&](const QString &id,const QStringList &titles){
+        if(hits.contains(id))return;
+        for(const auto &t:titles)if(wanted.contains(Titles::key(t))){hits<<id;return;}
+    };
+    if(provider=="bangumi"){
+        for(const auto &v:root["data"].toArray()){
+            const auto e=v.toObject();
+            const auto id=e["id"].toInteger();
+            if(id>0)consider("bangumi:"+QString::number(id),{e["name"].toString(),e["name_cn"].toString()});
+        }
+    }else if(provider=="anilist"){
+        for(const auto &v:root["data"].toObject()["Page"].toObject()["media"].toArray()){
+            const auto e=v.toObject();
+            if(series&&e["format"].toString()=="MOVIE")continue;
+            const auto t=e["title"].toObject();
+            QStringList titles{t["romaji"].toString(),t["english"].toString(),t["native"].toString()};
+            for(const auto &n:e["synonyms"].toArray())titles<<n.toString();
+            const auto id=e["id"].toInteger();
+            if(id>0)consider("anilist:"+QString::number(id),titles);
+        }
+    }else if(provider=="cinemeta"){
+        static const QRegularExpression imdb("^tt[0-9]{6,12}$");
+        for(const auto &v:root["metas"].toArray()){
+            const auto e=v.toObject();
+            const auto id=e["id"].toString();
+            if((series&&e["type"].toString()!="series")||!imdb.match(id).hasMatch())continue;
+            consider("imdb:"+id,{e["name"].toString()});
+        }
+    }
+    return hits.size()==1?hits.first():QString();
+}

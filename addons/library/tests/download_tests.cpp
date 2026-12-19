@@ -827,6 +827,7 @@ static int residualCacheTest(bool recycle=false){
 #include "identity_cases.h"
 #include "extras_cases.h"
 #include "tracker_cases.h"
+#include "diary_cases.h"
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     const bool online = app.arguments().contains("--online-search");
@@ -842,6 +843,7 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--identity"))return identityCases();
     if(app.arguments().contains("--extras"))return extrasCases();
     if(app.arguments().contains("--tracking"))return trackingCases();
+    if(app.arguments().contains("--diary"))return diaryCases();
     if(app.arguments().contains("--metadata"))return titleMetadataTest();
     if(app.arguments().contains("--residual"))return residualCacheTest();
     if(app.arguments().contains("--migration"))return migrationTest();
@@ -923,7 +925,12 @@ int main(int argc, char **argv) {
         CHECK(!shot.isNull()&&shot.save(app.arguments().last()));return 0;
     }
     for(const auto &tab:{"completedDownloads","activeDownloads"}){
-        auto group=pane->findChild<QQuickItem *>(tab);CHECK(group&&group->isVisible());
+        // The group switch builds its segments with a Repeater, so walk the item tree.
+        QQuickItem *group=nullptr;
+        for(QList<QQuickItem*> stack{pane};!stack.isEmpty()&&!group;){
+            auto v=stack.takeLast();if(v->objectName()==tab)group=v;else stack+=v->childItems();
+        }
+        CHECK(group&&group->isVisible());
         QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,group->mapToScene({10,10}).toPoint());
         QTest::qWait(80);
         auto current=grid->property("currentItem").value<QQuickItem *>();

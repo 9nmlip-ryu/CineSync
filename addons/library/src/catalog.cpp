@@ -134,13 +134,17 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
     const auto &targets=changes.isEmpty()?roots:changes;
     for (const auto &root : targets) {
         const QFileInfo base(root);
-        if (!base.isDir() || base.canonicalFilePath().compare(root,Qt::CaseInsensitive)!=0) continue;
-        folders.insert(root);
-        QDirIterator it(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks|QDir::Readable,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
-        while (it.hasNext()) {
+        const bool single=!importing&&base.isFile()&&base.isReadable();
+        if ((!single&&!base.isDir()) || base.canonicalFilePath().compare(root,Qt::CaseInsensitive)!=0) continue;
+        std::unique_ptr<QDirIterator> entries;
+        if(!single){
+            folders.insert(root);
+            entries=std::make_unique<QDirIterator>(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks|QDir::Readable,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
+        }
+        for(bool one=single;one||(entries&&entries->hasNext());one=false) {
             if (stop->load()) return {};
-            const auto path=it.next();
-            auto fi=it.fileInfo();
+            const auto path=one?root:entries->next();
+            auto fi=one?base:entries->fileInfo();
             if(fi.isDir()){
                 if(!importing&&folders.size()<2048&&!path.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive))
                     folders.insert(path);

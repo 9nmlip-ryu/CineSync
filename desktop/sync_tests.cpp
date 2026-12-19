@@ -244,6 +244,16 @@ static int testPotClock(){
     CHECK(s.issueSeek(PotIntent::Position,true,true,8.303,8.376,.3,5200));
     CHECK(!s.issueSeek(PotIntent::Toggle,false,true,8.008,8.085,.3,5210));
     CHECK(s.issueSeek(PotIntent::Correction,true,true,8.,12.,.3,5220));
+    for(auto source:{PotIntent::PeerToggle,PotIntent::Correction}){
+        CHECK(!s.issueSeek(source,false,true,99.174,99.779,.3,5220));
+        CHECK(s.issueSeek(source,false,true,99.174,100.12,.3,5220));
+    }
+    CHECK(s.issueSeek(PotIntent::Position,false,true,99.174,99.779,.3,5220));
+    PotReading exactStop;
+    exactStop.frameSeekable=true;
+    CHECK(exactStop.issueSeek(PotIntent::PeerToggle,true,false,33.239,33.165,.30,5220));
+    CHECK(!exactStop.issueSeek(PotIntent::PeerToggle,false,false,33.165,33.165,.30,5220));
+    CHECK(!exactStop.issueSeek(PotIntent::Toggle,true,false,33.239,33.165,.30,5220));
     PotSync limits;
     limits.start(10,40.,true,true,1);
     CHECK(limits.observe(480,38.2,true).event==Event::Sample);

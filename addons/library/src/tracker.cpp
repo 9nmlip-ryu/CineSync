@@ -205,8 +205,13 @@ void Tracker::enable(QString key,bool on){
     store(rule);message=rule["status"].toString();notify();
 }
 void Tracker::remove(QString key){
-    if(saved(key).isEmpty())return;
+    const auto original=saved(key);
+    if(original.isEmpty())return;
     if(job["id"]==key)cancel();
+    lib->offerUndo("已取消追更",[this,key,original]{
+        if(lib->prefs.contains(prefix+key))return false;
+        store(original);notify();return true;
+    });
     lib->prefs.remove(prefix+key);lib->prefs.sync();
     if(selected["id"]==key){selected.clear();offers.clear();}
     message="已取消追更，下载任务和文件均保留";notify();

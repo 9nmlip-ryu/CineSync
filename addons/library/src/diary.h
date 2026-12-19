@@ -1,0 +1,68 @@
+#pragma once
+#include <QObject>
+#include <QVariant>
+#include <QTimer>
+#include <QSet>
+#include <QDateTime>
+
+class Library;
+
+// 追番日历: a dated log of what was watched, plus episode air dates from online
+// metadata (Bangumi / AniList for anime, Cinemeta or TMDB for other series).
+// Without online data a work simply shows no update marks.
+class Diary final:public QObject {
+    Q_OBJECT
+    Q_PROPERTY(int revision READ revision NOTIFY changed)
+    Q_PROPERTY(QVariantMap status READ status NOTIFY changed)
+public:
+    explicit Diary(Library *);
+    int revision()const{return serial;}
+    QVariantMap status()const;
+    void start();
+    void stop();
+    // Called from media.position with a decorated library row.
+    void record(const QVariantMap &row,double position,double duration,bool done);
+    void clearLog();
+    // Opening episode N marks N-1 as watched when 70% of it was seen (skipped credits).
+    void opened(const QVariantMap &row);
+    // A saved web entry reported a finished episode (the extension decides, see finished()).
+    bool webDone(int id,int order)const;
+    void recordWeb(int id,int season,int episode);
+    // Episode length from online metadata in seconds, 0 when unknown.
+    int runtime(const QString &key,int episode)const;
+    // Watched rule shared by local files and, mirrored in extension/watch.js, web pages.
+    static bool finished(double position,double duration,double runtime,bool web);
+    Q_INVOKABLE QVariantMap month(int year,int month)const;
+    // 继续观看 on the host's home page: one card per work, newest first.
+    Q_INVOKABLE QVariantList recent(int count)const;
+    // force=false skips works fetched in the last few hours.
+    Q_INVOKABLE void refresh(bool force=true);
+    Q_INVOKABLE void rematch(QString key);
+    Q_INVOKABLE void hide(QString key);
+    // Parsers, public for tests. Each returns [{n, date:"yyyy-MM-dd", at:secs or 0}].
+    static QVariantList episodes(const QString &provider,const QByteArray &json,int season);
+    // Picks the single search hit whose name equals one of the names, or returns "".
+    static QString catalogQuery(const QString &title,const QStringList &names);
+    static QString pick(const QString &provider,const QByteArray &json,const QStringList &names,bool series);
+signals:
+    void changed();
+private:
+    Library *lib;
+    QTimer timer,step,settle;
+    QStringList queue;
+    QSet<QString> failed,unmatched;
+    QVariantMap pending;
+    int serial=0,running=0;
+    qint64 lastBump=0;
+    bool online=false;
+    QList<QVariantMap> subjects()const;
+    QStringList companions()const;
+    QVariantMap subject(const QString &key)const;
+    static QString hash(const QString &key);
+    QVariantMap air(const QString &key)const;
+    void next();
+    void lookup(const QVariantMap &s,QString source);
+    void resolve(const QVariantMap &s,QStringList order,bool hadError=false);
+    void finish(const QVariantMap &s,bool ok,bool network);
+    void bump(){++serial;lastBump=QDateTime::currentSecsSinceEpoch();emit changed();}
+};

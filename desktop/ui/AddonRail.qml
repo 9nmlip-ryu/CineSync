@@ -73,7 +73,7 @@ Item {
             }
         }
         Txt {visible:shortcut.full;x:40;y:2;width:parent.width-46;text:shortcut.title;font.pixelSize:13;color:shortcut.ink}
-        Txt {visible:shortcut.full;x:40;y:20;width:parent.width-46;text:shortcut.row?.detail||"";font.pixelSize:11;color:Theme.dim}
+        Txt {visible:shortcut.full;x:40;y:20;width:parent.width-46;text:shortcut.row?.detail||"";font.pixelSize:12;color:Theme.dim}
         Rectangle {
             visible:shortcut.checked&&!shortcut.full;anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter
             width:13;height:2;radius:1;color:Theme.accent
@@ -105,7 +105,7 @@ Item {
         contentItem:ListView {
             clip:true;boundsBehavior:Flickable.StopAtBounds
             model:overflow.visible?rail.live.slice(rail.shown):[]
-            ScrollBar.vertical:ScrollBar {interactive:true}
+            ScrollBar.vertical:Scroll {interactive:true}
             delegate:ShortcutButton {full:true;width:ListView.view.width-9}
         }
     }
@@ -149,7 +149,7 @@ Item {
         y:30;width:parent.width;height:rail.bodyHeight
         contentHeight:rail.pages.length*rail.rowSize;clip:true
         boundsBehavior:Flickable.StopAtBounds
-        ScrollBar.vertical:ScrollBar {interactive:true;policy:ScrollBar.AsNeeded}
+        ScrollBar.vertical:Scroll {interactive:true;policy:ScrollBar.AsNeeded}
         function reveal(){
             const index=rail.pages.indexOf(rail.shell.mode)
             if(index>=0)contentY=Math.max(0,Math.min(index*rail.rowSize,Math.max(contentY,(index+1)*rail.rowSize-height)))

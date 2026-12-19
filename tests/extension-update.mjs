@@ -18,7 +18,7 @@ const check=vm.runInNewContext(source+';localUpdateChecker(isBusy)',{chrome,fetc
 for(const version of [running.version,'1.1.0','1.0.0','x','3.0.65536']){
   next={...running,version};await check();assert.equal(reloads,0);
 }
-next={...running,version:'1.2.2',key:'other'};await check();assert.equal(reloads,0);
+next={...running,version:'1.2.3',key:'other'};await check();assert.equal(reloads,0);
 next.key=running.key;busy=true;await check();assert.equal(reloads,0);
 busy=false;delayed=true;await check();assert.equal(reloads,0);
 busy=false;delayed=false;await Promise.all([check(),check()]);assert.equal(reloads,1);

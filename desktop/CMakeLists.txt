@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CineSyncDesktop VERSION 1.2.5 LANGUAGES C CXX)
+project(CineSyncDesktop VERSION 1.2.6 LANGUAGES C CXX)
 include(voice_deps.cmake)
 option(CINESYNC_BETA "Enable solo lab" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -45,7 +45,7 @@ target_sources(cinesyncObjects PRIVATE updates.cpp voice_speech.cpp)
 target_sources(cinesyncObjects PRIVATE mumble_source.cpp mumble_import.cpp mumble_dialog.cpp)
 target_link_libraries(cinesyncObjects PUBLIC crypt32 bcrypt winmm sapi shell32 ole32 gdi32 uuid mfuuid)
 endif()
-target_sources(cinesyncObjects PRIVATE spatial.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp chat.cpp webplayer.cpp webplayer.h)
+target_sources(cinesyncObjects PRIVATE spatial.cpp embed.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp chat.cpp webplayer.cpp webplayer.h)
 target_link_libraries(cinesyncObjects PUBLIC Qt6::WebSockets)
 target_sources(cinesyncObjects PRIVATE theme.cpp extension.cpp)
 include(extension.cmake)
@@ -65,12 +65,12 @@ endforeach()
 set_source_files_properties(../assets/icon.ico PROPERTIES QT_RESOURCE_ALIAS icon.ico)
 set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS icon64.png)
 set(shell_ui
-    ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/check.svg
-    ui/TabStrip.qml ui/AddonRail.qml
+    ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
+    ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/Segmented.qml ui/MemberCard.qml ui/AddonRail.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
-    ui/RangeBar.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
-    ui/Tile.qml ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/Board.qml ui/ThemePicker.qml
-    ui/Sheet.qml ui/Schedule.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
+    ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
+    ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
+    ui/Sheet.qml ui/Schedule.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
 )
 qt_add_resources(cinesyncObjects ui PREFIX "/" FILES ${shell_ui} Main.qml Screening.qml VoicePage.qml ${shared_ui} ../assets/icon.ico ../assets/icon64.png)
 qt_add_resources(cinesyncObjects keyed_rows PREFIX "/ui" BASE "../sdk" FILES ../sdk/StableRows.qml)
@@ -87,6 +87,11 @@ add_executable(CineSyncLinkTests link_tests.cpp)
 target_link_libraries(CineSyncLinkTests PRIVATE cinesyncObjects Qt6::Test)
 add_test(NAME voice-link COMMAND CineSyncLinkTests)
 set_tests_properties(voice-link PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1" TIMEOUT 30)
+if(WIN32)
+  # Optional hardware test. Never attach to an arbitrary running player.
+  add_executable(CineSyncWindowTests EXCLUDE_FROM_ALL window_tests.cpp dialogs.cpp)
+  target_link_libraries(CineSyncWindowTests PRIVATE cinesyncObjects Qt6::Test)
+endif()
 add_executable(CineSyncPreferencesTests preferences_tests.cpp)
 target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test)
 add_test(NAME settings-modules COMMAND CineSyncPreferencesTests)

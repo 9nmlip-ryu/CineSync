@@ -268,6 +268,11 @@ void Voice::memberVolume(int id){
     });
     connect(done,&QPushButton::clicked,&box,&QDialog::accept);box.exec();
 }
+void Voice::setMemberVolume(int id,int percent){
+    if(id==session||!users.contains(id))return;
+    config.setValue("people/"+userKey(id),qBound(0,percent,200));
+    userConfig(id);emit changed();
+}
 bool Voice::testInput(bool enabled){
     if(trial){trial->close();trial.reset();level=0;emit meter();emit changed();}
     if(!enabled||online()||socket||retry.isActive())return false;
@@ -381,56 +386,6 @@ void Voice::options(QString op){
         }
         connectionDialog(config.value(key+"server").toString(),config.value(key+"port").toInt(),-1,config.value(key+"name").toString());return;
     }
-    QDialog d;d.setWindowTitle("语音与影厅音效");
-    QVBoxLayout outer(&d);auto area=new QScrollArea;
-    area->setWidgetResizable(true);area->setFrameShape(QFrame::NoFrame);outer.addWidget(area);
-    auto content=new QWidget;QFormLayout form(content);area->setWidget(content);
-    d.resize(500,qMin(800,qMax(400,d.screen()->availableGeometry().height()-100)));
-    QMap<QString,QCheckBox*> flags;
-    auto flag=[&](QString k,QString label,bool def){
-        auto c=new QCheckBox(label);c->setChecked(settings.value(k,def).toBool());flags[k]=c;form.addRow(c);
-    };
-    auto device=[&](QString key,bool input){
-        auto field=new QComboBox;field->addItem("系统默认",QString());
-        for(auto name:VoiceAudio::devices(input))field->addItem(name,name);
-        auto saved=settings.value(key).toString();
-        if(!saved.isEmpty()&&field->findData(saved)<0)field->addItem("不可用 · "+saved,saved);
-        field->setCurrentIndex(qMax(0,field->findData(saved)));form.addRow(input?"麦克风":"音频输出",field);return field;
-    };
-    auto input=device("input",true),output=device("output",false);
-    auto startup=new QComboBox;startup->addItems({"闭麦","开麦","记住上次状态"});startup->setCurrentIndex(settings.value("startup",0).toInt());form.addRow("连接语音时",startup);
-    auto level=[&](QString k,QString name){
-        auto f=new QSpinBox;f->setRange(0,200);f->setSuffix("%");f->setValue(settings.value(k,100).toInt());form.addRow(name,f);return f;
-    };
-    auto micGain=level("gain","麦克风增益"),outGain=level("volume","语音音量");
-    flag("udp","优先 UDP，受阻时使用 TLS（重连后生效）",true);
-    flag("reconnect","掉线后自动重连",true);
-    flag("noise","RNNoise 降噪",true);flags["noise"]->setEnabled(VoiceAudio::noiseAvailable());
-    flag("echo","WebRTC 回声消除",true);flag("agc","自动增益",false);flag("gate","静音时停止发送",true);flag("ptt","仅按住指定按键时说话",false);
-    auto hot=new QComboBox;
-    for(int i=1;i<=12;i++)hot->addItem("F"+QString::number(i),111+i);
-    hot->addItem("鼠标侧键 1",5);hot->addItem("鼠标侧键 2",6);hot->addItem("右 Ctrl",163);
-    hot->setCurrentIndex(hot->findData(settings.value("pttKey",119)));form.addRow("说话按键",hot);
-    auto gate=new QSpinBox;gate->setRange(-80,-10);gate->setValue(settings.value("gateDb",-45).toInt());
-    gate->setSuffix(" dB");form.addRow("开门阈值",gate);
-    auto amount=new QSpinBox;amount->setRange(0,100);amount->setValue(settings.value("wet",25).toInt());
-    amount->setSuffix("%");form.addRow("混响强度",amount);
-    flag("spatial","按影厅座位分配左右声道（昵称需匹配）",false);
-    flag("hrtf","使用 KEMAR 双耳定位",true);flags["hrtf"]->setEnabled(Spatializer::available());
-    flag("reverb","影厅混响",false);
-    connect(flags["reverb"],&QCheckBox::clicked,&d,[&](bool on){if(on)flags["spatial"]->setChecked(true);});
-    connect(flags["spatial"],&QCheckBox::clicked,&d,[&](bool on){if(!on)flags["reverb"]->setChecked(false);});
-    finish(d,form);if(!d.exec())return;
-    bool deviceChange=settings["input"].toString()!=input->currentData().toString()||settings["output"].toString()!=output->currentData().toString();
-    settings["input"]=input->currentData();settings["output"]=output->currentData();settings["startup"]=startup->currentIndex();
-    settings["gateDb"]=gate->value();settings["wet"]=amount->value();settings["pttKey"]=hot->currentData();
-    settings["gain"]=micGain->value();settings["volume"]=outGain->value();
-    for(auto it=flags.cbegin();it!=flags.cend();++it)settings[it.key()]=it.value()->isChecked();
-    for(auto it=settings.cbegin();it!=settings.cend();++it)config.setValue("audio/"+it.key(),it.value());
-    if(deviceChange&&online())setMic(false);
-    applyAudio();
-    if(deviceChange&&online()&&!previewing&&!dataOnly)QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);
-    emit audioChanged();emit changed();
 }
 QVariantMap Voice::offer(QString invite) const{
     int mark=invite.indexOf("~voice1.");
@@ -509,6 +464,11 @@ QStringList Voice::devices(bool input){
     auto saved=settings.value(input?"input":"output").toString();
     if(!saved.isEmpty()&&!out.contains(saved))out<<saved;
     return out;
+}
+bool Voice::hasInput(){
+    const auto list=VoiceAudio::devices(true);
+    const auto saved=settings.value("input").toString();
+    return !list.isEmpty()&&(saved.isEmpty()||list.contains(saved));
 }
 void Voice::option(QString k,QVariant v){
     const bool device=k=="input"||k=="output";

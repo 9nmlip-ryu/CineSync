@@ -47,7 +47,7 @@ Window {
     NumberAnimation {id:opening;target:book.contentItem;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     Shortcut {sequence:"Escape";onActivated:book.close()}
     Rectangle {
-        anchors.fill:parent;anchors.margins:12;anchors.topMargin:48;radius:8;color:Theme.day?"#eaeef3":"#15181e"
+        anchors.fill:parent;anchors.margins:12;anchors.topMargin:48;radius:10;color:Theme.day?"#eaeef3":"#15181e"
         ScrollView {
             anchors.fill:parent;anchors.margins:6;clip:true
             ScrollBar.vertical.interactive:true

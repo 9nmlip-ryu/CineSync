@@ -12,6 +12,8 @@ Item {
     readonly property bool compact:width<825
     readonly property bool empty:!library.waiting&&!library.results.length&&!library.response
     property string submittedQuery:""
+    // A new search starts at its best matches.
+    onSubmittedQueryChanged:Qt.callLater(()=>list.positionViewAtBeginning())
     readonly property var works:Releases.group(library.results,library.aliases,library.provider,submittedQuery,library.provider?library.provider.titleRevision:0)
     readonly property var filtered:works.filter(w=>category.currentIndex<=0||w.category===category.currentText)
     property string selected:""

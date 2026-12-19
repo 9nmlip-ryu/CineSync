@@ -16,14 +16,19 @@ const {WebSocketServer}=createRequire(new URL('../server/package.json',import.me
 if(!process.argv[2])throw Error('Browser executable required');
 const work=mkdtempSync(join(tmpdir(),'cinesync-episodes-')),ext=join(work,'extension');
 const requests=[],events=[];
+// The optional finite WebM fixture exercises completion at high playback speed.
+const fixture=process.argv[3]?readFileSync(process.argv[3]):null;
 const host='127.0.0.1';
 const player=createServer((req,res)=>{
+  if(fixture&&req.url==='/clip.webm'){res.writeHead(200,{'content-type':'video/webm','content-length':fixture.length});res.end(fixture);return;}
   res.writeHead(200,{'content-type':'text/html;charset=utf-8'});
   res.end(`<div id="root"></div><script>
     const target=document.querySelector('#root').attachShadow({mode:'open'});
     const canvas=document.createElement('canvas'),v=document.createElement('video');
     canvas.width=480;canvas.height=270;
-    target.append(v); v.muted=true; v.srcObject=canvas.captureStream(12);
+    target.append(v); v.muted=true;
+    if(${!!fixture}){v.src="/clip.webm";v.playbackRate=2;}
+    else v.srcObject=canvas.captureStream(12);
     setInterval(()=>canvas.getContext('2d').fillRect(0,0,480,270),80);
     v.play().then(()=>parent.postMessage('playing','*'));
   </script>`);
@@ -42,6 +47,7 @@ const server=createServer((req,res)=>{
         history.replaceState({},'','/vodplay/12-1-'+n+'.html?t=60&utm_source=test');
         fetch('/event/'+n);
       }
+      if(${!!fixture})return;
       setTimeout(()=>switchTo(3),2000);
       setTimeout(()=>switchTo(4),13500);
     });</script>
@@ -67,7 +73,7 @@ for(const file of ['background.js','bookmark.js','server.js']){
     .replaceAll('127.0.0.1:52522',address).replaceAll('https://cinesync.9nmlip.workers.dev',service.cfg.origin));
 }
 // Start a room after verifying that the first episode update works unbound.
-writeFileSync(join(ext,'content.js'),`
+if(!fixture)writeFileSync(join(ext,'content.js'),`
   if(window===top)setTimeout(async()=>{
     const r=await chrome.runtime.sendMessage({t:'ui',op:'create',name:'Loopback'});
     fetch('/event/'+encodeURIComponent(r.ok?'created':r.text));
@@ -78,6 +84,13 @@ const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run',
   '--disable-extensions-except='+ext,'--load-extension='+ext,'http://'+address+'/vodplay/12-1-2.html'],
   {windowsHide:true,stdio:'ignore'});
 try{
+  if(fixture){
+    for(let i=0;i<240&&!requests.some(r=>r.op==='watched')&&browser.exitCode===null;i++)await delay(200);
+    await delay(4000);
+    assert.deepEqual(requests.filter(r=>r.op==='watched'),[{op:'watched',id:-42,key,episode:'第2集'}]);
+    assert(!requests.some(r=>'dur' in r||'pos' in r||'watched' in r||'furthest' in r));
+    console.log('Single completion from finite cross-origin video, no progress leakage passed');
+  }else{
   for(let i=0;i<140&&requests.length<4&&browser.exitCode===null;i++)await delay(200);
   console.log('Synthetic player events',events,'library requests',requests);
   assert.deepEqual(requests,[3,4].flatMap(n=>[{op:'lookup',key},
@@ -88,6 +101,7 @@ try{
   assert.equal(room.r.state.playing,true);
   assert.equal(room.snapshot().members[0].pc,false);
   console.log('Cross-origin iframe, open shadow player, SPA updates and episode-only payloads passed');
+  }
 }finally{
   if(browser.exitCode===null)browser.kill();
   for(const ws of library.clients)ws.terminate();

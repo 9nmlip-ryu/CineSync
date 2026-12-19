@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <functional>
 #include <QUrl>
 #include <QNetworkAccessManager>
 #include <QProcess>
@@ -38,6 +39,7 @@ ScanResult indexChanged(const QString &database,const QStringList &roots,const s
 ScanResult scanForImport(const QString &source,bool recursive,const std::shared_ptr<std::atomic_bool> &stop);
 class Tracker;
 class Captions;
+class Diary;
 namespace platform {inline constexpr auto worker="/CineSyncTransfer.exe";}
 QVariantMap oneMovie(const QString &path);
 class Library final : public QObject {
@@ -45,9 +47,13 @@ class Library final : public QObject {
     Tracker *tracker;
     friend class Captions;
     Captions *subs;
+    friend class Diary;
+    Diary *journal;
     Q_OBJECT
     Q_PROPERTY(QObject *tracking READ tracking CONSTANT)
     Q_PROPERTY(QObject *captions READ captionService CONSTANT)
+    Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
+    Q_PROPERTY(QObject *diary READ diary CONSTANT)
     Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
     Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
     Q_PROPERTY(int titleRevision READ titleRevision NOTIFY titlesChanged)
@@ -69,6 +75,7 @@ public:
             std::unique_ptr<QNetworkAccessManager> transport={});
     ~Library() override;
     QObject *tracking()const;
+    QObject *diary()const;
     QVariantMap railActivity() const;
     Q_INVOKABLE void popupMenu();
     Q_INVOKABLE void activate(bool offline=false);
@@ -117,6 +124,10 @@ public:
     }
     bool posters() const { return prefs.value("grid",true).toBool(); }
     Q_INVOKABLE void request(const QString &op,const QString &value,int index);
+    QString undoText()const{return undoStack.isEmpty()?QString{}:undoStack.last().first;}
+    Q_INVOKABLE void undoRemoval();
+    Q_INVOKABLE bool importDrop(const QList<QUrl> &urls);
+    Q_INVOKABLE void markWeb(int id,int season,int episode);
     Q_INVOKABLE void action(const QString &key,int id=0);
     Q_INVOKABLE void search(const QString &words,bool download);
     Q_INVOKABLE void preference(const QString &key,bool value);
@@ -128,6 +139,7 @@ public:
     quint16 bookmarkPort=0;
     Q_INVOKABLE bool autoMatch() const {return prefs.value("autoMatch",false).toBool();}
 signals:
+    void undoChanged();
     void toast(QString text,bool joined);
     void artChanged();
     void titlesChanged();
@@ -157,7 +169,9 @@ private:
     QVariantMap pictures;
     QVariantMap titleRecords;
     int revision=0;
-    QTimer titleRefresh;
+    QTimer titleRefresh,undoExpiry;
+    QList<QPair<QString,std::function<bool()>>> undoStack;
+    void offerUndo(QString text,std::function<bool()> restore);
     QMap<QString,QVariantMap> identityQueue;
     bool identityBusy=false;
     bool canResolveIdentity()const;

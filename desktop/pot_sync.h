@@ -33,8 +33,17 @@ struct PotReading {
         // The state is checked again against the actual player in the worker.
         // Local toggles, duplicate commands and heartbeats must not fine-seek.
         const bool peer=intent==PotIntent::PeerToggle;
+        // The first post-pause read may still be a cached running value.
+        // Only on a verified all-intra source, pin an explicit remote
+        // playing -> paused transition to the leader's exact stop once.
+        // The player is paused before seeking. Repeated pauses do not enter here.
         if(peer&&playing!=requested&&frameSeekable)
-            return std::abs(actual-target)>(requested?.12:.08);
+            return !requested||std::abs(actual-target)>.12;
+        // An ordinary resume may be announced one cached status period late.
+        // A GOP seek on this small delta loses more than waiting for motion.
+        // Do not change explicit seeks, running corrections or frame-accurate transitions.
+        if(!playing&&requested&&!frameSeekable&&intent!=PotIntent::Position)
+            return std::abs(actual-target)>qMax(cacheMs/1000.,tolerance);
         const double limit=peer||intent==PotIntent::Toggle||playing!=requested?qMax(.60,tolerance):tolerance;
         return std::abs(actual-target)>limit;
     }

@@ -7,6 +7,7 @@ Library {
     closable:false
     savedListWidth:Number(provider.preferenceText("layout/libraryList"))||0
     downloadEnabled:provider.enabled
+    downloadCount:(provider.jobs||[]).filter(r=>!r.completed).length
     syncEnabled:provider.installed("sync")
     searchEnabled:provider.installed("search")
     canOrganize:provider.installed("organize")

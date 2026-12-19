@@ -1,0 +1,286 @@
+import QtQuick
+import QtQuick.Layouts
+import "qrc:/ui" as B
+
+// 追番日历: month grid with air dates and watch log, day details on the right.
+Item {
+    id:cal
+    objectName:"calendarPage"
+    property var library:null
+    property var service:null
+    property var tracking:null
+    property bool canTrack:false
+    signal manageTracking()
+    readonly property bool day:library?library.day:false
+    readonly property color ink:day?"#1c2534":"#eef1f6"
+    readonly property color dim:day?"#536073":"#9aa3b2"
+    readonly property color panel:day?"#ffffff":"#161920"
+    readonly property color line:day?"#d8dee6":"#2a2f3a"
+    readonly property color accent:B.Theme.accent
+    readonly property color updateBg:B.Theme.selected
+    readonly property color seenBg:day?"#e1f2e9":"#192d26"
+    readonly property color seenInk:day?"#08784d":"#5fd69a"
+    readonly property color warnBg:day?"#fff4dc":"#2e2615"
+    readonly property color warnInk:day?"#8a5a00":"#f3c66b"
+    readonly property bool stacked:width<760
+    readonly property date now:new Date()
+    property int year:now.getFullYear()
+    property int month:now.getMonth()+1
+    property int picked:now.getDate()
+    readonly property int revision:service?service.revision:0
+    readonly property var status:service?service.status:({})
+    readonly property var view:{revision;return service&&visible?service.month(year,month):({days:{},follows:[],today:0})}
+    readonly property var days:view.days||({})
+    readonly property int today:view.today||0
+    readonly property int length:new Date(year,month,0).getDate()
+    // Monday-first offset of the 1st.
+    readonly property int lead:(new Date(year,month-1,1).getDay()+6)%7
+    readonly property int weeks:Math.ceil((lead+length)/7)
+    readonly property var pickedDay:days[String(picked)]||({})
+    readonly property var updates:pickedDay.updates||[]
+    readonly property var watched:pickedDay.watched||[]
+    readonly property string weekdays:"一二三四五六日"
+    onVisibleChanged:if(visible&&service)service.refresh(false)
+    function shift(step){
+        let m=month+step,y=year
+        if(m<1){m=12;y--}else if(m>12){m=1;y++}
+        year=y;month=m
+        picked=(y===now.getFullYear()&&m===now.getMonth()+1)?now.getDate():1
+    }
+    function goToday(){year=now.getFullYear();month=now.getMonth()+1;picked=now.getDate()}
+    function run(item){
+        if(item.act==="play"||item.act==="web")library.action("play",item.ident)
+        else if(item.act==="downloads")library.switchPage(2)
+    }
+
+    component Label: Text {
+        color:cal.ink;font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI";font.pixelSize:13
+        textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
+    }
+    component Hit:MouseArea {anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor}
+    component Btn:Rectangle {
+        id:b
+        property string label
+        property int size:13
+        signal go()
+        implicitWidth:txt.implicitWidth+20;implicitHeight:30;radius:9
+        color:hot.containsMouse?cal.line:cal.panel;border.color:activeFocus?cal.accent:cal.line
+        activeFocusOnTab:true
+        Accessible.name:label;Accessible.role:Accessible.Button
+        Keys.onReturnPressed:go()
+        Label {id:txt;anchors.centerIn:parent;text:b.label;font.pixelSize:b.size;font.weight:Font.DemiBold}
+        Hit {id:hot;onClicked:b.go()}
+    }
+    component Arrow:Rectangle {
+        id:a
+        property bool forward:false
+        property string name
+        signal go()
+        width:32;height:32;radius:9
+        color:hit.containsMouse?cal.line:"transparent"
+        Accessible.name:name;Accessible.role:Accessible.Button
+        Canvas {
+            anchors.centerIn:parent;width:16;height:16
+            property color tint:cal.ink
+            onTintChanged:requestPaint()
+            onPaint:{
+                let c=getContext("2d");c.reset();c.strokeStyle=tint;c.lineWidth=2;c.lineCap="round";c.lineJoin="round"
+                c.beginPath();if(a.forward){c.moveTo(6,3);c.lineTo(11,8);c.lineTo(6,13)}else{c.moveTo(10,3);c.lineTo(5,8);c.lineTo(10,13)}
+                c.stroke()
+            }
+        }
+        Hit {id:hit;onClicked:a.go()}
+    }
+    component Chip:Rectangle {
+        property string text
+        property bool seen:false
+        implicitHeight:18;radius:5
+        implicitWidth:Math.min(chipText.implicitWidth+10,400)
+        color:seen?cal.seenBg:cal.updateBg
+        Label {id:chipText;anchors.fill:parent;anchors.leftMargin:5;anchors.rightMargin:5;text:parent.text;font.pixelSize:11
+            color:parent.seen?cal.seenInk:cal.accent}
+    }
+    component Entry:RowLayout {
+        id:entry
+        property string title
+        property string note
+        property color mark
+        property string action
+        property var webItem:null
+        signal go()
+        spacing:10
+        Rectangle {Layout.preferredWidth:4;Layout.fillHeight:true;radius:2;color:entry.mark}
+        ColumnLayout {
+            Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
+            Label {Layout.fillWidth:true;text:entry.title;font.weight:Font.DemiBold}
+            Label {Layout.fillWidth:true;text:entry.note;color:cal.dim;font.pixelSize:12;visible:text.length>0}
+        }
+        Btn {visible:!!entry.webItem?.canMark;label:"标为已看";size:12;onGo:cal.library.provider.markWeb(entry.webItem.ident,entry.webItem.season,entry.webItem.episode)}
+        Btn {visible:entry.action.length>0;label:entry.action;size:12;onGo:entry.go()}
+    }
+
+    GridLayout {
+        anchors.fill:parent;anchors.margins:15;anchors.topMargin:12
+        columns:cal.stacked?1:2;rowSpacing:12;columnSpacing:16
+        Rectangle {
+            objectName:"calendarCard"
+            Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:300
+            radius:14;color:cal.panel;border.color:cal.line
+            ColumnLayout {
+                anchors.fill:parent;anchors.margins:14;spacing:8
+                RowLayout {
+                    Layout.fillWidth:true;spacing:6
+                    Arrow {name:"上个月";onGo:cal.shift(-1)}
+                    Label {objectName:"calendarMonth";text:cal.year+" 年 "+cal.month+" 月";font.pixelSize:17;font.bold:true
+                        Layout.minimumWidth:116;horizontalAlignment:Text.AlignHCenter}
+                    Arrow {name:"下个月";forward:true;onGo:cal.shift(1)}
+                    Btn {label:"今天";size:12;Layout.leftMargin:4;onGo:cal.goToday()}
+                    Item {Layout.fillWidth:true}
+                    Chip {text:"更新"}
+                    Chip {text:"✓ 看过";seen:true}
+                }
+                Rectangle {
+                    objectName:"calendarAlert"
+                    visible:!!cal.status.failed
+                    Layout.fillWidth:true;implicitHeight:38;radius:9;color:cal.warnBg
+                    RowLayout {
+                        anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:6;spacing:8
+                        Label {Layout.fillWidth:true;text:"更新日期暂不可用";color:cal.warnInk;font.weight:Font.DemiBold}
+                        Btn {objectName:"calendarRetry";label:cal.status.loading?"正在重试…":"重试";size:12
+                            onGo:if(!cal.status.loading)cal.service.refresh(true)}
+                    }
+                }
+                Row {
+                    Layout.fillWidth:true
+                    Repeater {
+                        model:7
+                        Label {required property int index;width:parent.width/7;horizontalAlignment:Text.AlignHCenter
+                            text:cal.weekdays[index];color:cal.dim;font.pixelSize:12}
+                    }
+                }
+                Grid {
+                    id:grid
+                    Layout.fillWidth:true;Layout.fillHeight:true
+                    columns:7;spacing:6
+                    readonly property real cellW:Math.max(0,(width-6*spacing)/7)
+                    readonly property real cellH:Math.max(0,(height-(cal.weeks-1)*spacing)/cal.weeks)
+                    Repeater {
+                        model:cal.weeks*7
+                        Rectangle {
+                            id:cell
+                            required property int index
+                            readonly property int dayNo:index-cal.lead+1
+                            readonly property bool inMonth:dayNo>=1&&dayNo<=cal.length
+                            readonly property var info:inMonth?(cal.days[String(dayNo)]||({})):({})
+                            readonly property var events:(info.updates||[]).map(u=>({text:u.short,seen:false}))
+                                .concat((info.watched||[]).map(w=>({text:"✓ "+w.short,seen:true})))
+                            readonly property int room:Math.max(0,Math.floor((height-32)/21))
+                            readonly property bool chosen:inMonth&&dayNo===cal.picked
+                            objectName:inMonth?"calendarDay"+dayNo:""
+                            width:grid.cellW;height:grid.cellH;radius:9
+                            opacity:inMonth?1:.35
+                            color:pick.containsMouse&&inMonth?(cal.day?"#f1f4f7":"#1b1f27"):"transparent"
+                            border.color:chosen?cal.accent:cal.line;border.width:chosen?2:1
+                            Accessible.role:Accessible.Button
+                            Accessible.name:inMonth?cal.month+" 月 "+dayNo+" 日":""
+                            Rectangle {
+                                x:6;y:5;width:22;height:22;radius:11
+                                color:cell.inMonth&&cell.dayNo===cal.today?cal.accent:"transparent"
+                                Label {anchors.centerIn:parent;font.pixelSize:12;font.weight:Font.DemiBold
+                                    text:cell.inMonth?cell.dayNo:""
+                                    color:cell.inMonth&&cell.dayNo===cal.today?B.Theme.onBrand:cal.ink}
+                            }
+                            Row {
+                                // Too small for chips: a dot per kind beside the date.
+                                visible:cell.room<1;x:32;y:13;spacing:3
+                                Rectangle {visible:!!(cell.info.updates||[]).length;width:6;height:6;radius:3;color:cal.accent}
+                                Rectangle {visible:!!(cell.info.watched||[]).length;width:6;height:6;radius:3;color:cal.seenInk}
+                            }
+                            Column {
+                                visible:cell.room>0
+                                x:5;y:30;width:Math.max(0,parent.width-10);spacing:3;clip:true
+                                height:Math.max(0,parent.height-34)
+                                Repeater {
+                                    model:cell.events.length>cell.room?cell.events.slice(0,Math.max(0,cell.room-1)):cell.events
+                                    Chip {required property var modelData;text:modelData.text;seen:modelData.seen;width:parent.width}
+                                }
+                                Label {visible:cell.events.length>cell.room&&cell.room>0;text:"+"+(cell.events.length-Math.max(0,cell.room-1));color:cal.dim;font.pixelSize:11}
+                            }
+                            Hit {id:pick;enabled:cell.inMonth;onClicked:cal.picked=cell.dayNo}
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            objectName:"calendarDetail"
+            Layout.fillHeight:!cal.stacked
+            Layout.fillWidth:cal.stacked
+            Layout.preferredWidth:cal.stacked?-1:Math.min(320,Math.max(260,cal.width*.28))
+            Layout.preferredHeight:cal.stacked?Math.min(320,side.implicitHeight+32):-1
+            radius:14;color:cal.panel;border.color:cal.line
+            Flickable {
+                anchors.fill:parent;anchors.margins:16
+                contentHeight:side.implicitHeight;clip:true
+                boundsBehavior:Flickable.StopAtBounds
+                ColumnLayout {
+                    id:side
+                    width:parent.width;spacing:14
+                    ColumnLayout {
+                        spacing:2
+                        Label {objectName:"calendarDayTitle";font.pixelSize:17;font.bold:true
+                            text:cal.month+" 月 "+cal.picked+" 日 · 周"+cal.weekdays[(new Date(cal.year,cal.month-1,cal.picked).getDay()+6)%7]+(cal.picked===cal.today?" · 今天":"")}
+                        Label {color:cal.dim;font.pixelSize:12;visible:text.length>0
+                            text:[cal.updates.length?cal.updates.length+" 个更新":"",cal.watched.length?cal.watched.length+" 条观看记录":""].filter(Boolean).join(" · ")}
+                    }
+                    ColumnLayout {
+                        visible:cal.updates.length>0;spacing:8;Layout.fillWidth:true
+                        Label {text:"更新";color:cal.dim;font.pixelSize:12}
+                        Repeater {
+                            model:cal.updates
+                            Entry {required property var modelData;Layout.fillWidth:true
+                                webItem:modelData;title:modelData.title;note:modelData.state;mark:cal.accent
+                                action:modelData.act==="play"?"播放":modelData.act==="web"?"打开网页":modelData.act==="downloads"?"查看下载":""
+                                onGo:cal.run(modelData)}
+                        }
+                    }
+                    ColumnLayout {
+                        visible:cal.watched.length>0;spacing:8;Layout.fillWidth:true
+                        Label {text:"看过";color:cal.dim;font.pixelSize:12}
+                        Repeater {
+                            model:cal.watched
+                            Entry {required property var modelData;Layout.fillWidth:true
+                                title:modelData.title;note:modelData.note;mark:cal.seenInk}
+                        }
+                    }
+                    Label {visible:!cal.updates.length&&!cal.watched.length;text:"这天没有更新，也没有观看记录";color:cal.dim}
+                    Rectangle {Layout.fillWidth:true;implicitHeight:1;color:cal.line}
+                    ColumnLayout {
+                        objectName:"calendarFollows"
+                        spacing:8;Layout.fillWidth:true
+                        Label {text:"追番中";color:cal.dim;font.pixelSize:12}
+                        Repeater {
+                            model:cal.view.follows||[]
+                            RowLayout {
+                                required property var modelData
+                                Layout.fillWidth:true;spacing:8
+                                ColumnLayout {
+                                    Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
+                                    Label {Layout.fillWidth:true;text:modelData.title;font.weight:Font.DemiBold}
+                                    Label {Layout.fillWidth:true;text:modelData.note;font.pixelSize:12;wrapMode:Text.Wrap;maximumLineCount:2
+                                        color:modelData.unmatched?cal.warnInk:cal.dim}
+                                }
+                                Btn {visible:!!modelData.unmatched;label:"重新匹配";size:12;onGo:cal.service.rematch(modelData.key)}
+                                Btn {visible:!modelData.unmatched&&!!modelData.rule&&!!cal.tracking;label:modelData.enabled?"暂停":"恢复";size:12
+                                    onGo:cal.tracking.enable(modelData.rule,!modelData.enabled)}
+                                Btn {visible:!modelData.unmatched&&!modelData.rule;label:"移除";size:12;onGo:cal.service.hide(modelData.key)}
+                            }
+                        }
+                        Label {visible:!(cal.view.follows||[]).length;text:"还没有追番";color:cal.dim}
+                    }
+                    Btn {objectName:"calendarTracking";visible:cal.canTrack;Layout.fillWidth:true;label:"追更管理…";onGo:cal.manageTracking()}
+                }
+            }
+        }
+    }
+}
