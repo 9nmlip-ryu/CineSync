@@ -152,6 +152,13 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
         closeReplacedPlayer(prior,{verified,path});
     return {result,verified};
 }
+// Read-only hint. dispatch() still verifies the bound window and file, and
+// rereads both status and position before a change can be published.
+bool potPaused(quintptr window){
+    DWORD_PTR status=0;
+    return SendMessageTimeoutW(reinterpret_cast<HWND>(window),WM_USER,0x5006,0,
+                               SMTO_ABORTIFHUNG|SMTO_BLOCK,24,&status)&&status==1;
+}
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation) {
     auto hwnd=reinterpret_cast<HWND>(target.window);
     if (epoch->load()!=generation || !IsWindow(hwnd)) return {};
@@ -176,19 +183,37 @@ Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,
     double current=message(0x5004)/1000.;
     qint64 sampled=read.msecsSinceReference()+read.elapsed()/2;
     double duration=message(0x5002)/1000.;
+    const double beforeSeek=current;
+    bool located=false,skipped=false;
+    int correction=0;
     if (cmd.active && ok) {
         // A playing target was computed on the UI thread; advance it by the
         // time spent getting here so the seek lands where the room is now.
         QElapsedTimer now;now.start();
-        if (cmd.playing && cmd.issued>0) cmd.position+=qBound(qint64(0),now.msecsSinceReference()-cmd.issued,qint64(1000))/1000.;
-        if (!cmd.playing && status==2) message(0x5007,1);
-        if (qAbs(current-cmd.position)>.04) message(0x5005,qRound64(cmd.position*1000));
-        if (cmd.playing && status==1) message(0x5007,2);
-        status=cmd.playing?2:1;current=cmd.position;sampled=now.msecsSinceReference();
+        const auto at=now.msecsSinceReference();
+        if (cmd.playing && status==2 && cmd.issued>0) cmd.position+=qBound(qint64(0),at-cmd.issued,qint64(1000))/1000.;
+        located=cmd.observation.issueSeek(cmd.intent,status==2,cmd.playing,current,cmd.position,cmd.tolerance,at);
+        // A manual pause/seek can race the heartbeat after it is queued.
+        // Give the fresh observation back to ingest instead of undoing it.
+        skipped=cmd.intent==PotIntent::Correction &&
+                (cmd.observation.superseded(status==2,current,at) || (!located && (status==2)==cmd.playing));
+        if(skipped)located=false;
+        if(!skipped){
+            // Absolute play/pause commands are idempotent. An immediate reversal
+            // must reach the player even if its cached status already matches.
+            const bool explicitToggle=cmd.intent==PotIntent::Toggle||cmd.intent==PotIntent::PeerToggle;
+            if (!cmd.playing && (status==2||explicitToggle)) message(0x5007,1);
+            if (located){
+                if(cmd.intent==PotIntent::Correction)correction=cmd.position>current?1:-1;
+                message(0x5005,qRound64(cmd.position*1000));
+            }
+            if (cmd.playing && (status==1||explicitToggle)) message(0x5007,2);
+            status=cmd.playing?2:1;current=cmd.position;sampled=at;
+        }
     }
     // Volume support is optional. A failed query must not disconnect the timeline.
     const bool valid=ok;
     if(cmd.localVolume>=0)message(0x5001,qBound(0,cmd.localVolume,100));
     const auto volume=message(0x5000);
-    return {valid,status==2,current,duration,ok&&volume>=0&&volume<=100?int(volume):-1,valid?sampled:0};
+    return {valid,status==2,current,duration,ok&&volume>=0&&volume<=100?int(volume):-1,valid?sampled:0,located,skipped,beforeSeek,correction};
 }

@@ -28,6 +28,30 @@ Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
         pollTicket=0;
         if(pending.active||pendingVolume>=0)dispatch();
     });
+#ifdef Q_OS_WIN
+    // Only the pause hint runs faster than the normal 150 ms poll. A full
+    // position poll here would also retime seeks, GUI and room heartbeats.
+    pauseProbe.setTimerType(Qt::PreciseTimer);
+    pauseProbe.setInterval(30);
+    const auto mayProbe=[this]{
+        return ready&&online()&&!browser&&!simulated&&target.window&&state.valid&&state.playing&&
+               !pending.active&&!pollTicket&&!pot.busy(clock.elapsed())&&!calibrating&&!waiting;
+    };
+    connect(&pauseProbe,&QTimer::timeout,this,[this,mayProbe]{
+        if(pauseTicket||!mayProbe())return;
+        pauseTicket=epoch->load();
+        pauseWatcher.setFuture(QtConcurrent::run(potPaused,target.window));
+    });
+    connect(&pauseWatcher,&QFutureWatcherBase::finished,this,[this,mayProbe]{
+        if(pauseTicket==epoch->load()&&pauseWatcher.result()&&mayProbe())dispatch();
+        pauseTicket=0;
+    });
+    connect(this,&Room::timeChanged,this,[this]{
+        const bool active=ready&&!browser&&!simulated&&state.playing&&target.window&&online();
+        if(active&&!pauseProbe.isActive())pauseProbe.start();
+        if(!active)pauseProbe.stop();
+    });
+#endif
     tick.setTimerType(Qt::PreciseTimer);
     tick.start(150);
 }
@@ -390,7 +414,9 @@ void Room::process(const QJsonObject &o) {
         if(!peer&&prior!=peerState.cend()&&remoteTime-prior->stamp<10000)peer=prior->lag;
         remoteTransit=SyncHealth::transit(peer,rtt,viaMumble);
         remote={true,o["playing"].toBool(),o["pos"].toDouble()};
-        follow(type=="state");
+        const auto reason=o["reason"].toString(o["action"].toString());
+        follow(type=="state",reason=="play"||reason=="pause"||
+               (reason.isEmpty()&&state.valid&&state.playing!=remote.playing));
         emit receivedState();
     }
 }

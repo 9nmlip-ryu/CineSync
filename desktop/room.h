@@ -1,4 +1,5 @@
 #pragma once
+#include "pot_sync.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTcpServer>
@@ -80,12 +81,18 @@ struct Transport {
     int localVolume=-1;
     // Monotonic time of the position read (QElapsedTimer reference ms), 0 if unknown.
     qint64 sampled=0;
+    bool located=false,skipped=false;
+    double beforeSeek=0;
+    int correction=0;
 };
 struct PotTarget {
     quintptr window=0;
     QString path;
 };
 QString playerTitle(quintptr window);
+#ifdef Q_OS_WIN
+bool potPaused(quintptr window);
+#endif
 QList<PotTarget> openPlayers();
 bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next);
 PotTarget selectPlayer(const QList<PotTarget> &players,quintptr previous);
@@ -101,6 +108,9 @@ struct Command {
     bool soft=false;
     // Monotonic time (QElapsedTimer reference ms) at which position was computed.
     qint64 issued=0;
+    PotIntent intent=PotIntent::Position;
+    PotReading observation{};
+    double tolerance=.30;
 };
 using Epoch=std::shared_ptr<std::atomic_uint64_t>;
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation);
@@ -311,15 +321,21 @@ private:
     qint64 commandAt=0,lastOwn=0;
     int op=0;
     QFutureWatcher<Transport> poller;
+#ifdef Q_OS_WIN
+    QTimer pauseProbe;
+    QFutureWatcher<bool> pauseWatcher;
+    quint64 pauseTicket=0;
+#endif
     PotTarget target;
     QVariantMap local;
     Transport state,model;
+    PotSync pot;
     Command pending,remote;
     int pendingVolume=-1;
     qint64 queuedAt=0;
     double remoteTransit=0;
     double currentPosition()const;
-    void enqueue(bool playing,double position,bool soft=false);
+    void enqueue(bool playing,double position,bool soft=false,PotIntent intent=PotIntent::Position);
     void dispatch();
     void armSchedule();
     qint64 remoteTime=0,modelTime=0;
@@ -335,7 +351,7 @@ private:
     void write(QJsonObject o);
     void process(const QJsonObject &o);
     void pulse();
-    void follow(bool exact);
+    void follow(bool exact,bool toggle=false);
     bool opening=false,identifying=false;
     qint64 lastScan=-1500,lastCorrection=-3000;
     quintptr previousPlayer=0;

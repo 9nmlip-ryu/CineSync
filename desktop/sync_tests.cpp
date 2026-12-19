@@ -193,8 +193,75 @@ static int integration(bool serving) {
     },7000));
     return 0;
 }
+// Recorded Win32 samples (ms from play). No wall-clock sleeps, sockets or players.
+static int testPotClock(){
+    using Event=PotSync::Event;
+    for (auto first : {561,578}) {
+        // q07/q03: the first confirmation can arrive after the old 550 ms guard.
+        PotSync s;
+        s.observe(0,8.008,false);
+        s.start(1,8.008,true,false,0);
+        for(int t:{110,260,410})CHECK(s.observe(t,8.008,false).event==Event::Hold);
+        CHECK(s.observe(first,8.387,true).event==Event::Sample);
+        CHECK(s.observe(first+150,8.387,true).event==Event::Cached);
+        CHECK(s.observe(first+300,8.62,false).event==Event::Toggle);
+    }
+    // r05/r06/q10: a heartbeat meets a stale paused sample while starting.
+    for(int t:{398,417,418}){
+        PotSync s;
+        s.observe(0,8.008,false);s.start(32,8.039,true,false,0);
+        CHECK(s.observe(160,8.008,false).event==Event::Hold);
+        CHECK(s.observe(310,8.008,false).event==Event::Hold);
+        CHECK(s.busy(t));
+        CHECK(!s.issueSeek(PotIntent::Correction,true,true,8.303,8.376,.30,t));
+        CHECK(s.observe(460,8.303,true).event==Event::Sample);
+        CHECK(!s.busy(461));
+        CHECK(s.observe(610,8.303,true).event==Event::Cached);
+    }
+    PotSync s;
+    s.observe(310,8.303,true);
+    s.start(418,8.376,true,true,1);
+    CHECK(s.observe(460,8.303,true).event==Event::Hold);
+    CHECK(s.observe(761,8.303,true).event==Event::Hold);
+    CHECK(s.observe(921,8.404,true).event==Event::Sample);
+    CHECK(s.observe(1211,8.404,true).event==Event::Cached);
+    CHECK(s.busy(1211));
+    CHECK(s.observe(1420,8.903,true).event==Event::Sample);
+    CHECK(!s.busy(1510));
+    // A heartbeat 2.85s after the b01/b02 seek used to reposition just
+    // before the external pause could be observed, losing a keyframe.
+    CHECK(s.settling(3268,.4)&&!s.settling(3268,4.0)&&!s.settling(3419,.4));
+    CHECK(s.observe(1560,80.5,true).event==Event::Seek);
+    // A late old-timeline sample must not go back out as a seek or heartbeat.
+    s.start(1600,30.14,true,true,0);
+    CHECK(s.observe(1900,80.85,true).event==Event::Hold);
+    CHECK(s.observe(2110,30.48,true).event==Event::Sample);
+    CHECK(s.observe(2610,30.98,true).event==Event::Sample);
+    CHECK(s.observe(2850,31.2,false).event==Event::Toggle);
+    // Repeated identical positions can never manufacture a drag.
+    for(int t=3000;t<5000;t+=150)CHECK(s.observe(t,31.2,false).event==Event::Cached);
+    CHECK(s.observe(5100,89.,false).event==Event::Seek);
+    CHECK(s.issueSeek(PotIntent::Position,true,true,8.303,8.376,.3,5200));
+    CHECK(!s.issueSeek(PotIntent::Toggle,false,true,8.008,8.085,.3,5210));
+    CHECK(s.issueSeek(PotIntent::Correction,true,true,8.,12.,.3,5220));
+    PotSync limits;
+    limits.start(10,40.,true,true,1);
+    CHECK(limits.observe(480,38.2,true).event==Event::Sample);
+    CHECK(limits.observe(980,38.7,true).event==Event::Sample);
+    CHECK(limits.allowCorrection(1200,1));
+    limits.start(1210,41.,true,true,1);
+    CHECK(limits.observe(1600,39.5,true).event==Event::Sample);
+    CHECK(limits.observe(2110,40.,true).event==Event::Sample);
+    CHECK(!limits.allowCorrection(2300,1));
+    CHECK(limits.firstLimitNotice()&&!limits.firstLimitNotice());
+    CHECK(limits.allowCorrection(2310,-1));
+    CHECK(limits.allowCorrection(12300,1));
+    std::cout<<"PotPlayer startup, cached progress, landing and correction limits OK\n";
+    return 0;
+}
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
+    if(testPotClock())return 1;
     {
         Room old,guest,failed,target;
         old.host("Old","127.0.0.1",0);

@@ -1,4 +1,7 @@
 #include "room.h"
+#ifdef Q_OS_WIN
+#include "pot_seek.h"
+#endif
 #include "mumble_wire.h"
 #include <QJsonArray>
 #include "sync_health.h"
@@ -181,6 +184,9 @@ void Room::discover(){
     job->setFuture(QtConcurrent::run(openPlayers));
 }
 void Room::invalidate() {
+#ifdef Q_OS_WIN
+    pauseProbe.stop();
+#endif
     clearProbe();
     pendingVolume=-1;
     if(ready)emit closingMedia();
@@ -192,6 +198,7 @@ void Room::invalidate() {
     runId.clear();alignFile.clear();alignTrack=-1;
     ownId.clear();remoteId.clear();matches.clear();hint={};work={};local.clear();target={};
     state={};pending={};remote={};
+    pot={};
     lastSample=lastOwn=commandAt=0;
     rememberedOffset=adjust=0;
     emit timeChanged();
@@ -206,6 +213,7 @@ quint64 Room::beginOpen() {
     runId.clear();alignFile.clear();alignTrack=-1;rememberedOffset=adjust=0;
     browser=false;
     auto ticket=++*epoch;
+    pot={};commandAt=lastSample=0;
     pending={};state={};ready=false;target={};local.clear();
     if (leading()&&!ownId.isEmpty()) {
         auto reset=QJsonDocument(QJsonObject{{"id",roomId()},{"movie",QJsonValue::Null}});
@@ -222,6 +230,16 @@ void Room::failed(quint64 ticket,const QString &why) {
 void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce) {
     if (ticket!=epoch->load() || !online() || !window) return;
     target={window,record["path"].toString()};
+#ifdef Q_OS_WIN
+    if(!simulated&&!browser&&!target.path.isEmpty()){
+        auto *probe=new QFutureWatcher<bool>(this);
+        connect(probe,&QFutureWatcher<bool>::finished,this,[this,ticket,probe]{
+            if(ticket==epoch->load())pot.frameSeekable=probe->result();
+            probe->deleteLater();
+        });
+        probe->setFuture(QtConcurrent::run(PotSeek::frameSeekable,target.path,record["bytes"].toLongLong()));
+    }
+#endif
     opening=false;previousPlayer=window;
     local=record;
     ready=true;
@@ -307,13 +325,14 @@ double Room::currentPosition()const{
         position+=qMax<qint64>(0,clock.elapsed()-(pending.active?queuedAt:lastSample))/1000.;
     return qBound(0.,position,state.duration>0?state.duration:1e7);
 }
-void Room::enqueue(bool playing,double position,bool soft){
+void Room::enqueue(bool playing,double position,bool soft,PotIntent intent){
     // Coalesce same-turn changes. If a PotPlayer read is in flight its completion
     // drains this slot instead of making the command wait for another poll.
     bool posted=pending.active;
     // Drift folded into a queued seek or play/pause keeps it a hard command.
     soft=soft&&(!posted||pending.soft);
-    pending={true,playing,position};pending.soft=soft;queuedAt=clock.elapsed();
+    if(posted&&pending.intent==PotIntent::Position&&(intent==PotIntent::Toggle||intent==PotIntent::PeerToggle))intent=PotIntent::Position;
+    pending={true,playing,position};pending.soft=soft;pending.intent=intent;queuedAt=clock.elapsed();
     if(!posted)QTimer::singleShot(0,this,[this]{if(pending.active)dispatch();});
 }
 void Room::seek(double seconds) {
@@ -327,17 +346,37 @@ void Room::toggle() {
     if (!ready||!state.valid||(!leading()&&locked)) return;
     bool playing=!(pending.active?pending.playing:state.playing);
     double pos=currentPosition();
-    enqueue(playing,pos);
+    enqueue(playing,pos,false,PotIntent::Toggle);
     push(pos,playing,playing?"play":"pause");
 }
-void Room::follow(bool exact) {
+void Room::follow(bool exact,bool toggle) {
     if (!remote.active || !ready) return;
+#ifdef Q_OS_WIN
+    const bool native=!browser&&!simulated;
+    if(native&&!exact&&(pending.active||(pollTicket&&applying)||pot.busy(clock.elapsed())))return;
+#endif
     double position=remote.position+adjust;
     if (remote.playing) position+=remoteTransit+(clock.elapsed()-remoteTime)/1000.;
     position=qBound(0.,position,state.duration>0?state.duration:1e7);
     const auto error=position-currentPosition();
-    const auto limit=tolerance();
+    auto limit=tolerance();
     const int sign=error>0?1:-1;
+#ifdef Q_OS_WIN
+    if(native&&!exact&&state.valid&&state.playing==remote.playing){
+        // One cached progress interval can resemble drift. Require the normal
+        // three consistent heartbeats for these errors, even on a quiet link.
+        if(pot.settling(clock.elapsed(),error)){
+            deviations=direction=0;
+            return;
+        }
+        if(state.playing)limit=qMax(limit,threshold+.50);
+        if(qAbs(error)<=threshold)pot.converged();
+        else if(!pot.allowCorrection(clock.elapsed(),sign)){
+            if(pot.firstLimitNotice())emit event("PotPlayer 连续两次校正未收敛，暂停同方向自动校正 10 秒");
+            return;
+        }
+    }
+#endif
     if(exact||!state.valid||state.playing!=remote.playing||qAbs(error)<=threshold||direction!=sign)deviations=0;
     direction=sign;
     if(qAbs(error)>threshold)++deviations;
@@ -352,7 +391,9 @@ void Room::follow(bool exact) {
         // A browser video can catch up on small drift by playback speed. Seeking
         // makes many streaming sites rebuffer, which causes new drift.
         const bool soft=browser&&!exact&&state.valid&&state.playing&&remote.playing&&qAbs(error)<.8;
-        enqueue(remote.playing,position,soft);
+        const auto intent=!exact&&state.valid?PotIntent::Correction:
+            (toggle&&state.valid?PotIntent::PeerToggle:PotIntent::Position);
+        enqueue(remote.playing,position,soft,intent);
     }
 }
 void Room::pulse() {
@@ -401,6 +442,19 @@ void Room::dispatch(){
         applying=cmd.active;
         cmd.localVolume=pendingVolume;pendingVolume=-1;
         cmd.issued=clock.msecsSinceReference()+now;
+#ifdef Q_OS_WIN
+        cmd.observation=pot;
+        if(cmd.observation.changed>=0)cmd.observation.changed+=clock.msecsSinceReference();
+        cmd.tolerance=tolerance();
+        if(cmd.active&&cmd.intent!=PotIntent::Correction){
+            // A second gesture can arrive before this worker completes. Base it
+            // on the requested state, never on the pre-command player cache.
+            deviations=direction=0;
+            state.playing=cmd.playing;
+            state.position=cmd.position;
+            lastSample=now;
+        }
+#endif
         pollTicket=epoch->load();
         poller.setFuture(QtConcurrent::run(exchangePlayer,target,cmd,epoch,pollTicket));
     }
@@ -418,16 +472,44 @@ void Room::ingest(Transport st,bool applied) {
     const qint64 at=st.sampled>0?qBound(now-1000,st.sampled-clock.msecsSinceReference(),now):now;
     const double expected=state.position+(state.playing?(at-lastSample)/1000.:0);
     const bool change=state.playing!=st.playing,seeked=qAbs(st.position-expected)>.55;
+    bool publish=now-commandAt>550&&(change||seeked);
+    bool heartbeat=true;
+#ifdef Q_OS_WIN
+    if(!browser&&!simulated){
+        // A newer user operation supersedes an in-flight poll. In particular an
+        // old heartbeat must not be sent while waiting for the requested landing.
+        if(pending.active)return;
+        if(applied&&!st.skipped){
+            if(st.located)pot.raw=st.beforeSeek;
+            pot.start(at,st.position,st.playing,st.located,st.correction);
+            state=st;lastSample=at;
+            emit timeChanged();
+            return;
+        }
+        auto sample=pot.observe(at,st.position,st.playing);
+        if(sample.event==PotSync::Event::Hold){
+            state.localVolume=st.localVolume;
+            emit timeChanged();
+            return;
+        }
+        applied=false;
+        publish=sample.event==PotSync::Event::Toggle||sample.event==PotSync::Event::Seek;
+        st.position=st.duration>0?qBound(0.,sample.position,st.duration):qMax(0.,sample.position);
+        if(publish)deviations=direction=0;
+        heartbeat=!pot.busy(at);
+    }
+#else
     if(!seeked&&!simulated&&!browser&&state.valid&&!applied&&!pending.active&&!calibrating&&!waiting&&state.playing&&st.playing)
         st.position=qBound(0.,filteredPosition(expected,st.position),qMax(st.position,st.duration));
+#endif
     if(calibrating||waiting){state=st;lastSample=at;emit timeChanged();return;}
-    if (state.valid && !applied && !pending.active && now-commandAt>550 && (change||seeked)) {
+    if (state.valid && !applied && !pending.active && publish) {
         if (leading()||!locked) push(st.position,st.playing,change?(st.playing?"play":"pause"):"seek");
         else follow(true);
     }
     state=st;lastSample=at;
     // Mumble plugin data is limited to about 4 messages per second per user.
-    if (!pending.active&&now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
+    if (heartbeat&&!pending.active&&now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
         QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
         auto clip=leading()?ownId:remoteId;
         frame["check"]=SyncHealth::source(local,leader,browser);

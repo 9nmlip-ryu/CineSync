@@ -57,10 +57,10 @@ void Room::roomFlags(const QJsonObject &o){
         waiting=wait;
         if(waiting){
             resume=state.playing;
-            if(ready&&holdReason.isEmpty())enqueue(false,currentPosition());
+            if(ready&&holdReason.isEmpty())enqueue(false,currentPosition(),false,PotIntent::Toggle);
             notice="正在等待成员缓冲或广告结束";
         }else{
-            if(resume&&leading()&&ready){enqueue(true,state.position);push(state.position,true,"play");}
+            if(resume&&leading()&&ready){enqueue(true,state.position,false,PotIntent::Toggle);push(state.position,true,"play");}
             notice="已恢复同步";resume=false;
         }
     }
@@ -70,7 +70,7 @@ void Room::roomFlags(const QJsonObject &o){
             auto m=entry.toObject();
             if(m["uid"]==uid&&m["offset_on"].toBool()&&qAbs(m["offset"].toDouble())<=86400)rememberedOffset=adjust=m["offset"].toDouble();
         }
-        if(active&&!calibrating&&ready)enqueue(false,currentPosition());
+        if(active&&!calibrating&&ready)enqueue(false,currentPosition(),false,PotIntent::Toggle);
         if(active)notice="分别拖到同一画面，点击「确认画面」";
         else notice="手动对齐已结束";
         calibrating=active;

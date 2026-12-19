@@ -1,0 +1,145 @@
+#pragma once
+
+#include <QtGlobal>
+#include <cmath>
+
+// Explicit seeks (including scheduled starts) must retain their exact target.
+// Heartbeats and simple transport changes can be superseded by a fresh read.
+enum class PotIntent { Position, Toggle, PeerToggle, Correction };
+
+struct PotReading {
+    double raw=0;
+    qint64 changed=-1;
+    bool moving=false;
+    bool frameSeekable=false;
+    static constexpr int cacheMs=750;
+
+    bool superseded(bool playing,double position,qint64 now)const {
+        if(changed<0)return false;
+        if(playing!=moving)return true;
+        if(position==raw||now<changed||now-changed>cacheMs)return false;
+        const auto prediction=raw+(moving?(now-changed)/1000.:0.);
+        return std::abs(position-prediction)>.55;
+    }
+
+    bool issueSeek(PotIntent intent,bool playing,bool requested,double actual,double target,
+                   double tolerance,qint64 now)const {
+        if(intent==PotIntent::Position)return std::abs(actual-target)>.040;
+        // The worker sees the latest status, even when follow() saw a stale pause.
+        // Project only a known, unchanged running sample. A new read wins.
+        if(playing&&moving&&changed>=0&&actual==raw&&now>=changed&&now-changed<=cacheMs)
+            actual+=(now-changed)/1000.;
+        // Only a remote transport transition has an independent target.
+        // The state is checked again against the actual player in the worker.
+        // Local toggles, duplicate commands and heartbeats must not fine-seek.
+        const bool peer=intent==PotIntent::PeerToggle;
+        if(peer&&playing!=requested&&frameSeekable)
+            return std::abs(actual-target)>(requested?.12:.08);
+        const double limit=peer||intent==PotIntent::Toggle||playing!=requested?qMax(.60,tolerance):tolerance;
+        return std::abs(actual-target)>limit;
+    }
+};
+
+// One per bound PotPlayer. Clock values use the room's monotonic millisecond
+// epoch. Only the GUI thread updates this state. The worker gets a reading copy.
+struct PotSync : PotReading {
+    enum class Event { Hold, Cached, Sample, Toggle, Seek };
+    struct Result { Event event; double position; };
+
+    bool busy(qint64 at)const {
+        return awaiting || (landing && at-started<1800 && (fresh<2 || at-started<850));
+    }
+    // A near-target heartbeat cannot distinguish keyframe landing from
+    // sustained drift yet. Count consistent beats only after settling.
+    bool settling(qint64 at,double error)const {
+        if(started<0)return false;
+        return landing ? at-started<3000 && std::abs(error)<=2.5
+                       : at-started<cacheMs && std::abs(error)<=cacheMs/1000.;
+    }
+    bool allowCorrection(qint64 at,int direction)const {
+        return !busy(at) && (direction!=lastDirection || attempts<2 || at-lastAttempt>=10000);
+    }
+    bool firstLimitNotice(){
+        if(notified)return false;
+        notified=true;
+        return true;
+    }
+    void converged(){ attempts=lastDirection=0;notified=false; }
+    void start(qint64 at,double target,bool play,bool seek,int correction){
+        if(!correction)converged();
+        else if(seek){
+            attempts=lastDirection==correction&&at-lastAttempt<10000?attempts+1:1;
+            notified=false;
+            lastDirection=correction;
+            lastAttempt=at;
+        }
+        started=lastPoll=at;
+        wanted=target;
+        wantPlaying=play;
+        awaiting=true;
+        landing=seek;
+        fresh=0;
+        candidate=-1;
+    }
+    Result observe(qint64 at,double value,bool play){
+        if(candidate>=0&&at-candidate>900)candidate=-1;
+        const auto pollGap=qBound(qint64(0),at-lastPoll,qint64(300));
+        const auto middle=lastPoll<0?at:at-pollGap/2;
+        lastPoll=at;
+        const bool known=changed>=0;
+        const bool same=known&&value==raw&&play==moving;
+        const qint64 elapsed=at-started;
+        const auto expected=wanted+(wantPlaying?elapsed/1000.:0.);
+        if(awaiting){
+            // Transport and position are cached independently. Wait for the
+            // requested state and a new landing, not merely a completed IPC call.
+            const bool oldPosition=landing && (elapsed<110 ||
+                (known&&std::abs(value-raw)<1.5&&std::abs(value-expected)>2.5) ||
+                (same&&std::abs(value-expected)>.04));
+            if(elapsed<900 && (play!=wantPlaying||oldPosition))return {Event::Hold,expected};
+            awaiting=false;
+            // A real state change after a failed/timed-out command must propagate.
+            if(play!=wantPlaying)return accept(at,value,play,Event::Toggle,middle);
+            return accept(at,value,play,Event::Sample,middle);
+        }
+        if(!known)return accept(at,value,play,Event::Sample,middle);
+        if(play!=moving)return accept(at,value,play,Event::Toggle,middle);
+
+        if(same)return {Event::Cached,estimate(at)};
+        // The refresh occurred between the last poll and this one. Do not
+        // re-anchor on duplicate reads or extrapolate a stalled file forever.
+        const double delta=value-estimate(middle);
+        if(std::abs(delta)>.55){
+            // A seek can land on a preceding keyframe. During settling require
+            // two distinct observations on the new trajectory for small drags.
+            if(landing&&elapsed<3000&&std::abs(delta)<=2.5){
+                if(candidate>=0&&play&&value==candidatePos)return {Event::Hold,estimate(at)};
+                if(candidate<0 || std::abs(value-(candidatePos+(play?(middle-candidate)/1000.:0.)))>.4){
+                    candidate=middle;candidatePos=value;
+                    return {Event::Hold,estimate(at)};
+                }
+            }
+            return accept(at,value,play,Event::Seek,middle);
+        }
+        candidate=-1;
+        return accept(at,value,play,Event::Sample,middle);
+    }
+private:
+    qint64 lastPoll=-1,started=-1,lastAttempt=0,candidate=-1;
+    double wanted=0,candidatePos=0;
+    bool wantPlaying=false,awaiting=false,landing=false,notified=false;
+    int fresh=0,attempts=0,lastDirection=0;
+    double estimate(qint64 at)const {
+        return raw+(moving?qBound(qint64(0),at-changed,qint64(cacheMs))/1000.:0.);
+    }
+    Result accept(qint64 at,double value,bool play,Event event,qint64 middle){
+        if(event==Event::Toggle||event==Event::Seek){
+            landing=false;
+            converged();
+        }
+        candidate=-1;
+        raw=value;moving=play;changed=middle;
+        fresh=qMin(2,fresh+1);
+        return {event,estimate(at)};
+    }
+};
