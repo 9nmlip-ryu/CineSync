@@ -1,0 +1,149 @@
+readonly property var options:snap.options||({})
+property bool startupChecked:false
+property double nextCheck:0
+function runScheduled(){
+    if(waiting||!snap.nodes||!bridge||bridge.test||!bridge.ready||form.opened||menuBox.opened||!!task||!!snap.probing)return
+    if(!startupChecked){
+        startupChecked=true
+        if(settings.updateSubs&&subs.some(s=>s.enabled)){send("sub.scheduled",{startup:true});return}
+    }
+    const hours=({"每 6 小时":6,"每 12 小时":12,"每天":24,"每周":168})[settings.update]
+    if(hours&&Date.now()>=nextCheck){
+        nextCheck=Date.now()+hours*3600000
+        send("download.check",{kind:"cores"});return
+    }
+    if(settings.scheduled&&subs.some(s=>s.enabled&&s.hours>0))send("sub.scheduled",{startup:false})
+}
+Timer{interval:60000;running:!!root.snap.nodes&&!!root.bridge&&!root.bridge.test;repeat:true;triggeredOnStart:true;onTriggered:Qt.callLater(root.runScheduled)}
+readonly property var prefs:Object.assign({},options.defaults||{},settings)
+function button(label,run,enabled=true,danger=false){return {kind:"button",label:label,run:run,enabled:enabled,danger:danger}}
+function agentField(){return field("ua","订阅 User-Agent","agent")}
+function coreChoices(types){
+    let list=(options.cores||[]).filter(c=>!types||types.every(t=>c.type===t))
+    return [{id:"",name:"跟随默认"},{id:"__builtin__",name:"内置核心"},...list]
+}
+function coreField(type){
+    let list=coreChoices(type?[type]:null)
+    return choice(type||"core",type||"指定核心（仅用于匹配协议）",list.map(c=>c.name+(c.type?" · "+c.type:"")),list.map(c=>c.id))
+}
+function subStatus(s){
+    let remaining=s.remaining!==""&&s.remaining!==undefined?(Number(s.remaining)/1073741824).toFixed(2)+" GB":""
+    return [s.failed?"更新失败":remaining||s.updated||"尚未更新",s.expires?"到期 "+s.expires:""].filter(Boolean).join(" · ")
+}
+function visibleField(k,d,f){
+    if(f.show)return !!f.show(d)
+    if(d._protocol){
+        if(k==="SalamanderPass")return d.Obfs==="salamander"||d.Obfs==="gecko"
+        if(k==="HopInterval"||k==="HopIntervalMax")return !!d.Ports
+        if(k==="CongestionControl"&&d._protocol==="TrustTunnel")return d.TrustTunnelQuic==="True"
+        if(k==="CongestionControl"&&d._protocol==="Naive")return d.NaiveQuic==="True"
+        if(k==="BbrProfile"&&d._protocol!=="Hysteria2")return d.CongestionControl==="bbr"&&(d._protocol!=="TrustTunnel"||d.TrustTunnelQuic==="True")
+        if(k==="ShadowTlsPassword")return d.ShadowTlsVersion!=="1"
+        if(k==="HeaderType")return ["tcp","kcp","xhttp","grpc","quic"].includes(d.Network)||!!d.HeaderType
+        if(k==="RequestHost")return !["grpc","hysteria"].includes(d.Network)||!!d.RequestHost
+        if(k==="Extra")return d.Network==="xhttp"||!!d.Extra
+        if(k==="Flow"&&d._protocol==="Trojan")return !!d.Flow
+        if(k==="Flow")return d.StreamSecurity!=="none"&&["tcp","raw"].includes(d.Network)
+        if(["Cert","CertSha","AllowInsecure","EchConfigList","EchForceQuery"].includes(k)&&d.StreamSecurity==="reality")return false
+        if(k==="GeckoMinPacketSize"||k==="GeckoMaxPacketSize")return d.Obfs==="gecko"
+        if(["PublicKey","ShortId","SpiderX","Mldsa65Verify"].includes(k))return d.StreamSecurity==="reality"
+        if(["Cert","CertSha","Alpn","Sni","AllowInsecure","Fingerprint","EchConfigList","EchForceQuery"].includes(k)&&d.StreamSecurity==="none")return false
+        if(k==="SsPluginOptions")return !!d.SsPlugin
+    }
+    if(d.modeType===3){
+        if(k==="pacPreset")return d.strategy===0
+        if(k==="pacRuleUrl")return d.strategy===0&&d.pacPreset<3
+        if(k==="pacScriptPath")return d.strategy===0&&d.pacPreset===4
+        if(k==="bypass")return d.strategy===1||d.strategy===0&&d.pacPreset!==4
+        if(["handle","defaultProxy","bypassLan"].includes(k))return d.strategy===0&&d.pacPreset!==4
+    }
+    if(d.modeType===0){
+        if(["dnsHost","dnsProxy","handleOnlyDNS"].includes(k))return !!d.filterDNS
+        if(k==="icmpDelay")return !!d.filterICMP
+    }
+    if(d.modeType===2){
+        if(["iPv6Address","iPv6Gateway","iPv6PrefixLength"].includes(k))return !!d.enableIPv6
+        if(k==="dns")return !!d.useCustomDNS
+    }
+    return true
+}
+function copyRecipe(result){
+    if(!result){form.notice="请先选择自定义可执行文件";return}
+    root.clipboard(JSON.stringify({name:result.file,recipes:[result.recipe]}))
+    form.notice=(result.approved?"清单中已核准":"等待核准")+" · 已复制文件名和启动摘要"
+}
+function optionList(key,anchor){
+    if(key==="program"||key==="CliExecutable"){
+        const browse=()=>{
+            if(!bridge||!bridge.pick)return
+            let file=bridge.pick("app")
+            if(!file)return
+            if(file.includes("\n")){form.notice="一次只选一个程序";return}
+            change(key,file.toLowerCase())
+        }
+        if(options.programs?.length)menu([item("浏览 .exe…",browse),...options.programs.map(f=>item(f,()=>change(key,f)))],anchor)
+        else browse()
+        return
+    }
+    if(key==="pacScriptPath"){
+        let raw=bridge?.pick("pacContent")
+        if(!raw)return
+        let file=JSON.parse(raw)
+        if(!file.text||!file.text.includes("FindProxyForURL")){form.notice="请选择 128 KiB 以内的有效 UTF-8 PAC 脚本";return}
+        change("selectedPac",file);change(key,file.name);return
+    }
+    if(key==="ua"){
+        menu([item("跟随默认",()=>change(key,"")),...(options.agents||[]).map(a=>item(a.name,()=>change(key,a.value)))],anchor)
+        return
+    }
+    let values=[...new Set([...((options.presets||{})[key]||[]),...((options.custom||{})[key]||[])])]
+    menu(values.map(v=>item(v,()=>change(key,v))),anchor)
+}
+function editAgent(a){
+    const fields=[field("name","常用项名称"),field("value","User-Agent")]
+    if(a.name)fields.push(button("删除常用项",()=>confirmRemove("ua.delete",{original:a.name},a.name),true,true))
+    openEditor(a.name?"编辑常用 User-Agent":"新增常用 User-Agent",fields,{original:a.name||"",name:a.name||"",value:a.value||""},d=>submit("ua.save",d))
+}
+function agentsMenu(anchor){
+    menu([item("新增常用项",()=>editAgent({})),...(options.agents||[]).filter(a=>a.custom).map(a=>item(a.name,()=>editAgent(a)))],anchor)
+}
+function coreMenu(anchor){
+    menu([item("添加协议自定义核心",()=>menu((snap.protocols||[]).filter(t=>t!=="ExternalCli").map(t=>item(protocolLabel(t),()=>editTemplate({type:t}))),anchor)),
+        ...(options.cores||[]).map(c=>item((c.standard?"✓  ":"")+c.name+" · "+c.type,()=>editTemplate(c)))],anchor)
+}
+function editTemplate(c){
+    send("template.editor",{type:c.type,id:c.id||""},r=>{
+        let modes=["CLI 参数和配置模板","复用 Mihomo 配置","复用 sing-box 配置","复用 Xray 配置"]
+        let fields=[{kind:"note",label:"可浏览本地文件选取名称。仅运行核准目录中的匹配版本，复用模式留空使用对应的内置选择。"},field("name","名称"),field("standard","设为此协议的默认核心","flag"),
+            field("program","CLI 可执行文件","program"),choice("mode","启动模式",r.modes.map(i=>modes[i]),r.modes)]
+        const cli=f=>Object.assign(f,{show:d=>d.mode===0})
+        fields.push(cli(button("选择预设",()=>menu(r.presets.map(preset=>item(preset.name,()=>{
+            for(let k of ["args","config","ext"])change(k,preset[k])
+        }))))),cli(field("args","CLI 参数模板","memo")),cli(choice("ext","配置文件扩展名",r.extensions)),
+            cli(field("config","配置文件模板","memo")),cli({kind:"note",label:"占位符    "+r.tokens.map(s=>"{"+s+"}").join("  ")}),
+            button("检查启动授权 · 复制申请摘要",()=>send("template.preview",draft,res=>copyRecipe(res.approval))),
+            button("使用示例节点预览",()=>send("template.preview",draft,res=>{let old=schema.filter(f=>!f.preview);schema=old.concat([{kind:"note",label:res.preview,preview:true}]);Qt.callLater(()=>formScroll.contentY=Math.max(0,formScroll.contentHeight-formScroll.height))})))
+        if(c.id)fields.push(button("删除核心",()=>confirmRemove("template.delete",{id:c.id},c.name),true,true))
+        const d={};for(let k of ["id","type","name","standard","program","mode","args","config","ext"])d[k]=r[k]
+        openEditor("自定义核心 · "+c.type,fields,d,v=>submit("template.save",v))
+    })
+}
+function systemMaintenance(k,name){
+    send("maintenance.inspect",{kind:k},r=>{
+        const list=[{kind:"note",label:r.description}]
+        if(r.files.length)list.push({kind:"note",label:"所需组件    "+r.files.join("、")})
+        for(const reason of r.issues)list.push({kind:"note",label:reason})
+        if(r.ticket&&r.admin)list.push({kind:"note",label:"确认后 Windows 会单独请求管理员授权。"})
+        if(!r.ticket)list.push(button("检查本地组件",()=>componentCheck()))
+        openEditor(name,list,{},()=>{
+            if(!r.ticket){form.close();return}
+            submit("maintenance.run",{ticket:r.ticket})
+        },r.ticket?(k==="remove"?"确认卸载":"确认执行"):"关闭")
+    })
+}
+function configAction(option,anchor){
+    if(option.key==="cores")coreMenu(anchor)
+    else if(option.key==="agents")agentsMenu(anchor)
+    else if(option.kind==="maintenance")systemMaintenance(option.key,option.label)
+    else configure(option.label,option.items||[option])
+}

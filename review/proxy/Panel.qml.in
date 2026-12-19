@@ -1,0 +1,314 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+Item {
+    id: root
+    property var bridge: null
+    property var paletteTokens: ({})
+    property int tab: 0
+    property bool choosing: false
+    property var checkedIds: []
+    property var snapshotFallback: ({
+        fixture:true,online:false,nodeId:"local",activeId:"",latencyMs:-1,
+        nodes:[{name:"本地示例",type:"SOCKS",group:"手动添加",delay:-1,id:"local",count:1}],
+        scenes:[{name:"周末观影",id:"demo",node:"local",icon:"video",modes:["movie"],pin:true}],
+        modes:[{name:"同步观影",id:"movie",type:0,group:"内置",apps:["CineSync.exe","PotPlayer.exe"]}],modeIds:["movie"]
+    })
+    readonly property var snap: bridge ? (bridge.snapshot || {}) : snapshotFallback
+    readonly property var nodes:snap.nodes||[]
+    readonly property var scenes:snap.scenes||[]
+    readonly property var modes:snap.modes||[]
+    readonly property var settings:snap.settings||({})
+    readonly property var subs:snap.subscriptions||[]
+    readonly property var selectedNode:find(nodes,snap.nodeId)
+    readonly property var activeScene:find(scenes,snap.activeId)
+    readonly property bool sidebarConnected:!!snap.online
+    readonly property int latencyMs:sidebarConnected && selectedNode.id === snap.nodeId && snap.latencyMs>=0 ? snap.latencyMs : -1
+    readonly property string sidebarLatencyText:latencyMs>=0 ? latencyMs+" ms" : ""
+    readonly property url moduleIcon:"/*LOGO*/"
+    readonly property bool light:paletteTokens.theme==="light"
+    readonly property color accent:paletteTokens.accent||(light?"#1664c7":"#60acff")
+    readonly property color background:light?"#f3f5f8":"#0e1014"
+    readonly property color barColor:light?"#eceff3":"#121419"
+    readonly property color surface:light?"#ffffff":"#161920"
+    readonly property color fieldFill:light?"#f1f4f7":"#0b0d11"
+    readonly property color raised:light?"#e9edf2":"#1f232c"
+    readonly property color hover:light?"#e1e6ed":"#272c36"
+    readonly property color ink:light?"#1c2534":"#eef1f6"
+    readonly property color muted:light?"#536073":"#9aa3b2"
+    readonly property color line:light?"#d3dae3":"#2a2f3a"
+    readonly property color selected:Qt.tint(surface,Qt.rgba(accent.r,accent.g,accent.b,light ? .13:.18))
+    readonly property color green:light?"#08784d":"#5fd69a"
+    readonly property color red:light?"#b5323e":"#ff9386"
+    readonly property bool stacked:width<740
+    readonly property var names:["概览","场景","节点","模式","连接","下载","日志","关于","设置"]
+    readonly property var types:["进程模式","网络共享","路由规则","网页代理"]
+    readonly property var sceneSymbols:({gamepad:"\uE7FC",globe:"\uE774",compass:"\uE826",console:"\uE990",tools:"\uE90F",chat:"\uE8BD",video:"\uE7F4",music:"\uE8D6",work:"\uE821",speed:"\uEC4A",flash:"\uE945",lock:"\uE72E",home:"\uE80F",desktop:"\uE7F8",mobile:"\uE8EA",cloud:"\uE753"})
+    readonly property bool waiting:!!bridge && !!bridge.busy
+    // The pipe is single-flight. Passive snapshots must not dim interactive controls.
+    property bool passivePoll:false
+    property var pendingClick:null
+    readonly property bool actionBusy: (waiting && !passivePoll) || pendingClick!==null
+    onVisibleChanged: if(!visible)pendingClick=null
+    onBridgeChanged: {pendingClick=null;passivePoll=false}
+    onTabChanged:pendingClick=null
+    onAwakeChanged:if(!awake)pendingClick=null
+    function whenIdle(run){
+        if(actionBusy)return
+        if(!waiting){run();return}
+        if(passivePoll)pendingClick={run:run,stamp:Date.now(),target:powerTarget(),original:originalRunning,
+                                     editing:form.opened,commit:onSave,values:draft}
+    }
+    function saveEditor(){
+        whenIdle(()=>{if(form.opened&&onSave)onSave(draft)})
+    }
+    property string errorMessage: ""
+    property string toast: ""
+    property var afterReply:null
+    property int requestNumber:-1
+    property int now:Math.floor(Date.now()/1000)
+    readonly property string serviceVersion:"1.0.0"
+    property int selectedPage:0
+    property bool recent:false
+    property string search:""
+    property string group:""
+    property int orderBy:0
+    property int sortDir:0
+    property int sourceIndex:0
+    property int lastIndex:-1
+    property var menuActions:[]
+    readonly property bool menuVisible:menuBox.opened
+    readonly property bool managementOnly:originalRunning
+    signal sessionChanged()
+    property bool openedSetup:false
+    onSnapChanged:if(snap.nodes&&!openedSetup&&bridge){
+        openedSetup=true
+        if(!snap.fixture&&!snap.settings?.onboarding&&!snap.nodes.length)Qt.callLater(()=>wizard(0))
+        else if(!snap.fixture&&snap.settings?.autoStart&&!snap.original&&!snap.online)startupTimer.restart()
+    }
+    focus:true
+    function find(list,id){return list.find(x=>x.id===id)||({})}
+    function modeText(ids){return (ids||[]).map(x=>find(modes,x).name||display("模式已移除")).join(" + ")}
+    function nodeText(id){return find(nodes,id).name||display("节点已移除")}
+    function latency(v){return v===-3?"需核心":v===-2?"超时":v>=0?v+" ms":"—"}
+    function elapsed(t){return [Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(v=>String(v).padStart(2,"0")).join(":")}
+    function clipboard(text){if(bridge&&bridge.copy)bridge.copy(text);else notify("宿主暂未提供剪贴板接口")}
+    function notify(text){toast=text;clearToast.restart()}
+    function navigate(i){
+        selectedPage=0;search="";group="";checkedIds=[];lastIndex=-1;sourceIndex=0;sortDir=0;choosing=false;tab=i
+        scroll.contentY=0;root.forceActiveFocus()
+    }
+    function send(action,payload,callback){
+        if(!bridge){notify("未连接本地服务");return -1}
+        if(waiting)return -1
+        // request() signals busy synchronously, before returning its identifier.
+        passivePoll=action==="runtime.poll"||action==="download.poll"||action==="probe.poll"
+        let id=bridge.request(action,payload||{})
+        if(id<=0){passivePoll=false;notify(id===-2?"数据量过大，请分批操作":"服务尚未就绪");return id}
+        requestNumber=id;afterReply=callback||null;if(action!=="runtime.poll")errorMessage=""
+        return id
+    }
+    function handleReply(id,ok,r){
+        if(id!==requestNumber)return
+        let fn=afterReply;afterReply=null;requestNumber=-1
+        let intent=pendingClick
+        passivePoll=false
+        pendingClick=null
+        if(!ok){pacQueue=[];errorMessage=r.message||"请求失败";if(form.opened)form.notice=errorMessage;return}
+        if(fn)fn(r)
+        else if(r.message)notify(r.message)
+        sessionChanged()
+        if(intent && !waiting && bridge && bridge.ready && visible && awake &&
+           originalRunning===intent.original && form.opened===intent.editing &&
+           (!intent.editing||(onSave===intent.commit&&draft===intent.values)) &&
+           Date.now()-intent.stamp<2000 && powerTarget()===intent.target)intent.run()
+    }
+    Connections {
+        target: root.bridge
+        ignoreUnknownSignals:true
+        function onPowerChanged(awake){root.onPower(awake)}
+        function onCompleted(id,ok,result){root.handleReply(id,ok,result)}
+    }
+    Timer {id:clearToast;interval:2100;onTriggered:root.toast=""}
+    Timer {interval:1000;running:root.sidebarConnected;repeat:true;onTriggered:root.now=Math.floor(Date.now()/1000)}
+    component Txt: Text {
+        font.family:"Microsoft YaHei UI";font.pixelSize:13;color:root.ink
+        textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
+    }
+    component H: Txt {font.weight:Font.DemiBold;font.pixelSize:15}
+    component Muted: Txt {color:root.muted;font.pixelSize:12}
+    component Glyph: Txt {font.family:"Segoe MDL2 Assets";font.pixelSize:16;color:root.accent}
+    component Card: Rectangle {color:root.surface;radius:10;border.color:root.line;Layout.fillWidth:true}
+    component Btn: Button {
+        id:btn
+        property bool primary:false
+        property bool flatStyle:false
+        property bool chosen:false
+        property bool danger:false
+        property bool alignLeft:false
+        property string glyph:""
+        property color tint: danger?root.red:primary?(root.light?"white":"#071e35"):chosen?root.accent:root.ink
+        font.family:"Microsoft YaHei UI";font.pixelSize:13
+        implicitWidth:Math.max(29,txt.implicitWidth+(glyph?glyphText.implicitWidth+7:0)+leftPadding+rightPadding)
+        implicitHeight:32;leftPadding:flatStyle?7:12;rightPadding:leftPadding;padding:4
+        opacity:enabled?1:.45;hoverEnabled:true
+        contentItem:RowLayout{
+            spacing:btn.glyph?7:0
+            Glyph{id:glyphText;text:btn.glyph;visible:text!=="";color:btn.tint;font.pixelSize:15}
+            Txt{id:txt;text:root.display(btn.text);Layout.fillWidth:true;color:btn.tint;font:btn.font;horizontalAlignment:btn.alignLeft?Text.AlignLeft:Text.AlignHCenter}
+        }
+        background:Rectangle{
+            radius:6;color:btn.down?root.selected:btn.primary?root.accent:btn.chosen?root.selected:btn.hovered?root.hover:btn.flatStyle?"transparent":root.raised
+            Behavior on color {ColorAnimation{duration:105}}
+            border.color:btn.visualFocus?root.accent:btn.flatStyle||btn.primary?"transparent":root.line
+        }
+    }
+    component Input: TextField {
+        implicitHeight:32;implicitWidth:160
+        padding:8;color:root.ink;placeholderTextColor:root.muted
+        font.family:"Microsoft YaHei UI";font.pixelSize:13;selectByMouse:true
+        selectionColor:root.accent;selectedTextColor:root.background
+        background:Rectangle {color:root.fieldFill;radius:6;border.color:parent.activeFocus?root.accent:root.line}
+    }
+    component Pick: ComboBox {
+        id:pick
+        implicitHeight:32;implicitWidth:155
+        font.family:"Microsoft YaHei UI";font.pixelSize:13
+        contentItem: Txt{text:root.display(pick.displayText);leftPadding:8;rightPadding:18}
+        indicator:Glyph{x:pick.width-21;y:(pick.height-height)/2;text:"\uE70D";font.pixelSize:11;color:root.muted}
+        background:Rectangle{radius:6;color:root.fieldFill;border.color:pick.activeFocus?root.accent:root.line}
+        delegate:ItemDelegate{
+            required property var modelData
+            width:pick.width
+            contentItem:Txt{text:root.display(String(parent.modelData))}
+            background:Rectangle{color:parent.hovered?root.selected:root.surface}
+        }
+        popup: Popup {
+            y:pick.height+2;width:pick.width;implicitHeight:Math.min(280,contentItem.implicitHeight+8);padding:4
+            background:Rectangle{color:root.surface;radius:8;border.color:root.line}
+            contentItem:ListView{clip:true;implicitHeight:contentHeight;model:pick.popup.visible?pick.delegateModel:null;currentIndex:pick.highlightedIndex;ScrollBar.vertical:ScrollBar{}}
+        }
+    }
+    component Tick:CheckBox {
+        id:tick;implicitHeight:31;spacing:7;leftPadding:2
+        indicator:Rectangle{
+            width:16;height:16;radius:4;x:2;y:(tick.height-16)/2
+            color:tick.checked?root.accent:root.barColor;border.color:tick.activeFocus?root.accent:root.muted
+            Glyph{anchors.centerIn:parent;text:"\uE73E";visible:tick.checked;color:root.background;font.pixelSize:12}
+        }
+        contentItem:Txt{text:root.display(tick.text);leftPadding:23}
+    }
+    function item(label,fn,enabled=true,danger=false){return {label:label,run:fn,enabled:enabled,danger:danger}}
+    function menu(entries,anchor){
+        menuActions=entries.filter(x=>x)
+        let pt=anchor?anchor.mapToItem(root,0,anchor.height):Qt.point(pointer.point.position.x,pointer.point.position.y)
+        menuBox.x=Math.max(5,Math.min(pt.x,width-menuBox.width-6))
+        menuBox.y=Math.max(5,Math.min(pt.y,height-menuBox.height-6))
+        menuBox.open();menuList.currentIndex=0;menuList.forceActiveFocus()
+    }
+    HoverHandler {id:pointer}
+    Popup {
+        id:menuBox;objectName:"actions";padding:5;z:100;focus:true
+        width:menuActions.length>12?378:207;height:Math.min(root.height-15,Math.ceil(menuActions.length/(width>300?2:1))*34+12)
+        background:Rectangle{radius:10;color:root.surface;border.color:root.line}
+        contentItem:GridView{
+            id:menuList;clip:true;model:menuActions;cellWidth:width>300?width/2:width;cellHeight:34
+            Keys.onReturnPressed:if(currentItem)currentItem.clicked()
+            delegate:Btn{
+                required property var modelData
+                width:menuList.cellWidth;flatStyle:true;alignLeft:true;text:modelData.label
+                enabled:modelData.enabled;danger:modelData.danger;chosen:GridView.isCurrentItem&&activeFocus
+                onClicked:{const f=modelData.run;menuBox.close();if(enabled)f()}
+            }
+        }
+    }
+    Rectangle{anchors.fill:parent;color:root.background;z:-1}
+    Rectangle {
+        id:nav;width:parent.width;height:56;color:root.background
+        Flickable {
+            id:navStrip
+            anchors.fill:parent;anchors.margins:8;clip:true
+            contentHeight:height;contentWidth:links.implicitWidth;boundsBehavior:Flickable.StopAtBounds
+            function ensureActive(){
+                const item=choices.itemAt(root.tab)
+                if(!item)return
+                contentX=Math.max(0,Math.min(contentWidth-width,Math.max(item.x+item.width-width+4,Math.min(contentX,item.x-4))))
+            }
+            Connections{target:root;function onTabChanged(){navStrip.ensureActive()}}
+            onWidthChanged:Qt.callLater(ensureActive)
+            Row {
+                id:links;spacing:4
+                Repeater{
+                    id:choices;model:root.names
+                    delegate:Btn{
+                        id:navcell
+                        required property string modelData
+                        required property int index
+                        objectName:"page"+index;height:36;y:2
+                        width:Math.max(54,implicitWidth);leftPadding:12
+                        text:modelData;chosen:root.tab===index;flatStyle:true
+                        tint:chosen?root.accent:root.muted
+                        font.weight:chosen?Font.DemiBold:Font.Normal
+                        glyph:index===8?"\uE713":""
+                        onClicked:root.navigate(index)
+                    }
+                }
+            }
+            ScrollBar.horizontal:ScrollBar{height:3;policy:ScrollBar.AsNeeded}
+        }
+        Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:1;color:root.line}
+    }
+    Flickable {
+        id:scroll;anchors{left:parent.left;right:parent.right;top:priorityBanner.bottom;bottom:foot.top}
+        clip:true;contentWidth:width;contentHeight:pageLoader.height+32;boundsBehavior:Flickable.StopAtBounds
+        ScrollBar.vertical:ScrollBar{policy:ScrollBar.AsNeeded}
+        Loader{
+            id:pageLoader;x:16;y:16;width:Math.max(0,parent.width-32)
+            sourceComponent:[overview,wall,table,table,connectionsPage,downloadsPage,logPage,aboutPage,settingsPage][root.tab]
+        }
+    }
+    Item {
+        id:foot;height:40;anchors {bottom:parent.bottom;left:parent.left;right:parent.right}
+        RowLayout{
+            anchors.fill:parent;anchors.leftMargin:18;anchors.rightMargin:18;spacing:7
+            Glyph{text:"\uEA18";color:root.muted;font.pixelSize:13}
+            Muted{Layout.maximumWidth:root.width*0.5;text:root.sidebarConnected?(root.snap.activeEffect||root.display("代理范围"))+" · "+root.scope():root.display("未启用代理")}
+            Btn{flatStyle:true;text:(root.snap.connections||[]).length+" "+root.display("个连接")+"  ›";font.pixelSize:12;tint:root.accent;onClicked:root.navigate(4)}
+            Item{Layout.fillWidth:true}
+            Muted{text:root.display(root.actionBusy?"处理中…":!root.bridge?"离线预览":root.snap.fixture?"隔离测试 · 模拟流量":"本地配置")}
+        }
+    }
+    Rectangle{
+        z:4;visible:msg.text!=="";color:root.surface;border.color:failure?root.red:root.accent;radius:8
+        property bool failure:!!root.errorMessage||!!(root.bridge&&root.bridge.error)
+        width:Math.min(root.width-16,msg.implicitWidth+retry.width+40);height:40
+        anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:4
+        Txt{id:msg;anchors{left:parent.left;leftMargin:12;right:retry.left;verticalCenter:parent.verticalCenter}
+            text:(root.bridge&&root.bridge.error)||root.errorMessage||root.toast;color:parent.failure?root.red:root.accent}
+        Btn{id:retry;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;flatStyle:true
+            text:root.bridge&&root.bridge.error?"重新连接":"×"
+            onClicked:{root.errorMessage="";root.toast="";if(root.bridge&&root.bridge.error)root.bridge.restart()}}
+    }
+    Repeater{
+        model:root.scenes.filter(s=>!!s.hotkey)
+        delegate:Item{
+            required property var modelData
+            Shortcut{
+                sequence:parent.modelData.hotkey;context:Qt.WindowShortcut
+                enabled:!root.originalRunning&&!form.opened&&root.visible&&(!root.bridge||!root.bridge.trayAvailable||root.snap.fixture)
+                onActivated:root.sceneCommand(parent.modelData)
+            }
+        }
+    }
+    /*Runtime*/
+    /*Sharing*/
+    /*Language*/
+    /*Overview*/
+    /*Tables*/
+    /*Editors*/
+    /*RuleList*/
+    /*Downloads*/
+    /*Preferences*/
+    /*Extras*/
+}

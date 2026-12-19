@@ -1,0 +1,92 @@
+function shareOptions(args){
+    function value(key){let i=args.indexOf(key);return i<0?"":args[i+1]}
+    let preset=value("--preset")
+    return {preset:["uu","n","u","netease"].includes(preset)?"uu":preset?"tencent":"",
+        source:value("--source"),publish:value("--publish"),mtu:value("--mtu"),
+        udp:args.includes("--force-associate-destination")?1:args.includes("--force-associate-bind-address")?2:0,
+        verbosity:args.includes("-vv")?2:args.includes("-v")?1:0}
+}
+function shareCommand(d){
+    let a=d.preset?["--preset",d.preset]:["--source",String(d.source||"").trim()]
+    if(!d.preset&&d.publish)a.push("--publish",d.publish.trim())
+    if(d.mtu)a.push("--mtu",d.mtu.trim())
+    if(d.udp)a.push(d.udp===1?"--force-associate-destination":"--force-associate-bind-address")
+    if(d.verbosity)a.push(d.verbosity===1?"-v":"-vv")
+    return a.join(" ")
+}
+function editShareOptions(){
+    const before={title:form.heading,data:draft,fields:schema,commit:onSave,caption:form.submitLabel}
+    const back=arg=>openEditor(before.title,before.fields,Object.assign({},before.data,{argument:arg}),before.commit,before.caption)
+    const edit=args=>openEditor("网络共享 · 高级参数",[
+        choice("preset","共享预设",["网易 UU","腾讯","自定义设备地址"],["uu","tencent",""]),
+        field("source","来源 IPv4 或 CIDR","text",{show:d=>!d.preset}),
+        field("publish","ARP 发布地址（可选）","text",{show:d=>!d.preset}),
+        field("mtu","MTU（留空跟随网卡）"),
+        choice("udp","UDP 关联方式",["自动","强制使用目标地址","强制使用返回的绑定地址"],[0,1,2]),
+        choice("verbosity","控制台输出",["标准","详细","更详细"],[0,1,2]),
+        {kind:"note",label:"启动后将显示设备需要填写的 IP、掩码、网关和 MTU。出口网卡与上游由当前场景确定。"},
+        button("返回模式编辑",()=>back(before.data.argument))
+    ],shareOptions(args),d=>{
+        const argument=shareCommand(d)
+        send("share.parse",{argument:argument},r=>back(r.args.join(" ")))
+    },"应用参数")
+    if(!draft.argument)edit(["--preset","uu"])
+    else send("share.parse",{argument:draft.argument},r=>edit(r.args))
+}
+readonly property string shareSession:snap.consoleSession||""
+property alias shareWindow:shareConsole
+function showShareConsole(){
+    if(!shareSession)return
+    shareConsole.showNormal()
+    if(!bridge||!bridge.test)shareConsole.raise()
+    shareConsole.requestActivate()
+}
+onShareSessionChanged:{
+    if(!shareSession){shareConsole.hide();shareConsole.freeze=false;shareConsole.saved="";shareSearch.text=""}
+    else{shareConsole.freeze=false;shareSearch.text="";Qt.callLater(showShareConsole)}
+}
+Window{
+    id:shareConsole
+    visible:false
+    transientParent:root.Window.window
+    title:"网络代理 · 共享控制台"
+    color:root.background
+    width:660;height:414;minimumWidth:520;minimumHeight:300
+    property bool freeze:false
+    property string saved:""
+    readonly property string lines:(root.snap.consoleOutput||[]).join("\n")
+    onClosing:e=>{e.accepted=false;hide()}
+    ColumnLayout{
+        anchors.fill:parent;anchors.margins:16;spacing:12
+        RowLayout{
+            H{text:root.display("共享控制台")}
+            Txt{text:"pcap2socks";color:root.muted;Layout.fillWidth:true}
+            Rectangle{width:7;height:7;radius:4;color:root.green}
+            Txt{text:root.display(root.snap.fixture?"隔离演示":"共享中");color:root.green}
+        }
+        RowLayout{
+            Input{id:shareSearch;placeholderText:root.display("筛选输出");Layout.fillWidth:true}
+            Btn{text:shareConsole.freeze?"继续":"暂停";onClicked:{shareConsole.saved=shareConsole.lines;shareConsole.freeze=!shareConsole.freeze}}
+            Btn{text:"复制";onClicked:root.clipboard(shareText.selectedText||shareText.text)}
+            Btn{text:"清空";onClicked:root.send("console.clear",{},()=>shareConsole.saved="")}
+        }
+        ScrollView{
+            id:shareScroll
+            Layout.fillWidth:true;Layout.fillHeight:true
+            background:Rectangle{color:root.surface;radius:9;border.color:root.line}
+            TextArea{
+                id:shareText
+                readOnly:true;selectByMouse:true;textFormat:Text.PlainText
+                font.family:"Consolas";font.pixelSize:15;color:root.ink;padding:14
+                selectedTextColor:root.ink;selectionColor:root.selected
+                text:(shareConsole.freeze?shareConsole.saved:shareConsole.lines).split("\n").filter(line=>line.toLowerCase().includes(shareSearch.text.toLowerCase())).join("\n")
+                onTextChanged:if(!shareConsole.freeze)cursorPosition=length
+                background:null
+            }
+        }
+        RowLayout{
+            Muted{text:root.display("关闭窗口会保留共享，可在日志页重新打开");Layout.fillWidth:true}
+            Btn{text:"断开场景";danger:true;onClicked:root.send("stop",{})}
+        }
+    }
+}

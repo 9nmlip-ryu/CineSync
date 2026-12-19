@@ -1,0 +1,261 @@
+readonly property bool nodeTab:tab===2
+readonly property var tableData:nodeTab?nodes:modes
+readonly property var visibleItems:{
+    let q=search.toLowerCase()
+    let list=tableData.filter(x=>(!group||x.group===group)&&[x.name,x.type,x.group,x.core,...(x.apps||[])].join(" ").toLowerCase().includes(q)&&
+        (nodeTab||!sourceIndex||(sourceIndex===1&&x.builtin)||(sourceIndex===2&&x.update)||(sourceIndex===3&&x.modified)||(sourceIndex===4&&!x.builtin)))
+    function val(x){return [x.name,x.core,x.delay<0?999999:x.delay][orderBy]}
+    if(sortDir)list.sort((a,b)=>(val(a)<val(b)?-1:val(a)>val(b)?1:0)*sortDir)
+    return list
+}
+function selectIndex(i,modifiers){
+    const id=visibleItems[i].id
+    if((modifiers&Qt.ShiftModifier)&&lastIndex!==-1)
+        checkedIds=visibleItems.slice(Math.min(i,lastIndex),Math.max(i,lastIndex)+1).map(n=>n.id)
+    else checkedIds=checkedIds.includes(id)?checkedIds.filter(k=>k!==id):checkedIds.concat([id])
+    lastIndex=i;forceActiveFocus()
+}
+function editItem(n,copy=false){if(nodeTab)editNode(n);else editMode(n,copy)}
+function removeSelected(ids){
+    let refs=scenes.filter(s=>nodeTab?ids.includes(s.node):s.modes.some(k=>ids.includes(k))).length
+    confirmRemove(nodeTab?"node.delete":"mode.delete",{ids:ids},ids.length+" 项"+(refs?"，有 "+refs+" 个场景需要重新选择":""))
+}
+function probe(ids,kind=""){
+    if(!kind)kind=({"智能混合":"hybrid","TCPing":"tcp","ICMPing":"icmp","URL-Test":"url"})[root.prefs.method]||"hybrid"
+    if(snap.probing)send("probe.cancel",{})
+    else send("probe.begin",{ids:ids,kind:kind})
+}
+Timer{
+    interval:300;running:!!root.snap.probing;repeat:true
+    onTriggered:if(!root.waiting)root.send("probe.poll",{})
+}
+Timer{
+    interval:Math.min(2147483647,Math.max(1000,Number(root.prefs.interval||0)*1000))
+    repeat:true
+    running:root.liveProfile&&root.sidebarConnected&&!root.originalRunning&&!!root.snap.nodeId&&Number(root.prefs.interval)>0
+    onTriggered:{
+        if(root.waiting||root.snap.probing||root.task||root.editor.opened||!root.bridge.ready)return
+        root.probe([root.snap.nodeId])
+    }
+}
+function share(ids,qr=false){
+    send("node.share",{ids:ids,qr:qr},r=>{
+        if(qr)openEditor("节点二维码",[{kind:"image",key:"img"}],{img:r.image},()=>{root.clipboard(r.text);form.close()},"复制分享链接")
+        else {root.clipboard(r.text);notify("分享链接已复制")}
+    })
+}
+function assignCore(ids,control){
+    const list=coreChoices(ids.map(id=>find(nodes,id).type))
+    menu(list.map(c=>item(c.name,()=>send("node.core",{ids:ids,core:c.id}))),control)
+}
+function rowActions(n,anchor){
+    const batch=checkedIds.length>1&&checkedIds.includes(n.id)
+    let ids=batch?checkedIds.slice():[n.id]
+    let entries=batch?[]:[item("编辑",()=>editItem(n))]
+    if(nodeTab){
+        const normal=n.type!=="ExternalCli"||batch
+        if(normal)entries.unshift(item(batch?"测速所选":"测速",()=>probe(ids)))
+        if(normal)entries.push(item("指定核心  ›",()=>assignCore(ids,anchor)),item("复制分享链接",()=>share(ids)))
+        if(!batch&&normal)entries.push(item("二维码",()=>share(ids,true)))
+        if(!batch&&normal)entries.push(item("测 NAT",()=>testNat(n),!originalRunning))
+    }else if(!batch)entries.push(item("创建副本",()=>editItem(n,true)),item("打开文件",()=>readMode(n)),item("导出模式",()=>send("mode.read",{id:n.id},r=>{if(bridge&&bridge.saveMode&&bridge.saveMode(n.name,JSON.stringify(r,null,2)))notify("已导出模式")})),item("打开所在目录",()=>openDirectory("mode")))
+    if(batch)entries.push(item("取消选择",()=>checkedIds=[]))
+    entries.push(item(batch?"删除所选 ("+ids.length+")":"删除",()=>removeSelected(ids),true,true))
+    menu(entries,anchor)
+}
+function groupActions(g,btn){
+    const s=subs.find(x=>x.name===g)
+    const ids=nodes.filter(x=>x.group===g).map(x=>x.id)
+    let entries=[item("重命名分组",()=>openEditor("重命名分组",[field("name","分组名称")],{name:g},d=>submit("group.rename",{group:g,name:d.name},()=>group=d.name)))]
+    if(s){
+        entries.unshift(item("更新",()=>updateSub(s.id,false),s.enabled))
+        entries.push(item("编辑",()=>editSub(s)),item("复制链接",()=>send("sub.copy",{id:s.id},r=>root.clipboard(r.text))),
+            item("删除订阅",()=>confirmRemove("sub.delete",{id:s.id},g+" 及 "+ids.length+" 个节点"),true,true))
+    }else entries.push(item("测速",()=>probe(ids)),item("删除分组",()=>removeSelected(ids),true,true))
+    menu(entries,btn)
+}
+function importNodes(kind){
+    if(!bridge||!bridge.pick)return
+    const text=bridge.pick(kind)
+    if(!text)return
+    const returnToWizard=guiding
+    const groupName=kind==="yaml"?"Clash 导入":"剪贴板导入"
+    const types=Array.from(new Set((options.cores||[]).map(x=>x.type)))
+    const save=d=>send("node.import",{text:text,group:groupName,selections:d},r=>{form.close();notify(r.message);if(returnToWizard)Qt.callLater(()=>wizard(0))})
+    if(types.length)openEditor("按协议指定核心",types.map(t=>coreField(t)),{},save,"导入")
+    else save({})
+}
+function addMenu(btn){
+    menu((snap.protocols||[]).map(t=>item(protocolLabel(t),()=>editNode({type:t}))),btn)
+}
+function speedMenu(btn,kind){
+    const entries=[visibleItems,nodes].map((list,i)=>item((i?"全部节点":"当前列表")+" ("+list.length+")",()=>probe(list.map(x=>x.id),kind)))
+    menu(entries,btn)
+}
+function updateSub(id,via){
+    if(via&&originalRunning){notify(originalNotice);return}
+    if(via&&!sidebarConnected&&liveProfile){
+        const choices=nodes.filter(n=>n.type!=="ExternalCli")
+        if(!choices.length){notify("需要可用的节点或核准的核心");return}
+        openEditor("选择临时代理节点",[field("node","节点","single",{items:choices})],{node:choices[0].id},
+            d=>submit("sub.update",{id:id,via:"proxy",proxyId:d.node}),"更新")
+        return
+    }
+    send("sub.update",{id:id,via:via?"proxy":"direct"})
+}
+function subMenu(id,btn){menu([item("直连更新"+(id?"":"全部订阅"),()=>updateSub(id,false)),item("通过代理更新"+(id?"":"全部订阅"),()=>updateSub(id,true))],btn)}
+function protocolLabel(t){return ({HTTP:"HTTP / HTTPS",SOCKS:"SOCKS5",ExternalCli:"External CLI",ShadowsocksR:"ShadowsocksR (SSR)"})[t]||t||""}
+function order(i){sortDir=orderBy!==i?1:sortDir===1?-1:sortDir===-1?0:1;orderBy=i}
+function header(t,i){return t+(sortDir&&orderBy===i?(sortDir>0?" ↑":" ↓"):"")}
+function tableKey(e){
+    if(form.opened||menuBox.opened||![2,3].includes(tab))return
+    if((e.modifiers&Qt.ControlModifier)&&e.key===Qt.Key_A)checkedIds=visibleItems.map(n=>n.id)
+    else if(e.key===Qt.Key_Escape)checkedIds=[]
+    else if(e.key===Qt.Key_Delete&&checkedIds.length)removeSelected(checkedIds)
+    else if([Qt.Key_Enter,Qt.Key_Return].includes(e.key)&&checkedIds.length===1)editItem(find(tableData,checkedIds[0]))
+    else if([Qt.Key_Up,Qt.Key_Down].includes(e.key)&&visibleItems.length){
+        let index=Math.max(0,Math.min(visibleItems.length-1,lastIndex+(e.key===Qt.Key_Up?-1:1)))
+        if(!(e.modifiers&Qt.ShiftModifier))checkedIds=[]
+        selectIndex(index,e.modifiers)
+    }else if(e.key===Qt.Key_Menu&&checkedIds.length===1)rowActions(find(tableData,checkedIds[0]))
+    else return
+    e.accepted=true
+}
+Keys.onPressed:e=>tableKey(e)
+component Category:Btn{
+    flatStyle:true;alignLeft:true;Layout.fillWidth:true
+    implicitHeight:37
+}
+Component{
+    id:table
+    ColumnLayout{
+        spacing:13
+        RowLayout{
+            spacing:7
+            H{font.pixelSize:21;text:root.display(root.nodeTab?"节点":"模式");Layout.fillWidth:true}
+            Btn{glyph:"\uE896";text:root.nodeTab?"导入  ﹀":"从文件导入"
+                onClicked:root.nodeTab?root.menu([item("一键导入原版 Netch",()=>chooseLegacy()),item("从剪贴板",()=>importNodes("clipboard")),item("从 Clash YAML 文件",()=>importNodes("yaml"))],this):root.importMode()}
+            Btn{text:root.nodeTab?"更新订阅  ﹀":"网页代理";glyph:root.nodeTab?"\uE72C":"\uE710";enabled:!root.nodeTab||root.subs.some(s=>s.enabled)
+                onClicked:root.nodeTab?root.subMenu("",this):root.editMode({type:3})}
+            Btn{text:root.nodeTab?"订阅":"路由规则";glyph:"\uE710";onClicked:root.nodeTab?root.editSub({}):root.editMode({type:2})}
+            Btn{objectName:"addTableItem";text:root.nodeTab?"节点  ﹀":"进程模式";glyph:"\uE710";primary:true
+                onClicked:root.nodeTab?root.addMenu(this):root.editMode({type:0})}
+        }
+        RowLayout{
+            spacing:14;Layout.alignment:Qt.AlignTop
+            ColumnLayout{
+                Layout.preferredWidth:155;Layout.maximumWidth:160;Layout.alignment:Qt.AlignTop;spacing:5
+                Category{text:(root.nodeTab?"全部节点":"全部模式")+"      "+root.tableData.length;glyph:"\uE8FD";chosen:!root.group;onClicked:{root.group="";root.checkedIds=[]}}
+                Repeater{
+                    model:{
+                        let subs=root.subs.map(s=>s.name),items=[...new Set(root.tableData.map(n=>n.group))]
+                        if(!root.nodeTab)return items.map(name=>({name:name,section:"分组"}))
+                        return subs.map(name=>({name:name,section:"订阅"})).concat(
+                            items.filter(n=>!subs.includes(n)&&n!=="手动添加").map(name=>({name:name,section:"本地导入"})),[{name:"手动添加",section:"本地"}])
+                    }
+                    delegate:ColumnLayout{
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth:true
+                        Muted{visible:index===0||parent.modelData.section!==parent.parent.children[index].modelData?.section;text:"  "+modelData.section;Layout.topMargin:9}
+                        Category{
+                            text:modelData.name+"   "+root.tableData.filter(n=>n.group===modelData.name).length
+                            chosen:root.group===modelData.name;glyph:"\uE8B7"
+                            onClicked:{root.group=modelData.name;root.checkedIds=[];root.search="";root.lastIndex=-1}
+                            TapHandler{acceptedButtons:Qt.RightButton;onTapped:if(root.nodeTab&&modelData.name!=="手动添加")root.groupActions(modelData.name)}
+                        }
+                    }
+                }
+            }
+            ColumnLayout{
+                Layout.alignment:Qt.AlignTop;Layout.fillWidth:true;spacing:11
+                RowLayout{
+                    visible:root.nodeTab&&root.group!==""&&root.group!=="手动添加"
+                    property var sub:root.subs.find(x=>x.name===root.group)
+                    H{text:root.group;Layout.fillWidth:true}
+                    Muted{Layout.maximumWidth:224;text:parent.sub?root.subStatus(parent.sub):""}
+                    Btn{visible:!!parent.sub;enabled:!!parent.sub?.enabled;text:"更新";onClicked:root.updateSub(parent.sub.id,false)}
+                    Btn{visible:!!parent.sub;enabled:!!parent.sub?.enabled;text:"﹀";onClicked:root.subMenu(parent.sub.id,this)}
+                    Btn{glyph:"\uE712";flatStyle:true;onClicked:root.groupActions(root.group,this)}
+                }
+                RowLayout{
+                    Input{objectName:"search";Layout.fillWidth:true;text:root.search;placeholderText:root.display(root.nodeTab?"筛选节点":"搜索模式或程序名，例如 steam.exe")
+                        onTextEdited:{root.search=text;root.checkedIds=[];root.lastIndex=-1}}
+                    Repeater{
+                        model:root.nodeTab?["URL 测速","TCP 延迟"]:[]
+                        delegate:RowLayout{
+                            id:tests
+                            required property string modelData
+                            required property int index
+                            spacing:1
+                            Btn{text:!!root.snap.probing&&(tests.index?root.snap.probing==="tcp":root.snap.probing!=="tcp")?"停止测速":tests.modelData;glyph:"\uEC3F";onClicked:root.probe(root.visibleItems.map(x=>x.id),tests.index?"tcp":"url")}
+                            Btn{glyph:"\uE70D";leftPadding:3;rightPadding:3;onClicked:root.speedMenu(this,tests.index?"tcp":"url")}
+                        }
+                    }
+                    Pick{visible:!root.nodeTab;model:["全部来源","内置","有更新","本地已修改","自定义"];currentIndex:root.sourceIndex;onActivated:i=>{root.sourceIndex=i;root.checkedIds=[]}}
+                }
+                Muted{visible:!!snap.probing;text:"正在测速… "+snap.tested+" / "+snap.total}
+                Card{
+                    implicitHeight:list.height+14
+                    Column{
+                        id:list;x:7;y:7;width:parent.width-14
+                        RowLayout{
+                            width:parent.width;height:32;spacing:5
+                            Item{implicitWidth:29}
+                            Btn{Layout.fillWidth:true;text:root.header("名称",0);tint:root.muted;flatStyle:true;alignLeft:true;onClicked:if(root.nodeTab)root.order(0)}
+                            Btn{Layout.preferredWidth:root.nodeTab?155:91;text:root.nodeTab?root.header("核心",1):"模式类别";flatStyle:true;tint:root.muted;alignLeft:true;onClicked:if(root.nodeTab)root.order(1)}
+                            Muted{Layout.preferredWidth:76;text:root.nodeTab?"":"来源"}
+                            Btn{Layout.preferredWidth:76;text:root.nodeTab?root.header("延迟",2):"";flatStyle:true;tint:root.muted;onClicked:if(root.nodeTab)root.order(2)}
+                            Item{implicitWidth:32}
+                        }
+                        Repeater{
+                            model:root.visibleItems
+                            delegate:Rectangle{
+                                id:lineItem
+                                required property var modelData
+                                required property int index
+                                objectName:"row"+index
+                                width:parent.width;height:49;radius:7
+                                property var n:modelData
+                                property bool picked:root.checkedIds.includes(n.id)
+                                color:picked?root.selected:rowMouse.containsMouse?root.raised:"transparent"
+                                Rectangle{width:parent.width;height:1;color:root.line}
+                                MouseArea{
+                                    id:rowMouse;anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;hoverEnabled:true
+                                    onClicked:e=>{if(e.button===Qt.RightButton)root.rowActions(lineItem.n);else root.selectIndex(lineItem.index,e.modifiers)}
+                                    onDoubleClicked:e=>{if(e.button===Qt.LeftButton&&root.checkedIds.length<=1)root.editItem(lineItem.n)}
+                                }
+                                RowLayout{
+                                    anchors.fill:parent;spacing:5
+                                    Tick{Layout.preferredWidth:29;checked:lineItem.picked;onClicked:root.selectIndex(lineItem.index,0)}
+                                    Txt{leftPadding:7;Layout.fillWidth:true;text:lineItem.n.name;color:lineItem.picked?root.accent:root.ink}
+                                    Muted{leftPadding:7;Layout.preferredWidth:root.nodeTab?155:91;text:root.nodeTab?root.protocolLabel(lineItem.n.type)+" · "+(lineItem.n.core||"默认"):root.types[lineItem.n.type]||""}
+                                    Muted{Layout.preferredWidth:76;text:root.nodeTab?(lineItem.n.count?lineItem.n.count+" 个场景":""):(lineItem.n.group==="内置"?"内置":"自定义")}
+                                    Muted{Layout.preferredWidth:76;horizontalAlignment:Text.AlignHCenter;color:root.nodeTab&&lineItem.n.delay>=0?root.green:root.muted
+                                        text:root.nodeTab?root.latency(lineItem.n.delay):lineItem.n.count?lineItem.n.count+" 个场景":""}
+                                    Btn{glyph:"\uE712";flatStyle:true;Layout.preferredWidth:32;onClicked:root.rowActions(lineItem.n,this)}
+                                }
+                            }
+                        }
+                        Muted{visible:!root.visibleItems.length;height:75;width:parent.width;horizontalAlignment:Text.AlignHCenter;text:"暂无匹配的项目"}
+                    }
+                }
+                Flow{
+                    Layout.fillWidth:true;spacing:5;visible:root.checkedIds.length>0
+                    Txt{height:34;text:"已选 "+root.checkedIds.length+" 项"}
+                    Btn{text:"全选";onClicked:root.checkedIds=root.visibleItems.map(n=>n.id)}
+                    Btn{text:"取消选择";onClicked:root.checkedIds=[]}
+                    Btn{text:"测速所选";visible:root.nodeTab;onClicked:root.probe(root.checkedIds)}
+                    Btn{text:"指定核心";visible:root.nodeTab;onClicked:root.assignCore(root.checkedIds,this)}
+                    Btn{text:"复制分享链接";visible:root.nodeTab;onClicked:root.share(root.checkedIds)}
+                    Btn{text:"删除所选";danger:true;onClicked:root.removeSelected(root.checkedIds)}
+                }
+                RowLayout{
+                    visible:root.choosing;Layout.alignment:Qt.AlignRight
+                    Btn{text:"取消";onClicked:root.navigate(0)}
+                    Btn{text:"切换节点";primary:true;enabled:root.checkedIds.length===1;onClicked:root.sessionAction("node.select",root.checkedIds[0],()=>root.navigate(0))}
+                }
+            }
+        }
+    }
+}

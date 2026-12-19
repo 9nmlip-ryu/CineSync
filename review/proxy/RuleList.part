@@ -1,0 +1,77 @@
+function linesOf(key){
+    return String(draft[key]||"").split("\n").map(s=>s.trim()).filter(Boolean)
+}
+function replaceLines(key,position,text){
+    let next=linesOf(key)
+    next.splice(position===-1?next.length:position,position===-1?0:1,...text.split("\n").map(x=>x.trim()).filter(Boolean))
+    change(key,[...new Set(next)].join("\n"))
+}
+function editLine(key,position){
+    ruleBox.key=key;ruleBox.position=position
+    lineInput.text=position<0?"":linesOf(key)[position]
+    ruleBox.open();lineInput.forceActiveFocus();lineInput.selectAll()
+}
+function lineMenu(key,index){
+    root.menu([item("编辑规则",()=>editLine(key,index)),
+        item("复制",()=>{if(bridge&&bridge.copy)bridge.copy(linesOf(key)[index])}),
+        item("删除",()=>replaceLines(key,index,""),true,true)])
+}
+component RuleLines: ColumnLayout {
+    id:ruleLines
+    required property string fieldKey
+    required property bool apps
+    property var lines:visible?root.linesOf(fieldKey):[]
+    Layout.fillWidth:true;spacing:3
+    Card{
+        color:root.barColor;radius:8;implicitHeight:Math.min(172,Math.max(46,ruleEntries.contentHeight+8))
+        Muted{visible:ruleLines.lines.length===0;anchors.centerIn:parent;text:"暂无规则"}
+        ListView{
+            id:ruleEntries;anchors.fill:parent;anchors.margins:4;clip:true;model:ruleLines.lines
+            ScrollBar.vertical:ScrollBar{}
+            delegate:Rectangle{
+                id:ruleEntry
+                required property int index
+                required property string modelData
+                width:ruleEntries.width;height:35;radius:5
+                color:pointerArea.containsMouse?root.raised:"transparent"
+                RowLayout{
+                    anchors.fill:parent;anchors.leftMargin:6
+                    Txt{Layout.fillWidth:true;text:ruleEntry.modelData}
+                    Muted{text:ruleLines.apps?"正则":ruleLines.fieldKey.endsWith("IPs")||root.draft.modeType===2?"CIDR":"域名"}
+                    Btn{glyph:"\uE712";flatStyle:true;onClicked:root.lineMenu(ruleLines.fieldKey,ruleEntry.index)}
+                }
+                MouseArea{
+                    id:pointerArea;anchors.fill:parent;anchors.rightMargin:36;acceptedButtons:Qt.LeftButton|Qt.RightButton;hoverEnabled:true
+                    onClicked:e=>{if(e.button===Qt.RightButton)root.lineMenu(ruleLines.fieldKey,ruleEntry.index)}
+                    onDoubleClicked:e=>{if(e.button===Qt.LeftButton)root.editLine(ruleLines.fieldKey,ruleEntry.index)}
+                }
+            }
+        }
+    }
+    RowLayout{
+        Btn{glyph:"\uE710";text:"添加规则";flatStyle:true;tint:root.accent;onClicked:root.editLine(ruleLines.fieldKey,-1)}
+        Btn{visible:ruleLines.apps;text:"选择…";flatStyle:true;onClicked:root.addPrograms(ruleLines.fieldKey,"app")}
+        Btn{visible:ruleLines.apps;text:"扫描目录…";flatStyle:true;onClicked:root.addPrograms(ruleLines.fieldKey,"folder")}
+    }
+}
+Popup{
+    id:ruleBox
+    property string key:""
+    property int position:-1
+    width:Math.min(452,root.width-36);height:268;anchors.centerIn:parent;modal:true;focus:true;z:25
+    background:Rectangle{color:root.surface;border.color:root.line;radius:11}
+    contentItem:ColumnLayout{
+        H{text:"编辑规则"}
+        TextArea{
+            id:lineInput;Layout.fillWidth:true;Layout.fillHeight:true;color:root.ink;selectionColor:root.accent
+            selectByMouse:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font.family:"Microsoft YaHei UI";font.pixelSize:13
+            placeholderText:"每行一条规则";placeholderTextColor:root.muted
+            background:Rectangle{color:root.barColor;border.color:root.line;radius:8}
+        }
+        RowLayout{
+            Layout.alignment:Qt.AlignRight
+            Btn{text:"取消";onClicked:ruleBox.close()}
+            Btn{primary:true;text:"应用";enabled:lineInput.text.trim()!=="";onClicked:{root.replaceLines(ruleBox.key,ruleBox.position,lineInput.text);ruleBox.close()}}
+        }
+    }
+}

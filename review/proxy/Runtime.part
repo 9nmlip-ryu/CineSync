@@ -1,0 +1,116 @@
+readonly property bool originalRunning:!!snap.original
+readonly property string originalNotice:"原版 Netch 正在运行"
+readonly property bool liveProfile:!!bridge&&snap.fixture===false
+property bool confirmingRuntime:false
+property string runtimeNotice:""
+onOriginalRunningChanged:{
+    if(originalRunning){
+        if(confirmingRuntime&&form.opened)form.close()
+        confirmingRuntime=false;runtimeNotice="";toast=""
+    }else if(bridge&&snap.nodes){
+        runtimeNotice="原版 Netch 已退出，可手动启动场景"
+        noticeTimer.restart()
+    }
+}
+Timer{id:noticeTimer;interval:5200;onTriggered:root.runtimeNotice=""}
+Timer{
+    interval:1000;repeat:true
+    running:!!root.bridge&&!root.bridge.test&&!!root.snap.nodes
+    onTriggered:if(!root.waiting&&root.bridge.ready)root.send("runtime.poll",{},r=>{if(r.message)root.notify(r.message)})
+}
+Rectangle{
+    id:priorityBanner
+    anchors.top:nav.bottom;width:parent.width
+    height:visible?40:0
+    visible:root.originalRunning||!!root.runtimeNotice||!!root.snap.recovery
+    color:root.selected
+    RowLayout{
+        anchors.fill:parent;anchors.leftMargin:18;anchors.rightMargin:14;spacing:9
+        Glyph{text:"\uE946";font.pixelSize:15}
+        Txt{text:root.originalRunning?root.originalNotice+"，模组已让出代理控制":root.runtimeNotice||root.snap.recovery||"";color:root.ink;Layout.fillWidth:true}
+        Btn{text:"重新检测";flatStyle:true;visible:root.originalRunning;onClicked:root.send("runtime.poll",{})}
+    }
+}
+property bool sleepPending:false
+property bool resumePending:false
+property bool awake:true
+function onPower(isAwake){
+    awake=isAwake
+    if(!isAwake){
+        if(!sidebarConnected||originalRunning||sleepPending)return
+        sleepPending=true;resumePending=false
+    }
+    powerTimer.restart()
+}
+Timer{
+    id:powerTimer;interval:120
+    onTriggered:{
+        if(root.originalRunning){root.sleepPending=false;root.resumePending=false;return}
+        if(root.waiting){restart();return}
+        if(root.sleepPending){
+            root.sleepPending=false
+            root.send("runtime.suspend",{},r=>{root.resumePending=!!r.resume;if(root.awake)powerTimer.restart()})
+        }else if(root.awake&&root.resumePending){
+            root.resumePending=false
+            if(!root.sidebarConnected)root.inspectRuntime("start","",null,false,"resume")
+        }
+    }
+}
+Timer{
+    id:startupTimer;interval:400
+    onTriggered:{
+        if(!root.liveProfile||root.sidebarConnected||root.originalRunning||!root.settings.autoStart)return
+        if(root.waiting){restart();return}
+        const id=root.settings.startupScene||""
+        root.inspectRuntime(id?"scene.toggle":"start",id,null,false,"startup")
+    }
+}
+function inspectRuntime(command,id,after,inspectOnly=false,purpose=""){
+    if(originalRunning&&!inspectOnly){notify(originalNotice);return}
+    send("runtime.inspect",{command:command,id:id||"",purpose:purpose},r=>{
+        if(r.auto&&r.ticket&&!originalRunning&&!inspectOnly){
+            send("runtime.start",{ticket:r.ticket},()=>notify(purpose==="resume"?"已恢复休眠前的连接":"已启动所选场景"))
+            return
+        }
+        const fields=[
+            {kind:"note",label:"节点    "+r.node+"    ·    "+r.core},
+            {kind:"note",label:"模式    "+r.modes.join(" + ")},
+            {kind:"note",label:r.effect}
+        ]
+        if(r.original)fields.push({kind:"note",label:originalNotice+"，请先退出原版。"})
+        if(r.existing)fields.push({kind:"note",label:"Windows 已配置其他代理。继续将临时替换它，停止时仅恢复本次仍持有的设置。"})
+        if(r.components.length)fields.push({kind:"note",label:"所需组件    "+r.components.join("、")})
+        for(let warning of r.warnings||[])fields.push({kind:"note",label:warning})
+        for(let issue of r.issues)fields.push({kind:"note",label:issue})
+        if(r.plugin)fields.push(button("复制插件启动摘要 · "+r.plugin.file,()=>copyRecipe(r.plugin)))
+        if(!r.ready){
+            if(r.components.includes("nfdriver.sys"))fields.push(button("检查和安装 NF 驱动",()=>systemMaintenance("install","安装 NF 驱动服务")))
+            if(r.issues.some(s=>s.includes("上次 TUN")))fields.push(button("恢复上次 TUN 会话",()=>systemMaintenance("restore","恢复上次 TUN 会话")))
+            fields.push(button("打开下载与组件诊断",()=>{form.close();navigate(5);if(r.issues.some(s=>s.includes(".txt")))selectedPage=2}))
+            if(id&&command.startsWith("scene."))fields.push(button("编辑场景",()=>editScene(find(scenes,id))))
+        }
+        let run=r.ready&&!inspectOnly&&!!r.ticket&&!originalRunning
+        if(run)fields.push({kind:"note",label:"将通过此节点访问 "+r.testHost+" 验证连接。仅关闭窗口到托盘会保持连接，退出 CineSync 将停止本次会话。"})
+        if(run&&r.remember)fields.push(field("remember","记住本次授权，启动时自动连接相同配置（提权仍需确认）","flag"))
+        confirmingRuntime=run
+        openEditor(run?"确认启动":"场景启动检查",fields,{remember:!!r.remember},d=>{
+            if(!run||originalRunning){form.close();return}
+            submit("runtime.start",{ticket:r.ticket,remember:!!d.remember},()=>{if(after)after()})
+        },run?(r.admin?"授权并启动":"启动连接"):"关闭")
+    })
+}
+function sessionAction(command,id="",after){
+    let goingOffline=command==="stop"||(command==="scene.toggle"&&sidebarConnected&&id===snap.activeId)
+    let choosing=!sidebarConnected&&["node.select","scene.select"].includes(command)
+    if(!goingOffline&&!choosing){
+        if(originalRunning){notify(originalNotice);return}
+        if(liveProfile){inspectRuntime(command,id,after);return}
+    }
+    send(command,{id:id},after)
+}
+property string natNode:""
+property string natLabel:"NAT —"
+function testNat(n){
+    if(originalRunning){notify(originalNotice);return}
+    send("nat.check",{id:n.id},r=>{natNode=n.id;natLabel=r.label;openEditor("NAT 检测 · "+n.name,[{kind:"note",label:r.label+"\n"+r.endpoint+"     "+latency(r.delay)}],{},()=>form.close(),"关闭")})
+}

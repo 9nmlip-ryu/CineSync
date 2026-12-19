@@ -1,0 +1,325 @@
+property alias editor:form
+property var draft:({})
+property var schema:[]
+property var onSave:null
+function field(key,label,kind="text",extra={}){return Object.assign({key:key,label:label,kind:kind},extra)}
+function choice(key,label,items,values){return field(key,label,"choice",{items:items,values:values||items})}
+function change(key,value){
+    let copy=Object.assign({},draft);copy[key]=value;draft=copy
+    if(key==="modeType")schema=modeFields(value)
+}
+function openEditor(title,fields,data,commit,caption="保存"){
+    form.notice="";form.heading=title;form.submitLabel=caption;schema=[];draft=Object.assign({},data);schema=fields
+    onSave=commit;form.open();formScroll.contentY=0
+}
+function submit(action,p,after){
+    root.send(action,p,r=>{form.close();checkedIds=[];if(r.message)notify(r.message);if(after)after(r)})
+}
+function confirmRemove(action,p,object){
+    openEditor("确认删除",[{kind:"note",label:"将删除「"+object+"」。此操作无法撤销。"}],{},()=>submit(action,p,()=>group=""),"删除")
+}
+
+function listToggle(k,id){
+    let current=(draft[k]||[]).slice()
+    change(k,current.includes(id)?current.filter(v=>v!==id):current.concat([id]))
+}
+function addPrograms(k,kind){
+    if(!bridge||!bridge.pick)return
+    let extra=bridge.pick(kind)
+    if(extra)replaceLines(k,-1,extra.split("\n").map(x=>x.replace(/[\\*+?|{}[\]()^$.]/g,"\\$&")).join("\n"))
+}
+function editScene(s,focusNode=false){
+    const icons=Object.keys(sceneSymbols)
+    let fields=[field("name","名称"),choice("icon","图标",["游戏","全球网络","路由","主机","工具","聊天","视频","音乐","工作","加速","低延迟","安全","家庭","桌面","手机","云端"],icons),
+        field("modes","模式","multi",{items:modes}),field("node","节点","single",{items:nodes}),field("hotkey","全局快捷键","hotkey"),field("pin","固定到托盘菜单","flag")]
+    if(focusNode)fields.unshift(fields.splice(3,1)[0])
+    openEditor(s.id?"编辑场景":"新建场景",fields,{id:s.id||"",name:s.name||"",node:s.node||snap.nodeId||nodes[0]?.id||"",
+        modes:(s.modes||[]).filter(id=>!!find(modes,id).id),pin:!!s.pin,icon:s.icon||"gamepad",hotkey:s.hotkey||""},
+        d=>submit("scene.save",d))
+}
+readonly property var translations:({
+ Remarks:"名称",Address:"地址",Port:"端口",Password:"密码",Username:"用户名",Network:"传输",HeaderType:"伪装类型",RequestHost:"请求主机",Path:"路径 / 服务名",
+ StreamSecurity:"TLS 安全",AllowInsecure:"允许不安全连接",Sni:"SNI",Alpn:"ALPN",Fingerprint:"指纹",PublicKey:"Reality 公钥",ShortId:"短 ID",
+ MuxEnabled:"多路复用",Cert:"证书",CertSha:"证书 SHA",Extra:"传输扩展",Uot:"UDP over TCP",CongestionControl:"拥塞控制",HttpHeaders:"HTTP 请求头",
+ Flow:"流控",VlessEncryption:"加密",VmessSecurity:"加密",SsMethod:"加密",SsPlugin:"插件",SsPluginOptions:"插件参数",WgPublicKey:"对端公钥",
+ WgPresharedKey:"预共享密钥",WgInterfaceAddress:"本地 IP / CIDR",WgReserved:"保留字节",WgMtu:"MTU",Obfs:"混淆",SalamanderPass:"混淆密码",
+ UpMbps:"上传（Mbps）",DownMbps:"下载（Mbps）",Ports:"端口跳跃范围",HopInterval:"跳跃间隔（秒）",HopIntervalMax:"最大跳跃间隔（秒）",
+ SshPrivateKey:"私钥（PEM）",SshPrivateKeyPassphrase:"私钥密码",ShadowTlsPassword:"握手密码",EncryptMethod:"加密",Protocol:"协议",OBFS:"混淆"
+})
+function editNode(n){
+    const returnToWizard=guiding
+    send("node.editor",{id:n.id||"",type:n.type},r=>{
+        let fields=[],values={_protocol:r.type}
+        for(let f of r.fields){
+            let k=f.key,label=translations[k]||k
+            if(k==="CliExecutable"){
+                values[k]=f.value;fields.push(field(k,"CLI 可执行文件","program"));continue
+            }
+            if(k==="CliArguments"){
+                values[k]=""
+                fields.push(field(k,"CLI 启动参数"+(f.saved?"（已保存，留空保留）":""),"memo"))
+                if(f.saved)fields.push(field("clearArgs","清空已保存的启动参数","flag"))
+                continue
+            }
+            if(k==="Port"&&r.type==="ExternalCli")label="本地 SOCKS5 端口"
+            if(k==="Password"&&["VMess","VLESS"].includes(r.type))label="UUID"
+            if(k==="Password"&&["WireGuard","AmneziaWG"].includes(r.type))label="私钥"
+            if(f.flag)fields.push(f.nullable?choice(k,label,["跟随全局","开启","关闭"],["","True","False"]):choice(k,label,["开启","关闭"],["True","False"]))
+            else if(f.choices?.length){
+                let set=Array.from(new Set([f.value,...f.choices]));fields.push(choice(k,label,set.map(v=>v||"默认"),set))
+            }else if(["SshPrivateKey","SshHostKey","HttpHeaders","MasqueHeaders","Cert","Extra"].includes(k))
+                fields.push(field(k,label+(f.saved?"（已保存，留空保留）":""),"memo"))
+            else fields.push(field(k,label,f.secret?"secret":"text",{saved:f.saved}))
+            values[k]=f.value
+        }
+        if(r.type==="ExternalCli")fields.push({kind:"note",label:"仅运行受信目录中已核准的程序和参数组合。启动参数可能在进程详情中可见。"},
+            button("检查启动授权 · 复制申请摘要",()=>send("cli.info",{id:n.id||"",fields:draft},copyRecipe)))
+        openEditor((n.id?"编辑节点":"添加节点")+" · "+protocolLabel(r.type),fields,values,
+            d=>submit("node.save",{id:n.id||"",type:r.type,fields:d},()=>{group="";search="";if(returnToWizard)Qt.callLater(()=>wizard(0))}))
+    })
+}
+function editSub(s){
+    const returnToWizard=guiding
+    openEditor(s.id?"编辑订阅":"添加订阅",[field("name","名称"),field("url","订阅链接","secret",{saved:!!s.id}),field("hours","自动更新间隔（小时，0 为手动）"),field("enabled","启用","flag"),agentField(),coreField()],
+        {name:s.name||"",hours:String(s.hours??6),id:s.id||"",enabled:s.enabled??true,ua:s.ua||"",core:s.core||""},d=>submit("sub.save",d,()=>{if(returnToWizard){let sub=subs.find(x=>x.name===d.name);if(sub&&sub.enabled)send("sub.update",{id:sub.id,via:"direct"},()=>wizard(0));else Qt.callLater(()=>wizard(0))}else{if(tab!==2)navigate(2);group=d.name}}))
+}
+function modeFields(t){
+    let base=[field("name","名称"),choice("modeType","类型",types,[0,1,2,3]),field("group","分组")]
+    let blocks=[
+        [field("handle","代理这些程序","apps"),field("bypass","排除这些程序","apps"),field("handleIPs","代理这些 IP / CIDR","memo"),field("bypassIPs","绕过这些 IP / CIDR","memo"),
+         ...["TCP","UDP","ICMP"].map(x=>field("filter"+x,"处理 "+x,"flag")),field("icmpDelay","ICMP 延迟（毫秒）"),field("filterDNS","DNS 劫持","flag"),
+         field("dnsHost","DNS 地址"),field("dnsProxy","DNS 走代理","flag"),field("handleOnlyDNS","端口 53 仅处理 DNS","flag"),field("filterParent","处理子进程","flag"),field("filterLoopback","处理本地回环","flag"),field("filterIntranet","处理局域网","flag")],
+        [field("argument","pcap2socks 参数"),button("共享预设和高级参数",()=>editShareOptions())],
+        [field("handle","代理这些路由","memo"),field("bypass","排除这些路由","memo"),field("address","地址"),field("netmask","子网掩码"),field("gateway","网关"),
+         field("useCustomDNS","使用自定义 DNS","flag"),field("dns","DNS"),field("proxyDNS","代理 DNS","flag"),field("enableIPv6","IPv6","flag"),field("iPv6Address","IPv6 地址"),field("iPv6Gateway","IPv6 网关"),field("iPv6PrefixLength","IPv6 前缀长度"),field("bypassIPs","全局绕过 IP","memo")],
+        [choice("strategy","代理策略",["PAC 自动分流","全局系统代理","仅本地端口（手动）"],[0,1,2]),choice("pacPreset","PAC 规则集",["海外代理列表","精简 GFWList","绕过中国大陆","仅使用自定义规则","自定义 PAC 脚本"],[0,1,2,3,4]),
+        field("pacRuleUrl","规则下载地址（可选）"),field("pacScriptPath","本地 PAC 文件（保存副本，更新时重新选择）","file"),field("defaultProxy","未命中域名走代理","flag"),field("bypassLan","绕过局域网与回环","flag"),
+        field("handle","代理这些域名","memo"),field("bypass","直连这些域名","memo")]
+    ]
+    return base.concat(blocks[t]||[])
+}
+function modePayload(d){
+    const t=d.modeType,body=Object.assign({},d.original||{},{type:t})
+    if(t===2)body.network=Object.assign({},body.network||{})
+    for(let f of modeFields(t).slice(3)){
+        const k=f.key
+        if(!k||d[k]===undefined)continue
+        let v=d[k]
+        if(["memo","apps"].includes(f.kind))v=String(v).split("\n").map(t=>t.trim()).filter(Boolean)
+        if(["icmpDelay","iPv6PrefixLength"].includes(k))v=Number(v)
+        if(t===2&&!["handle","bypass"].includes(k))body.network[k]=v
+        else body[k]=v
+    }
+    return {id:d.id,name:d.name,group:d.group,data:body,copyOf:d.copyOf||d.id||"",selectedPac:d.selectedPac||null}
+}
+function modeEditor(n,data,copy){
+    data=JSON.parse(JSON.stringify(data))
+    let type=data.type??n.type
+    if(type===2&&!data.network)data.network={address:"10.0.236.10",netmask:"255.255.255.0",gateway:"10.0.236.1",dns:"1.1.1.1",enableIPv6:true,iPv6Address:"fd00:236::10",iPv6Gateway:"fd00:236::1",iPv6PrefixLength:64}
+    if(type===2&&!data.handle)data.handle=["0.0.0.0/0","::/0"]
+    const start=Object.assign({filterTCP:true,filterUDP:true,filterIntranet:true,icmpDelay:10,strategy:0,pacPreset:0,bypassLan:true,argument:"--preset uu",iPv6PrefixLength:64},
+        data,data.network||{},{name:(n.name||"")+(copy?" 副本":""),id:copy?"":n.id||"",group:n.group||"自定义",modeType:type,original:data,copyOf:copy?n.id:"",selectedPac:null})
+    for(let k of Object.keys(start))if(Array.isArray(start[k]))start[k]=start[k].join("\n")
+    openEditor(n.id&&!copy?"编辑模式":"新建模式",modeFields(type),start,d=>submit("mode.save",modePayload(d),()=>{group="";search=""}))
+}
+function editMode(n,copy=false){
+    if(n.id)send("mode.read",{id:n.id},r=>modeEditor(n,r,copy))
+    else modeEditor(n,{},false)
+}
+function readMode(n){
+    send("mode.read",{id:n.id},r=>openEditor("模式文件 · "+n.name,[
+        field("raw","JSON","memo"),
+        button("复制",()=>root.clipboard(draft.raw)),
+        button("从文件重新载入",()=>importMode(n)),
+        button("另存为模式文件",()=>{if(bridge?.saveMode&&bridge.saveMode(n.name,draft.raw))form.notice="已导出模式"})
+    ],{raw:JSON.stringify(r,null,2)},d=>{
+        send("mode.parse",{name:"mode.json",files:[{name:"mode.json",text:d.raw}]},parsed=>modeEditor(n,parsed.data,false))
+    },"检查并编辑"))
+}
+property string migrationTicket:""
+property bool reviewingLegacy:false
+function selectLegacyParts(){
+    if(waiting)return
+    if(migrationTicket)send("legacy.discard",{})
+    migrationTicket=""
+    openEditor("分项导入",[
+        field("config","节点、订阅和场景  ·  data/settings.json","flag"),
+        field("modes","模式  ·  mode 及子目录","flag"),
+        {kind:"note",label:"建议同时导入，以便保留场景关联。预览不会改动原版配置。"}
+    ],{config:true,modes:true},d=>{
+        if(!d.config&&!d.modes){form.notice="请至少选择一项";return}
+        if(!waiting)previewLegacy(bridge.reviewLegacy(d.config,d.modes),"手动选择的文件")
+    },"选择文件")
+}
+function chooseLegacy(){
+    if(!bridge||waiting){notify("请等当前操作结束后再试");return}
+    if(!bridge.legacyRoots){selectLegacyParts();return}
+    if(sidebarConnected||snap.probing||task){notify("请先断开场景并结束测速和下载");return}
+    const roots=bridge.legacyRoots()
+    let fields=[{kind:"note",label:roots.length?"选择原版 Netch 目录，预览节点、订阅、场景和模式。":"请选择包含 data 和 mode 的原版 Netch 目录。"}]
+    for(let i=0;i<roots.length;i++)fields.push(button(roots[i],()=>previewRoot(i)))
+    fields.push(button("分项选择配置和模式",()=>selectLegacyParts()))
+    openEditor("导入原版 Netch",fields,{},()=>previewRoot(-1),"选择其他目录")
+    if(roots.length===1)previewRoot(0)
+}
+function previewRoot(index){
+    if(waiting)return
+    const id=bridge.reviewRoot(index)
+    previewLegacy(id,bridge.legacyLocation())
+}
+function previewLegacy(id,source){
+    if(id<=0){
+        form.notice=id===-2?"超过导入容量，请分项选择":id===-3?"请检查 JSON 和 UTF-8 编码":id===-4?"文件不可读或已变化，请重新选择":id===-5?"此目录缺少 data/settings.json 或 mode 文件夹":id===0?"":"请等本地服务就绪"
+        return
+    }
+    if(migrationTicket){
+        migrationTicket=""
+        openEditor("正在重新预览",[{kind:"note",label:source}],{},()=>chooseLegacy(),"重新选择")
+    }
+    reviewingLegacy=true
+    requestNumber=id
+    afterReply=r=>{
+        if(!reviewingLegacy||!form.visible){send("legacy.discard",{});return}
+        reviewingLegacy=false
+        migrationTicket=r.ticket
+        const count=r.nodes+r.subs+r.scenes+r.modes
+        let rows=[
+            {kind:"note",label:source},
+            {kind:"note",label:"新增节点  "+r.nodes+"       订阅  "+r.subs+"       场景  "+r.scenes+"       模式  "+r.modes},
+            {kind:"note",label:"重复跳过  "+r.duplicates+"       无效跳过  "+r.invalid+"       需重新关联  "+r.unresolved}]
+        if(r.renamed)rows.push({kind:"note",label:r.renamed+" 条同名订阅将另存为新分组。"})
+        if(r.invalid)rows.push({kind:"note",label:"未通过校验的节点 "+r.badNodes+"、订阅 "+r.badSubs+"、场景 "+r.badScenes+"、模式 "+r.badModes+(r.invalidFiles.length?"\n模式文件（最多 5 个）\n"+r.invalidFiles.join("\n"):"")})
+        if(r.unresolved)rows.push({kind:"note",label:"下列序号的场景需要重新选择节点或模式（最多 10 项）\n"+r.missing.join("、")})
+        rows.push({kind:"note",label:count?"仅合并新增项目。原版文件和现有配置保持不变，新订阅默认暂停，快捷键与启动项不启用。请在 3 分钟内确认。":"没有可新增的项目，未更改任何配置。"})
+        if(bridge.legacyRoots)rows.push(button("改选原版目录",()=>{if(!waiting)previewRoot(-1)}))
+        rows.push(button("分项选择配置和模式",()=>selectLegacyParts()))
+        openEditor("导入预览",rows,{},()=>{
+            if(!count){form.close();return}
+            const ticket=migrationTicket
+            if(ticket)send("legacy.apply",{ticket:ticket},r=>{migrationTicket="";form.close();notify(r.message);navigate(1)})
+        },count?"确认导入":"关闭")
+    }
+}
+function importMode(replace){
+    if(!bridge||!bridge.pick)return
+    const text=bridge.pick("mode");if(!text)return
+    let files
+    try{files=JSON.parse(text)}catch(e){notify("无法读取模式文件");return}
+    if(!files.length){notify("文件无法读取，或超过 64 个文件、750 KB 的限制");return}
+    function load(name){
+        send("mode.parse",{name:name,files:files},r=>modeEditor(replace?.id?replace:{name:r.name,group:"导入"},r.data,false))
+    }
+    if(files.length===1)load(files[0].name)
+    else menu(files.map(file=>item("导入 "+file.name,()=>load(file.name))))
+}
+Popup{
+    id:form
+    objectName:"editor"
+    property string notice:""
+    property string heading:""
+    property string submitLabel:""
+    modal:true;focus:true;anchors.centerIn:parent;z:10
+    padding:18;width:Math.min(568,root.width-40);height:Math.min(root.height-36,formBody.implicitHeight+158)
+    closePolicy:Popup.CloseOnEscape
+    onClosed:{root.reviewingLegacy=false;if(root.migrationTicket&&!root.waiting)root.send("legacy.discard",{});root.migrationTicket="";root.confirmingRuntime=false;root.guiding=false;root.schema=[];root.draft={};root.onSave=null}
+    background:Rectangle{radius:13;color:root.surface;border.color:root.line}
+    contentItem:ColumnLayout{
+        spacing:8
+        RowLayout{
+            H{text:root.display(form.heading);Layout.fillWidth:true}
+            Btn{flatStyle:true;glyph:"\uE711";onClicked:form.close()}
+        }
+        Flickable{
+            id:formScroll;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;contentWidth:width;contentHeight:formBody.implicitHeight;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:ScrollBar{}
+            ColumnLayout{
+                id:formBody;width:parent.width-12;spacing:10
+                Repeater{
+                    model:root.schema
+                    delegate:ColumnLayout{
+                        id:fieldBox
+                        required property var modelData
+                        readonly property var f:modelData
+                        readonly property string k:f.key||""
+                        readonly property string kind:f.kind
+                        property string query:""
+                        visible:root.visibleField(k,root.draft,f)
+                        Layout.fillWidth:true;spacing:5
+                        Muted{textFormat:Text.PlainText;text:root.display(fieldBox.f.label||"");visible:!["button","flag"].includes(fieldBox.kind)&&text!=="";Layout.fillWidth:true;wrapMode:Text.Wrap}
+                        Btn{visible:fieldBox.kind==="button";text:fieldBox.f.label||"";Layout.fillWidth:true;alignLeft:true;danger:!!fieldBox.f.danger;enabled:fieldBox.f.enabled!==false;onClicked:fieldBox.f.run()}
+                        RowLayout{
+                            visible:["endpoint","agent","file","program"].includes(fieldBox.kind)
+                            Input{Layout.fillWidth:true;readOnly:fieldBox.kind==="file";text:String(root.draft[fieldBox.k]??"");placeholderText:fieldBox.kind==="agent"?"留空跟随默认值":"";onTextEdited:root.change(fieldBox.k,text)}
+                            Btn{text:fieldBox.kind==="program"?"浏览 .exe…":fieldBox.kind==="file"?"选择脚本":"选择";onClicked:root.optionList(fieldBox.k,this)}
+                            Btn{visible:fieldBox.kind==="endpoint"&&((root.options.custom||{})[fieldBox.k]||[]).includes(root.draft[fieldBox.k]);text:"移除常用项";onClicked:root.send("endpoint.delete",{key:fieldBox.k,value:root.draft[fieldBox.k]})}
+                        }
+                        Image{visible:fieldBox.kind==="image";Layout.preferredWidth:220;Layout.preferredHeight:220;Layout.alignment:Qt.AlignHCenter;source:visible?root.draft[fieldBox.k]||"":""}
+                        Input{
+                            visible:["text","secret","hotkey"].includes(fieldBox.kind);Layout.fillWidth:true;objectName:"field_"+fieldBox.k
+                            text:visible?String(root.draft[fieldBox.k]??""):"";placeholderText:fieldBox.f.saved?"已保存，留空保持原值":""
+                            echoMode:fieldBox.kind==="secret"?TextInput.Password:TextInput.Normal
+                            onTextEdited:root.change(fieldBox.k,text)
+                            Keys.onPressed:e=>{
+                                if(fieldBox.kind!=="hotkey")return
+                                if(e.key===Qt.Key_Backspace||e.key===Qt.Key_Delete){root.change(fieldBox.k,"");e.accepted=true;return}
+                                let combo=[]
+                                if(e.modifiers&Qt.ControlModifier)combo.push("Ctrl")
+                                if(e.modifiers&Qt.AltModifier)combo.push("Alt")
+                                if(e.modifiers&Qt.ShiftModifier)combo.push("Shift")
+                                if(e.modifiers&Qt.MetaModifier)combo.push("Win")
+                                if(combo.length&&e.key>=Qt.Key_0&&e.key<=Qt.Key_Z){combo.push(String.fromCharCode(e.key));root.change(fieldBox.k,combo.join("+"));e.accepted=true}
+                            }
+                        }
+                        Pick{
+                            visible:fieldBox.kind==="choice";Layout.fillWidth:true
+                            model:visible?fieldBox.f.items:[]
+                            currentIndex:visible?Math.max(0,fieldBox.f.values.indexOf(root.draft[fieldBox.k])):0
+                            onActivated:i=>root.change(fieldBox.k,fieldBox.f.values[i])
+                        }
+                        Tick{
+                            visible:fieldBox.kind==="flag";text:fieldBox.f.label||"";checked:!!root.draft[fieldBox.k]
+                            onClicked:root.change(fieldBox.k,checked)
+                        }
+                        TextArea{
+                            objectName:"area_"+fieldBox.k;textFormat:TextEdit.PlainText
+                            visible:fieldBox.kind==="memo"&&root.draft.modeType===undefined;Layout.fillWidth:true;Layout.minimumHeight:78
+                            font.family:"Microsoft YaHei UI";font.pixelSize:13;selectByMouse:true;color:root.ink;wrapMode:TextEdit.Wrap
+                            text:visible?root.draft[fieldBox.k]||"":""
+                            background:Rectangle{color:root.barColor;radius:7;border.color:root.line}
+                            onTextChanged:if(activeFocus&&visible&&text!==root.draft[fieldBox.k])root.change(fieldBox.k,text)
+                        }
+                        RuleLines{
+                            visible:(root.draft.modeType!==undefined||!!root.draft._programs)&&["apps","memo"].includes(fieldBox.kind)
+                            fieldKey:fieldBox.k;apps:fieldBox.kind==="apps"
+                        }
+                        ColumnLayout{
+                            visible:["multi","single"].includes(fieldBox.kind);Layout.fillWidth:true
+                            RowLayout{
+                                Input{Layout.fillWidth:true;placeholderText:"搜索"+(fieldBox.f.label||"")+"、分组或程序…";onTextEdited:fieldBox.query=text}
+                                Btn{text:"清空";flatStyle:true;visible:fieldBox.kind==="multi";onClicked:root.change(fieldBox.k,[])}
+                            }
+                            Repeater{
+                                model:parent.visible?fieldBox.f.items.filter(x=>[x.name,x.group,x.type,...(x.apps||[])].join(" ").toLowerCase().includes(fieldBox.query.toLowerCase())):[]
+                                delegate:RowLayout{
+                                    id:option
+                                    required property var modelData
+                                    Tick{Layout.fillWidth:true;text:option.modelData.name+"   ·   "+(root.guiding&&fieldBox.k==="node"?root.latency(root.find(root.nodes,option.modelData.id).delay):option.modelData.group)
+                                        checked:fieldBox.kind==="multi"?(root.draft[fieldBox.k]||[]).includes(option.modelData.id):root.draft[fieldBox.k]===option.modelData.id
+                                        onClicked:fieldBox.kind==="multi"?root.listToggle(fieldBox.k,option.modelData.id):root.change(fieldBox.k,option.modelData.id)}
+                                    Btn{visible:fieldBox.kind==="multi";flatStyle:true;glyph:"\uE713";onClicked:{const m=option.modelData;form.close();root.navigate(3);root.editMode(m)}}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Txt{visible:form.notice!=="";text:form.notice;color:root.red;Layout.fillWidth:true}
+        RowLayout{
+            Btn{visible:root.draft.modeType!==undefined;text:"验证规则";onClicked:root.send("mode.validate",root.modePayload(root.draft),r=>form.notice=r.message)}
+            Item{Layout.fillWidth:true}
+            Btn{text:"取消";visible:form.submitLabel!=="关闭"&&form.submitLabel!=="知道了";flatStyle:true;onClicked:{root.guiding=false;form.close()}}
+            Btn{text:form.submitLabel;objectName:"save";primary:true;enabled:!root.actionBusy;onClicked:root.saveEditor()}
+        }
+    }
+}

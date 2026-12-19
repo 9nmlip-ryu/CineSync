@@ -1,0 +1,215 @@
+readonly property var downloads:snap.downloads||({})
+readonly property var task:downloads.task||null
+readonly property var ruleChanges:downloads.rules||[]
+property var decisions:({})
+property var pacQueue:[]
+function updateAllPac(){
+    pacQueue=[1,2]
+    send("download.pac",{index:0})
+}
+function pollResult(r){
+    if(!r.message)return
+    notify(r.message)
+    if(r.succeeded&&downloads.prepared&&!form.opened&&!pacQueue.length&&r.message.includes("摘要已核对")){confirmComponent();return}
+    if(!r.succeeded||!pacQueue.length){pacQueue=[];return}
+    let index=pacQueue[0];pacQueue=pacQueue.slice(1)
+    send("download.pac",{index:index})
+}
+function cancelTransfer(){pacQueue=[];send("download.cancel",{})}
+readonly property var componentsList:["Netch","sing-box","Xray-core","Mihomo","tun2socks","WinTUN","pcap2socks"]
+readonly property var pacLabels:["海外代理列表","精简 GFWList","绕过中国大陆"]
+function resolution(row){
+    const value=decisions[row.key]
+    return value&&value.sha===row.sha&&value.before===row.before?value.choice:row.state===3?"keep":"replace"
+}
+function decide(row,action){
+    let next=Object.assign({},decisions)
+    next[row.key]={choice:action,sha:row.sha,before:row.before};decisions=next
+}
+readonly property var chosenChanges:ruleChanges.filter(r=>resolution(r)!=="keep").map(r=>({key:r.key,sha:r.sha,before:r.before,choice:resolution(r)}))
+function checkDownloads(){
+    if(selectedPage===2)send("download.detect",{})
+    else send("download.check",{kind:selectedPage===1?"rules":"cores"})
+}
+function ruleDiff(row){
+    send("download.diff",{key:row.key},r=>{
+        let lines=r.removed.map(s=>"− "+s).concat(r.added.map(s=>"+ "+s))
+        openEditor("差异 · "+row.key,[{kind:"note",label:"新增 "+r.added.length+" 行    删除 "+r.removed.length+" 行    每类最多显示 150 行"},field("diff","","memo")],
+            {diff:lines.join("\n")||"内容一致"},()=>form.close(),"关闭")
+    })
+}
+function changeSource(){
+    openEditor("更换模式来源",[field("repo","GitHub 仓库"),field("branch","分支"),field("folder","目录"),{kind:"button",label:"恢复默认来源",run:()=>{
+        change("repo","netchx/netch");change("branch","v2");change("folder","Storage/mode-v2")
+    }}],{repo:downloads.repo,branch:downloads.branch,folder:downloads.folder},d=>submit("download.source",d,()=>decisions={}))
+}
+function confirmComponent(){
+    const staged=downloads.prepared
+    if(!staged)return
+    const blocked=sidebarConnected||!!snap.probing||!!task||originalRunning
+    let fields=[{kind:"note",label:staged.file+"   ·   "+staged.version},
+        {kind:"note",label:blocked?"请先停止场景、测速和下载并退出原版。验证结果保留 3 分钟。":"已通过核准清单的 SHA-256 校验。确认后将请求管理员权限，复检文件并备份当前版本。"},
+        button("放弃本次更新",()=>submit("components.discard",{}))]
+    openEditor(staged.rollback?"确认回滚":"确认安装",fields,{},()=>{
+        if(blocked){form.close();return}
+        submit("components.apply",{ticket:staged.ticket})
+    },blocked?"关闭":staged.rollback?"回滚":"安装")
+}
+function corePackage(i,rollback=false){
+    send("components.plan",{index:i},r=>{
+        const choices=rollback?(r.rollback?[{version:r.rollback}]:[]):r.choices
+        const fields=[{kind:"note",label:"当前版本    "+(r.current||r.reason)}]
+        const versions=(downloads.versions||{})[i]||[]
+        if(!rollback&&versions.length){
+            fields.push(choice("release","上游发布版本",versions.map(v=>v.tag),versions.map((_,index)=>index)))
+            fields.push(button("查看更新日志",()=>change("notes",versions[draft.release].notes||"无更新说明")))
+            fields.push(field("notes","更新日志","memo"))
+            fields.push(button("查看所选版本的 Release",()=>bridge.openRelease(i,draft.release)))
+        }
+        if(choices.length){
+            fields.push(choice("version",rollback?"备份版本":"已核准版本",choices.map(v=>v.version),choices.map(v=>v.version)))
+            fields.push({kind:"note",label:"先核对文件摘要。安装或回滚前会再次确认。"})
+        }else{
+            fields.push({kind:"note",label:rollback?"没有可用的已核准备份。":"当前没有宿主核准的下载版本。可在发布页查看上游版本。"})
+            fields.push(button("打开 Release",()=>bridge.openReference(i+6)))
+            fields.push(button("组件诊断",()=>componentCheck()))
+        }
+        openEditor((rollback?"回滚":"指定版本")+" · "+componentsList[i],fields,{release:0,notes:versions[0]?.notes||"",version:choices[0]?.version||""},d=>{
+            if(!choices.length){form.close();return}
+            submit("download.component",{index:i,version:d.version,rollback:rollback})
+        },choices.length?(rollback?"验证备份":"下载并验证"):"关闭")
+    })
+}
+function sharingDependencies(){
+    send("components.sharing",{},r=>openEditor("网络共享 · 依赖检查",[
+        {kind:"note",label:r.reason},
+        button("下载 Npcap",()=>bridge.openReference(15)),
+        button("下载 Visual C++ v14 x64",()=>bridge.openReference(16)),
+        button("重新检测",()=>sharingDependencies())
+    ],{},()=>form.close(),"关闭"))
+}
+function releaseMenu(i,control,details=false){
+    let versions=(downloads.versions||{})[i]||[]
+    const show=()=>{if(bridge&&bridge.openReference)bridge.openReference(i+6)}
+    const notes=()=>{
+        if(!versions.length){send("download.check",{kind:"cores",index:i});return}
+        openEditor("更新日志 · "+componentsList[i],[choice("version","发布版本",versions.map(v=>v.tag),versions.map((_,index)=>index)),
+            {kind:"button",label:"查看更新日志",run:()=>change("notes",versions[draft.version].notes||"无更新说明")},field("notes","更新日志","memo")],
+            {version:0,notes:versions[0].notes},d=>{form.close();if(bridge&&bridge.openRelease&&!snap.fixture)bridge.openRelease(i,d.version);else show()},"打开 Release")
+    }
+    if(details){if(i)corePackage(i);else notes();return}
+    menu([i!==5&&item("检查更新",()=>send("download.check",{kind:"cores",index:i}),!task),
+          i===6&&item("共享依赖与修复",()=>sharingDependencies()),
+          i>0&&item("指定版本",()=>corePackage(i),!task),
+          i!==5&&item("更新日志",notes,!task),item(i?"下载":"更新并重启",()=>{
+            if(i)corePackage(i)
+            else openEditor("主程序更新",[{kind:"note",label:"CineSync 的版本更新和重启由宿主管理。"}],{},()=>form.close(),"关闭")
+          },!task),
+          i>0&&item("回滚",()=>corePackage(i,true),!task),item("打开 Release",show),item("重新检测",()=>componentCheck())],control)
+}
+Timer{
+    interval:240;running:!!root.task&&!root.task.paused;repeat:true
+    onTriggered:if(!root.waiting)root.send("download.poll",{},r=>root.pollResult(r))
+}
+Component{
+    id:downloadsPage
+    ColumnLayout{
+        spacing:11
+        Section{title:"下载"
+            Btn{text:"组件诊断";onClicked:root.componentCheck()}
+            Btn{text:"下载设置";glyph:"\uE713";onClicked:{root.navigate(8);root.selectedPage=3}}
+            Btn{visible:root.selectedPage!==3;text:root.selectedPage===2?"重新检测":"检查更新";glyph:"\uE72C";enabled:!root.task;primary:root.selectedPage!==1;onClicked:root.checkDownloads()}
+            Btn{visible:root.selectedPage===1;text:"同步所选 ("+root.chosenChanges.length+")";primary:true;enabled:!root.task&&root.chosenChanges.length>0;onClicked:root.send("download.sync",{selection:root.chosenChanges})}
+            Btn{visible:root.selectedPage===2;text:"全部更新 (3)";primary:true;enabled:!root.task;onClicked:root.updateAllPac()}
+            Btn{visible:root.selectedPage===0;text:root.downloads.prepared?"确认替换":"更新核心";enabled:!root.task
+                onClicked:if(root.downloads.prepared)root.confirmComponent();else root.menu(root.componentsList.map((s,i)=>i&&item(s,()=>root.corePackage(i))),this)}
+            Btn{visible:root.selectedPage===3;text:"清空历史";onClicked:root.send("download.clear",{})}
+        }
+        Tabs{entries:["程序与核心","模式规则"+(root.ruleChanges.length?" ("+root.ruleChanges.length+")":""),"PAC 规则","历史"];chosen:root.selectedPage;onSelect:i=>{root.selectedPage=i;root.search="";scroll.contentY=0}}
+        Card{
+            visible:!!root.task;implicitHeight:56
+            RowLayout{
+                anchors.fill:parent;anchors.margins:10
+                Txt{text:(root.task?.label||"")+(root.task?.paused?" · 已暂停":"")}
+                Rectangle{Layout.fillWidth:true;height:5;radius:3;color:root.raised
+                    Rectangle{height:5;radius:3;width:parent.width*Math.min(1,(root.task?.done||0)/(root.task?.total||1));color:root.accent}}
+                Muted{text:(root.task?.done||0)+" / "+(root.task?.total||0)}
+                Btn{text:root.task?.paused?"继续":"暂停";onClicked:root.send(root.task?.paused?"download.resume":"download.pause",{})}
+                Btn{text:"取消";onClicked:root.cancelTransfer()}
+            }
+        }
+        Muted{visible:root.selectedPage===0;Layout.fillWidth:true;text:(root.snap.fixture?"隔离版本样例":"发布版本")+"    ·    外部组件由宿主验证签名后安装"}
+        Card{
+            visible:root.selectedPage===0||root.selectedPage===2
+            implicitHeight:packages.implicitHeight+12
+            Column{
+                id:packages;x:8;y:6;width:parent.width-16
+                Repeater{
+                    model:root.selectedPage===2?root.pacLabels:root.componentsList
+                    delegate:Rectangle{
+                        id:pkg
+                        required property int index
+                        required property string modelData
+                        property bool isPac:root.selectedPage===2
+                        property var state:isPac?(root.downloads.pac||[])[index]||{}:((root.downloads.versions||{})[index]||[])[0]||{}
+                        width:parent.width;height:51;radius:7;color:hovered.hovered?root.raised:"transparent"
+                        HoverHandler{id:hovered}
+                        Rectangle{visible:pkg.index>0;width:parent.width;height:1;color:root.line}
+                        RowLayout{
+                            anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:6
+                            Glyph{text:pkg.isPac?"\uE774":pkg.index?"\uE950":"\uE7B8"}
+                            Txt{text:pkg.modelData;Layout.preferredWidth:144;font.weight:Font.DemiBold}
+                            Muted{Layout.fillWidth:true;text:pkg.isPac?(pkg.state.exists?pkg.state.count+" 条    "+pkg.state.date:"未下载"):
+                                (pkg.index===0?"2.1.6    ·    ":"")+(pkg.state.tag|| (pkg.index===5?"官网发布":"尚未检查"))}
+                            Btn{visible:pkg.isPac;flatStyle:true;text:pkg.state.exists?"重新下载":"下载";enabled:!root.task;tint:root.accent;onClicked:root.send("download.pac",{index:pkg.index})}
+                            Btn{visible:!pkg.isPac&&pkg.index!==5;flatStyle:true;text:pkg.index?"指定版本":"更新日志";tint:root.accent;enabled:!root.task;onClicked:root.releaseMenu(pkg.index,this,true)}
+                            Btn{glyph:"\uE712";flatStyle:true;onClicked:pkg.actions(this)}
+                        }
+                        function actions(btn){
+                            if(!isPac){root.releaseMenu(index,btn);return}
+                            root.menu([item("打开仓库",()=>bridge.openReference(13)),item("重新下载",()=>root.send("download.pac",{index:index}),!root.task),
+                                item("重新检测",()=>root.send("download.detect",{})),item("打开 Release",()=>bridge.openReference(14))],btn)
+                        }
+                        TapHandler{acceptedButtons:Qt.RightButton;onTapped:pkg.actions(null)}
+                    }
+                }
+            }
+        }
+        RowLayout{
+            visible:root.selectedPage===1
+            ColumnLayout{
+                Layout.fillWidth:true
+                Txt{text:(root.downloads.repo||"")+"   /   "+(root.downloads.branch||"")+"   /   "+(root.downloads.folder||"");Layout.fillWidth:true}
+                Muted{text:(root.snap.fixture?"隔离样例    ":"")+(root.downloads.lastCheck?"上次检查 "+root.downloads.lastCheck:"检查更新后可以选择要同步的规则")}
+            }
+            Btn{text:"更换来源";enabled:!root.task;onClicked:root.changeSource()}
+        }
+        RowLayout{
+            visible:root.selectedPage===1&&root.ruleChanges.length>0
+            Input{Layout.fillWidth:true;text:root.search;placeholderText:"搜索目录或模式";onTextEdited:root.search=text}
+            Btn{text:"全选非冲突项";onClicked:root.decisions={}}
+            Btn{text:"取消全选";onClicked:{let entries={};for(let v of root.ruleChanges)entries[v.key]={choice:"keep",sha:v.sha,before:v.before};root.decisions=entries}}
+        }
+        Card{
+            visible:root.selectedPage===1
+            implicitHeight:Math.max(110,changes.implicitHeight+18)
+            Muted{visible:!changes.implicitHeight;anchors.centerIn:parent;text:root.downloads.lastCheck?"没有匹配的更新":"尚未检查模式规则"}
+            Column{
+                id:changes;x:14;y:9;width:parent.width-28
+                Repeater{
+                    model:root.selectedPage===1?root.ruleChanges.filter(v=>v.key.toLowerCase().includes(root.search.toLowerCase())):[]
+                    delegate:RowLayout{
+                        id:ruleRow
+                        required property var modelData
+                        width:parent.width;height:48
+                        Tick{text:ruleRow.modelData.key;Layout.fillWidth:true;checked:root.resolution(ruleRow.modelData)!=="keep";enabled:ruleRow.modelData.state!==3&&!root.task;onClicked:root.decide(ruleRow.modelData,checked?"replace":"keep")}
+                        Txt{text:["","新增","更新","冲突"][ruleRow.modelData.state];color:ruleRow.modelData.state===3?root.red:root.green}
+                        Pick{visible:ruleRow.modelData.state===3;enabled:!root.task;model:["保留本地","使用远端","另存为副本"];currentIndex:["keep","replace","copy"].indexOf(root.resolution(ruleRow.modelData));onActivated:i=>root.decide(ruleRow.modelData,["keep","replace","copy"][i])}
+                        Btn{text:"差异";enabled:!root.task;flatStyle:true;tint:root.accent;onClicked:root.ruleDiff(ruleRow.modelData)}
+                    }
+                }
+            }
+        }
+        Rows{visible:root.selectedPage===3;entries:root.downloads.history||[];onContext:(v,i)=>root.menu([item("复制",()=>root.clipboard(v))])}
+    }
+}

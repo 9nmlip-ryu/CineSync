@@ -1,0 +1,222 @@
+function scope(){
+    return (snap.modeIds||[]).map(id=>{
+        let r=find(modes,id)
+        return r.type===0?(r.apps||[]).map(x=>x.replace(/\.exe$/i,"")).join("、"):types[r.type]
+    }).join("、")
+}
+function powerTarget(){
+    return JSON.stringify([sidebarConnected,snap.nodeId,snap.activeId,snap.modeIds])
+}
+function power(){
+    if(originalRunning || actionBusy)return
+    if(waiting){
+        whenIdle(()=>{if(!form.visible)power()})
+        return
+    }
+    if(!sidebarConnected&&!selectedNode.id){navigate(2);return}
+    if(!sidebarConnected&&!(snap.modeIds||[]).length){navigate(1);return}
+    sessionAction(sidebarConnected?"stop":"start")
+}
+function sceneCommand(s){if(s.missing){editScene(s);return}sessionAction("scene.toggle",s.id)}
+function sceneMenu(s,control){
+    menu([item("编辑",()=>editScene(s)),item("启动检查",()=>inspectRuntime("scene.toggle",s.id,null,true)),item("复制",()=>send("scene.duplicate",{id:s.id})),
+        item("更换节点",()=>editScene(s,true)),item((s.pin?"✓  ":"")+"固定到托盘",()=>send("scene.pin",{id:s.id})),
+        item("删除",()=>confirmRemove("scene.delete",{id:s.id},s.name),true,true)],control)
+}
+function trayMenu(){
+    let entries=scenes.filter(s=>s.pin).map(s=>item(s.name,()=>sceneCommand(s)))
+    if(sidebarConnected)entries.unshift(item("断开  "+sidebarLatencyText,()=>send("stop",{})))
+    menu(entries.concat([item("打开网络代理",()=>navigate(0)),item("退出",()=>{if(bridge&&bridge.exitShell)bridge.exitShell();else send("stop",{})})]))
+}
+function commonScenes(){
+    let list=scenes.slice()
+    list.sort((a,b)=>Number(b.id===snap.activeId)-Number(a.id===snap.activeId)||Number(b.pin)-Number(a.pin)||b.used.localeCompare(a.used))
+    return list.slice(0,3).sort((a,b)=>scenes.indexOf(a)-scenes.indexOf(b))
+}
+component TrafficGraph: Canvas {
+    property var history:[]
+    property bool running:root.sidebarConnected
+    function advance(){
+        const a=history.slice(-59)
+        a.push([Number(root.snap.download||0),Number(root.snap.upload||0)])
+        history=a;requestPaint()
+    }
+    Component.onCompleted:{if(root.snap.fixture)seed();else advance()}
+    function seed(){
+        history=Array.from({length:60},(_,i)=>[running?3.1+Math.sin(i*.34)*.65+Math.sin(i*1.64)*.35+Math.cos(i*.75)*.23:0,running?137+Math.sin(i*.45)*18+Math.cos(i*2)*7:0]);requestPaint()
+    }
+    onRunningChanged:if(root.snap.fixture)seed();else {history=[];advance()}
+    Timer{running:parent.visible&&parent.running;repeat:true;interval:1000;onTriggered:parent.advance()}
+    onPaint:{
+        const c=getContext("2d");c.reset()
+        c.strokeStyle=root.line;c.lineWidth=1
+        for(let y=10;y<height;y+=height/3)for(let x=0;x<width;x+=7){c.beginPath();c.moveTo(x,y);c.lineTo(x+3,y);c.stroke()}
+        for(let k=0;k<2;k++){
+            const scale=root.liveProfile?Math.max(k===0?0.05:5,...history.map(point=>point[k]*1.14)):(k===0?5.8:1050)
+            const col=k===0?root.accent:root.green
+            c.beginPath()
+            for(let j=0;j<history.length;j++){
+                const xx=width*(j+60-history.length)/59,yy=height-2-Math.min(height-5,history[j][k]*height/scale)
+                if(!j)c.moveTo(xx,yy);else c.lineTo(xx,yy)
+            }
+            c.strokeStyle=col;c.lineWidth=k?1.5:2;c.stroke()
+            if(!k&&running){c.lineTo(width,height);c.lineTo(0,height);c.closePath();const grad=c.createLinearGradient(0,0,0,height);grad.addColorStop(0,"#6655adff");grad.addColorStop(1,"#0855adff");c.fillStyle=grad;c.fill()}
+        }
+    }
+}
+Component{
+    id:overview
+    ColumnLayout{
+        spacing:16
+        Rectangle{
+            Layout.fillWidth:true;implicitHeight:204;color:"#0e213e";radius:16;clip:true
+            Image{anchors.fill:parent;source:"/*ART*/";fillMode:Image.PreserveAspectCrop;horizontalAlignment:Image.AlignRight;sourceSize.width:1300}
+            Rectangle{anchors.fill:parent;radius:16;gradient:Gradient{
+                orientation:Gradient.Horizontal
+                GradientStop{position:0;color:"#ff0d203e"}
+                GradientStop{position:0.32;color:"#cc0d203e"}
+                GradientStop{position:0.75;color:"#000d203e"}
+            }}
+            Rectangle{anchors.fill:parent;radius:16;border.color:"#365478";color:"transparent"}
+            ColumnLayout{
+                anchors.fill:parent;anchors.leftMargin:24;anchors.topMargin:24;anchors.bottomMargin:25;anchors.rightMargin:28;spacing:4
+                RowLayout{
+                    spacing:9
+                    Rectangle{width:8;height:8;radius:4;color:root.sidebarConnected?"#60e4b0":"#9bb3cc"}
+                    Txt{color:root.sidebarConnected?"#60e4b0":"#aac5df";text:root.display(root.sidebarConnected?"已连接":"未连接");font.bold:true}
+                    Txt{visible:!!root.snap.localPort;color:"#d9ebff";text:"127.0.0.1:"+(root.snap.localPort||"")}
+                    Txt{color:"#e4efff";text:root.elapsed(root.sidebarConnected?Math.max(0,root.now-(root.snap.since||0)):0)}
+                }
+                RowLayout{
+                    spacing:16
+                    Txt{text:root.selectedNode.name||root.display("未选择节点");font.pixelSize:22;font.weight:Font.DemiBold;color:"white";Layout.maximumWidth:root.width*0.56}
+                    Glyph{text:"\uEC3F";color:"#5addad";font.pixelSize:13}
+                    Txt{color:"#edf6ff";text:root.latency(root.selectedNode.delay)}
+                }
+                Txt{color:"#eef6ff";Layout.fillWidth:true;text:[root.selectedNode.type||root.display("请选择节点"),root.modeText(root.snap.modeIds),root.snap.modeIds&&root.snap.modeIds.length===1?root.display(root.types[root.find(root.modes,root.snap.modeIds[0]).type]):""].filter(Boolean).join("   |   ")}
+                Item{Layout.fillHeight:true}
+                RowLayout{
+                    spacing:10
+                    Btn{objectName:"power";text:root.sidebarConnected?"断开连接":root.originalRunning?"原版运行中":"启动连接";primary:true;glyph:"\uE7E8";enabled:!root.actionBusy&&!root.originalRunning;implicitHeight:40;onClicked:root.power()}
+                    Btn{text:"切换节点";objectName:"switchNode";glyph:"\uE8AB";tint:"white";implicitHeight:40;background:Rectangle{color:"#1c3554";radius:6;border.color:"#466a91"} onClicked:{root.navigate(2);root.choosing=true}}
+                }
+            }
+        }
+        GridLayout{
+            Layout.fillWidth:true;columns:root.stacked?1:2;rowSpacing:16;columnSpacing:16
+            Card {
+                Layout.preferredWidth:380;implicitHeight:225
+                ColumnLayout {
+                    anchors.fill:parent;anchors.margins:16;spacing:4
+                    RowLayout{Layout.fillWidth:true
+                        H{text:root.display("常用场景");Layout.fillWidth:true}
+                        Btn{objectName:"manageScenes";flatStyle:true;text:"管理场景  ›";font.pixelSize:12;tint:root.muted;onClicked:root.navigate(1)}
+                    }
+                    Repeater{
+                        model:root.commonScenes()
+                        delegate:Rectangle{
+                            required property var modelData
+                            readonly property bool chosen:modelData.id===root.snap.activeId
+                            Layout.fillWidth:true;Layout.preferredHeight:48;radius:9
+                            color:chosen?root.selected:hovered.hovered?root.raised:"transparent";border.color:chosen?root.accent:"transparent"
+                            HoverHandler{id:hovered}
+                            TapHandler{onTapped:root.sessionAction("scene.select",modelData.id)}
+                            RowLayout{Layout.fillWidth:true
+                                anchors.fill:parent;anchors.margins:12;spacing:12
+                                Glyph{text:root.sceneSymbols[modelData.icon]||"\uE7FC";color:chosen?root.accent:root.muted}
+                                Txt{Layout.fillWidth:true;text:modelData.name;color:chosen?root.accent:root.ink;font.weight:Font.DemiBold}
+                                Muted{text:root.nodeText(modelData.node);Layout.maximumWidth:110}
+                                Rectangle{radius:8;width:15;height:15;color:"transparent";border.color:chosen?root.accent:root.muted
+                                    Rectangle{anchors.centerIn:parent;width:8;height:8;radius:4;color:root.accent;visible:chosen}}
+                            }
+                        }
+                    }
+                    Muted{visible:root.scenes.length===0;text:root.display("暂无场景，可在「管理场景」中创建。")}
+                    Item{Layout.fillHeight:true}
+                }
+            }
+            Card {
+                Layout.preferredWidth:410;implicitHeight:225
+                ColumnLayout{
+                    anchors.fill:parent;anchors.margins:16;spacing:9
+                    RowLayout{H{text:root.display("实时流量");Layout.fillWidth:true} Muted{text:root.liveProfile&&root.sidebarConnected&&!root.snap.trafficAvailable?"当前端点未提供流量统计":root.display("近 60 秒")}}
+                    RowLayout{Layout.fillWidth:true
+                        Repeater{
+                            model:["↓  下载","↑  上传"]
+                            delegate:ColumnLayout{
+                                required property string modelData
+                                required property int index
+                                Layout.fillWidth:true;Layout.preferredWidth:175;spacing:2
+                                Txt{text:root.display(modelData);color:index?root.green:root.accent}
+                                RowLayout{Layout.fillWidth:true
+                                    H{font.pixelSize:22;text:root.liveProfile&&root.sidebarConnected&&!root.snap.trafficAvailable?"—":index?String(root.snap.upload||0):Number(root.snap.download||0).toFixed(2)}
+                                    Muted{text:index?"KB/s":"MB/s";Layout.alignment:Qt.AlignBottom;Layout.bottomMargin:3}
+                                }
+                            }
+                        }
+                    }
+                    TrafficGraph{Layout.fillWidth:true;Layout.fillHeight:true}
+                }
+            }
+        }
+    }
+}
+Component{
+    id:wall
+    ColumnLayout{
+        spacing:16
+        Card{
+            implicitHeight:84
+            RowLayout{
+                anchors.fill:parent;anchors.margins:16;spacing:12
+                Btn{primary:true;glyph:"\uE7E8";onClicked:root.power();enabled:!root.actionBusy&&!root.originalRunning;Accessible.name:"连接开关"}
+                ColumnLayout{Layout.fillWidth:true;H{text:root.sidebarConnected?root.activeScene.name||"临时组合":"未连接"}
+                    Muted{text:root.sidebarConnected?root.nodeText(root.snap.nodeId)+"  ·  "+root.elapsed(Math.max(0,root.now-root.snap.since)):root.originalRunning?"仍可编辑节点、模式和场景":"点击场景即可连接"}}
+                Btn{text:root.sidebarLatencyText||"—";enabled:root.sidebarConnected;onClicked:root.send("probe",{ids:[root.snap.nodeId],kind:"tcp"})}
+                Btn{text:root.sidebarConnected?(root.natNode===root.snap.nodeId?root.natLabel:root.snap.fixture?"NAT 2":"NAT —"):"NAT —";enabled:root.sidebarConnected&&root.selectedNode.type!=="ExternalCli";onClicked:root.testNat(root.selectedNode)}
+                Txt{text:(root.snap.download||0)+" MB/s"}
+            }
+        }
+        RowLayout{
+            H{text:root.display("场景");Layout.fillWidth:true;font.pixelSize:21}
+            Btn{chosen:root.recent;glyph:"\uE823";text:"最近使用";onClicked:root.recent=!root.recent}
+            Btn{primary:true;text:"新建场景";objectName:"newScene";glyph:"\uE710";onClicked:root.editScene({})}
+        }
+        Muted{visible:!root.scenes.length;text:"暂无场景，请先添加节点并选择模式。"}
+        RowLayout{visible:!root.scenes.length
+            Btn{text:"导入订阅";onClicked:root.editSub({})}
+            Btn{text:"打开向导";onClicked:root.wizard(0)}
+        }
+        GridLayout{
+            Layout.fillWidth:true;columns:3;columnSpacing:12;rowSpacing:12
+            Repeater{
+                model:root.recent?root.scenes.slice().sort((a,b)=>b.used.localeCompare(a.used)):root.scenes
+                delegate:Card{
+                    required property var modelData
+                    required property int index
+                    objectName:"scene"+index
+                    readonly property var s:modelData
+                    property bool active:root.sidebarConnected&&root.snap.activeId===s.id
+                    Layout.preferredWidth:200;implicitHeight:164
+                    color:active?root.selected:hover.hovered?root.raised:root.surface
+                    border.color:active?root.accent:root.line
+                    HoverHandler{id:hover}
+                    MouseArea{anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
+                        onClicked:mouse=>{if(mouse.button===Qt.RightButton)root.sceneMenu(s);else root.sceneCommand(s)}}
+                    ColumnLayout{
+                        anchors.fill:parent;anchors.margins:15;spacing:6
+                        RowLayout{Layout.fillWidth:true
+                            Glyph{text:root.sceneSymbols[s.icon]||"\uE7FC";font.pixelSize:20}
+                            Muted{Layout.fillWidth:true;text:s.pin?root.display("已固定"):""}
+                            Btn{flatStyle:true;glyph:"\uE712";onClicked:root.sceneMenu(s,this)}
+                        }
+                        H{text:s.name;Layout.fillWidth:true}
+                        Txt{text:root.nodeText(s.node);Layout.fillWidth:true}
+                        Muted{text:root.modeText(s.modes);Layout.fillWidth:true}
+                        Txt{color:s.missing?root.red:active?root.green:root.muted;text:(active&&!s.missing&&!root.originalRunning?"●  ":"")+root.display(s.missing?"需编辑":root.originalRunning?"原版运行中":active?"已连接":"未连接")+"    "+(s.hotkey||"")}
+                    }
+                }
+            }
+        }
+    }
+}

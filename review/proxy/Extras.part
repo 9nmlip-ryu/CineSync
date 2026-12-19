@@ -1,0 +1,396 @@
+function openDirectory(name){
+    if(!bridge||!bridge.openFolder||!bridge.openFolder(name))notify("未打开本地目录")
+}
+function componentCheck(){
+    send("components.check",{},r=>openEditor("组件诊断",r.files.map(f=>({kind:"note",label:f.file+"   ·   "+f.reason+(f.version?"   "+f.version:"")})),{},()=>form.close(),"关闭"))
+}
+property var logSelection:[]
+property bool paused:false
+property var frozen:[]
+property int connectionState:0
+property int connSort:-1
+property int connDirection:0
+readonly property var connLabels:["进程 (PID)","协议","目标","规则","上传","下载","流量","时长"]
+readonly property var connWidths:[0.185,0.078,0.177,0.083,0.11,0.11,0.12,0.117]
+function connectionValues(n){
+    return [n.name+" ("+n.pid+")",n.protocol,n.target,n.via,n.closed?-1:n.upRate||0,n.closed?-1:n.downRate||0,n.up+n.down,n.age]
+}
+function sortConnections(i){
+    let first=i>3?-1:1
+    connDirection=connSort!==i?first:connDirection===first?-first:connDirection===-first?0:first
+    connSort=connDirection?i:-1
+}
+function compareConnections(a,b){
+    if(connSort<0)return 0
+    const x=connectionValues(a)[connSort],y=connectionValues(b)[connSort]
+    return (typeof x==="number"?x-y:String(x).localeCompare(String(y)))*connDirection
+}
+function prettyBytes(v){
+    let unit=0
+    while(v>=1024&&unit<4){v/=1024;unit++}
+    return (unit?v.toFixed(1):v)+" "+["B","KB","MB","GB","TB"][unit]
+}
+function cellText(n,i,v){
+    if(i===7)return elapsed(v)
+    if(i===6)return prettyBytes(v*1024)
+    if(i===4||i===5)return n.closed?"—":prettyBytes(v)+"/s"
+    return String(v)
+}
+function quickRules(n){
+    const labels=["绕过 IP",n.target.startsWith("[")?"绕过 /64":"绕过 /24","仅代理 IP","绕过此进程","代理此进程"]
+    return labels.map((label,k)=>({label:label,k:k})).filter(r=>r.k>=3?n.safety!==2&&!!n.name:/^(\[.+\]|[0-9.]+):\d+$/.test(n.target))
+}
+function showDetail(n){
+    if(n.id.startsWith("nf-")&&sidebarConnected){send("connections.detail",{id:n.id},d=>renderDetail(n,d));return}
+    renderDetail(n,{})
+}
+function renderDetail(n,d){
+    const rows=connectionValues(n).map((v,i)=>connLabels[i]+"   "+cellText(n,i,v))
+    if(d.path)rows.push("进程路径   "+d.path)
+    if(n.parent)rows.push("父进程   "+n.parent+(n.parentId?" ("+n.parentId+")":""))
+    rows.push("状态   "+(n.closed?"已关闭":n.shared?"共享 UDP 中继":"活跃"))
+    if(d.localPort)rows.push("本地端口   "+d.localPort)
+    if(d.rule||d.source)rows.push("命中规则   "+[d.rule,d.source].filter(Boolean).join(" · "))
+    rows.push("累计上传   "+prettyBytes(d.upBytes??n.up*1024)+"   下载   "+prettyBytes(d.downBytes??n.down*1024))
+    if(d.reason)rows.push("结束原因   "+d.reason)
+    const fields=rows.map(t=>({kind:"note",label:t}))
+    for(let r of quickRules(n))fields.push(button(r.label,()=>{form.close();quickAction(n,r.k)}))
+    if(!n.closed&&n.via!=="直连")fields.push(button(n.shared?"断开共享 UDP 中继":"断开此连接",()=>submit("connections.close",{id:n.id}),true,true))
+    openEditor("连接详情",fields,{},()=>{if(bridge&&bridge.copy)root.clipboard(rows.join("\n"));form.close()},"复制详情")
+}
+property int flow:0
+property int proto:0
+property int eventKind:0
+property string logSource:"全部来源"
+property int level:2
+property bool regex:false
+property bool merge:settings.merge!==false
+property bool follow:settings.follow!==false
+readonly property var pendingRules:snap.pending||[]
+function setPref(key,val){
+    const change={};change[key]=val
+    send("settings.save",change,()=>{})
+}
+function configure(title,fields){
+    openEditor(title,fields,Object.assign({},prefs),d=>{
+        const patch={}
+        for(let f of fields)if(d[f.key]!==undefined)patch[f.key]=d[f.key]
+        submit("settings.save",patch)
+    })
+}
+
+property bool guiding:false
+property var setup:({})
+function wizard(stage){
+    guiding=true
+    if(stage===0){
+        openEditor("首次向导   1 / 3   添加节点",[
+            {kind:"note",label:nodes.length?"可使用已有的 "+nodes.length+" 个节点，也可以继续导入。":"先选择一种方式添加节点。"},
+            button("一键导入原版 Netch",()=>chooseLegacy()),button("订阅链接",()=>editSub({})),button("Clash YAML 文件",()=>importNodes("yaml")),button("剪贴板",()=>importNodes("clipboard")),
+            button("手动添加",()=>addMenu()),button("跳过向导",()=>{guiding=false;submit("settings.save",{onboarding:true},()=>navigate(0))})
+        ],{},()=>{if(!nodes.length){form.notice="请先添加节点";return}wizard(1)},"下一步")
+    }else if(stage===1){
+        openEditor("首次向导   2 / 3   选择加速对象",[
+            choice("target","加速对象",["指定程序","网页代理","全部流量（TUN）"],[0,1,2]),
+            field("handle","指定程序","apps",{show:d=>d.target===0}),
+            Object.assign(choice("strategy","网页代理策略",["PAC 自动分流","全局系统代理","仅本地端口"],[0,1,2]),{show:d=>d.target===1}),
+            Object.assign(choice("route","路由",["全部流量","仅 IPv4","仅 IPv6"],[0,1,2]),{show:d=>d.target===2}),
+            button("上一步",()=>{setup=draft;wizard(0)})],Object.assign({_programs:true,target:0,strategy:0,route:0,handle:""},setup),
+            d=>{if(d.target===0&&!String(d.handle).trim()){form.notice="至少选择一个程序";return}setup=d;wizard(2)},"下一步")
+    }else{
+        const n=nodes.slice().sort((a,b)=>(a.delay<0?999999:a.delay)-(b.delay<0?999999:b.delay))
+        openEditor("首次向导   3 / 3   测速并创建场景",[field("name","场景名称"),button("测试节点延迟 / 停止测速",()=>probe(nodes.map(x=>x.id),"tcp")),
+            field("node","节点","single",{items:n.map(x=>Object.assign({},x,{group:latency(x.delay)}))}),
+            field("autoStart","以后启动时自动开启此场景","flag"),button("上一步",()=>wizard(1))],
+            {name:setup.name||["程序加速","网页代理","全局加速"][setup.target],node:setup.node||n[0]?.id,autoStart:false},
+            d=>{
+                let mode=setup.target===0?{type:0,filterTCP:true,filterUDP:true,handle:setup.handle.split("\n").filter(Boolean)}:
+                    setup.target===1?{type:3,strategy:setup.strategy}:{type:2,handle:[["0.0.0.0/0","::/0"],["0.0.0.0/0"],["::/0"]][setup.route]}
+                submit("wizard.create",Object.assign({data:mode},d),()=>{guiding=false;setup={};navigate(1)})
+            },"创建场景")
+    }
+}
+function quickAction(n,k){
+    if(k===4&&n.safety===1){
+        openEditor("代理全部 "+n.name+" 服务？",[{kind:"note",label:"多个 Windows 服务共用此进程。按名称代理也会影响 DNS、系统更新和商店，可能导致断网或增加流量。"}],
+            {},()=>submit("hot.add",{id:n.id,choice:k,confirmed:true}),"仍然代理")
+        return
+    }
+    send("hot.add",{id:n.id,choice:k})
+}
+function saveRules(){
+    let candidates=modes.filter(m=>m.type===0)
+    const active=candidates.filter(m=>(snap.modeIds||[]).includes(m.id))
+    const entries=[]
+    const save=(m,method)=>send("hot.save",{id:m?.id||"",method:method})
+    if(active.length>1&&activeScene.id)entries.push(item(activeScene.overlayId?"保存到场景规则":"生成并挂载场景规则",()=>save(null,"scene")))
+    if(active.length===1){
+        const mode=active[0]
+        if(mode.legacy)entries.push(item("保存为新模式",()=>save(mode,"upgrade")))
+        else{
+            if(!mode.builtin)entries.push(item("保存到模式",()=>save(mode,"overwrite")))
+            entries.push(item("另存为副本",()=>save(mode,"copy")))
+            if(mode.builtin)entries.push(item("直接覆盖内置模式",()=>openEditor("覆盖内置模式",[{kind:"note",label:"将修改「"+mode.name+"」，所有引用它的场景都会受影响。"}],{},()=>{form.close();save(mode,"overwrite")},"覆盖"),true,true))
+        }
+    }
+    entries.push(item("选择其他进程模式  ›",()=>menu(candidates.map(n=>item(n.name,()=>save(n,"overwrite"))))))
+    menu(entries)
+}
+function pendingEditor(){
+    const rows=pendingRules.map(r=>button("移除    "+["代理进程","绕过进程","代理 IP","绕过 IP"][r.kind]+"    "+r.value,()=>
+        send("hot.remove",r,()=>pendingRules.length?pendingEditor():form.close()),true,true))
+    openEditor("待保存规则",rows,{},()=>form.close(),"关闭")
+}
+function inspect(n){
+    const line=[n.name,n.pid,n.protocol,n.target,n.via,n.up+" KB",n.down+" KB"].join("   ")
+    menu([item("连接详情",()=>showDetail(n)),
+        item("断开"+(n.shared?"共享 UDP 中继":"此连接"),()=>send("connections.close",{id:n.id}),!n.closed&&n.via!=="直连"),
+        item("复制目标地址",()=>root.clipboard(n.target)),item("复制此行",()=>root.clipboard(line)),
+        ...quickRules(n).map(r=>item(r.label,()=>quickAction(n,r.k)))])
+}
+component Tabs:RowLayout{
+    id:strip
+    property var entries:[]
+    property int chosen:0
+    signal select(int i)
+    Repeater{model:strip.entries
+        delegate:Btn{required property string modelData;required property int index
+            text:modelData;flatStyle:true;chosen:index===strip.chosen;onClicked:strip.select(index)}
+    }
+}
+component Section:RowLayout{
+    id:heading
+    property string title:""
+    Layout.fillWidth:true
+    H{text:root.display(heading.title);font.pixelSize:21;Layout.fillWidth:true}
+}
+component Rows:Card{
+    id:rows
+    property var entries:[]
+    signal choose(var value,int i,int modifiers)
+    signal context(var value,int i)
+    property var highlight:[]
+    implicitHeight:Math.max(86,col.implicitHeight+14)
+    Muted{anchors.centerIn:parent;text:"暂无记录";visible:!rows.entries||!rows.entries.length}
+    Column{
+        id:col;x:7;y:7;width:parent.width-14
+        Repeater{
+            model:rows.entries
+            delegate:Rectangle{
+                required property var modelData
+                required property int index
+                width:parent.width;height:Math.max(42,labelText.implicitHeight+14);radius:6
+                color:rows.highlight.includes(index)?root.selected:hit.containsMouse?root.raised:"transparent"
+                Txt{id:labelText;anchors.fill:parent;anchors.leftMargin:10;anchors.rightMargin:8;wrapMode:Text.Wrap;text:String(modelData)}
+                MouseArea{id:hit;anchors.fill:parent;hoverEnabled:true;acceptedButtons:Qt.LeftButton|Qt.RightButton
+                    onClicked:e=>{if(e.button===Qt.RightButton)rows.context(parent.modelData,parent.index);else rows.choose(parent.modelData,parent.index,e.modifiers)}}
+            }
+        }
+    }
+}
+Component{
+    id:connectionsPage
+    ColumnLayout{
+        spacing:11
+        property var rows:{
+            let all=root.paused?root.frozen:root.snap.connections||[],done=root.snap.closed||[]
+            return (connectionState===2?all.concat(done):connectionState===1?done:all).filter(n=>(!flow||n.via===(flow===1?"代理":"直连"))&&(!proto||n.protocol===(proto===1?"TCP":"UDP"))&&Object.values(n).join(" ").toLowerCase().includes(root.search.toLowerCase())).sort((a,b)=>root.compareConnections(a,b))
+        }
+        onLogLinesChanged:if(root.follow&&root.tab===4&&root.selectedPage===1)scroll.contentY=0
+        property var logLines:{
+            let q=root.search
+            if(root.regex&&(q.length>80||/[(){}]/.test(q)))return ["正则表达式过于复杂"]
+            try{
+                const re=root.regex?new RegExp(q,"i"):null
+                return (root.snap.events||[]).filter((e,i,a)=>(!root.merge||!i||e!==a[i-1])&&(!root.eventKind||e.startsWith(["","代理","绕过","关闭","错误"][root.eventKind]))&&(re?re.test(e):e.includes(q)))
+            }catch(e){return ["正则表达式无效"]}
+        }
+        Section{title:"连接"
+            Tick{text:"监控未命中进程";checked:!!settings.monitor;onClicked:setPref("monitor",checked)}
+            Tick{text:"保存日志";checked:!!settings.logSave;onClicked:setPref("logSave",checked)}
+        }
+        Tabs{entries:["实时连接 ("+(snap.connections||[]).length+")","连接日志 ("+(snap.events||[]).length+")"];chosen:root.selectedPage;onSelect:i=>{root.selectedPage=i;root.search=""}}
+        RowLayout{visible:root.pendingRules.length>0
+            Txt{text:"有 "+root.pendingRules.length+" 条未保存的临时规则";Layout.fillWidth:true}
+            Btn{text:"查看";onClicked:root.pendingEditor()}
+            Btn{text:"放弃";onClicked:root.send("hot.clear",{})}
+            Btn{text:"保存";primary:true;onClicked:root.saveRules()}
+        }
+        RowLayout{visible:root.selectedPage===0
+            Tabs{entries:["活跃","已关闭","全部"];chosen:root.connectionState;onSelect:i=>root.connectionState=i}
+            Pick{model:["全部流向","仅代理","仅直连"];currentIndex:root.flow;onActivated:i=>root.flow=i}
+            Pick{model:["全部协议","TCP","UDP"];currentIndex:root.proto;onActivated:i=>root.proto=i}
+        }
+        Tabs{visible:root.selectedPage===1;entries:["全部","代理","绕过","关闭","错误"];chosen:root.eventKind;onSelect:i=>root.eventKind=i}
+        RowLayout{
+            Input{Layout.fillWidth:true;text:root.search;placeholderText:"筛选进程、IP、规则、PID";onTextEdited:root.search=text}
+            Btn{visible:root.selectedPage===0;text:root.paused?"恢复":"暂停";onClicked:{root.frozen=snap.connections||[];root.paused=!root.paused}}
+            Btn{visible:root.selectedPage===0;text:"断开全部";onClicked:root.send("connections.close",{})}
+            Tick{visible:root.selectedPage===1;text:"正则";checked:root.regex;onClicked:root.regex=checked}
+            Tick{visible:root.selectedPage===1;text:"合并";checked:root.merge;onClicked:root.setPref("merge",checked)}
+            Tick{visible:root.selectedPage===1;text:"跟随";checked:root.follow;onClicked:root.setPref("follow",checked)}
+            Btn{visible:root.selectedPage===1;text:"导出";onClicked:if(bridge&&bridge.exportLog)bridge.exportLog(parent.parent.logLines.join("\n"))}
+            Btn{text:"清空";onClicked:root.send(root.selectedPage?"events.clear":"connections.clear",{})}
+        }
+        Card{
+            id:connectionList
+            visible:root.selectedPage===0
+            property var dataRows:parent.rows
+            implicitHeight:Math.max(94,column.implicitHeight+16)
+            Column{
+                id:column;x:8;y:6;width:parent.width-16
+                Row{
+                    width:parent.width
+                    Repeater{
+                        model:root.connLabels
+                        delegate:Btn{
+                            required property int index
+                            required property string modelData
+                            width:column.width*root.connWidths[index];flatStyle:true;alignLeft:true;font.pixelSize:12;tint:root.muted
+                            text:modelData+(root.connSort===index?(root.connDirection===1?" ↑":" ↓"):"")
+                            onClicked:root.sortConnections(index)
+                        }
+                    }
+                }
+                Repeater{
+                    model:connectionList.dataRows
+                    delegate:Rectangle{
+                        id:connectionRow
+                        required property var modelData
+                        property var cells:root.connectionValues(modelData)
+                        width:parent.width;height:48;radius:6;color:clickable.containsMouse?root.raised:"transparent"
+                        Rectangle{width:parent.width;height:1;color:root.line}
+                        Row{
+                            width:parent.width;height:48
+                            Repeater{
+                                model:connectionRow.cells
+                                delegate:Txt{
+                                    required property int index
+                                    required property var modelData
+                                    height:48;width:column.width*root.connWidths[index];leftPadding:6;font.pixelSize:12
+                                    text:root.cellText(connectionRow.modelData,index,modelData)
+                                    color:index===3?root.green:root.ink
+                                }
+                            }
+                        }
+                        MouseArea{
+                            id:clickable;anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;hoverEnabled:true
+                            onClicked:e=>{if(e.button===Qt.RightButton)root.inspect(connectionRow.modelData);else root.showDetail(connectionRow.modelData)}
+                        }
+                    }
+                }
+                Muted{visible:!connectionList.dataRows.length;height:38;width:parent.width;horizontalAlignment:Text.AlignHCenter;text:"暂无匹配的连接"}
+            }
+        }
+        Rows{
+            visible:root.selectedPage!==0
+            entries:parent.logLines
+            onChoose:(v,i,m)=>root.openEditor("日志详情",[{kind:"note",label:v}],{},()=>{root.clipboard(v);form.close()},"复制详情")
+            onContext:(v,i)=>root.menu([item("复制此行",()=>root.clipboard(v))])
+        }
+    }
+}
+Component{
+    id:logPage
+    ColumnLayout{
+        spacing:12
+        property var records:(root.snap.logs||[]).filter(v=>v.severity>=root.level&&(root.logSource==="全部来源"||v.source===root.logSource)&&[v.time,v.source,v.level,v.message].join(" ").toLowerCase().includes(root.search.toLowerCase()))
+        property var displayed:records.map(v=>v.time+"    "+v.source+"    "+v.level+"    "+v.message)
+        property var marks:records.map((v,i)=>root.logSelection.includes(v.id)?i:-1).filter(i=>i>=0)
+        onDisplayedChanged:if(root.settings.scroll!==false&&root.tab===6)scroll.contentY=0
+        Section{title:"日志"
+            Btn{visible:!!root.snap.consoleSession;text:"共享控制台";onClicked:root.showShareConsole()}
+            Tick{text:"自动滚动";checked:settings.scroll!==false;onClicked:root.setPref("scroll",checked)}
+            Btn{text:"清除";glyph:"\uE74D";onClicked:{root.logSelection=[];root.send("logs.clear",{})}}
+            Btn{text:"复制";glyph:"\uE8C8";onClicked:root.clipboard(parent.parent.displayed.filter((x,i)=>!parent.parent.marks.length||parent.parent.marks.includes(i)).join("\n"))}
+            Btn{text:"打开目录";glyph:"\uE8B7";onClicked:root.openDirectory("logging")}
+        }
+        RowLayout{
+            Input{Layout.fillWidth:true;placeholderText:"过滤日志";onTextEdited:{root.search=text;root.logSelection=[]}}
+            Pick{model:["全部来源","netch","sing-box","mihomo","xray","external-cli","nf","pcap2socks","AioDNS","tun2socks"];currentIndex:model.indexOf(root.logSource);onActivated:root.logSource=currentText}
+            Pick{model:["Verbose","Debug","Info","Warning","Error"];currentIndex:root.level;onActivated:i=>root.level=i}
+        }
+        Rows{
+            entries:parent.displayed;highlight:parent.marks
+            onChoose:(v,i,m)=>{
+                let id=parent.records[i].id
+                root.logSelection=m&Qt.ControlModifier?(highlight.includes(i)?root.logSelection.filter(j=>j!==id):root.logSelection.concat(id)):[id]
+            }
+            onContext:(v,i)=>root.menu([item("复制此行",()=>root.clipboard(v)),item("复制全部",()=>root.clipboard(entries.join("\n"))),
+                item("导出日志",()=>{if(bridge&&bridge.exportLog)bridge.exportLog(entries.join("\n"))})])
+        }
+    }
+}
+// Download controls are defined in Downloads.part.
+Component{
+    id:aboutPage
+    ColumnLayout{
+        spacing:13
+        Image{source:root.moduleIcon;Layout.alignment:Qt.AlignHCenter;Layout.preferredWidth:64;Layout.preferredHeight:64;mipmap:true}
+        H{text:"网络代理";Layout.alignment:Qt.AlignHCenter;font.pixelSize:24}
+        Muted{text:"2.1.6  ·  Windows x64  ·  模组 1.0.0";Layout.alignment:Qt.AlignHCenter}
+        RowLayout{
+            Layout.alignment:Qt.AlignHCenter
+            Repeater{model:["GitHub","官网","Telegram 群组","问题反馈","常见问题"];delegate:Btn{required property string modelData;required property int index;text:modelData;flatStyle:true;tint:root.accent;onClicked:if(bridge&&bridge.openReference)bridge.openReference(index)}}
+            Btn{text:"检查更新";onClicked:root.navigate(5)}
+        }
+        H{text:root.display("运行信息")}
+        Muted{text:root.bridge?"Netch.Core 2.1.6  ·  API 1  ·  "+(root.snap.fixture?"隔离测试":"当前用户本地配置"):"未连接"}
+        RowLayout{
+            Btn{text:"复制诊断信息";onClicked:root.send("diagnostics",{},r=>root.clipboard(r.text))}
+            Btn{text:"打开目录";onClicked:root.openDirectory("")}
+            Btn{text:"重新打开首次向导";onClicked:wizard(0)}
+            Btn{objectName:"importOriginal";text:"一键导入原版";primary:true;enabled:!root.actionBusy;onClicked:root.whenIdle(()=>root.chooseLegacy())}
+        }
+        H{text:root.display("开源致谢")}
+        Muted{text:"Netch · GPL-3.0    /    QRCoder    /    Qt 6.8"}
+        Btn{text:"查看许可证";onClicked:if(bridge&&bridge.openReference)bridge.openReference(5)}
+    }
+}
+readonly property var configEntries:[
+    [choice("theme","外观",["跟随系统","浅色","深色"]),choice("language","语言",root.availableLanguages),field("startup","开机启动","flag"),field("autoStart","启动后自动开启","flag"),choice("startupScene","启动场景",["上次选择",...root.scenes.map(s=>s.name)],["",...root.scenes.map(s=>s.id)]),field("minimize","启动后最小化到托盘","flag"),choice("close","关闭窗口时",["退出","最小化到托盘"])],
+    [field("port","本地混合端口"),field("lan","允许局域网连接","flag"),
+    {kind:"edit",label:"测速方式 · STUN",items:[choice("method","测速方式",["智能混合","URL-Test","TCPing","ICMPing"]),field("url","测试 URL","endpoint"),field("timeout","超时时间（毫秒）"),field("steady","测稳态延迟","flag"),field("interval","自动测速间隔（秒）"),field("stun","STUN 服务器","endpoint")]},
+    {kind:"edit",label:"网页代理 · PAC",items:[field("pacPort","PAC 端口"),field("bypass","默认绕过列表","memo")]},
+    {kind:"edit",label:"DNS",items:[field("dnsLocal","AioDNS 国内上游","endpoint"),field("dnsWorld","AioDNS 国外上游","endpoint"),field("outbound","出站 DNS","endpoint")]},agentField(),field("agents","常用 User-Agent","manage")],
+    [choice("fingerprint","TLS 指纹",(root.options.fingerprints||[]).map(v=>v||"无")),field("fragment","分片","flag"),field("mux","Mux 多路复用","flag"),{kind:"edit",label:"Mux 与 XUDP",items:[field("concurrency","Mux 并发数"),field("xudp","XUDP 并发数"),choice("udp443","UDP 443",["reject","allow","skip"])]},{kind:"edit",label:"gRPC",items:[field("idle","空闲超时（秒）"),field("health","健康检查超时（秒）"),field("permit","无流时允许保活","flag"),field("window","初始窗口大小")]},field("insecure","允许不安全连接","flag"),{kind:"edit",label:"KCP 参数",items:[field("congestion","KCP 拥塞控制","flag"),field("mtu","KCP MTU"),field("tti","KCP TTI"),field("uplink","KCP uplink"),field("downlink","KCP downlink"),field("readBuffer","KCP read buffer"),field("writeBuffer","KCP write buffer")]},field("up","上传（Mbps）"),field("down","下载（Mbps）"),field("hop","跳跃间隔（秒）"),field("boost","游戏进程优化","flag"),field("cores","协议自定义核心","manage")],
+    [choice("channel","下载通道",["直连","通过当前代理","GitHub 镜像"]),field("mirror","GitHub 镜像","endpoint"),choice("update","自动检查更新",["关闭","每 6 小时","每 12 小时","每天","每周"]),field("updateSubs","打开时自动更新订阅（直连）","flag"),field("scheduled","按订阅间隔定时更新（直连）","flag"),field("pre","包含预发布版本","flag")],
+    [field("dns","清理 DNS · 防火墙规则","maintenance"),field("reset","重置系统代理","maintenance"),field("remove","卸载 NF 驱动服务","maintenance"),field("install","安装 NF 驱动服务","maintenance"),field("restore","恢复上次 TUN 会话","maintenance")]
+]
+Component{
+    id:settingsPage
+    ColumnLayout{
+        spacing:14
+        H{text:root.display("设置");font.pixelSize:21}
+        RowLayout{
+            spacing:14
+            ColumnLayout{
+                Layout.preferredWidth:155;Layout.maximumWidth:168;Layout.alignment:Qt.AlignTop
+                Repeater{model:["常规","网络","内核","更新与下载","维护"]
+                    delegate:Category{required property int index;required property string modelData;text:modelData;chosen:root.selectedPage===index;onClicked:root.selectedPage=index}}
+            }
+            Card{
+                implicitHeight:options.implicitHeight+26
+                ColumnLayout{
+                    id:options;width:parent.width-32;x:16;y:13;spacing:5
+                    H{text:root.display(["外观与语言","本地代理","内核","更新与下载","系统维护"][root.selectedPage])}
+                    Btn{visible:root.selectedPage===4;text:"紧急停止";danger:true;onClicked:root.send("emergency",{})}
+                    Repeater{
+                        model:root.configEntries[root.selectedPage]
+                        delegate:RowLayout{
+                            required property var modelData
+                            property var option:modelData
+                            required property int index
+                            Layout.preferredHeight:48
+                            Txt{text:root.display(option.label);Layout.fillWidth:true}
+                            Tick{visible:option.kind==="flag";checked:!!prefs[option.key];onClicked:root.setPref(option.key,checked)}
+                            Pick{visible:option.kind==="choice";model:option.items||[];currentIndex:visible?Math.max(0,option.values.indexOf(prefs[option.key])):-1;onActivated:i=>root.setPref(option.key,option.values[i])}
+                            Btn{visible:!["flag","choice"].includes(option.kind);text:option.kind==="maintenance"?["执行","重置","卸载","安装","恢复"][parent.index]:option.kind==="manage"?"管理  ›":String(prefs[option.key]||"编辑")+"  ›"
+                                Layout.maximumWidth:215;onClicked:root.configAction(option,this)}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
