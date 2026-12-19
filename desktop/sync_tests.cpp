@@ -249,6 +249,15 @@ static int testPotClock(){
         CHECK(s.issueSeek(source,false,true,99.174,100.12,.3,5220));
     }
     CHECK(s.issueSeek(PotIntent::Position,false,true,99.174,99.779,.3,5220));
+    PotReading fast;
+    CHECK(!fast.needsPoll(true,0.,10));
+    fast.changed=100;fast.raw=10.;fast.moving=true;
+    CHECK(!fast.needsPoll(true,10.,740)&&!fast.needsPoll(true,10.5,610));
+    CHECK(fast.needsPoll(false,10.,150)&&fast.needsPoll(true,45.,600));
+    CHECK(fast.needsPoll(true,7.,600));
+    fast.moving=false;
+    CHECK(!fast.needsPoll(false,10.,1400)&&fast.needsPoll(true,10.,1500));
+    CHECK(fast.needsPoll(false,9.,1800));
     // b06: a pause at 171.041 was re-seeked to 171.343 after 1067 ms,
     // landing at 170.170. Only autonomous, paused long-GOP corrections wait.
     PotSync stopped;

@@ -154,10 +154,15 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
 }
 // Read-only hint. dispatch() still verifies the bound window and file, and
 // rereads both status and position before a change can be published.
-bool potPaused(quintptr window){
-    DWORD_PTR status=0;
-    return SendMessageTimeoutW(reinterpret_cast<HWND>(window),WM_USER,0x5006,0,
-                               SMTO_ABORTIFHUNG|SMTO_BLOCK,24,&status)&&status==1;
+bool potControlHint(quintptr window,PotReading last,qint64 now){
+    auto h=reinterpret_cast<HWND>(window);
+    if(!h||last.changed<0)return false;
+    constexpr UINT flags=SMTO_ABORTIFHUNG|SMTO_BLOCK;
+    DWORD_PTR status=0,position=0;
+    if(!SendMessageTimeoutW(h,WM_USER,0x5006,0,flags,12,&status)||(status!=1&&status!=2))return false;
+    if((status==2)!=last.moving)return true;
+    if(!SendMessageTimeoutW(h,WM_USER,0x5004,0,flags,12,&position)||qintptr(position)<0)return false;
+    return last.needsPoll(status==2,position/1000.,now);
 }
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation) {
     auto hwnd=reinterpret_cast<HWND>(target.window);

@@ -76,13 +76,13 @@ Rectangle {
                 readonly property var provider:page>=5?bar.row(page):null
                 page:modelData
                 title:bar.shell.pageName(page)
-                glyph:page===0?"library":page===2?"film":page===3?(bar.talking?"talk":"chat"):provider?.glyph||""
+                glyph:page===0?"library":page===2?"film":page===3?(bar.talking?"talk":"chat"):Theme.bundledGlyph(provider?.glyph)
                 tint:page===3&&bar.talking?Theme.green:selected?Theme.accent:Theme.dim
                 readonly property bool live:page===3?!!bar.shell.talk.online:page===2?!!bar.shell.room.online:false
                 onHoveredChanged:if(live){if(hovered)card.offer(tab);else card.later()}
                 readonly property var service:page===0?desk.workspace:provider?.plugin
                 readonly property string stage:service?.railActivity?.state||""
-                logo:provider?.logo||String(service?.railIcon||service?.panel?.moduleIcon||"")
+                logo:glyph?"":provider?.logo||String(service?.railIcon||service?.panel?.moduleIcon||"")
                 selected:bar.shell.mode===page&&!bar.shell.settingsShown
                 objectName:page===0?"libraryTab":page===2?"movieTab":page===3?"voiceTab":"addonTab-"+bar.shell.pageKey(page)
                 y:index*bar.step

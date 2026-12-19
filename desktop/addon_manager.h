@@ -43,7 +43,7 @@ class AddonManager final : public QObject {
         QString id,digest;
         QObject *plugin;
         Check verify;
-        QString label;
+        QString label,glyph;
     };
     QList<Loaded> live;
     QStringList forgotten,updates,queue,summary;

@@ -172,8 +172,8 @@ Item {
                 readonly property bool lit:stage==="running"||stage==="busy"||stage==="error"
                 readonly property string detail:activity?.detail||(stage==="error"?"运行异常":stage==="busy"?"处理中":stage==="running"?"运行中":"")
                 readonly property string hint:detail?title+" · "+detail:title
-                readonly property string glyph:page===0?"library":""
-                readonly property string logo:page===0?"":String(service?.railIcon||plugin?.panel?.moduleIcon||"")
+                readonly property string glyph:page===0?"library":Theme.bundledGlyph(dataRow.glyph)
+                readonly property string logo:glyph?"":String(service?.railIcon||plugin?.panel?.moduleIcon||"")
                 readonly property real buttonWidth:width-(grip.visible?21:0)-(lit?18:0)
                 Lamp {
                     entryRow:row;objectName:"activity-"+row.key
@@ -198,7 +198,7 @@ Item {
                     visible:parent.page===0||!!parent.dataRow.dormant
                     width:row.buttonWidth;height:37
                     TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(!row.dataRow.dormant)rail.quick(row)}
-                    symbol:parent.page===0?"library":"";text:rail.shell.pageName(parent.page);pixels:16
+                    symbol:row.glyph;text:rail.shell.pageName(parent.page);pixels:16
                     alignLeft:true;checked:rail.shell.mode===parent.page
                     onClicked:rail.shell.openPage(parent.page)
                 }

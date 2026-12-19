@@ -66,7 +66,11 @@ QtObject {
     readonly property int controlSmall:28
     readonly property int controlRegular:32
     readonly property int controlLarge:40
+    function bundledGlyph(key) {
+        return key && typeof paths[key] === "string" ? key : ""
+    }
     readonly property var paths: ({
+    "route": "M8 5h9.5a3.5 3.5 0 0 1 0 7h-11a3.5 3.5 0 0 0 0 7H16 M8 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M21 19a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
     "leave": "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5 M10 12h11 M16 7l5 5-5 5",
     "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",
     "browser": "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2 M3 9h18 M6 6.5h.1 M9 6.5h.1",

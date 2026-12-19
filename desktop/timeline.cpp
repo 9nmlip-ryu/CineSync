@@ -185,7 +185,7 @@ void Room::discover(){
 }
 void Room::invalidate() {
 #ifdef Q_OS_WIN
-    pauseProbe.stop();
+    controlProbe.stop();
 #endif
     clearProbe();
     pendingVolume=-1;

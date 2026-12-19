@@ -29,27 +29,29 @@ Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
         if(pending.active||pendingVolume>=0)dispatch();
     });
 #ifdef Q_OS_WIN
-    // Only the pause hint runs faster than the normal 150 ms poll. A full
-    // position poll here would also retime seeks, GUI and room heartbeats.
-    pauseProbe.setTimerType(Qt::PreciseTimer);
-    pauseProbe.setInterval(30);
+    // Do not run a full poll at input cadence: that would change heartbeat
+    // timing and the sampled trajectory. Only a changed transport or a
+    // discontinuity requests a full, file-verified read. One hint at a time.
+    controlProbe.setTimerType(Qt::PreciseTimer);
+    controlProbe.setInterval(12);
     const auto mayProbe=[this]{
-        return ready&&online()&&!browser&&!simulated&&target.window&&state.valid&&state.playing&&
+        return ready&&online()&&!browser&&!simulated&&target.window&&state.valid&&
                !pending.active&&!pollTicket&&!pot.busy(clock.elapsed())&&!calibrating&&!waiting;
     };
-    connect(&pauseProbe,&QTimer::timeout,this,[this,mayProbe]{
-        if(pauseTicket||!mayProbe())return;
-        pauseTicket=epoch->load();
-        pauseWatcher.setFuture(QtConcurrent::run(potPaused,target.window));
+    connect(&controlProbe,&QTimer::timeout,this,[this,mayProbe]{
+        if(controlTicket||!mayProbe())return;
+        controlTicket=epoch->load();
+        controlWatcher.setFuture(QtConcurrent::run(potControlHint,target.window,
+                                                  static_cast<PotReading>(pot),clock.elapsed()));
     });
-    connect(&pauseWatcher,&QFutureWatcherBase::finished,this,[this,mayProbe]{
-        if(pauseTicket==epoch->load()&&pauseWatcher.result()&&mayProbe())dispatch();
-        pauseTicket=0;
+    connect(&controlWatcher,&QFutureWatcherBase::finished,this,[this,mayProbe]{
+        if(controlTicket==epoch->load()&&controlWatcher.result()&&mayProbe())dispatch();
+        controlTicket=0;
     });
     connect(this,&Room::timeChanged,this,[this]{
-        const bool active=ready&&!browser&&!simulated&&state.playing&&target.window&&online();
-        if(active&&!pauseProbe.isActive())pauseProbe.start();
-        if(!active)pauseProbe.stop();
+        const bool active=ready&&!browser&&!simulated&&state.valid&&target.window&&online();
+        if(active&&!controlProbe.isActive())controlProbe.start();
+        if(!active)controlProbe.stop();
     });
 #endif
     tick.setTimerType(Qt::PreciseTimer);

@@ -14,6 +14,16 @@ struct PotReading {
     bool frameSeekable=false;
     static constexpr int cacheMs=750;
 
+    // Fast reads only request a verified full poll. Normal playback can
+    // report the same cached sample for ~500 ms, then step by that much.
+    bool needsPoll(bool playing,double position,qint64 now)const {
+        if(changed<0)return false;
+        if(playing!=moving)return true;
+        if(position==raw)return false;
+        const double elapsed=moving?qBound(qint64(0),now-changed,qint64(cacheMs))/1000.:0.;
+        return std::abs(position-raw-elapsed)>.55;
+    }
+
     bool superseded(bool playing,double position,qint64 now)const {
         if(changed<0)return false;
         if(playing!=moving)return true;

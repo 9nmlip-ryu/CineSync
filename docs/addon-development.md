@@ -78,7 +78,7 @@ addons/example/
 | --- | --- |
 | `state` | `running` 表示正常运行，绿色。 `busy` 表示处理中，蓝色。 `error` 表示需要用户处理，红色。并发任务按异常、运行、处理的顺序合并 |
 | `detail` | 悬停提示和溢出列表的简短说明，可带运行数量、速率或延迟。禁止输出凭据、完整链接和本地路径 |
-| 图标 | 面板服务可公开 `railIcon` 或复用 `panel.moduleIcon`，使用本地封装的图标。不提供时使用名称首字。工作区复用原入口图形 |
+| 图标 | 签名清单可用 `glyph` 指定宿主 Theme.paths 中的图标名，例如 `route`。支持按需加载前显示并跟随主题着色。未知名称回退至模组图标。面板服务可公开 `railIcon` 或复用 `panel.moduleIcon`，使用本地封装的图标。不提供时使用名称首字。工作区复用原入口图形 |
 | 右键 | 提供 `Q_INVOKABLE void popupMenu()`，遵循当前任务权限及暂停状态。旧面板可走 `panel.trayMenu()`。都没有时宿主提供打开和模组管理 |
 | 既有指示灯 | 自绘侧栏可声明 `property bool hostShowsActivity: false`。值为真时隐藏自带灯，保留时延等文字 |
 

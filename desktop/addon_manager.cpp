@@ -179,7 +179,7 @@ QVariantList AddonManager::providers()const{
     for(const auto &p:live){
         const auto key=packageKey(p.id);
         result<<QVariantMap{{"id",p.id},{"page",5+int(result.size())},{"plugin",QVariant::fromValue(p.plugin)},
-            {"label",p.label},{"lazy",settings.value(key+"lazy").toBool()},
+            {"label",p.label},{"glyph",p.glyph},{"lazy",settings.value(key+"lazy").toBool()},
             {"dormant",!p.plugin&&!forgotten.contains(p.id)},{"disabled",settings.value(key+"disabled").toBool()}};
     }
     return result;
@@ -317,6 +317,9 @@ bool AddonManager::mount(QString id,QString name,bool wake){
     const auto signedBytes=headerAt(folder);
     const auto doc=authenticate(signedBytes);
     if(doc.isEmpty()||doc["id"]!=name||sha(signedBytes)!=id)return false;
+    // A signed icon name is available even before loading the DLL. QML
+    // resolves it against the bundled theme paths, never a URL or SVG.
+    const auto glyph=doc["glyph"].toString().left(48);
     const int existing=slotIndex(name);
     const int index=existing<0?int(live.size()):existing;
     const auto key=packageKey(name);
@@ -338,7 +341,7 @@ bool AddonManager::mount(QString id,QString name,bool wake){
     if(valid&&!wake&&!isolated&&!settings.value(key+"nativeOff").toBool()&&
        (settings.value(key+"lazy").toBool()||settings.value(key+"disabled").toBool())){
         CloseHandle(locked);
-        Loaded stub{name,id,nullptr,nullptr,doc["label"].toString()};
+        Loaded stub{name,id,nullptr,nullptr,doc["label"].toString(),glyph};
         if(existing<0)live.append(stub);else live[index]=stub;
         emit providersChanged();return true;
     }
@@ -368,7 +371,7 @@ bool AddonManager::mount(QString id,QString name,bool wake){
     if(!slot)return false;
     try{connectHost(plugin.get(),window,tray);}catch(...){delete slot;return false;}
     slot->setObjectName("addonContainer-"+name);
-    Loaded row{name,id,plugin.release(),verify,doc["label"].toString()};
+    Loaded row{name,id,plugin.release(),verify,doc["label"].toString(),glyph};
     if(existing<0)live.append(row);else live[index]=row;
     emit providersChanged();
     return true;

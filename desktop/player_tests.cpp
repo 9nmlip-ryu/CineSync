@@ -125,15 +125,27 @@ bool playerTest(){
     auto first=a.create(),second=b.create();
     auto generation=std::make_shared<std::atomic_uint64_t>(1);
     if(!first.window||!second.window||first.window==second.window)return false;
-    if(!potPaused(first.window))return false;
+    PotReading prior;
+    prior.changed=0;prior.raw=a.position/1000.;
+    if(potControlHint(first.window,prior,20)||potControlHint(0,prior,20))return false;
+    prior.moving=true;
+    if(!potControlHint(first.window,prior,20))return false;
+    prior.moving=false;
     if(selectPlayer({first,second},0).window||selectPlayer({first,second},second.window).window!=second.window||
        selectPlayer({first},0).window!=first.window||selectPlayer({},first.window).window)return false;
     if(qAbs(filteredPosition(5.,5.1)-5.008)>1e-6||filteredPosition(5.,6.)!=6.)return false;
     auto play=exchangePlayer(first,{true,true,90.25},generation,1);
-    if(potPaused(first.window)||!play.valid||!play.playing||a.position!=90250||b.changes||a.status!=2)return false;
+    if(!potControlHint(first.window,prior,25))return false;
+    prior.raw=90.25;prior.moving=true;
+    if(potControlHint(first.window,prior,300)||!play.valid||!play.playing||a.position!=90250||b.changes||a.status!=2)return false;
     if(exchangePlayer({second.window,first.path},{true,true,33},generation,1).valid||b.changes)return false;
     auto state=exchangePlayer(first,{true,false,42.},generation,1);
     if(!state.valid||state.playing||a.position!=42000||a.status!=1)return false;
+    if(!potControlHint(first.window,prior,420))return false;
+    prior.moving=false;
+    if(!potControlHint(first.window,prior,420))return false;
+    prior.raw=42.;
+    if(potControlHint(first.window,prior,420)||a.position!=42000||a.status!=1)return false;
     // Startup, duplicate play, and a rapid reversal with a stale status reply.
     Command toggle{true,true,42.031};
     toggle.intent=PotIntent::Toggle;

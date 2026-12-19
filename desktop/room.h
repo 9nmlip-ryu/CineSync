@@ -91,7 +91,7 @@ struct PotTarget {
 };
 QString playerTitle(quintptr window);
 #ifdef Q_OS_WIN
-bool potPaused(quintptr window);
+bool potControlHint(quintptr window,PotReading last,qint64 now);
 #endif
 QList<PotTarget> openPlayers();
 bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next);
@@ -329,9 +329,9 @@ private:
     int op=0;
     QFutureWatcher<Transport> poller;
 #ifdef Q_OS_WIN
-    QTimer pauseProbe;
-    QFutureWatcher<bool> pauseWatcher;
-    quint64 pauseTicket=0;
+    QTimer controlProbe;
+    QFutureWatcher<bool> controlWatcher;
+    quint64 controlTicket=0;
 #endif
     PotTarget target;
     QVariantMap local;

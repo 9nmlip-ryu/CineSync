@@ -60,7 +60,7 @@ public:
              {"sha256",QString::fromLatin1(QCryptographicHash::hash(lib,QCryptographicHash::Sha256).toHex())}};
         QJsonObject manifest{{"format","cine-addon/1"},{"id",name},{"label",name},{"platform","win-x64"},
             {"serial",revision},{"qt",qVersion()},{"abi","qt-mingw64-v1"},{"files",QJsonArray{file}}};
-        if(name.startsWith("lazy"))manifest["startup"]="demand";
+        if(name.startsWith("lazy")){manifest["startup"]="demand";manifest["glyph"]="route";}
         QByteArray body=QJsonDocument(manifest).toJson(QJsonDocument::Compact),sig(64,0);
         size_t n=sig.size();
         auto ctx=EVP_MD_CTX_new();
@@ -139,6 +139,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
             address="https://fixtures.invalid/"+id+".json";
             manager.subscribe();CHECK(settle());
             auto stub=manager.providers().last().toMap();
+            CHECK(stub["glyph"]=="route");
             CHECK(stub["id"]==id&&stub["dormant"].toBool()&&!stub["plugin"].value<QObject*>());
             CHECK(!QFileInfo::exists(dir+"/external/"+id+"/sidebar.qml"));
             manager.panelAction(id,false,false);CHECK(!manager.wake(id));
