@@ -365,7 +365,7 @@ void Room::follow(bool exact,bool toggle) {
     if(native&&!exact&&state.valid&&state.playing==remote.playing){
         // One cached progress interval can resemble drift. Require the normal
         // three consistent heartbeats for these errors, even on a quiet link.
-        if(pot.settling(clock.elapsed(),error)){
+        if((!state.playing&&pot.keepPausedFrame(error))||pot.settling(clock.elapsed(),error)){
             deviations=direction=0;
             return;
         }

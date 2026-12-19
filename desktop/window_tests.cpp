@@ -46,6 +46,9 @@ int main(int argc,char **argv){
     DialogLabels labels;app.installTranslator(&labels);setupDialogs(app);
     QTemporaryDir t;REQUIRE(t.isValid());
     Desktop desk(t.path());
+    // We have two fixtures on the same desktop. Otherwise closing the first
+    // lets discovery bind the second before the released state can be read.
+    desk.room.discoverPlayers=false;
     QQmlApplicationEngine e;
     e.loadData(R"(
 import QtQuick
@@ -123,6 +126,14 @@ ApplicationWindow {
         qInfo()<<"after close"<<IsWindow(h)<<IsWindowVisible(h)<<IsIconic(h)<<desk.embedding();
         REQUIRE(gone);
         qInfo()<<"player closed, window and handle released OK";
+        desk.releasePlayer();
+        desk.room.discoverPlayers=true;
+        REQUIRE(QTest::qWaitFor([&]{
+            auto next=desk.room.activePlayer().window;
+            return next&&next!=quintptr(h)&&desk.embedding()["available"].toBool();
+        },4000));
+        REQUIRE(!desk.embedding()["active"].toBool());
+        qInfo()<<"discovery re-enabled, second synthetic player available OK";
     }
     return 0;
 }

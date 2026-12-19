@@ -249,6 +249,18 @@ static int testPotClock(){
         CHECK(s.issueSeek(source,false,true,99.174,100.12,.3,5220));
     }
     CHECK(s.issueSeek(PotIntent::Position,false,true,99.174,99.779,.3,5220));
+    // b06: a pause at 171.041 was re-seeked to 171.343 after 1067 ms,
+    // landing at 170.170. Only autonomous, paused long-GOP corrections wait.
+    PotSync stopped;
+    CHECK(stopped.keepPausedFrame(.302)&&stopped.keepPausedFrame(-.750));
+    CHECK(!stopped.keepPausedFrame(.751));
+    CHECK(!stopped.issueSeek(PotIntent::Correction,false,false,171.041,171.343,.30,1067));
+    CHECK(stopped.issueSeek(PotIntent::Position,false,false,171.041,171.343,.30,1067));
+    CHECK(stopped.issueSeek(PotIntent::Correction,false,false,170.170,171.343,.30,1067));
+    CHECK(stopped.issueSeek(PotIntent::Correction,true,true,171.041,171.343,.30,1067));
+    stopped.frameSeekable=true;
+    CHECK(!stopped.keepPausedFrame(.302));
+    CHECK(stopped.issueSeek(PotIntent::Correction,false,false,171.041,171.343,.30,1067));
     PotReading exactStop;
     exactStop.frameSeekable=true;
     CHECK(exactStop.issueSeek(PotIntent::PeerToggle,true,false,33.239,33.165,.30,5220));

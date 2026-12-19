@@ -22,9 +22,16 @@ struct PotReading {
         return std::abs(position-prediction)>.55;
     }
 
+    // Small differences at rest do not accumulate. Re-seeking a long-GOP
+    // file to improve a stopped frame can instead lose an entire GOP.
+    bool keepPausedFrame(double error)const {
+        return !frameSeekable&&std::abs(error)<=cacheMs/1000.;
+    }
+
     bool issueSeek(PotIntent intent,bool playing,bool requested,double actual,double target,
                    double tolerance,qint64 now)const {
         if(intent==PotIntent::Position)return std::abs(actual-target)>.040;
+        if(intent==PotIntent::Correction&&!playing&&!requested&&keepPausedFrame(actual-target))return false;
         // The worker sees the latest status, even when follow() saw a stale pause.
         // Project only a known, unchanged running sample. A new read wins.
         if(playing&&moving&&changed>=0&&actual==raw&&now>=changed&&now-changed<=cacheMs)

@@ -757,6 +757,27 @@ int main(int argc,char **argv){
     ENSURE(shown);
     desk.room.demo(7);ENSURE(QTest::qWaitFor([&]{return desk.room.info()["members"].toList().size()==8;},4200));
     desk.room.leave();QTest::qWait(180);
+    {
+        // Give control to another real room client and then disconnect it.
+        // A manual transfer is silent. Only a departure should show the alert.
+        desk.room.host("Host","127.0.0.1",0);
+        ENSURE(QTest::qWaitFor([&]{return desk.room.leading();},2500));
+        Room guest;
+        guest.join("临时主控",desk.room.invitation());
+        ENSURE(QTest::qWaitFor([&]{return guest.online()&&desk.room.info()["members"].toList().size()==2;},2500));
+        desk.room.give(guest.myId());
+        ENSURE(QTest::qWaitFor([&]{return guest.leading()&&!desk.room.leading();},2500));
+        ENSURE(alerts->property("handover").toString().isEmpty());
+        guest.leave();
+        ENSURE(QTest::qWaitFor([&]{return desk.room.leading()&&alertIcon()=="info"
+            &&alerts->property("handover").toString().contains("临时主控");},2500));
+        if(app.arguments().contains("--snapshot")){
+            QTest::qWait(220);
+            win->grabWindow().save("room-handover.png");
+        }
+        desk.room.leave();
+        ENSURE(QTest::qWaitFor([&]{return alerts->property("handover").toString().isEmpty();},1000));
+    }
     bool serverSaved=false;
     QTimer::singleShot(120,&app,[&]{
         auto d=qobject_cast<QDialog*>(app.activeModalWidget());
