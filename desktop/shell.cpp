@@ -367,7 +367,12 @@ bool Desktop::hideInTray(){
     return false;
 }
 void Desktop::shellOptions(QString op){
-    if(op=="addServer"&&installed("voice")){voice.connectionDialog("",64738,-1,prefs.value("nickname","我").toString());return;}
+    if(op=="addServer"){
+        dialog.open(this,[this]{
+            if(installed("voice"))voice.connectionDialog("",64738,-1,prefs.value("nickname","我").toString());
+        });
+        return;
+    }
     if(op=="listen-in"||op=="listen-out"){
         bool joined=op=="listen-in";
         sound(prefs.value(joined?"notify/in":"notify/out",1).toInt(),prefs.value("notify/volume",30).toInt(),joined);return;

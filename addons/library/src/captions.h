@@ -1,5 +1,6 @@
 #pragma once
 #include "caption_sources.h"
+#include "deferred_dialog.h"
 #include <QObject>
 #include <QFileSystemWatcher>
 #include <QTimer>
@@ -35,6 +36,9 @@ signals:
     void changed();
     void indexed();
 private:
+    DeferredDialog dialog;
+    void selectFile(bool batch);
+    void confirmRemoval(const QVariantMap &video,const QVariantMap &track);
     Library *desk;
     QFileSystemWatcher watcher;
     QTimer refresh;

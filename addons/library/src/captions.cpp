@@ -291,8 +291,15 @@ void Captions::fetch(int i,bool batch){
 }
 void Captions::importFile(bool batch){
     if(working||!videos.contains(current))return;
+    dialog.open(this,[this,batch,id=current,session=stop]{
+        if(!working&&id==current&&session==stop&&videos.contains(id))selectFile(batch);
+    });
+}
+void Captions::selectFile(bool batch){
+    const auto session=stop;
+    const auto video=videos.value(current);
     auto path=QFileDialog::getOpenFileName(nullptr,"导入字幕或字幕包",{},"字幕文件和压缩包 (*.srt *.ass *.ssa *.vtt *.sup *.idx *.sub *.zip *.rar *.7z)");
-    if(path.isEmpty())return;
+    if(path.isEmpty()||session!=stop||working||video["path"]!=videos.value(current)["path"]||!validVideo(video))return;
     reset();working=true;note="正在读取字幕…";emit changed();
     background(this,[path]{
         QFile f(path);QFileInfo fi(f);
@@ -466,21 +473,31 @@ void Captions::remove(QString key){
     for(auto item:status(current)["tracks"].toList()){
         auto t=item.toMap();
         if(t["key"]!=key||t["shared"].toBool()||t["embedded"].toBool())continue;
-        auto path=pathFor(v,t);
-        if(path.isEmpty()||t["format"]=="idx"){note="成对或无效文件请在所在目录管理";emit changed();return;}
-        QMessageBox box(QMessageBox::Question,"移除外挂字幕","",QMessageBox::Cancel|QMessageBox::Ok);
-        box.setTextFormat(Qt::PlainText);box.setText("将这份外挂字幕移入回收站？\n"+QDir::toNativeSeparators(path));box.setDefaultButton(QMessageBox::Cancel);
-        if(box.exec()!=QMessageBox::Ok)return;
-        QFileInfo f(path);
-        if(!validVideo(v)||pathFor(v,t)!=path||!relatedFiles(v["path"].toString()).contains(path)||f.size()!=t["bytes"].toLongLong()||
-           f.lastModified().toMSecsSinceEpoch()!=t["mtime"].toLongLong()||!QFile::moveToTrash(path)){
-            note="文件已变化、可能共享或无法移入回收站，未移除";
-        }else {
-            auto k=pref(v);if(desk->prefs.value(k+"key").toString()==key)desk->prefs.remove(k);
-            note="已移入回收站";++playTicket;
-        }
-        index();emit changed();return;
+        // Never hold a delegate or a track list index across a directory rescan.
+        dialog.open(this,[this,v,t,id=current,session=stop]{
+            if(current==id&&session==stop&&!working&&!desk->filingActive)confirmRemoval(v,t);
+        });
+        return;
     }
+}
+void Captions::confirmRemoval(const Row &v,const Row &t){
+    const auto session=stop;
+    const auto path=pathFor(v,t);
+    if(path.isEmpty()||t["format"]=="idx"){note="成对或无效文件请在所在目录管理";emit changed();return;}
+    QMessageBox box(QMessageBox::Question,"移除外挂字幕","",QMessageBox::Cancel|QMessageBox::Ok);
+    box.setTextFormat(Qt::PlainText);box.setText("将这份外挂字幕移入回收站？\n"+QDir::toNativeSeparators(path));box.setDefaultButton(QMessageBox::Cancel);
+    if(box.exec()!=QMessageBox::Ok||stop!=session)return;
+    QFileInfo f(path);
+    if(working||scanning||desk->filingActive||videos.value(current)["path"]!=v["path"]||
+       !status(current)["tracks"].toList().contains(t)||!validVideo(v)||pathFor(v,t)!=path||
+       !relatedFiles(v["path"].toString()).contains(path)||f.size()!=t["bytes"].toLongLong()||
+       f.lastModified().toMSecsSinceEpoch()!=t["mtime"].toLongLong()||!QFile::moveToTrash(path)){
+        note="文件正在更新、已变化、可能共享或无法移入回收站，未移除";
+    }else {
+        auto k=pref(v);if(desk->prefs.value(k+"key")==t["key"])desk->prefs.remove(k);
+        note="已移入回收站";++playTicket;
+    }
+    index();emit changed();
 }
 void Captions::settings(){
     if(writing)return;

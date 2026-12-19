@@ -76,7 +76,8 @@ void VoiceLink::receive(const QByteArray &frame){
             if(it==r->users.cend())return false;
             u=*it;return true;
         },
-        [&r](int channel){return r->quiet.contains(channel);},heard))return;
+        [&r](int channel){return r->quiet.contains(channel);},
+        [this](int id,quint64 serial){emit silentFrame(id,serial);},heard))return;
     if(heard.directed)emit whispered(int(heard.from));
     emit packet(heard.from,heard.seq,heard.payload,heard.end,heard.serial);
 }

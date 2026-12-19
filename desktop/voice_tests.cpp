@@ -105,6 +105,8 @@ struct VoiceChecks {
         v.readingChannel(true);CHECK(v.destination()==first);v.readingChannel(false);
         const auto key=v.userKey(2);v.action("mute",2);
         v.dispatch(9,num(1,2)+str(3,"Renamed"));CHECK(v.userKey(2)==key&&v.users[2].muted);
+        int silent=0;
+        QObject::connect(&v,&Voice::mutedActivity,&v,[&](int who){if(who==2)++silent;});
         QList<int> amplitudes;
         QObject::connect(&v,&Voice::speakerLevel,&v,[&](int who,int strength){
             if(who==2)amplitudes.append(strength);
@@ -117,7 +119,7 @@ struct VoiceChecks {
         QTest::qWait(50);CHECK(v.hearing<0&&v.decoded()==0); // Late delivery after stop
         v.dispatch(9,num(1,1)+num(21,3));
         v.action("mute",2);v.dispatch(1,packet);
-        QTest::qWait(50);CHECK(v.hearing<0&&v.decoded()==0);
+        QTest::qWait(50);CHECK(v.hearing<0&&v.decoded()==0&&silent==1&&amplitudes.isEmpty());
         v.action("mute",2);v.dispatch(1,packet);
         CHECK(QTest::qWaitFor([&]{return v.decoded()==1&&v.activity.contains(2);},1000));
         CHECK(amplitudes.size()==1&&amplitudes.first()>0&&amplitudes.first()<=100);

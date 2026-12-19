@@ -1,6 +1,10 @@
 // Included after workspace.inc. All update decisions are bound to a signed header.
 void AddonManager::checkBackground(){
     if(isolated||working)return;
+    if(QApplication::activeModalWidget()){
+        QTimer::singleShot(5000,this,&AddonManager::checkBackground);
+        return;
+    }
     queue.clear();
     for(auto it=sources.cbegin();it!=sources.cend();++it)
         if(!updates.contains(it.key())&&!forgotten.contains(it.key()))queue<<it.key();

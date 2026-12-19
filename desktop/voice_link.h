@@ -35,18 +35,23 @@ struct Heard {quint32 from=0;quint64 seq=0,serial=0;QByteArray payload;bool end=
 // Who may be heard. Shared by the TLS path (UI thread, live state) and the UDP
 // path (link thread, a copy of that state). find(id,speaker) looks a user up;
 // quiet(channel) tells whether we stopped listening to that channel.
-template<class Find,class Quiet>
-bool hear(const QByteArray &data,const Listener &me,Find find,Quiet quiet,Heard &out){
+template<class Find,class Quiet,class Silent>
+bool hear(const QByteArray &data,const Listener &me,Find find,Quiet quiet,Silent silent,Heard &out){
     if(!me.open||data.isEmpty()||(uchar(data[0])>>5)!=4)return false;
     quint64 from,seq,size;int i=1;
     if(!takeVoiceInt(data,i,from)||!takeVoiceInt(data,i,seq)||!takeVoiceInt(data,i,size))return false;
     const bool end=size&8192;size&=8191;
     if((!size&&!end)||size>1275||i+size>quint64(data.size())||from>INT_MAX)return false;
     Speaker u;
-    if(!find(int(from),u)||!u.heard||(me.session==int(from)&&me.target!=31))return false;
+    if(!find(int(from),u)||(me.session==int(from)&&me.target!=31))return false;
     const int context=uchar(data[0])&31;
     const bool directed=context==1||context==2;
     if(!directed&&u.channel!=me.channel&&quiet(u.channel))return false;
+    // Only signal presence for a muted peer. Never copy or decode their payload.
+    if(!u.heard){
+        if(size&&int(from)!=me.session)silent(int(from),u.serial);
+        return false;
+    }
     out={quint32(from),seq,u.serial,data.mid(i,int(size)),end,directed};
     return true;
 }
@@ -93,6 +98,7 @@ signals:
     void packet(quint32 session,quint64 seq,const QByteArray &payload,bool end,quint64 serial);
     void tunnel(const QByteArray &frame,quint64 ticket);
     void whispered(int session);
+    void silentFrame(int session,quint64 serial);
     void talking(bool on);
     void changed();
     void resync();

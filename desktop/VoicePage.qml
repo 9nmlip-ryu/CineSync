@@ -19,8 +19,15 @@ Item {
     readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
     // 成员 shows member cards with per-member volume; 聊天 the text chat. Remembered.
     property bool cards:desk.setting("voiceCards")
-    readonly property int cardColumns:Math.max(1,Math.floor((width-72+14)/254))
-    readonly property var here:stateInfo.online?stateInfo.all.filter(u=>u.channel===stateInfo.channel):[]
+    property string memberView:desk.preferenceText("layout/memberView")||"auto"
+    readonly property var here:{
+        if(!stateInfo.online)return []
+        const users=stateInfo.all.filter(u=>u.channel===stateInfo.channel)
+        const self=users.findIndex(u=>u.id===stateInfo.session)
+        if(self>0)users.unshift(users.splice(self,1)[0])
+        return users
+    }
+    readonly property var listeners:(stateInfo.listeners||[]).filter(l=>!here.some(u=>u.id===l.id))
     Window {
         id:talkers
         readonly property var activeNames:page.stateInfo.all.filter(m=>m.talking&&!m.muted).slice(0,8)
@@ -48,24 +55,24 @@ Item {
     }
     B.Card {
         anchors.fill:parent;anchors.margins:16;anchors.leftMargin:20;anchors.rightMargin:20;anchors.bottomMargin:20
+        color:page.stateInfo.online&&page.cards?B.Theme.bg:B.Theme.card
         radius:18;border.color:B.Theme.line
         ColumnLayout {
             anchors.fill:parent;anchors.margins:1;spacing:0
             RowLayout {
                 Layout.fillWidth:true;Layout.margins:10;Layout.leftMargin:12;Layout.rightMargin:12;spacing:8
+                RowLayout {
+                    visible:page.stateInfo.online&&page.cards;Layout.fillWidth:true;Layout.leftMargin:8;spacing:0
+                    B.Txt {text:page.stateInfo.room||"";font.pixelSize:B.Theme.textTitle;font.bold:true;elide:Text.ElideRight;Layout.maximumWidth:Math.max(50,parent.width-54)}
+                    B.Txt {
+                        color:B.Theme.dim;elide:Text.ElideRight;Layout.fillWidth:true;Layout.leftMargin:10
+                        text:page.here.length+" 人"+(page.stateInfo.jitter>=0?" · 抖动 "+page.stateInfo.jitter+" ms":"")
+                    }
+                }
                 B.Segmented {
                     objectName:"voiceView";visible:page.stateInfo.online
                     model:["成员","聊天"];currentIndex:page.cards?0:1
                     onPicked:i=>{page.cards=i===0;desk.preference("voiceCards",page.cards)}
-                }
-                ColumnLayout {
-                    visible:page.stateInfo.online&&page.cards;Layout.fillWidth:true;Layout.leftMargin:8;spacing:0
-                    B.Txt {text:page.stateInfo.room||"";font.pixelSize:B.Theme.textTitle;font.bold:true;elide:Text.ElideRight;Layout.fillWidth:true}
-                    B.Txt {
-                        font.pixelSize:B.Theme.textCaption;color:B.Theme.dim;elide:Text.ElideRight;Layout.fillWidth:true
-                        text:page.here.length+" 人在频道"+(page.stateInfo.jitter>=0?" · 抖动 "+page.stateInfo.jitter+" ms":"")
-                            +(page.stateInfo.listeners?.length?" · 旁听 "+page.stateInfo.listeners.map(u=>u.name).join("、"):"")
-                    }
                 }
                 Flow {
                     id:target;objectName:"chatTarget";visible:page.stateInfo.online&&!page.cards
@@ -166,20 +173,49 @@ Item {
             }
             // Member cards.
             Flickable {
-                objectName:"voiceCards";visible:page.stateInfo.online&&page.cards
+                id:voiceCards;objectName:"voiceCards";visible:page.stateInfo.online&&page.cards
                 Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-                contentHeight:cardFlow.height+32;boundsBehavior:Flickable.StopAtBounds
+                readonly property int columns:Math.max(1,Math.floor((width-32+12)/(176+12)))
+                readonly property bool compact:page.memberView==="compact"||
+                    (page.memberView==="auto"&&Math.ceil(page.here.length/columns)*164>height)
+                readonly property int countAcross:compact?Math.max(1,Math.min(4,Math.floor((width-32+8)/228))):columns
+                contentHeight:cardFlow.height+32+(listenersRow.visible?listenersRow.height+16:0)
+                boundsBehavior:Flickable.StopAtBounds
                 ScrollBar.vertical:B.Scroll {}
                 Flow {
-                    id:cardFlow;x:16;y:16;width:parent.width-32;spacing:14
+                    id:cardFlow;x:16;y:16;width:Math.max(0,voiceCards.width-32);spacing:voiceCards.compact?8:12
                     Repeater {
                         model:B.StableRows {id:memberRows;entries:page.here}
                         B.MemberCard {
                             required property string rowKey
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
-                            info:page.stateInfo;speech:page.speech;shell:page.shell
-                            width:(cardFlow.width-(page.cardColumns-1)*cardFlow.spacing)/page.cardColumns
+                            info:page.stateInfo;shell:page.shell;compact:voiceCards.compact
+                            viewMode:page.memberView
+                            onViewRequested:mode=>{desk.navigation("memberView",mode);page.memberView=mode;voiceCards.contentY=0}
+                            width:Math.floor((cardFlow.width+cardFlow.spacing)/voiceCards.countAcross)-cardFlow.spacing
                             onChatRequested:{page.cards=false;desk.preference("voiceCards",false)}
+                        }
+                    }
+                }
+                Flow {
+                    id:listenersRow;objectName:"memberListeners";visible:page.listeners.length>0
+                    x:16;y:cardFlow.y+cardFlow.height+16;width:cardFlow.width;spacing:12
+                    Row {
+                        height:26;spacing:7
+                        B.Icon {name:"head";size:16;tint:B.Theme.dim;anchors.verticalCenter:parent.verticalCenter}
+                        B.Txt {text:"旁听";color:B.Theme.dim;anchors.verticalCenter:parent.verticalCenter}
+                    }
+                    Repeater {
+                        model:B.StableRows {id:listenerRows;entries:page.listeners}
+                        Row {
+                            required property string rowKey
+                            readonly property string label:listenerRows.byKey[rowKey]?.name||""
+                            height:26;spacing:8
+                            Rectangle {
+                                width:26;height:26;radius:13;color:B.Theme.segment
+                                B.Txt {text:parent.parent.label.slice(0,1).toUpperCase();anchors.centerIn:parent;color:B.Theme.dim;font.bold:true}
+                            }
+                            B.Txt {text:parent.label;color:B.Theme.dim;anchors.verticalCenter:parent.verticalCenter;width:Math.min(implicitWidth,180)}
                         }
                     }
                 }

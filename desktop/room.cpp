@@ -246,7 +246,7 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
     connect(s,&QTcpSocket::disconnected,this,&Room::lost);
     if(!handshake)return;
-    write({{"t","hello"},{"proto",5},{"version","1.3.0"},{"uid",uid},{"token",token},
+    write({{"t","hello"},{"proto",5},{"version","1.3.1"},{"uid",uid},{"token",token},
                    {"key",key},{"name",nickname},{"src","PotPlayer"},{"tz",QDateTime::currentDateTime().offsetFromUtc()/60},
                    {"caps",QJsonArray{"media","text"}}});
     emit changed();

@@ -77,6 +77,7 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     });
     connect(&link,&VoiceLink::talking,this,[this](bool on){if(mic)talking=on?elapsed.elapsed():-3000;});
     connect(&link,&VoiceLink::whispered,this,[this](int id){if(auto it=users.find(id);it!=users.end())it->directed=elapsed.elapsed();});
+    connect(&link,&VoiceLink::silentFrame,this,&Voice::silentFrame);
     connect(&link,&VoiceLink::changed,this,&Voice::changed);
     // An empty CryptSetup asks the server for its current nonce; the reply only
     // replaces our receive nonce (see case 15).
@@ -366,7 +367,7 @@ QString Voice::summary()const{
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
     const auto net=link.stats();
-    return QString("CineSync v1.3.0 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v1.3.1 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),net.active?"UDP":"TCP",ms(tunnelPing.ms),ms(net.ping),line("up"),line("down"))
         .arg(net.sentUdp).arg(net.sent-net.sentUdp).arg(net.received).arg(tunnelCount).arg(net.switches).arg(net.history.mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(jitterMs(net))+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
@@ -535,6 +536,11 @@ void Voice::transmitText(QString msg,QString image,bool channelOnly){
     if(raw.toUtf8().size()>(image.isEmpty()?messageBytes:imageLimit())){notice="消息超过服务器限制";emit changed();return;}
     send(11,(recipient>=0?num(2,recipient):num(3,current()))+str(5,raw));post(nick,msg,recipient,image,true);
 }
+void Voice::silentFrame(int id,quint64 serial){
+    const auto user=users.constFind(id);
+    if(online()&&!dataOnly&&!deaf&&user!=users.cend()&&user->serial==serial&&user->muted)
+        emit mutedActivity(id);
+}
 void Voice::dispatch(int type,const QByteArray &data){
     if(dataOnly&&(type==1||type==11))return;
     if(type==1){
@@ -546,7 +552,8 @@ void Voice::dispatch(int type,const QByteArray &data){
                 if(it==users.cend())return false;
                 u={it->channel,it->serial,!it->muted&&it->percent!=0};return true;
             },
-            [this](int channel){return stoppedListening.contains(channel)&&!metadata.value(current()).links.contains(channel);},heard))return;
+            [this](int channel){return stoppedListening.contains(channel)&&!metadata.value(current()).links.contains(channel);},
+            [this](int id,quint64 serial){silentFrame(id,serial);},heard))return;
         if(heard.directed)users[int(heard.from)].directed=elapsed.elapsed();
         QMetaObject::invokeMethod(&sound,[this,heard]{sound.packet(heard.from,heard.seq,heard.payload,heard.end,heard.serial);},Qt::QueuedConnection);return;
     }

@@ -18,12 +18,17 @@
 #include <QScrollArea>
 
 void Voice::importMumble(){
-    MumbleImport migration(*this);
-    if(migration.busy()){
-        QMessageBox::information(nullptr,"从 Mumble 导入","请先断开语音或同步连接，停止试麦与重试。");
-        return;
-    }
-    migration.show(MumbleSource::discover(MumbleSource::windowsRoots(),true));
+    dialog.open(this,[this]{
+        MumbleImport migration(*this);
+        if(migration.busy()){
+            QMessageBox::information(nullptr,"从 Mumble 导入","请先断开语音或同步连接，停止试麦与重试。");
+            return;
+        }
+        // Simulated voices must never discover the user's Mumble files or registry.
+        migration.show(simulated
+            ? MumbleSource::discover({QFileInfo(config.fileName()).absolutePath()})
+            : MumbleSource::discover(MumbleSource::windowsRoots(),true));
+    });
 }
 
 void MumbleImport::show(QList<MumbleSource> sources){

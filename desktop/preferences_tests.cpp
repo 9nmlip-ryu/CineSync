@@ -1,7 +1,10 @@
 #include "desktop.h"
 #include <QApplication>
+#include <QDialog>
+#include <QMenu>
 #include <QFontDatabase>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -21,6 +24,150 @@ static QQuickItem *findVisible(QQuickItem *parent,const QString &name){
 }
 
 struct VoiceChecks {
+    static bool members(const QString &path,bool snapshots){
+        Desktop desk(path);
+        desk.preference("voiceCards",true);
+        auto &v=desk.voice;
+        v.preview();
+        // Exercise reduced motion without changing the user's Windows settings.
+        {
+            std::unique_ptr<QObject> proxy;
+            QQmlEngine still;
+            still.rootContext()->setContextProperty("host",&desk);
+            still.rootContext()->setContextProperty("voice",&v);
+            QQmlComponent facade(&still);
+            facade.setData(R"(import QtQuick
+                QtObject {
+                    signal updated()
+                    property var themeColors:host.themeColors
+                    property bool light:host.light
+                    function preferenceText(key){return host.preferenceText(key)}
+                    function reduceMotion(){return true}
+                })",QUrl("qrc:/ReducedMotion.qml"));
+            proxy.reset(facade.create());
+            CHECK(proxy);
+            still.rootContext()->setContextProperty("desk",proxy.get());
+            QQmlComponent preview(&still);
+            preview.setData(R"(import QtQuick
+                import "qrc:/ui" as B
+                B.MemberCard {
+                    width:184;viewMode:"auto";compact:false
+                    person:({id:2,name:"模拟成员",talking:true});info:({session:1})
+                    readonly property int frame:border.width
+                })",QUrl("qrc:/MemberPreview.qml"));
+            std::unique_ptr<QObject> card(preview.create());
+            CHECK(card);
+            emit v.speakerLevel(2,85);
+            QTest::qWait(70);
+            CHECK(card->property("frame")==3&&card->property("glow")==0.0&&card->property("level")==85);
+        }
+        v.channels[0]="放映厅";v.channels[1]="休息室";v.parents[1]=0;
+        QStringList names{"小刘","丁一狼","HalcyonAzure","mraz77","neko","阿杰","Momo","Kai"};
+        for(int i=0;i<names.size();++i)v.users[i+1].name=names[i];
+        v.users[8].channel=1;v.users[8].listening.insert(0);
+        v.users[3].recording=true;v.users[4].selfMute=true;v.users[5].selfDeaf=true;
+        v.users[6].muted=true;v.setMemberVolume(3,126);
+        v.speaking={1,2};v.unread[2]=2;
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){
+            for(const auto &e:errors)warnings<<e.toString();
+        });
+        auto ctx=engine.rootContext();
+        ctx->setContextProperty("desk",&desk);
+        ctx->setContextProperty("voice",&v);
+        ctx->setContextProperty("screening",&desk.room);
+        ctx->setContextProperty("webPlayer",&desk.web);
+        engine.load(QUrl("qrc:/Main.qml"));
+        CHECK(!engine.rootObjects().isEmpty());
+        auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        CHECK(win);
+        win->resize(1280,720);win->show();win->requestActivate();
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+        QTest::mouseMove(win,{12,24});QTest::qWait(350);
+        auto get=[&](QString name){return findVisible(win->contentItem(),name);};
+        auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
+        auto capture=[&](QString name){if(snapshots)win->grabWindow().save(name+".png");};
+        auto talk=[&]{
+            v.users[2].directed=v.elapsed.elapsed();emit v.changed();QTest::qWait(30);
+            emit v.speakerLevel(1,80);emit v.speakerLevel(2,85);emit v.mutedActivity(6);
+            QTest::qWait(155);
+        };
+        talk();capture("members");
+        auto cards=get("voiceCards"),self=get("memberCard1"),other=get("memberCard2"),muted=get("memberCard6");
+        CHECK(cards&&self&&other&&muted&&get("memberListeners")&&!get("memberCard8"));
+        CHECK(self->x()==0&&self->y()==0&&self->height()==152&&get("memberCard7")&&get("memberCard7")->y()==164);
+        CHECK(cards->property("contentHeight").toReal()<=cards->height());
+        CHECK(self->property("glowColor")!=other->property("glowColor")&&muted->property("talking").toBool());
+        CHECK(muted->property("glow").toReal()==0&&muted->property("glowColor")!=self->property("glowColor"));
+        CHECK(get("memberAvatar5")&&get("memberAvatar5")->opacity()<.45&&get("memberName5")->opacity()==1);
+        CHECK(!get("memberMore2")&&get("memberVolumeTag3"));
+        auto tag=center(get("memberVolumeTag3"));
+        QTest::mouseMove(win,center(get("memberCard3")));QTest::qWait(30);
+        QTest::mouseMove(win,tag);QTest::qWait(300);
+        CHECK(get("memberVolumeTag3"));
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,tag);
+        QTest::qWait(220);capture("members-menu");
+        auto slider=get("memberVolume3");
+        CHECK(slider&&slider->property("value").toInt()==126&&get("录音"));
+        QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,center(slider)+QPoint(20,0));
+        QTest::qWait(80);
+        CHECK(slider->property("value").toInt()==100&&v.memberPreference("people",3,0).toInt()==100);
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(180);
+        self->forceActiveFocus();QTest::keyClick(win,Qt::Key_Tab);QTest::qWait(140);
+        CHECK(other->hasActiveFocus()&&get("memberMore2"));
+        QTest::keyClick(win,Qt::Key_F10,Qt::ShiftModifier);QTest::qWait(210);
+        CHECK(get("memberVolume2"));
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(180);
+        QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,center(self));QTest::qWait(210);
+        CHECK(get("memberGain1"));
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(180);
+        other->setFocus(false);QTest::mouseMove(win,{12,24});
+        for(int id=9;id<=24;++id)v.users[id].name=QString("观众 %1").arg(id);
+        talk();capture("members-compact");
+        CHECK(self->height()==46);
+        QTest::mouseMove(win,center(other));QTest::qWait(160);
+        CHECK(get("memberRowMore2"));
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(get("memberRowMore2")));QTest::qWait(210);
+        CHECK(get("memberVolume2")&&get("成员显示"));
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(get("成员显示")));QTest::qWait(210);
+        CHECK(get("卡片"));
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(get("卡片")));
+        QTest::qWait(100);
+        CHECK(self->height()==152&&desk.preferenceText("layout/memberView")=="cards");
+        CHECK(QMetaObject::invokeMethod(self,"viewRequested",Q_ARG(QString,"compact")));
+        for(int id=9;id<=24;++id)v.users.remove(id);
+        emit v.changed();QTest::qWait(130);
+        CHECK(self->height()==46);
+        auto side=get("channelSidebar"),content=get("pageContent");
+        CHECK(side&&content);
+        QTest::mouseMove(win,{12,24});
+        desk.preference("light",true);
+        CHECK(QMetaObject::invokeMethod(self,"viewRequested",Q_ARG(QString,"auto")));
+        talk();capture("members-light");
+        CHECK(self->height()==152&&other->property("glowColor").value<QColor>()==QColor("#7357d6"));
+        CHECK(QMetaObject::invokeMethod(self,"viewRequested",Q_ARG(QString,"compact")));
+        win->resize(1100,720);QTest::qWait(260);
+        CHECK(content->x()==78);
+        for(int i=0;i<2;++i){
+            CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));
+            for(int f=0;f<16;++f){
+                QTest::qWait(16);
+                CHECK(side->mapToScene({side->width(),0}).x()==content->x());
+                CHECK(content->x()+content->width()==win->width());
+            }
+            CHECK(content->x()==(i?78:78+side->width()));
+            capture(i?"channels-closed":"channels-open");
+        }
+        self->forceActiveFocus();
+        QTest::keyClick(win,Qt::Key_Return);
+        CHECK(!v.mic);
+        other->forceActiveFocus();
+        QTest::keyClick(win,Qt::Key_Return);
+        CHECK(v.info()["peer"].toInt()==2&&!desk.setting("voiceCards"));
+        CHECK(warnings.isEmpty());
+        return true;
+    }
     static bool sidebar(const QString &path){
         Desktop desk(path);
         auto &v=desk.voice;
@@ -30,6 +177,52 @@ struct VoiceChecks {
             v.parents[id]=0;
         }
         v.users[2].channel=48;
+        // Reuse the session id before dispatch. The old action must not reach
+        // the replacement member, even when the name and channel are identical.
+        int opened=0;
+        bool returned=false,early=false,closedOnMove=false;
+        QTimer close;
+        QObject::connect(&close,&QTimer::timeout,&desk,[&]{
+            if(auto box=qobject_cast<QDialog*>(QApplication::activeModalWidget())){
+                ++opened;
+                early|=!returned;
+                if(opened==2){
+                    v.users[2].channel=47;
+                    emit v.changed();
+                    closedOnMove=!box->isVisible();
+                }
+                box->reject();
+            }else if(auto menu=qobject_cast<QMenu*>(QApplication::activePopupWidget())){
+                ++opened;
+                early|=!returned;
+                menu->close();
+            }
+        });
+        close.start(15);
+        v.memberVolume(2);
+        ++v.users[2].serial;
+        CHECK(QTest::qWaitFor([&]{return !v.dialog.busy();},1000)&&!opened);
+        v.action("person",2);
+        v.users[2].channel=47;
+        CHECK(QTest::qWaitFor([&]{return !v.dialog.busy();},1000)&&!opened);
+        v.users[2].channel=48;
+        v.memberVolume(2);v.memberVolume(2);
+        returned=true;
+        CHECK(QTest::qWaitFor([&]{return !v.dialog.busy();},1000)&&opened==1&&!early);
+        returned=false;
+        v.action("person",2);
+        returned=true;
+        CHECK(QTest::qWaitFor([&]{return !v.dialog.busy();},1000)&&opened==2&&!early&&closedOnMove);
+        v.users[2].channel=48;
+        returned=false;
+        desk.shellOptions("addServer");
+        returned=true;
+        CHECK(QTest::qWaitFor([&]{return opened==3;},1000)&&!early);
+        returned=false;
+        desk.roomMenu("tools");
+        returned=true;
+        CHECK(QTest::qWaitFor([&]{return opened==4;},1000)&&!early);
+        close.stop();
         QStringList warnings;
         QQmlApplicationEngine engine;
         QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){
@@ -349,6 +542,45 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
     }
     CHECK(go(999,false));
     CHECK(go(11)&&!has("扫描与迁移")&&!has("toggleLocalAddon-library")&&!has("installLocalAddon-library"));
+    if(voice&&sync){
+        // Exercise the real settings dispatcher from a disposable QML row.
+        // Use a local, cancel-only widget in place of an uninstall prompt.
+        auto pane=get("optionsPane");
+        CHECK(pane);
+        QQmlComponent row(&engine);
+        row.setData(R"(
+            import QtQuick
+            import QtQuick.Controls.Basic
+            Loader {
+                required property var pane
+                sourceComponent: Button {
+                    onClicked: pane.moduleDialog(voice,"options",["add"])
+                }
+            }
+        )",QUrl());
+        CHECK(row.isReady());
+        QScopedPointer<QObject> loader(row.createWithInitialProperties({{"pane",QVariant::fromValue(pane)}}));
+        CHECK(loader);
+        QPointer<QObject> button=loader->property("item").value<QObject*>();
+        CHECK(button);
+        bool returned=false,early=false;
+        int dialogs=0;
+        QTimer close;
+        QObject::connect(&close,&QTimer::timeout,loader.data(),[&]{
+            if(auto box=qobject_cast<QDialog*>(QApplication::activeModalWidget())){
+                ++dialogs;
+                early|=!returned;
+                if(returned)loader->setProperty("active",false);
+                box->reject();
+            }
+        });
+        close.start(15);
+        CHECK(QMetaObject::invokeMethod(button,"clicked",Qt::DirectConnection));
+        CHECK(QMetaObject::invokeMethod(button,"clicked",Qt::DirectConnection));
+        returned=true;
+        CHECK(QTest::qWaitFor([&]{return !button&&!pane->property("moduleDialogPending").toBool();},1500));
+        CHECK(!early&&dialogs==1);
+    }
     if(snapshot&&sync&&!installed&&voice){
         QTest::qWait(240);CHECK(prefs->grabWindow().save("settings-no-library.png"));
     }
@@ -375,6 +607,12 @@ int main(int argc,char **argv){
     QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyhbd.ttc");
     app.setFont(QFont("Microsoft YaHei",10));
 #endif
+    if(app.arguments().contains("--members")){
+        QTemporaryDir profile;
+        if(!profile.isValid()||!VoiceChecks::members(profile.path(),app.arguments().contains("--snapshot")))return 1;
+        Desktop restarted(profile.path());
+        return restarted.preferenceText("layout/memberView")=="compact"?0:1;
+    }
     if(app.arguments().contains("--sidebar")){
         QTemporaryDir profile;
         return profile.isValid()&&VoiceChecks::sidebar(profile.path())?0:1;

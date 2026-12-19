@@ -55,7 +55,7 @@ Flickable {
             readonly property var steps:[
                 {key:"voice",icon:"talk",label:"添加语音服务器",done:!home.shell.hasVoice||voice.profiles.length>0||home.talk.online,run:()=>desk.shellOptions("addServer")},
                 {key:"library",icon:"library",label:"添加影视库目录",done:!home.shell.hasLibrary||(desk.workspace?.hasDirectories??((desk.workspace?.movies?.length||0)>0)),run:()=>home.shell.openPage(0)},
-                {key:"player",icon:"play",label:"设置 PotPlayer",done:Qt.platform.os!=="windows"||desk.playerInstalled(),run:()=>desk.action("player")},
+                {key:"player",icon:"play",label:"设置 PotPlayer",done:Qt.platform.os!=="windows"||desk.playerInstalled(),run:()=>Qt.callLater(desk.action,"player",0)},
                 {key:"browser",icon:"browser",label:"连接浏览器扩展",done:!home.shell.hasSync||webPlayer.linked||!!webPlayer.extensionVersion,run:()=>home.shell.preferences(13)}]
             readonly property int remaining:steps.filter(s=>!s.done).length
             property bool closed:false

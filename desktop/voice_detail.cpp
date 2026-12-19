@@ -20,6 +20,17 @@ namespace {
 enum Permission { Write=1,Mute=16,Move=32,Create=64,Link=128,Temp=1024,Kick=65536,Ban=131072,Register=262144,SelfRegister=524288 };
 }
 void Voice::detail(QString op,int id){
+    const bool member=op=="person"||op=="volume";
+    if(member&&!users.contains(id))return;
+    const auto user=users.value(id);
+    dialog.open(this,[this,op,id,member,stamp=generation,serial=user.serial,channel=user.channel]{
+        if(stamp!=generation)return;
+        if(member&&(!users.contains(id)||users[id].serial!=serial||users[id].channel!=channel))return;
+        if(op=="volume")showMemberVolume(id);
+        else showDetail(op,id);
+    });
+}
+void Voice::showDetail(QString op,int id){
     const bool channel=op=="channel",server=op=="server",person=!server&&!channel;
     const auto stamp=generation,serial=users.value(id).serial;
     const int room=channel?id:users.value(id).channel;

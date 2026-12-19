@@ -66,7 +66,6 @@ ApplicationWindow {
     property string nickname:"test"
     property int mode:2
     property bool settingsShown:false
-    property bool floatingOpen:false
     property bool previewChat:false
     property bool theater:false
     property real roomTime:0
@@ -189,11 +188,11 @@ ApplicationWindow {
     REQUIRE(QTest::qWaitFor([&]{return !desk.embedding()["active"].toBool()&&rect()==start;},1600));
     w->setProperty("showRoomUi",false);
     qInfo()<<"Screening first click after opening media, hide, resume, detach OK";
-    auto aligns=[&]{
+    auto aligns=[&](int offset=0){
         auto ratio=w->devicePixelRatio();
-        POINT at{qRound(64*ratio),qRound(54*ratio)};
+        POINT at{qRound((64+offset)*ratio),qRound(54*ratio)};
         ClientToScreen(reinterpret_cast<HWND>(w->winId()),&at);
-        const QRect want(at.x,at.y,qRound((w->width()-128)*ratio),qRound(320*ratio));
+        const QRect want(at.x,at.y,qRound((w->width()-128-offset)*ratio),qRound(320*ratio));
         const bool ok=QTest::qWaitFor([&]{return IsWindowVisible(h)&&visiblePicture()==want;},1600);
         if(!ok){
             RECT clip{};auto type=GetWindowRgnBox(h,&clip);
@@ -206,6 +205,15 @@ ApplicationWindow {
         return ok;
     };
     desk.embedPlayer(64,54,w->width()-128,320);REQUIRE(aligns());
+    // A resize of the outer skin during a rail animation clears PotPlayer's
+    // clipping region. Only the child and the visible region should change.
+    const auto outer=rect();
+    for(int offset:{32,96,168,220,170,95,18,0}){
+        desk.embedPlayer(64+offset,54,w->width()-128-offset,320);
+        REQUIRE(aligns(offset));
+        REQUIRE(rect()==outer&&desk.embedding()["shown"].toBool());
+    }
+    qInfo()<<"Channel slide: stable frame, clip and video aligned at DPR"<<w->devicePixelRatio();
     w->setPosition(110,90);REQUIRE(aligns());
     w->resize(736,478);desk.embedPlayer(64,54,w->width()-128,320);REQUIRE(aligns());
     w->showMinimized();REQUIRE(QTest::qWaitFor([&]{return !IsWindowVisible(h);},1500));

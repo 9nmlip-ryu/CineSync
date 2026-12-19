@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.3.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.3.1  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -154,12 +154,8 @@ ApplicationWindow {
     }
     // 0 = folded, 1 = open. The column slides in under the rail.
     property real channelsOpen:channelsShown?1:0
-    Behavior on channelsOpen {enabled:win.initialized&&!win.compact&&!B.Theme.still;SpringAnimation {spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.002}}
-    readonly property bool channelsFloating:narrowWindow&&!compact&&!theaterOnly
+    Behavior on channelsOpen {enabled:win.initialized&&!win.compact&&!B.Theme.still;NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}}
     readonly property int channelWidth:Math.round(leftSize*Math.max(0,Math.min(1,channelsOpen)))
-    readonly property int sideSpace:channelsFloating?0:channelWidth
-    readonly property bool floatingOpen:channelsFloating&&!channelsFolded
-    function dismissChannels(){if(channelsFloating)narrowChoice=-1}
     readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554-navSize))
     readonly property string scene:"view-"+(voiceSession?1:0)+(movieSession?1:0)
     property bool closingConfirmed:false
@@ -184,7 +180,6 @@ ApplicationWindow {
         backStack=stack;goingBack=true;openPage(target);goingBack=false
     }
     onModeChanged:{
-        dismissChannels()
         if(shownMode>=0&&shownMode!==mode&&!goingBack)backStack=backStack.filter(n=>n!==shownMode).concat([shownMode]).slice(-20)
         shownMode=mode
         if(initialized&&pageKey(mode))desk.navigation("lastPage",pageKey(mode))
@@ -283,12 +278,10 @@ ApplicationWindow {
         if(n===2)roomOpen=true
         if(n===3)voiceOpen=true
         if(n>=5&&!addonPages.includes(n))addonPages=addonPages.concat(n)
-        dismissChannels()
         mode=n
         if(downloads&&lib.item)lib.item.switchPage(2)
     }
     function connection(viaChannel){
-        dismissChannels()
         if(!hasSync)return
         if(room.online||compact||theaterOnly)connectionWindow.openRoom(viaChannel===true)
         else{
@@ -300,7 +293,6 @@ ApplicationWindow {
     // Settings: a page in the full window, its own window in the compact modes.
     property bool settingsShown:false
     function preferences(n){
-        dismissChannels()
         if(compact||theaterOnly||!visible){preferencesWindow(n);return}
         if(options.visible)options.close()
         optionsPage.go(Number(n)||0)
@@ -383,7 +375,7 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
-    Shortcut {sequence:"Escape";enabled:win.floatingOpen;onActivated:win.dismissChannels()}
+    Shortcut {sequence:"Escape";enabled:win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
     Shortcut {sequence:"Escape";enabled:win.theaterOnly;onActivated:win.setView(0)}
     Shortcut {sequence:"Ctrl+B";enabled:!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     // Mouse back button anywhere in the window.
@@ -440,7 +432,7 @@ ApplicationWindow {
         id:header
         // Budget for the window buttons and schedule first. On narrower
         // windows the member and player shortcuts can be reached in the page.
-        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.sideSpace+30)
+        readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.channelWidth+30)
             -(win.shortHeader?240:260)-(win.showSchedule?150:0)-(win.mode===2&&win.room.online&&!win.settingsShown?(win.shortHeader?40:120):0)-(pageTitle.visible?pageTitle.implicitWidth+12:0)
         height:61;width:parent.width;color:B.Theme.side
         MouseArea {
@@ -454,7 +446,7 @@ ApplicationWindow {
             anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
             B.Txt {text:"CineSync";font.pixelSize:B.Theme.textHeading;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
-            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.sideSpace-191,win.width-985));Layout.minimumWidth:0}
+            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.channelWidth-191,win.width-985));Layout.minimumWidth:0}
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:B.Theme.textTitle}
@@ -523,25 +515,15 @@ ApplicationWindow {
         id:nav;objectName:"navRail";z:5
         shell:win;x:0;y:61;height:parent.height-61;width:win.navSize;visible:win.navSize>0
     }
-    B.Sidebar {
-        id:side;objectName:"channelSidebar";z:win.channelsFloating?4:0
-        shell:win;x:win.navSize-win.leftSize+win.channelWidth;y:61;height:parent.height-61;width:win.leftSize;visible:win.channelsOpen>0
-    }
-    Rectangle {
-        z:3;visible:win.channelsFloating&&win.channelWidth>0
-        x:win.navSize+win.channelWidth;y:side.y;width:28;height:side.height
-        gradient:Gradient {
-            orientation:Gradient.Horizontal
-            GradientStop {position:0;color:Qt.rgba(0,0,0,B.Theme.day?.18:.35)}
-            GradientStop {position:1;color:"transparent"}
+    // Clip a full-width column behind the rail. The workspace shares this
+    // moving edge at every frame, including when a gesture reverses.
+    Item {
+        x:win.navSize;y:61;width:win.channelWidth;height:parent.height-y
+        clip:true;visible:width>0
+        B.Sidebar {
+            id:side;objectName:"channelSidebar";shell:win
+            width:win.leftSize;height:parent.height;x:parent.width-width
         }
-    }
-    MouseArea {
-        objectName:"dismissChannels";visible:win.floatingOpen;z:2
-        x:win.navSize;y:side.y;width:win.width-x;height:side.height
-        acceptedButtons:Qt.AllButtons
-        onClicked:win.dismissChannels()
-        onWheel:event=>event.accepted=true
     }
     // One handle on the channel column's edge: drag to resize, drag past the minimum
     // to fold, drag out from the rail's edge to unfold, click to toggle, double-click to reset.
@@ -587,7 +569,7 @@ ApplicationWindow {
             NumberAnimation {target:pages;property:"opacity";from:B.Theme.still?1:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
             NumberAnimation {target:pageShift;property:"y";from:B.Theme.still?0:8;to:0;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
         }
-        clip:true;visible:!win.compact;x:win.theaterOnly?0:win.channelsFloating?win.navSize:win.navSize+win.sideSpace+Math.round(9*Math.max(0,Math.min(1,win.channelsOpen)));y:61
+        clip:true;visible:!win.compact;x:win.theaterOnly?0:win.navSize+win.channelWidth;y:61
         width:Math.max(0,parent.width-x);height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         Page {
             id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""

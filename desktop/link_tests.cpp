@@ -54,6 +54,10 @@ int main(int argc,char **argv){
     QList<QByteArray> tunnelled;int whispers=0;quint64 lastTicket=0;
     QObject::connect(&link,&VoiceLink::tunnel,&app,[&](const QByteArray &frame,quint64 stamp){lastTicket=stamp;tunnelled<<frame;});
     QObject::connect(&link,&VoiceLink::whispered,&app,[&](int id){if(id==2)++whispers;});
+    QList<int> silent;
+    QObject::connect(&link,&VoiceLink::silentFrame,&app,[&](int id,quint64 serial){
+        silent.append(serial==11?id:-1);
+    });
     auto count=[&]{QMutexLocker hold(&guard);return heard.size();};
 
     // Before UDP is up, frames come back for the TLS tunnel, numbered from 0.
@@ -95,6 +99,7 @@ int main(int argc,char **argv){
     deliver(incoming(1,3,1,"whisper"));
     deliver(incoming(1,2,9,"direct"));
     ENSURE(QTest::qWaitFor([&]{return count()==7&&whispers==1;},1500));
+    ENSURE(silent==QList<int>{5});
     QTest::qWait(150);
     {
         QMutexLocker hold(&guard);

@@ -47,6 +47,7 @@ QtObject {
     readonly property color ink: day ? "#1c2534" : "#eef1f6"
     readonly property color dim: day ? "#536073" : "#9aa3b2"
     readonly property color green: day ? "#08784d" : "#5fd69a"
+    readonly property color whisper: day ? "#7357d6" : "#a98bff"
     readonly property color greenSoft: day ? "#e1f2e9" : "#192d26"
     readonly property color red: day ? "#b5323e" : "#ff9386"
     readonly property color outline: colors.outline
@@ -111,6 +112,7 @@ QtObject {
     "mute": "M9 5a3 3 0 0 1 6 0v6 M5 10v1a7 7 0 0 0 12 5 M19 12v-2 M12 18v4 M9 22h6 M3 3l18 18",
     "head": "M3 17v-5a9 9 0 0 1 18 0v5 M3 13h4v8H5q-2 0-2-2z M21 13h-4v8h2q2 0 2-2z",
     "speaker": "M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8 M19 5q7 7 0 14",
+    "speakerOff": "M3 9h4l5-4v14l-5-4H3z M16 9l6 6 M22 9l-6 6",
     "image": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M3 17l6-6 6 6 M13 15l3-3 5 5 M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
     "send": "M2 10l20-8-8 20-4-8z M10 14L22 2",
     "clock": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2",

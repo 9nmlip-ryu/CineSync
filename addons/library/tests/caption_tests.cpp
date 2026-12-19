@@ -5,6 +5,7 @@
 #include <QTimer>
 #include "organize.h"
 #include <QApplication>
+#include <QMessageBox>
 #include <QFontDatabase>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -104,6 +105,34 @@ int main(int argc,char **argv){
     auto v=episodes["S01E02"];CHECK(pathFor(v,{{"key","../example.srt"}}).isEmpty());
     service->open(id2,"Show",{id1,id2,id3});
     CHECK(!service->state()["busy"].toBool()&&service->state()["missing"]==2);
+    {
+        // A rescan can replace the entire track model while confirmation is open.
+        auto key=service->status(id2)["tracks"].toList().first().toMap()["key"].toString();
+        CHECK(!key.isEmpty());
+        int dialogs=0,ticks=0,revision=0;
+        bool returned=false,early=false,rescanned=false;
+        QTimer driver;
+        QObject::connect(&driver,&QTimer::timeout,service,[&]{
+            auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if(!box)return;
+            early|=!returned;
+            if(!ticks++){
+                ++dialogs;revision=service->revision();service->index();
+            }
+            rescanned=service->revision()>revision;
+            if(rescanned||ticks>150){box->reject();ticks=0;}
+        });
+        driver.start(15);
+        service->remove(key);service->remove(key);
+        returned=true;
+        CHECK(QTest::qWaitFor([&]{return dialogs&&ticks==0;},3000));
+        CHECK(!early&&rescanned&&dialogs==1&&QFileInfo::exists(second+".en.srt"));
+        service->remove(key);
+        service->open(id1,"Show",{id1,id2,id3});
+        QTest::qWait(70);
+        CHECK(dialogs==1&&QFileInfo::exists(second+".en.srt"));
+        service->open(id2,"Show",{id1,id2,id3});
+    }
     auto blank=episodes["S01E03"];service->prepare(blank);CHECK(!blank.contains("captionTrack"));
     service->preview(seven,true);
     CHECK(service->state()["plan"].toList()[2].toMap()["options"].toStringList().size()==1);

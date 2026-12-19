@@ -232,6 +232,9 @@ void Voice::userConfig(int id){
     QMetaObject::invokeMethod(&sound,[this,id,volume,reduction,prio=user.priority]{sound.userVolume(id,volume,reduction,prio);},Qt::QueuedConnection);
 }
 void Voice::memberVolume(int id){
+    detail("volume",id);
+}
+void Voice::showMemberVolume(int id){
     if(id==session||!users.contains(id))return;
     const auto name=users[id].name,suffix=userKey(id);
     const auto serial=users[id].serial;
@@ -439,6 +442,13 @@ QVariantList Voice::profiles(){
     return list;
 }
 void Voice::server(QString op,QString id){
+    // A plain join must stay immediate. Editing, switching and removal open dialogs.
+    if(op=="copy"||(op=="join"&&!socket)){serverAction(op,id);return;}
+    dialog.open(this,[this,op,id,stamp=generation]{
+        if(generation==stamp)serverAction(op,id);
+    });
+}
+void Voice::serverAction(QString op,QString id){
     for(auto entry:profiles())if(entry.toMap()["id"]==id){
         auto k="profiles/"+id+"/";
         if(op=="identity"){manageIdentity(id);return;}

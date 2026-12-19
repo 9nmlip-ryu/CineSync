@@ -11,6 +11,10 @@
 #include <QJsonObject>
 #include <QNetworkProxy>
 #include <QPushButton>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QPointer>
 #include <QMessageBox>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -123,6 +127,60 @@ struct VoiceChecks {
         const auto dbBefore=readFile(db);auto sources=MumbleSource::discover({folder});
         CHECK(sources.size()==1);
         auto src=sources.first();CHECK(src.settings==json&&src.database==db);
+        {
+            // A page refresh may dispose of the button while the preview is open.
+            // The QML handler must already have returned before the modal loop.
+            Voice ui(folder+"/preview.ini",true);
+            QQmlEngine engine;
+            engine.rootContext()->setContextProperty("voice",&ui);
+            QQmlComponent component(&engine);
+            component.setData(R"(
+                import QtQuick
+                import QtQuick.Controls.Basic
+                Loader {
+                    id: page
+                    property bool returned: false
+                    sourceComponent: Button {
+                        onClicked: { voice.importMumble(); page.returned = true }
+                    }
+                }
+            )",QUrl());
+            if(!component.isReady())qWarning()<<component.errors();
+            CHECK(component.isReady());
+            QScopedPointer<QObject> page(component.create());
+            CHECK(page);
+            QPointer<QObject> trigger=page->property("item").value<QObject*>();
+            CHECK(trigger);
+            int openings=0,ticks=0;
+            bool returned=false,released=false,previewed=false;
+            QTimer driver;
+            QObject::connect(&driver,&QTimer::timeout,&ui,[&]{
+                auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if(!dialog||dialog->objectName()!="mumbleImport")return;
+                if(!ticks++){
+                    ++openings;
+                    returned=page->property("returned").toBool();
+                    auto list=dialog->findChild<QTreeWidget*>();
+                    previewed=list&&list->topLevelItemCount()>0;
+                    if(returned)page->setProperty("active",false);
+                    if(openings==1&&returned)ui.importMumble();
+                    return;
+                }
+                if(trigger&&ticks<6)return;
+                released=!trigger;
+                dialog->reject();
+                ticks=0;
+            });
+            driver.start(25);
+            CHECK(QMetaObject::invokeMethod(trigger,"clicked",Qt::DirectConnection));
+            CHECK(page->property("returned").toBool());
+            ui.importMumble();
+            CHECK(QTest::qWaitFor([&]{return openings>0&&ticks==0;},3000));
+            CHECK(returned&&released&&previewed&&openings==1&&!ui.dialog.busy());
+            ui.importMumble();
+            CHECK(QTest::qWaitFor([&]{return openings==2&&!ui.dialog.busy();},3000));
+            CHECK(ui.profiles().isEmpty()&&!ui.socket&&!QFileInfo::exists(ui.config.fileName()));
+        }
         {
             // Exercise the actual modal buttons and verify that rejecting the
             // second step never writes, then accept the same preview and undo.

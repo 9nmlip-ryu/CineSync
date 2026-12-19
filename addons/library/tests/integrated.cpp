@@ -373,14 +373,15 @@ int main(int argc,char **argv){
     win->resize(1100,700);win->requestActivate();QTest::qWait(120);
     const auto area=content->width();
     QTest::keyClick(win,Qt::Key_B,Qt::ControlModifier);
-    ENSURE(QTest::qWaitFor([&]{return win->property("floatingOpen").toBool()&&sidebar->x()>=77;},1500));
-    ENSURE(content->x()==78&&content->width()==area);
-    if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("rail-floating.png");
-    QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(90);
-    ENSURE(win->property("channelsFolded").toBool());
-    QMetaObject::invokeMethod(win,"toggleChannels");QTest::qWait(180);
+    auto aligned=[&]{return sidebar->mapToScene({sidebar->width(),0}).x()==content->x()
+        &&content->x()+content->width()==win->width();};
+    ENSURE(QTest::qWaitFor([&]{return !win->property("channelsFolded").toBool()&&sidebar->x()==0&&aligned();},1500));
+    ENSURE(content->width()==area-sidebar->width());
+    if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("rail-open.png");
     QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPoint(980,350));
-    ENSURE(win->property("channelsFolded").toBool()&&content->width()==area);
+    ENSURE(!win->property("channelsFolded").toBool()&&aligned());
+    QTest::keyClick(win,Qt::Key_Escape);
+    ENSURE(QTest::qWaitFor([&]{return win->property("channelsFolded").toBool()&&content->width()==area&&aligned();},1500));
     win->resize(1400,810);
     ENSURE(QTest::qWaitFor([&]{return content->x()>360;},1400));
     ENSURE(!win->property("narrowWindow").toBool());
@@ -829,7 +830,8 @@ int main(int argc,char **argv){
         }
         d->accept();
     });
-    desk.voice.memberVolume(2);ENSURE(sliderChecked);
+    desk.voice.memberVolume(2);
+    ENSURE(!sliderChecked&&QTest::qWaitFor([&]{return sliderChecked;},2000));
     desk.room.leave();desk.voice.leave();QTest::qWait(280);
     emit desk.memberAlert(true,"成员一","观影房间");
     QTest::qWait(340);
@@ -871,7 +873,8 @@ int main(int argc,char **argv){
         d->reject();
     });
     desk.shellOptions("addServer");
-    ENSURE(serverSaved&&!desk.voice.profiles().isEmpty()&&!desk.voice.info()["busy"].toBool());
+    ENSURE(!serverSaved&&QTest::qWaitFor([&]{return serverSaved;},2000));
+    ENSURE(!desk.voice.profiles().isEmpty()&&!desk.voice.info()["busy"].toBool());
     QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(100);
     ENSURE(item("roomLobby")&&item("roomLobby")->isVisible());
     ENSURE(item("roomInvitation")->isVisible()&&!item("roomMethod")->isVisible());

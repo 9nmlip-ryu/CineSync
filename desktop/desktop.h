@@ -1,4 +1,5 @@
 #pragma once
+#include "../sdk/deferred_dialog.h"
 #include <QObject>
 #include <QUrl>
 #include <QNetworkAccessManager>
@@ -93,6 +94,8 @@ public:
     Q_INVOKABLE bool switchRoom(QString nick,QString invite,QString address,int port,bool withVoice);
     Q_INVOKABLE void uiValue(const QString &key,int value);
     Q_INVOKABLE void navigation(QString key,QString value){
+        if(key=="memberView" && QStringList{"auto","cards","compact"}.contains(value))
+            prefs.setValue("layout/memberView",value);
         if(QStringList{"tabs","pins","entries","lastPage"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
@@ -116,8 +119,11 @@ signals:
     void showPreferences(int section);
     void embeddingChanged();
 private:
+    DeferredDialog dialog;
+    void openRoomMenu(QString op);
     struct Snap {
-        quintptr window=0;
+        quintptr window=0,surface=0;
+        QRect originalSurface;
         quint32 pid=0;
         qintptr style=0,exStyle=0;
         QByteArray placement,originalRegion;

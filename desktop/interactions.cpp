@@ -203,6 +203,15 @@ void Desktop::diagnosePlayer(){
     }));
 }
 void Desktop::roomMenu(QString op){
+    if(op=="tools"){
+        dialog.open(this,[this,op,context=room.invitation(),online=room.online()]{
+            if(room.online()==online&&context==room.invitation())openRoomMenu(op);
+        });
+        return;
+    }
+    openRoomMenu(op);
+}
+void Desktop::openRoomMenu(QString op){
     if(op=="diagnose"){diagnosePlayer();return;}
     if(op=="resume"){
         if(lastPosition>0&&lastSource==room.historySource()&&!lastSource.isEmpty()&&room.info()["canControl"].toBool()){

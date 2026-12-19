@@ -12,6 +12,17 @@ Item {
     property bool windowed:false
     signal done()
     function close(){done()}
+    // Snapshot the receiver and arguments before an update can recycle the row.
+    property bool moduleDialogPending:false
+    function moduleDialog(target, method, args) {
+        if(!target||moduleDialogPending)return
+        moduleDialogPending=true
+        Qt.callLater(function(){
+            try {
+                if(target&&typeof target[method]==="function")target[method](...args)
+            } finally { prefs.moduleDialogPending=false }
+        })
+    }
     property int requestedPage:0
     // Page numbers are also used by the main window, the theatre and --show-settings.
     // Keep them independent of the visible order and of pending module changes.
@@ -290,8 +301,8 @@ Item {
                 text:row.bundled&&row.dataRow.wanted!==row.present?(row.present?"撤销卸载":"撤销安装"):(row.present?"卸载":"安装")
                 onClicked:{
                     if(row.bundled)desk.toggleModule(row.key)
-                    else if(row.manager&&(row.plugin||row.dormant))row.manager.panelAction(row.key,true,!row.present)
-                    else if(row.plugin)row.plugin.setInstalled(!row.present)
+                    else if(row.manager&&(row.plugin||row.dormant))prefs.moduleDialog(row.manager,"panelAction",[row.key,true,!row.present])
+                    else if(row.plugin)prefs.moduleDialog(row.plugin,"setInstalled",[!row.present])
                     else row.manager.refresh(row.key)
                 }
             }
@@ -313,12 +324,12 @@ Item {
         Flow {
             visible:row.expanded&&!row.removed;enabled:!row.busy
             Layout.fillWidth:true;spacing:5
-            Btn {text:"取消订阅";visible:row.subscribed;onClicked:row.manager.unsubscribe(row.key)}
-            Btn {text:"移除记录";visible:!!row.plugin&&!row.present&&!!row.manager;onClicked:row.manager.forget(row.key)}
-            Btn {text:"更新源";visible:row.present&&!!row.plugin;onClicked:row.plugin.configureUpdates()}
-            Btn {text:row.plugin?.updateReady?"安装更新":"检查组件更新";visible:row.present&&!!row.plugin;onClicked:if(row.plugin.updateReady)row.plugin.applyRelease();else row.plugin.checkOnline()}
-            Btn {text:"本地组件更新";visible:row.present&&!!row.plugin;onClicked:row.plugin.openRelease()}
-            Btn {text:"回退";visible:row.present&&!!row.plugin?.canRollback;onClicked:row.plugin.rollback()}
+            Btn {text:"取消订阅";visible:row.subscribed;onClicked:prefs.moduleDialog(row.manager,"unsubscribe",[row.key])}
+            Btn {text:"移除记录";visible:!!row.plugin&&!row.present&&!!row.manager;onClicked:prefs.moduleDialog(row.manager,"forget",[row.key])}
+            Btn {text:"更新源";visible:row.present&&!!row.plugin;onClicked:prefs.moduleDialog(row.plugin,"configureUpdates",[])}
+            Btn {text:row.plugin?.updateReady?"安装更新":"检查组件更新";visible:row.present&&!!row.plugin;onClicked:prefs.moduleDialog(row.plugin,row.plugin.updateReady?"applyRelease":"checkOnline",[])}
+            Btn {text:"本地组件更新";visible:row.present&&!!row.plugin;onClicked:prefs.moduleDialog(row.plugin,"openRelease",[])}
+            Btn {text:"回退";visible:row.present&&!!row.plugin?.canRollback;onClicked:prefs.moduleDialog(row.plugin,"rollback",[])}
         }
     }
     component SoundFlag:Flag {audioKey:true}
@@ -688,7 +699,7 @@ Item {
                 }
             }
             Group {
-                visible:prefs.page===10;title:"CineSync v1.3.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+                visible:prefs.page===10;title:"CineSync v1.3.1  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {
@@ -746,7 +757,7 @@ Item {
                                         tip:pkg.subscribed?"取消订阅，保留已安装的版本":"使用预装模组的官方地址检查更新"
                                         Accessible.name:pkg.subscribed?"取消订阅":"恢复订阅"
                                         pixels:Theme.textCaption;implicitHeight:24;ink:pkg.subscribed?Theme.dim:Theme.accent
-                                        onClicked:if(pkg.subscribed)moduleGroup.manager.unsubscribe(pkg.id)
+                                        onClicked:if(pkg.subscribed)prefs.moduleDialog(moduleGroup.manager,"unsubscribe",[pkg.id])
                                                   else moduleGroup.manager.restoreSubscription(pkg.id)
                                     }
                                     Item {Layout.fillWidth:true}
@@ -756,7 +767,7 @@ Item {
                             Btn {objectName:"checkUpdate-"+pkg.id;kind:"normal";visible:pkg.present&&pkg.subscribed;enabled:!moduleGroup.manager.busy&&!pkg.ready;text:pkg.ready?"待重启":pkg.latest?"获取更新":"检查更新";onClicked:moduleGroup.manager.refresh(pkg.id)}
                             Btn {kind:"normal";visible:pkg.rollback;text:"回滚";onClicked:moduleGroup.manager.manage(pkg.id,"rollback")}
                             Btn {kind:"normal";objectName:"toggleLocalAddon-"+pkg.id;visible:pkg.present;text:pkg.enabled?"停用":"启用";onClicked:moduleGroup.manager.manage(pkg.id,"toggle")}
-                            Btn {kind:"normal";objectName:"installLocalAddon-"+pkg.id;text:pkg.present?"卸载":"安装";onClicked:moduleGroup.manager.manage(pkg.id,pkg.present?"remove":"install")}
+                            Btn {kind:"normal";objectName:"installLocalAddon-"+pkg.id;text:pkg.present?"卸载":"安装";enabled:!moduleGroup.manager.busy;onClicked:prefs.moduleDialog(moduleGroup.manager,"manage",[pkg.id,pkg.present?"remove":"install"])}
                         }
                         Txt {
                             Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;font.pixelSize:Theme.textCaption

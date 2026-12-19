@@ -2,6 +2,7 @@
 #include <QByteArray>
 #include <QObject>
 #include "voice_link.h"
+#include "../sdk/deferred_dialog.h"
 #include "spatial.h"
 #include "mumble_sync.h"
 #include <QProcess>
@@ -144,9 +145,14 @@ signals:
     void event(QString message);
     void meter();
     void speakerLevel(int session,int strength);
+    void mutedActivity(int session);
 private:
     friend struct VoiceChecks;
     friend class MumbleImport;
+    DeferredDialog dialog;
+    void showMemberVolume(int id);
+    void showDetail(QString op,int id);
+    void serverAction(QString op,QString id);
     QVariant memberPreference(const QString &key,int id,QVariant fallback={}) const;
     struct User {
         quint64 serial=0;
@@ -212,6 +218,7 @@ private:
     QHash<int,int> parents;
     QHash<int,qint64> activity;
     QSet<int> speaking;
+    void silentFrame(int id,quint64 serial);
     bool previewing=false;
     bool dataOnly=false,monitoring=false;
     QSet<int> stoppedListening;

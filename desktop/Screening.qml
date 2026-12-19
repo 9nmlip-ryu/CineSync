@@ -643,7 +643,7 @@ Item {
                 property string key:""
                 property var anchorEntry:null
                 readonly property bool allowed:roomPage.visible&&roomPage.info.online&&!stage.open&&
-                    !roomPage.shell?.settingsShown&&!roomPage.shell?.floatingOpen&&!roomPage.embedState.fullscreen
+                    !roomPage.shell?.settingsShown&&!roomPage.embedState.fullscreen
                 onAllowedChanged:if(!allowed)dismiss()
                 function dismiss(){offer.stop();linger.stop();anchorEntry=null;close()}
                 function hover(entry){
@@ -683,16 +683,28 @@ Item {
                     }
                 }
             }
-            // Keep PotPlayer on the picture area. The C++ side also follows window moves itself.
-            Timer {
-                interval:100;repeat:true;triggeredOnStart:true
-                running:roomPage.embedded&&roomPage.embedState.available
-                onTriggered:{
-                    if(!picture.visible||picture.width<8||!roomPage.shell||roomPage.shell.settingsShown||roomPage.shell.floatingOpen||roomPage.shell.mode!==2){desk.embedPlayer(0,0,0,0);return}
+            // Sample after the whole QML animation step, including translations
+            // of ancestors. Never send two half-updated rectangles for a frame.
+            Item {
+                id:placement
+                readonly property bool tracking:roomPage.embedded&&roomPage.embedState.available
+                Connections {
+                    target:placement.tracking?picture.Window.window:null
+                    function onAfterAnimating(){placement.syncArea()}
+                }
+                function syncArea(){
+                    if(!tracking)return
+                    if(!picture.visible||picture.width<8||picture.height<8||!roomPage.shell||roomPage.shell.settingsShown||roomPage.shell.mode!==2){
+                        desk.embedPlayer(0,0,0,0)
+                        return
+                    }
                     const at=picture.mapToItem(null,0,0)
                     desk.embedPlayer(at.x,at.y,picture.width,picture.height)
                 }
-                onRunningChanged:if(!running)Qt.callLater(()=>{if(!running)desk.releasePlayer()})
+                onTrackingChanged:Qt.callLater(()=>{
+                    if(tracking)syncArea()
+                    else desk.releasePlayer()
+                })
             }
         }
         RowLayout {

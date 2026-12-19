@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CineSyncDesktop VERSION 1.3.0 LANGUAGES C CXX)
+project(CineSyncDesktop VERSION 1.3.1 LANGUAGES C CXX)
 include(voice_deps.cmake)
 option(CINESYNC_BETA "Enable solo lab" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -66,7 +66,7 @@ set_source_files_properties(../assets/icon.ico PROPERTIES QT_RESOURCE_ALIAS icon
 set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS icon64.png)
 set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
-    ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/Segmented.qml ui/MemberCard.qml
+    ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
     ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
@@ -96,7 +96,8 @@ add_executable(CineSyncPreferencesTests preferences_tests.cpp)
 target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test)
 add_test(NAME settings-modules COMMAND CineSyncPreferencesTests)
 add_test(NAME voice-sidebar COMMAND CineSyncPreferencesTests --sidebar)
-set_tests_properties(settings-modules voice-sidebar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
+add_test(NAME member-cards COMMAND CineSyncPreferencesTests --members)
+set_tests_properties(settings-modules voice-sidebar member-cards PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
 if(APPLE)
   include(mac/bundle.cmake)
   return()
