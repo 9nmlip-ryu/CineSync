@@ -10,6 +10,7 @@ class WebPlayer final: public QObject {
     Q_PROPERTY(bool selected READ selected NOTIFY changed)
     // The browser extension is connected to the local bridge.
     Q_PROPERTY(bool linked READ linked NOTIFY changed)
+    Q_PROPERTY(bool interrupted READ interrupted NOTIFY changed)
     Q_PROPERTY(QString extensionBrowser READ extensionBrowser NOTIFY changed)
     Q_PROPERTY(QString extensionVersion READ extensionVersion NOTIFY changed)
 public:
@@ -19,6 +20,7 @@ public:
     bool enabled()const{return server.isListening();}
     bool selected()const{return waitingForTab||!bound.isEmpty();}
     bool linked()const{return !peer.isNull();}
+    bool interrupted()const{return lostSelection;}
     QString extensionBrowser()const{return browserName;}
     QString extensionVersion()const{return browserVersion;}
     Q_INVOKABLE void enable(bool on);
@@ -35,7 +37,7 @@ private:
     QPointer<QWebSocket> peer;
     QString browserVersion,browserName;
     QString note="浏览器扩展未连接",bound,frame,pendingTab;
-    bool waitingForTab=false;
+    bool waitingForTab=false,lostSelection=false;
     quint64 waitingGeneration=0;
     void bindTab(QString tab);
     void accept();

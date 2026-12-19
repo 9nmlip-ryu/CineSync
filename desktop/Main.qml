@@ -636,7 +636,11 @@ ApplicationWindow {
             target:screening
             function onChanged(){
                 const r=win.room,now=r.leader||""
-                if(!r.online){alertBar.lastLeader="";alertBar.handover="";return}
+                if(!r.online){
+                    alertBar.lastLeader="";alertBar.handover="";alertBar.leaderNames={}
+                    alertBar.sawPlayer=false;alertBar.players=-1;handoverReset.stop()
+                    return
+                }
                 if(now===alertBar.lastLeader)return
                 const before=alertBar.lastLeader;alertBar.lastLeader=now
                 const gone=before&&!(r.members||[]).some(m=>m.uid===before)
@@ -659,8 +663,8 @@ ApplicationWindow {
         readonly property var issue:
             win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"network",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
             win.room.retrying&&!win.room.online?{tone:"bad",icon:"network",text:"和房间的连接断开，正在重连，播放不受影响",action:"",run:null}:
-            win.room.online&&webPlayer.selected&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
-            win.room.online&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:"打开影视库",run:()=>win.openPage(0)}:
+            win.room.online&&(webPlayer.selected||webPlayer.interrupted)&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
+            win.room.online&&!webPlayer.selected&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:win.hasLibrary?"打开影视库":"选择片源",run:()=>win.hasLibrary?win.openPage(0):desk.action("manual")}:
             win.talk.online&&!micOk?{tone:"warn",icon:"mic",text:"找不到麦克风，别人听不到你",action:"选择麦克风",run:()=>win.preferences(3)}:
             handover?{tone:"info",icon:"info",text:handover,action:"知道了",run:()=>{alertBar.handover=""}}:null
         readonly property color ink:!issue?B.Theme.ink:issue.tone==="bad"?(B.Theme.day?"#b5323e":"#ff9386"):issue.tone==="warn"?(B.Theme.day?"#9a5410":"#f2b56b"):(B.Theme.day?"#1f6fd1":"#7db9ff")

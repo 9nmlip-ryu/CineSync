@@ -57,16 +57,26 @@ void WebPlayer::send(const QJsonObject &msg){
 void WebPlayer::accept(){
     while(auto *s=server.nextPendingConnection()){
         if(peer||!s->peerAddress().isLoopback()){s->close();s->deleteLater();continue;}
+        lostSelection=false;
         peer=s;s->setParent(this);s->setMaxAllowedIncomingMessageSize(128*1024);
         connect(s,&QWebSocket::textMessageReceived,this,[this,s](const QString &str){receive(s,str);});
         connect(s,&QWebSocket::disconnected,this,[this,s]{
-            if(peer==s){peer.clear();browserVersion.clear();browserName.clear();release();note="扩展已断开";emit changed();}
+            if(peer==s){
+                // Release stale binding data, but distinguish losing a selected tab
+                // from an idle extension disconnecting or an intentional unbind.
+                const bool interrupted=selected()&&enabled()&&room.online();
+                peer.clear();browserVersion.clear();browserName.clear();release();
+                lostSelection=interrupted;
+                waitingGeneration=room.mediaGeneration();
+                note="扩展已断开";emit changed();
+            }
             s->deleteLater();
         });
         note="扩展已连接，请在视频页点击绑定";emit changed();
     }
 }
 void WebPlayer::release(){
+    lostSelection=false;
     waitingForTab=false;pendingTab.clear();bound.clear();frame.clear();
     if(room.webActive())room.useWeb(false);
     send({{"t","bound"},{"tab",QJsonValue::Null}});
@@ -80,6 +90,9 @@ void WebPlayer::bindTab(QString tab){
     note="已绑定网页";emit changed();
 }
 void WebPlayer::sync(){
+    if(lostSelection&&(!room.online()||waitingGeneration!=room.mediaGeneration())){
+        lostSelection=false;emit changed();
+    }
     if(!pendingTab.isEmpty()){
         if(room.online()){bindTab(pendingTab);return;}
         if(!room.connected()){pendingTab.clear();note=room.info()["status"].toString();emit changed();}

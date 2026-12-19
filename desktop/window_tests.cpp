@@ -2,6 +2,7 @@
 #include "dialog_labels.h"
 #include <QtTest>
 #include <QApplication>
+#include <QAbstractNativeEventFilter>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QPushButton>
@@ -11,6 +12,23 @@
 #include <windows.h>
 
 extern void setupDialogs(QApplication &);
+
+// Confirm the native move request without driving the workstation's mouse.
+class MoveProbe final:public QAbstractNativeEventFilter{
+public:
+    HWND target=nullptr;
+    bool started=false;
+    bool nativeEventFilter(const QByteArray &,void *data,qintptr *result)override{
+        const auto msg=static_cast<MSG*>(data);
+        if(msg&&msg->hwnd==target&&((msg->message==WM_NCLBUTTONDOWN&&msg->wParam==HTCAPTION)
+            ||(msg->message==WM_SYSCOMMAND&&(msg->wParam&0xfff0)==SC_MOVE))){
+            started=true;
+            if(result)*result=0;
+            return true;
+        }
+        return false;
+    }
+};
 #define REQUIRE(x) do {if(!(x)){qWarning()<<"FAIL"<<__LINE__<<#x;return 1;}}while(false)
 int main(int argc,char **argv){
     QApplication app(argc,argv);
@@ -51,10 +69,18 @@ ApplicationWindow {
         dialog.show();QTest::qWait(260);
         REQUIRE(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
         REQUIRE(b->button(QDialogButtonBox::Ok)->text()=="确定"&&b->button(QDialogButtonBox::Cancel)->text()=="取消");
+        auto header=dialog.findChild<QWidget*>("dialogHeading");
+        REQUIRE(header&&header->isVisible());
+        MoveProbe probe;probe.target=reinterpret_cast<HWND>(dialog.winId());
+        app.installNativeEventFilter(&probe);
+        QTest::mouseClick(header,Qt::LeftButton,Qt::NoModifier,QPoint(20,15));
+        const bool nativeDrag=QTest::qWaitFor([&]{return probe.started;},750);
+        app.removeNativeEventFilter(&probe);
+        REQUIRE(nativeDrag);
         QTest::keyClick(&dialog,key);
         REQUIRE(!dialog.isVisible()&&dialog.result()==(key==Qt::Key_Return?1:0));
     }
-    qInfo()<<"dialog keys and labels OK";
+    qInfo()<<"dialog native move, keys and labels OK";
     desk.room.host("Test","127.0.0.1",0);
     REQUIRE(QTest::qWaitFor([&]{return desk.room.online();},2200));
     desk.room.opened(desk.room.beginOpen(),{{"path",video.absoluteFilePath()},{"bytes",video.size()}},quintptr(h),false);

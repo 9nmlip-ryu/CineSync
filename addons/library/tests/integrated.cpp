@@ -507,6 +507,34 @@ int main(int argc,char **argv){
     desk.voice.preview();desk.room.demo();
     ENSURE(QTest::qWaitFor([&]{return desk.room.messages().size()>=1&&desk.room.info()["members"].toList().size()==2;},3200));
     QTest::qWait(260);
+    auto *alerts=item("alertBar");
+    ENSURE(alerts);
+    auto alertIcon=[&]{
+        return alerts->property("issue").value<QJSValue>().property("icon").toString();
+    };
+    alerts->setProperty("micOk",false);
+    ENSURE(alertIcon()=="mic");
+    alerts->setProperty("sawPlayer",true);alerts->setProperty("players",0);
+    ENSURE(alertIcon()=="play");
+    alerts->setProperty("micOk",true);alerts->setProperty("sawPlayer",false);
+    {
+        // Disconnect the selected browser on a private ephemeral loopback port.
+        desk.web.listen(0);ENSURE(desk.web.enabled());
+        QWebSocket fixture("chrome-extension://kaefmodcghmfdebcmpjefhkbecekhgmc");
+        fixture.open(QUrl("ws://127.0.0.1:"+QString::number(desk.web.listenPort())));
+        ENSURE(QTest::qWaitFor([&]{return desk.web.linked();},1500));
+        desk.web.selectBrowser(true);ENSURE(desk.web.selected());
+        fixture.close();
+        ENSURE(QTest::qWaitFor([&]{return desk.web.interrupted()&&alertIcon()=="browser";},1500));
+        ENSURE(!desk.web.selected()&&!desk.web.linked());
+        fixture.open(QUrl("ws://127.0.0.1:"+QString::number(desk.web.listenPort())));
+        ENSURE(QTest::qWaitFor([&]{return desk.web.linked()&&!desk.web.interrupted()&&alertIcon()!="browser";},1500));
+        desk.web.selectBrowser(true);
+        fixture.close();
+        ENSURE(QTest::qWaitFor([&]{return desk.web.interrupted();},1500));
+        desk.web.selectBrowser(false);ENSURE(!desk.web.interrupted()&&alertIcon()!="browser");
+        desk.web.enable(false);
+    }
     // A click on the entry of the page already shown folds the channel column.
     if(win->property("mode")!=2)click(item("movieTab"));
     openHall();
