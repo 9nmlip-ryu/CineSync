@@ -48,6 +48,45 @@ Flickable {
             }
         }
 
+        // First run: the four things that make CineSync useful, each with its own step.
+        // Hidden once all are done, or when the user closes it.
+        Card {
+            id:setupCard;objectName:"homeSetup"
+            readonly property var steps:[
+                {key:"voice",icon:"talk",label:"添加语音服务器",done:!home.shell.hasVoice||voice.profiles.length>0||home.talk.online,run:()=>desk.shellOptions("addServer")},
+                {key:"library",icon:"library",label:"添加影视库目录",done:!home.shell.hasLibrary||(desk.workspace?.movies?.length||0)>0,run:()=>home.shell.openPage(0)},
+                {key:"player",icon:"play",label:"设置 PotPlayer",done:Qt.platform.os!=="windows"||desk.playerInstalled(),run:()=>desk.action("player")},
+                {key:"browser",icon:"browser",label:"连接浏览器扩展",done:!home.shell.hasSync||webPlayer.linked||!!webPlayer.extensionVersion,run:()=>home.shell.preferences(13)}]
+            readonly property int remaining:steps.filter(s=>!s.done).length
+            property bool closed:false
+            visible:remaining>0&&!closed&&!desk.setting("homeSetupHidden")
+            Layout.fillWidth:true;Layout.preferredHeight:setupColumn.implicitHeight+36
+            ColumnLayout {
+                id:setupColumn;x:20;y:18;width:parent.width-40;spacing:10
+                RowLayout {
+                    Layout.fillWidth:true
+                    Txt {text:"开始使用";font.pixelSize:Theme.textTitle;font.bold:true}
+                    Txt {text:(4-setupCard.remaining)+" / 4";color:Theme.dim;font.pixelSize:Theme.textSmall;Layout.fillWidth:true}
+                    Btn {symbol:"close";size:14;tip:"不再显示";onClicked:{desk.preference("homeSetupHidden",true);setupCard.closed=true}}
+                }
+                Repeater {
+                    model:setupCard.steps
+                    RowLayout {
+                        required property var modelData
+                        Layout.fillWidth:true;spacing:12
+                        Rectangle {
+                            width:22;height:22;radius:11
+                            color:modelData.done?Theme.greenSoft:"transparent";border.width:modelData.done?0:1.5;border.color:Theme.edge
+                            Icon {anchors.centerIn:parent;visible:modelData.done;name:"check";size:13;tint:Theme.green}
+                        }
+                        Icon {name:modelData.icon;size:18;tint:modelData.done?Theme.dim:Theme.ink}
+                        Txt {text:modelData.label;Layout.fillWidth:true;color:modelData.done?Theme.dim:Theme.ink;font.strikeout:false}
+                        Btn {visible:!modelData.done;kind:"normal";text:"去设置";pixels:Theme.textSmall;implicitHeight:Theme.controlSmall;onClicked:modelData.run()}
+                    }
+                }
+            }
+        }
+
         GridLayout {
             columns:home.columns;columnSpacing:16;rowSpacing:16;Layout.fillWidth:true
 
@@ -74,16 +113,19 @@ Flickable {
                     }
                     Flow {
                         visible:home.here.length>0;Layout.fillWidth:true;spacing:16
+                        // Keyed rows: speaking changes update avatars in place instead of rebuilding them.
                         Repeater {
-                            model:home.here.slice(0,12)
+                            id:hereRow
+                            model:StableRows {entries:home.here.slice(0,12).map(u=>Object.assign({key:String(u.id)},u));keyField:"key"}
                             Column {
-                                required property var modelData
+                                required property string rowKey
+                                readonly property var modelData:hereRow.model.byKey[rowKey]||({})
                                 width:56;spacing:6
                                 Rectangle {
                                     width:50;height:50;radius:25;anchors.horizontalCenter:parent.horizontalCenter
                                     color:modelData.id===home.talk.session?Theme.deep:["#396a68","#695386","#466089","#665986"][Number(modelData.id||0)%4]
                                     border.width:modelData.talking?3:0;border.color:Theme.green
-                                    Txt {anchors.centerIn:parent;text:(modelData.name||"").slice(0,1);color:"#eef2f6";font.pixelSize:18}
+                                    Txt {anchors.centerIn:parent;text:(modelData.name||"").slice(0,1);color:"#eef2f6";font.pixelSize:Theme.textTitle}
                                     Image {
                                         anchors.fill:parent;anchors.margins:parent.border.width;visible:!!modelData.avatar
                                         source:modelData.avatar?"data:image/jpeg;base64,"+modelData.avatar:""
@@ -227,7 +269,7 @@ Flickable {
             Layout.fillWidth:true;spacing:12
             RowLayout {
                 spacing:12
-                Txt {text:"继续观看";font.pixelSize:17;font.bold:true}
+                Txt {text:"继续观看";font.pixelSize:Theme.textTitle;font.bold:true}
                 Txt {text:"打开影视库";color:Theme.accent;font.pixelSize:Theme.textSmall
                     MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:home.shell.openPage(0)}}
             }
@@ -254,7 +296,7 @@ Flickable {
                                 GradientStop {position:.45;color:"transparent"}
                                 GradientStop {position:1;color:Qt.rgba(0,0,0,.62)}}}
                             Txt {x:10;width:parent.width-20;anchors.bottom:parent.bottom;anchors.bottomMargin:8
-                                text:tile.modelData.title;color:"#ffffff";font.pixelSize:17;font.bold:true;elide:Text.ElideRight}
+                                text:tile.modelData.title;color:"#ffffff";font.pixelSize:Theme.textTitle;font.bold:true;elide:Text.ElideRight}
                             Rectangle {anchors.fill:parent;radius:12;color:"transparent";border.color:hit.containsMouse?Theme.accent:"transparent";border.width:2}
                             MouseArea {
                                 id:hit;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor

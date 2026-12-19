@@ -46,15 +46,19 @@ Rectangle {
         property string caption
         property string command
         property bool accent: false
+        property bool menu: false
         implicitHeight: 34
-        implicitWidth: content.implicitWidth+24
+        implicitWidth: content.implicitWidth+(menu?18:0)+24
         radius: 10
         color: accent ? (hit.containsMouse ? B.Theme.bright : B.Theme.brand)
                       : (hit.containsMouse ? page.line : page.panel)
         border.color: accent ? color : page.line
+        B.Icon {visible:button.menu;name:"down";size:12;tint:content.color;opacity:.8
+            anchors.verticalCenter:parent.verticalCenter;anchors.left:content.right;anchors.leftMargin:6}
         Txt {
             id: content
             anchors.centerIn: parent
+            anchors.horizontalCenterOffset: button.menu?-9:0
             text: button.caption
             font.pixelSize: 13
             font.weight: Font.DemiBold
@@ -128,7 +132,7 @@ Rectangle {
                     }
                 }
             }
-            Button { visible: !page.downloads; caption: page.filterName + "  ﹀"; command: "filter" }
+            Button { visible: !page.downloads; caption: page.filterName; menu: true; command: "filter" }
             Button { visible: !page.downloads; caption: page.grid ? "列表" : "海报"; command: "view" }
             Button { visible: page.downloads; caption: "清理缓存"; command: "cache" }
             Button { caption: page.downloads ? "下载设置" : "管理"; command: "manage" }

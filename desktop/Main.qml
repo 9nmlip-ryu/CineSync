@@ -12,7 +12,7 @@ ApplicationWindow {
     title: "CineSync v1.2.6  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
-    font.pixelSize:14
+    font.pixelSize:B.Theme.textBody
     palette.window:B.Theme.card
     palette.windowText:B.Theme.ink
     palette.text:B.Theme.ink
@@ -153,8 +153,8 @@ ApplicationWindow {
     }
     // 0 = folded, 1 = open. The column slides in under the rail.
     property real channelsOpen:channelsShown?1:0
-    Behavior on channelsOpen {enabled:win.initialized&&!win.compact;NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}}
-    readonly property int sideSpace:compact?width:Math.round(leftSize*channelsOpen)
+    Behavior on channelsOpen {enabled:win.initialized&&!win.compact&&!B.Theme.still;SpringAnimation {spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.002}}
+    readonly property int sideSpace:compact?width:Math.round(leftSize*Math.max(0,Math.min(1,channelsOpen)))
     readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554-navSize))
     readonly property string scene:"view-"+(voiceSession?1:0)+(movieSession?1:0)
     property bool closingConfirmed:false
@@ -164,7 +164,23 @@ ApplicationWindow {
     property bool roomOpen:false
     property bool voiceOpen:false
     property bool libraryOpen:false
+    // Back history: pages left behind, newest last. Going back does not add to it.
+    property var backStack:[]
+    property int shownMode:-1
+    property bool goingBack:false
+    readonly property bool canGoBack:settingsShown||backStack.some(n=>(n===4||openTabs.includes(n))&&n!==mode)||pageCanGoBack
+    readonly property bool pageCanGoBack:mode===0&&!!lib.item&&typeof lib.item.canGoBack==="boolean"&&lib.item.canGoBack
+    function goBack(){
+        if(settingsShown){closePreferences();return}
+        if(pageCanGoBack&&lib.item.goBack())return
+        let stack=backStack.filter(n=>(n===4||openTabs.includes(n))&&n!==mode)
+        if(!stack.length)return
+        const target=stack.pop()
+        backStack=stack;goingBack=true;openPage(target);goingBack=false
+    }
     onModeChanged:{
+        if(shownMode>=0&&shownMode!==mode&&!goingBack)backStack=backStack.filter(n=>n!==shownMode).concat([shownMode]).slice(-20)
+        shownMode=mode
         if(initialized&&pageKey(mode))desk.navigation("lastPage",pageKey(mode))
         if(mode===0&&hasLibrary)libraryOpen=true
         if(mode!==4)recents=[mode].concat(recents.filter(n=>n!==mode))
@@ -306,6 +322,8 @@ ApplicationWindow {
         for(let p=item;p;p=p.parent){
             if(p===win.contentItem)return true
             if(p===win.Overlay.overlay||p instanceof TextInput||p instanceof TextEdit||p instanceof Slider||p instanceof ComboBox||p instanceof SpinBox)return false
+            // A button with keyboard focus keeps Space and arrows for itself.
+            if(p===item&&p instanceof AbstractButton&&p.visualFocus)return false
         }
         return !item
     }
@@ -338,11 +356,29 @@ ApplicationWindow {
         if(screeningView.item.embedded&&screeningView.item.embedState.available)desk.playerFullscreen()
         else win.setView(win.theaterOnly?0:2)
     }}
+    // Module panels follow the theme: the full palette plus theme, text and background,
+    // sent when a module appears and whenever dark/light or the accent changes.
+    readonly property var paletteTokens:Object.assign({},desk.themeColors,{
+        theme:desk.light?"light":"dark",text:B.Theme.ink,muted:B.Theme.dim,background:B.Theme.bg,
+        surface:B.Theme.card,field:B.Theme.field,line:B.Theme.stroke,onBrand:B.Theme.onBrand,
+        green:B.Theme.green,red:B.Theme.red,radius:B.Theme.cornerControl,cardRadius:B.Theme.cornerCard})
+    function pushPalette(){
+        const tokens=paletteTokens
+        for(const p of providers||[]){
+            const target=p?.plugin
+            if(target&&typeof target.palette==="function")try{target.palette(tokens)}catch(e){}
+        }
+    }
+    onPaletteTokensChanged:pushPalette()
+    onProvidersChanged:pushPalette()
+    Shortcut {sequences:["Alt+Left",StandardKey.Back];enabled:win.canGoBack&&!win.compact;onActivated:win.goBack()}
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
     Shortcut {sequence:"Escape";enabled:win.theaterOnly;onActivated:win.setView(0)}
     Shortcut {sequence:"Ctrl+B";enabled:!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
+    // Mouse back button anywhere in the window.
+    TapHandler {acceptedButtons:Qt.BackButton;gesturePolicy:TapHandler.WithinBounds;onTapped:if(win.canGoBack&&!win.compact)win.goBack()}
     Connections {
         target:desk
         function onToast(text,joined){if(win.room.demo||win.talk.demo)return;popupText.text=text;popupText.color=joined?B.Theme.green:B.Theme.accent;toast.open();expire.restart()}
@@ -408,11 +444,16 @@ ApplicationWindow {
             anchors.fill:parent;anchors.bottomMargin:1;anchors.leftMargin:win.compact?Math.max(8,(win.width-252)/2):16
             anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
-            B.Txt {text:"CineSync";font.pixelSize:22;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
+            B.Txt {text:"CineSync";font.pixelSize:B.Theme.textHeading;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
             Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.sideSpace-191,win.width-985));Layout.minimumWidth:0}
             RowLayout {
                 visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
-                B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:18}
+                B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:B.Theme.textTitle}
+                B.Btn {
+                    objectName:"backButton";visible:win.canGoBack&&!win.theaterOnly
+                    symbol:"left";size:16;implicitWidth:30;implicitHeight:30;ink:B.Theme.dim;tip:"返回 (Alt+←)"
+                    onClicked:win.goBack()
+                }
                 B.Txt {
                     id:pageTitle;objectName:"pageTitle";visible:!win.theaterOnly&&text.length>0
                     text:win.settingsShown?"设置":win.mode===4?"首页":win.pageName(win.mode);font.pixelSize:B.Theme.textTitle
@@ -423,7 +464,7 @@ ApplicationWindow {
                     text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
                     rounding:19;implicitHeight:38;implicitWidth:101;tip:"房间与连接";onClicked:win.connection()
                 }
-                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:13;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
+                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:B.Theme.textSmall;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
                 B.Btn {
                     objectName:"scheduleBadge";visible:win.showSchedule
                     symbol:"clock";size:17;rounding:19;implicitHeight:38
@@ -437,7 +478,7 @@ ApplicationWindow {
                 B.Btn {
                     objectName:"theaterToggle"
                     visible:win.mode===2&&!win.settingsShown&&win.room.online
-                    symbol:"theater";size:16;pixels:13
+                    symbol:"theater";size:16;pixels:B.Theme.textSmall
                     text:win.shortHeader?"":win.theaterOnly?"退出影院模式":"影院模式"
                     tip:win.theaterOnly?"退出影院模式  Esc":"影院模式"
                     checked:win.theaterOnly
@@ -451,7 +492,7 @@ ApplicationWindow {
             // The theatre view is switched from the room page instead.
             B.Btn {
                 objectName:"panelButton";visible:!win.theaterOnly
-                symbol:"sidebar";size:16;pixels:13;text:win.compact?"展开":"迷你";kind:"normal";implicitHeight:32;rounding:10
+                symbol:"sidebar";size:16;pixels:B.Theme.textSmall;text:win.compact?"展开":"迷你";kind:"normal";implicitHeight:32;rounding:B.Theme.cornerControl
                 ink:B.Theme.dim;fill:"transparent";Layout.rightMargin:4
                 tip:win.compact?"展开完整窗口":"仅显示侧栏";onClicked:win.resizePanel()
             }
@@ -477,35 +518,31 @@ ApplicationWindow {
         id:side
         shell:win;x:win.navSize-win.leftSize+win.sideSpace;y:61;height:parent.height-61;width:win.leftSize;visible:win.channelsOpen>0
     }
+    // One handle on the channel column's edge: drag to resize, drag past the minimum
+    // to fold, drag out from the rail's edge to unfold, click to toggle, double-click to reset.
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
-        visible:!win.compact&&win.channelsShown
-        x:side.x+side.width-2;y:61;height:side.height;width:12
-        onMoved:delta=>win.rail=Math.max(205,Math.min(520,win.width-554-win.navSize,win.leftSize+delta))
-        onFinished:desk.layoutValue("rail",win.rail)
-        onReset:{win.rail=306;desk.layoutValue("rail",306)}
-    }
-    // Fold handle on the channel column's right edge; when folded it stays
-    // at the rail's edge to bring the column back.
-    B.Btn {
-        id:channelsEdge;objectName:"channelsEdge";z:11
-        // Round handle centered on the column's right edge. While open it
-        // shows only when the pointer is near the edge; folded it stays.
-        readonly property bool near:railHandle.containsMouse||hovered
-        readonly property bool shown:win.channelsFolded||near||hold.running
         visible:!win.compact&&!win.theaterOnly
-        opacity:shown?1:0
-        Behavior on opacity {NumberAnimation {duration:B.Theme.fast}}
-        // Sits just above the resize grip in the middle of the edge.
-        x:win.navSize+win.sideSpace-width/2;y:61+(win.height-61)/2-(win.channelsFolded?height/2:height+34)
-        width:24;height:24;rounding:12;kind:"normal";fill:B.Theme.card
-        symbol:win.channelsFolded?"right":"left";size:14;iconColor:B.Theme.ink
-        tip:win.channelsFolded?"展开频道栏  Ctrl+B":"收起频道栏  Ctrl+B"
-        onClicked:win.toggleChannels()
-        // Keep it visible briefly after the pointer leaves the edge.
-        Timer {id:hold;interval:600;running:false}
-        onNearChanged:if(!near)hold.restart()
-        Rectangle {z:-1;x:0;y:2;width:parent.width;height:parent.height;radius:12;color:"#000000";opacity:B.Theme.day?.10:.28}
+        x:win.navSize+win.sideSpace-6;y:61;height:win.height-61;width:12
+        property real pull:0
+        property bool folding:false
+        onPressedChanged:if(pressed){pull=0;folding=false}
+        onMoved:delta=>{
+            if(win.channelsFolded){pull+=delta;if(pull>48){win.toggleChannels();pull=0}return}
+            const wanted=win.leftSize+delta
+            folding=wanted<150
+            if(!folding)win.rail=Math.max(205,Math.min(520,win.width-554-win.navSize,wanted))
+        }
+        onFinished:{
+            if(folding){folding=false;win.toggleChannels();return}
+            desk.layoutValue("rail",win.rail)
+        }
+        onTapped:win.toggleChannels()
+        onReset:{if(win.channelsFolded)return;win.rail=306;desk.layoutValue("rail",306)}
+        opacity:folding?.4:1
+        ToolTip.visible:containsMouse&&!pressed
+        ToolTip.delay:700
+        ToolTip.text:win.channelsFolded?"点击或向右拖动展开  Ctrl+B":"拖动调整宽度，点击收起  Ctrl+B"
     }
     component Page:Loader {
         id:view
@@ -517,8 +554,14 @@ ApplicationWindow {
     }
     Item {
         id:pages
-        NumberAnimation {id:pageTransition;target:pages;property:"opacity";from:.81;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-        clip:true;visible:!win.compact;x:win.theaterOnly?0:win.navSize+win.sideSpace+Math.round(9*win.channelsOpen);y:61
+        // Page change: a short fade with an 8 px rise, as on macOS.
+        transform:Translate {id:pageShift}
+        ParallelAnimation {
+            id:pageTransition
+            NumberAnimation {target:pages;property:"opacity";from:B.Theme.still?1:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+            NumberAnimation {target:pageShift;property:"y";from:B.Theme.still?0:8;to:0;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
+        }
+        clip:true;visible:!win.compact;x:win.theaterOnly?0:win.navSize+win.sideSpace+Math.round(9*Math.max(0,Math.min(1,win.channelsOpen)));y:61
         width:Math.max(0,parent.width-x);height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         Page {
             id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
@@ -597,11 +640,11 @@ ApplicationWindow {
             ColumnLayout {
                 Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
                 B.Txt {
-                    Layout.fillWidth:true;font.pixelSize:14;font.weight:Font.DemiBold;elide:Text.ElideRight
+                    Layout.fillWidth:true;font.pixelSize:B.Theme.textBody;font.weight:Font.DemiBold;elide:Text.ElideRight
                     text:webPlayer.selected?webPlayer.status:win.room.local||(win.room.film?win.room.film+"  "+(win.room.ep||""):"选择本机片源")
                 }
                 B.Txt {
-                    Layout.fillWidth:true;font.pixelSize:12;color:B.Theme.dim;elide:Text.ElideRight
+                    Layout.fillWidth:true;font.pixelSize:B.Theme.textCaption;color:B.Theme.dim;elide:Text.ElideRight
                     text:(syncBar.time.ready?syncBar.stamp(syncBar.time.position)+" / "+syncBar.stamp(syncBar.time.duration)+"  ·  ":"")
                         +(webPlayer.selected?"浏览器":Qt.platform.os==="osx"?"本地播放":desk.embedding?.shown?"PotPlayer 已嵌入":"PotPlayer")
                         +"  ·  "+(!syncBar.time.ready?"等待片源":win.room.waiting?"等待缓冲":syncBar.time.playing?"正在播放":"已暂停")
@@ -618,6 +661,11 @@ ApplicationWindow {
         property bool micOk:true
         property int players:-1
         property bool sawPlayer:false
+        property string lastSource:""
+        // An issue the user closed stays hidden until it changes or clears.
+        property string dismissed:""
+        readonly property string issueKey:issue?issue.text:""
+        onIssueKeyChanged:if(issueKey!==dismissed)dismissed=""
         // Set when the lead passes to me because the previous one left.
         property string handover:""
         property string lastLeader:""
@@ -627,6 +675,9 @@ ApplicationWindow {
             onTriggered:{
                 if(win.talk.online)alertBar.micOk=voice.hasInput()
                 if(win.room.online&&Qt.platform.os==="windows"&&!webPlayer.selected){
+                    // A new source starts over: only a player seen for this source can be "closed".
+                    const source=[win.room.film,win.room.ep,win.room.local].join("|")
+                    if(source!==alertBar.lastSource){alertBar.lastSource=source;alertBar.sawPlayer=false}
                     alertBar.players=desk.playerWindows()
                     if(alertBar.players>0)alertBar.sawPlayer=true
                 }else{alertBar.players=-1;alertBar.sawPlayer=false}
@@ -659,27 +710,29 @@ ApplicationWindow {
                 alertBar.leaderNames=names
             }
         }
-        Timer {id:handoverReset;interval:12000;onTriggered:alertBar.handover=""}
+        Timer {id:handoverReset;interval:8000;onTriggered:alertBar.handover=""}
         readonly property var issue:
             win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"network",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
             win.room.retrying&&!win.room.online?{tone:"bad",icon:"network",text:"和房间的连接断开，正在重连，播放不受影响",action:"",run:null}:
             win.room.online&&(webPlayer.selected||webPlayer.interrupted)&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
             win.room.online&&!webPlayer.selected&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:win.hasLibrary?"打开影视库":"选择片源",run:()=>win.hasLibrary?win.openPage(0):desk.action("manual")}:
             win.talk.online&&!micOk?{tone:"warn",icon:"mic",text:"找不到麦克风，别人听不到你",action:"选择麦克风",run:()=>win.preferences(3)}:
-            handover?{tone:"info",icon:"info",text:handover,action:"知道了",run:()=>{alertBar.handover=""}}:null
+            handover?{tone:"info",icon:"info",text:handover,action:"",run:null}:null
         readonly property color ink:!issue?B.Theme.ink:issue.tone==="bad"?(B.Theme.day?"#b5323e":"#ff9386"):issue.tone==="warn"?(B.Theme.day?"#9a5410":"#f2b56b"):(B.Theme.day?"#1f6fd1":"#7db9ff")
-        visible:!!issue&&!win.compact
+        visible:!!issue&&!win.compact&&issueKey!==dismissed
         z:12;x:pages.x+(pages.width-width)/2;y:pages.y+8
-        width:Math.min(pages.width-24,alertRow.implicitWidth+28);height:40;radius:12
+        width:Math.min(pages.width-24,alertRow.implicitWidth+22);height:40;radius:12
         color:!issue?"transparent":issue.tone==="bad"?(B.Theme.day?"#fbe5e3":"#3a1f22"):issue.tone==="warn"?(B.Theme.day?"#fdf0e1":"#3a2c1c"):(B.Theme.day?"#e3eefc":"#1c2a40")
         border.color:Qt.rgba(ink.r,ink.g,ink.b,.35)
         RowLayout {
             id:alertRow;anchors.verticalCenter:parent.verticalCenter;x:14;spacing:10
             B.Icon {name:alertBar.issue?.icon||"info";size:16;tint:alertBar.ink}
-            B.Txt {text:alertBar.issue?.text||"";color:alertBar.ink;font.pixelSize:13;elide:Text.ElideRight
-                Layout.maximumWidth:pages.width-200}
-            B.Btn {visible:!!alertBar.issue?.action;text:alertBar.issue?.action||"";kind:"normal";implicitHeight:28;pixels:13
+            B.Txt {text:alertBar.issue?.text||"";color:alertBar.ink;font.pixelSize:B.Theme.textSmall;elide:Text.ElideRight
+                Layout.maximumWidth:pages.width-236}
+            B.Btn {visible:!!alertBar.issue?.action;text:alertBar.issue?.action||"";kind:"normal";implicitHeight:28;pixels:B.Theme.textSmall
                 onClicked:alertBar.issue.run()}
+            B.Btn {objectName:"alertClose";symbol:"close";size:14;implicitWidth:28;implicitHeight:28;ink:alertBar.ink;tip:"关闭"
+                onClicked:{if(alertBar.issue?.tone==="info")alertBar.handover="";else alertBar.dismissed=alertBar.issueKey}}
         }
     }
     B.RoomConnect {id:connectionWindow;shell:win}

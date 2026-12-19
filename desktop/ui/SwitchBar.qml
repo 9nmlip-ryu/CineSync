@@ -14,7 +14,7 @@ AbstractButton {
         border.color:control.visualFocus||control.hovered?Theme.ink:"transparent"
         Rectangle {
             width:16;height:16;radius:8;y:3;x:control.checked?parent.width-19:3;color:"white"
-            Behavior on x { NumberAnimation {duration:Theme.motion;easing.type:Easing.OutCubic} }
+            Behavior on x {enabled:!Theme.still;SpringAnimation {spring:Theme.springSnappy;damping:Theme.dampSnappy;epsilon:.25}}
         }
     }
 }

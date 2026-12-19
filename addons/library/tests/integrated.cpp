@@ -390,7 +390,7 @@ int main(int argc,char **argv){
     // appears as an active task and the icon goes away once scanning ends.
     auto railLight=item("activity-@0");
     ENSURE(QTest::qWaitFor([&]{return !railLight->isVisible();},5000));
-    click(item("foldModules"));
+    click(item("moduleDivider"));
     ENSURE(win->property("entryFold").toBool());
     QSettings testSources(dir+"/native.ini",QSettings::IniFormat);
     const auto priorRoots=testSources.value("roots");
@@ -405,7 +405,7 @@ int main(int argc,char **argv){
     ENSURE(!win->property("libraryOpen").toBool());
     click(shortcut);
     ENSURE(win->property("mode").toInt()==0&&win->property("entryFold").toBool());
-    click(item("foldModules"));QTest::qWait(60);
+    click(item("moduleDivider"));QTest::qWait(60);
     auto lib=item("library");ENSURE(lib&&warnings.isEmpty());
     click(item("searchTab"));ENSURE(lib->property("online").toBool());
     ENSURE(item("searchTerm")->mapToScene({0,0}).y()>140&&item("searchTerm")->mapToScene({0,0}).y()<win->height()-80);

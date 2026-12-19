@@ -1,5 +1,6 @@
 function cinePanel(root,tab,title,toolbar=false){
   const $=s=>root.querySelector(s);
+  const modes='<div id="modes" class="row" hidden><button id="desktopMode">桌面版</button><button id="webMode">独立网页</button></div>';
   root.innerHTML=`<style>\n*{box-sizing:border-box}
 [hidden]{display:none!important}
 section,#save{
@@ -12,6 +13,7 @@ section,#save{
 section{border-radius:16px;max-height:min(88vh,565px);overflow:auto}
 main section{max-height:none;border-radius:0}
 #save{background:var(--card);border-top:1px solid var(--line)}
+#save.inline{width:auto;padding:0;background:none;border:0;margin:4px 0 16px}#save.inline h2{font-size:14px;margin:0 0 4px}
 #save span{display:block;margin-top:8px;color:var(--dim);font-size:12px}#save h2{margin:0 0 12px;font-size:15px}
 header,.row,#save label,.pair{display:flex;align-items:center;gap:8px}
 header{font-weight:650;font-size:18px}img{width:28px}
@@ -20,7 +22,7 @@ small,#save label{font-size:12px;color:var(--dim)}#save label{margin-top:12px}
 #save button{width:100%;margin-top:12px}
 #save select{width:100px;flex:none}#save input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--accent)}
 span{flex:1;min-width:0;overflow-wrap:anywhere}p{margin:8px 0;color:var(--dim);font-size:13px}
-input,button,select,textarea{border:1px solid var(--stroke);font:inherit;border-radius:6px;color:inherit;padding:6px 12px;min-width:0;background:var(--btn);min-height:32px}
+input,button,select,textarea{border:1px solid var(--stroke);font:inherit;border-radius:10px;color:inherit;padding:6px 12px;min-width:0;background:var(--btn);min-height:32px}
 button{cursor:pointer;font-weight:550;transition:background .105s, opacity .105s}
 button:hover{background:var(--hover)}button:active{opacity:.78}button:disabled{opacity:.52;cursor:default}
 input,select,textarea{width:100%;background:var(--field);margin:4px 0;padding:8px 10px}
@@ -30,7 +32,11 @@ summary{cursor:pointer}details{margin-top:16px}details[open] summary{margin-bott
 .primary,#save button{background:var(--accent);color:var(--on);border-color:transparent;font-weight:600}
 .primary:hover,#save button:hover{filter:brightness(1.06)}
 .full{width:100%;margin-top:8px;min-height:40px}.danger,#error{color:var(--red)}
-#error:empty{display:none}#error{background:var(--card);padding:8px 12px;border-radius:6px}
+#error:empty{display:none}#error{background:var(--card);padding:8px 12px;border-radius:10px}
+.warn{background:color-mix(in srgb,#f2b56b 16%,var(--card));color:var(--warn,#f2b56b);border-radius:10px;padding:8px 12px;font-size:13px;margin:8px 0}
+@media(prefers-color-scheme:light){.warn{--warn:#9a5410}}
+details#together>summary{list-style:none;display:flex;align-items:center;justify-content:center;min-height:40px;border:1px solid var(--stroke);border-radius:10px;background:var(--btn);font-weight:550}
+details#together>summary::-webkit-details-marker{display:none}details#together[open]>summary{margin-bottom:12px}
 #online{color:var(--green)}#members{margin-top:12px;max-height:200px;overflow:auto;scrollbar-width:thin}
 hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 #tabs,#modes{background:var(--field);border:1px solid var(--stroke);border-radius:10px;padding:4px;gap:4px}
@@ -38,16 +44,18 @@ hr{border:0;border-top:1px solid var(--line);margin:12px 0}
 #tabs button.selected,#modes button.selected{background:var(--hover);color:var(--accent)}
 textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 @media(prefers-reduced-motion:reduce){button{transition:none}}\n`+
-    '</style><section><header><img alt="">CineSync<span></span><small>'+chrome.runtime.getManifest().version+'</small></header><p id="status">连接中…</p><p id="manual" hidden>仅同步播放 · 不分享网址</p><hr>'+
-    '<div id="modes" class="row" hidden><button id="desktopMode">桌面版</button><button id="webMode">独立网页</button></div>'+
-    '<div id="start" hidden><div class="row"><small>房间昵称</small><span id="aliasText"></span><button id="editAlias" type="button">修改</button></div>'+
-    '<div class="row" id="tabs"><button id="makeTab">创建房间</button><button id="joinTab">加入房间</button></div><select aria-label="同步服务器" id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建房间</button><textarea rows="2" id="link" aria-label="房间邀请链接" autocomplete="off" spellcheck="false" placeholder="粘贴房间邀请链接"></textarea><button class="primary full" id="join">加入网页房间</button></div>'+
+    '</style><section><header><img alt="">CineSync<span></span><small>'+chrome.runtime.getManifest().version+'</small></header><p id="status">连接中…</p><p id="nodesk" class="warn" hidden title="启动 CineSync，在「设置 → 浏览器扩展」开启扩展连接">未检测到 CineSync 桌面版</p><p id="manual" hidden>仅同步播放 · 不分享网址</p><hr>'+
+    (toolbar?'':modes)+
+    '<div id="start" hidden>'+(toolbar?'<details id="together"><summary>一起看…</summary>'+modes:'')+'<div class="row"><small>房间昵称</small><span id="aliasText"></span><button id="editAlias" type="button">修改</button></div>'+
+    '<div class="row" id="tabs"><button id="makeTab">创建房间</button><button id="joinTab">加入房间</button></div><select aria-label="同步服务器" id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建房间</button><textarea rows="2" id="link" aria-label="房间邀请链接" autocomplete="off" spellcheck="false" placeholder="粘贴房间邀请链接"></textarea><button class="primary full" id="join">加入网页房间</button>'+(toolbar?'</details>':'')+'</div>'+
     '<div id="live" hidden><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="unbind">解除网页绑定</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">离开房间</button></div><p id="error" role="status"></p>'+
     (toolbar?
     '<details id="manage" hidden><summary>同步服务器</summary><div id="slist"></div><input id="sorigin" autocomplete="off" placeholder="服主提供的地址，如 sync.example.com">'+
     '<input id="scode" autocomplete="off" type="password" placeholder="建房码（没有可留空）"><button id="sadd" class="full">保存</button>'+
     '<div id="sconfirm" hidden><p id="sconfirmText"></p><button id="strust" class="primary full">确认信任并添加</button></div></details>':'')+'</section>';
   $('img').src=chrome.runtime.getURL('icon48.png');
+  // The toolbar popup leads with the page's own actions; room buttons stay secondary there.
+  if(toolbar)for(const id of ['#create','#join'])$(id).classList.remove('primary');
   const api=(op,v={})=>chrome.runtime.sendMessage({t:'ui',op,tab,title,...v});
   let s={},busy=false,lastList='',confirmReplace=false,manualWeb=false,alias=null,editor=null,revision=0;
   function error(msg=''){$('#error').textContent=msg;}
@@ -186,7 +194,8 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
     if(!s.ok)return error(s.text);
     if(s.active||s.desktop&&s.bound!=null)manualWeb=false;
     const desktop=desktopMode(),live=s.active||desktop&&(s.inRoom||s.cloudDesktop);
-    $('#modes').hidden=!!s.active;
+    $('#modes').hidden=!!s.active||(desktop&&live);
+    $('#nodesk').hidden=!!s.desktop||!!s.active;
     $('#desktopMode').className=desktop?'selected':'';
     $('#webMode').className=desktop?'':'selected';
     showAlias();

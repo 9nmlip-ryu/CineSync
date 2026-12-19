@@ -66,6 +66,15 @@ QtObject {
     readonly property int controlSmall:28
     readonly property int controlRegular:32
     readonly property int controlLarge:40
+    // Motion. Springs keep their velocity when a new target arrives mid-way, so quick
+    // repeated toggles flow on instead of restarting. Windows "显示动画" off: no motion.
+    readonly property bool still:typeof desk!=="undefined"&&!!desk.reduceMotion&&desk.reduceMotion()
+    readonly property real springSnappy:7      // presses, switches, indicators
+    readonly property real dampSnappy:.62
+    readonly property real springSmooth:4.4    // panels, columns, pages
+    readonly property real dampSmooth:.56
+    readonly property real springGentle:3      // large layout changes
+    readonly property real dampGentle:.5
     function bundledGlyph(key) {
         return key && typeof paths[key] === "string" ? key : ""
     }
@@ -102,6 +111,7 @@ QtObject {
     "next": "M18 2l4 4-4 4 M22 6H11a8 8 0 1 0 8 10",
     "pause": "M8.5 5v14 M15.5 5v14",
     "play": "M7 4l13 8-13 8z",
+    "check": "M5 12.5l4.5 4.5L19 7.5",
     "down": "M6 9l6 6 6-6",
     "right": "M9 6l6 6-6 6",
     "left": "M15 6l-6 6 6 6",

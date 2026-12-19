@@ -59,7 +59,7 @@ Rectangle {
     // Unread private messages.
     Rectangle {
         visible:!card.me&&(card.person.badge||0)>0
-        x:parent.width-width-12;y:12;height:20;width:Math.max(20,unread.implicitWidth+12);radius:10;color:Theme.brand
+        x:parent.width-width-12;y:12;height:20;width:Math.max(20,unread.implicitWidth+12);radius:Theme.cornerControl;color:Theme.brand
         Txt {id:unread;anchors.centerIn:parent;text:card.person.badge||0;font.pixelSize:Theme.textCaption;font.bold:true;color:Theme.onBrand}
     }
 

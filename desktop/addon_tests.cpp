@@ -191,8 +191,8 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         CHECK(w->property("mode")==7&&panel(active)==stillLoaded&&!stillLoaded->isVisible());
         CHECK(invoke("openPage",14)&&stillLoaded->isVisible());
         CHECK(QTest::qWaitFor([&]{return active->property("foreground").toBool();}));
-        auto fold=w->findChild<QQuickItem*>("foldModules"),entries=w->findChild<QQuickItem*>("moduleEntries");
-        CHECK(fold&&entries&&QMetaObject::invokeMethod(fold,"clicked")&&!entries->isVisible());
+        auto fold=w->findChild<QQuickItem*>("moduleDivider"),entries=w->findChild<QQuickItem*>("moduleEntries");
+        CHECK(fold&&entries&&QMetaObject::invokeMethod(fold,"tapped")&&!entries->isVisible());
         auto strip=w->findChild<QQuickItem*>("activeModules");
         auto more=w->findChild<QQuickItem*>("moreModules");
         auto lamp=w->findChild<QQuickItem*>("activity-alpha");

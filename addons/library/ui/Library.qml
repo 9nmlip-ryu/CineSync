@@ -63,10 +63,11 @@ Rectangle {
     property int fileId:0
     property string managedEpisode:""
     property int sortMode:0
-    readonly property color ink:day?"#1c2534":"#eef1f6"
-    readonly property color dim:day?"#536073":"#9aa3b2"
-    readonly property color panel:day?"#ffffff":"#161920"
-    readonly property color line:day?"#d8dee6":"#2a2f3a"
+    // Host theme first; the literals only serve hosts older than the v4 theme.
+    readonly property color ink:B.Theme.ink||(day?"#1c2534":"#eef1f6")
+    readonly property color dim:B.Theme.dim||(day?"#536073":"#9aa3b2")
+    readonly property color panel:B.Theme.card||(day?"#ffffff":"#161920")
+    readonly property color line:B.Theme.stroke||(day?"#d8dee6":"#2a2f3a")
     readonly property color active:B.Theme.selected
     readonly property color accent:B.Theme.accent
     readonly property bool narrow:width<870
@@ -139,16 +140,21 @@ Rectangle {
         property string label
         property bool primary:false
         property bool selected:false
+        property bool menu:false
         signal go()
         signal doubleGo()
         Behavior on color {ColorAnimation{duration:105}}
-        implicitWidth:txt.implicitWidth+(page.narrow?15:22);implicitHeight:32;radius:10
+        implicitWidth:txt.implicitWidth+(menu?18:0)+(page.narrow?15:22);implicitHeight:32;radius:10
         color:primary?(hot.containsMouse?B.Theme.bright:B.Theme.brand):selected?page.active:hot.containsMouse?page.line:page.panel
         border.color:activeFocus?page.accent:primary?color:page.line
         activeFocusOnTab:true
         Accessible.name:label;Accessible.role:Accessible.Button
         Keys.onReturnPressed:go()
-        Label {id:txt;anchors.centerIn:parent;text:b.label;font.weight:Font.DemiBold;color:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
+        Row {
+            anchors.centerIn:parent;spacing:6
+            Label {id:txt;anchors.verticalCenter:parent.verticalCenter;text:b.label;font.weight:Font.DemiBold;color:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
+            B.Icon {visible:b.menu;name:"down";size:12;tint:txt.color;opacity:.8;anchors.verticalCenter:parent.verticalCenter}
+        }
         Hit {id:hot;onClicked:b.go();onDoubleClicked:b.doubleGo()}
     }
     property bool online:false
@@ -165,7 +171,19 @@ Rectangle {
         else if(downloading)downloadsLoader.item?.item?.focusSearch()
         else {if(calendar)switchPage(1);query.forceActiveFocus();query.selectAll()}
     }
+    // Back (mouse back button, Alt+Left, the header arrow): the full-page detail first, then earlier pages.
+    property var pageTrail:[]
+    property bool backing:false
+    readonly property bool canGoBack:(stacked&&!!work)||pageTrail.length>0
+    function goBack(){
+        if(stacked&&work){home=true;choose("");return true}
+        if(!pageTrail.length)return false
+        const trail=pageTrail.slice(),target=trail.pop()
+        pageTrail=trail;backing=true;switchPage(target);backing=false
+        return true
+    }
     function switchPage(index) {
+        if(index!==pageIndex&&!backing)pageTrail=pageTrail.filter(n=>n!==pageIndex).concat([pageIndex]).slice(-8)
         if(index!==pageIndex)tabFade.restart()
         downloading=index===2 && downloadEnabled
         online=index===0 && searchEnabled
@@ -309,7 +327,7 @@ Rectangle {
                     Btn {label:"筛选";implicitHeight:28;onGo:page.action("filter",0)}
                     Item {Layout.fillWidth:true}
                     Btn {
-                        label:"排序 · "+["最近","名称","添加时间"][page.sortMode]+" ▼";implicitHeight:28;onGo:orderMenu.popup()
+                        label:"排序 · "+["最近","名称","添加时间"][page.sortMode];menu:true;implicitHeight:28;onGo:orderMenu.popup()
                         B.ActionMenu {
                             id:orderMenu
                             Controls.MenuItem {text:"最近观看";onTriggered:page.sortMode=0}

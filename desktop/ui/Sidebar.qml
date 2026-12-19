@@ -217,7 +217,7 @@ Rectangle {
             Btn {
                 id:showHidden;anchors.right:parent.right;anchors.top:search.top;width:44;height:32
                 visible:search.visible&&Object.keys(rail.filtered).length>0
-                text:rail.revealFiltered?"收起":"全部";pixels:12
+                text:rail.revealFiltered?"收起":"全部";pixels:Theme.textCaption
                 onClicked:rail.revealFiltered=!rail.revealFiltered
             }
             ListView {
@@ -321,13 +321,18 @@ Rectangle {
                     }
                 }
             }
-            Btn {
+            // No server yet: one clear start in the middle of the empty column.
+            Column {
                 visible:!rail.shell.voiceFold&&!rail.talk.online&&!treeView.count
-                anchors.top:voiceHeading.bottom;anchors.topMargin:8
-                width:parent.width;ink:Theme.dim
-                text:rail.talk.busy?"连接中…":treeView.count?"":"＋  添加语音服务器"
-                enabled:!!text
-                onClicked:if(rail.talk.busy)rail.shell.openPage(3);else desk.shellOptions("addServer")
+                anchors.top:voiceHeading.bottom;anchors.topMargin:Math.max(8,(voices.height-voiceHeading.height-height)/2-24)
+                width:parent.width;spacing:12
+                Icon {name:"talk";size:28;tint:Theme.dim;anchors.horizontalCenter:parent.horizontalCenter;visible:!rail.talk.busy}
+                Btn {
+                    anchors.horizontalCenter:parent.horizontalCenter
+                    kind:rail.talk.busy?"flat":"primary";symbol:rail.talk.busy?"":"plus";size:16;pixels:Theme.textSmall
+                    text:rail.talk.busy?"连接中…":"添加语音服务器"
+                    onClicked:if(rail.talk.busy)rail.shell.openPage(3);else desk.shellOptions("addServer")
+                }
             }
         }
         Split {
