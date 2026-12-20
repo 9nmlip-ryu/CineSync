@@ -183,10 +183,21 @@ void Desktop::uiValue(const QString &key,int value){
 void Desktop::shell(QWindow *window){
     qApp->setStyle(new DialogStyle);
     auto refresh=[this]{
-        QFile css(light()?":/ui/light.qss":":/ui/dark.qss");
+        const auto colors=themeColors();
+        const bool personal=colors["scheme"].toInt()==2;
+        QFile css(!personal&&light()?":/ui/light.qss":":/ui/dark.qss");
         if(!css.open(QFile::ReadOnly))return;
         auto style=QString::fromUtf8(css.readAll());
-        const auto colors=themeColors();
+        if(personal){
+            // Map the dark stylesheet's neutral roles before resolving accent tokens.
+            const QMap<QString,QString> roles{
+                {"#eef1f6","text"},{"#eef5ff","text"},{"#0e1014","bg"},{"#161920","card"},
+                {"#2a2f3a","stroke"},{"#0b0d11","field"},{"#343a46","border"},{"#1f232c","button"},
+                {"#232833","line"},{"#6b7383","dim"},{"#272c36","buttonHover"},{"#2f3542","checked"},
+                {"#9aa3b2","dim"},{"#262b35","checked"},{"#1b1f27","side"},{"#444a55","border"},{"#757c89","dim"}
+            };
+            for(auto it=roles.cbegin();it!=roles.cend();++it)style.replace(it.key(),"@"+it.value()+"@");
+        }
         for(auto it=colors.cbegin();it!=colors.cend();++it)
             style.replace("@"+it.key()+"@",it.value().toString());
         qApp->setStyleSheet(style);

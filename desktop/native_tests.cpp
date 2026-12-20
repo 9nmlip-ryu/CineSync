@@ -305,6 +305,10 @@ int main(int argc,char **argv){
         ENSURE(d.themeColors()["base"]=="#5aa7ff");
         ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));
         ENSURE(d.setThemeColor("#12AB67",true)&&d.themeColors()["base"]=="#12ab67");
+        ENSURE(!d.setInterface(-1,"#000000","#ffffff")&&!d.setInterface(2,"x","#ffffff"));
+        ENSURE(!d.setInterface(2,"#112233","bad")&&d.themeColors()["scheme"]==0);
+        ENSURE(d.previewColors(2,"#000000","#ffffff")["bg"]=="#000000"&&d.themeColors()["base"]=="#12ab67");
+        ENSURE(d.setInterface(2,"#efeaf8","#12ab67")&&d.light());
         for(auto &m:d.modules())ENSURE(d.installed(m.toMap()["key"].toString()));
         d.setModuleEnabled("voice",false);
         d.toggleModule("voice");d.toggleModule("sync");d.toggleModule("search");
@@ -315,6 +319,9 @@ int main(int argc,char **argv){
     {
         Desktop d(dir);ENSURE(!d.installed("sync")&&!d.installed("voice")&&!d.workspace());
         ENSURE(d.themeColors()["custom"]=="#12ab67"&&d.themeColors()["base"]=="#12ab67");
+        ENSURE(d.themeColors()["scheme"]==2&&d.themeColors()["bg"]=="#efeaf8"&&d.light());
+        d.resetColors();
+        ENSURE(!d.light()&&d.themeColors()["base"]=="#5aa7ff"&&d.themeColors()["scheme"]==0);
         ENSURE(d.setThemeColor("#5aa7ff",false));
         ENSURE(d.modulePage("voice").isEmpty());ENSURE(!d.installed("search")&&!d.workspace());
         ENSURE(d.modules()[0].toMap()["installed"].toBool()&&d.modules()[1].toMap()["installed"].toBool());

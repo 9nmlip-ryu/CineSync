@@ -40,7 +40,7 @@ Item {
                 radius:2;color:tile.base;border.color:Qt.darker(tile.base,1.15)
             }
         }
-        Txt {anchors.centerIn:parent;width:parent.width-3;font.pixelSize:12;font.bold:true;color:tile.mine?Theme.onBrand:"#07192e"
+        Txt {anchors.centerIn:parent;width:parent.width-3;font.pixelSize:12;font.bold:true;color:tile.mine?Theme.brandText:"#07192e"
             horizontalAlignment:Text.AlignHCenter;text:tile.nickname}
     }
     // Arc hall: empty seats are faint chair outlines turned to the screen,

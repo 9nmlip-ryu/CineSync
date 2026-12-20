@@ -143,7 +143,7 @@ Rectangle {
         }
     }
     Tag {visible:!card.compact&&!!card.person.recording;x:10;y:10;label:"录音";dot:true;ink:Theme.red}
-    Tag {visible:!card.compact&&!card.me&&!!card.person.badge;x:parent.width-width-10;y:10;label:String(card.person.badge||0);ink:Theme.onBrand;solid:true}
+    Tag {visible:!card.compact&&!card.me&&!!card.person.badge;x:parent.width-width-10;y:10;label:String(card.person.badge||0);ink:Theme.brandText;solid:true}
     Row {
         id:tags;visible:!card.compact&&opacity>0;opacity:1-card.reveal
         anchors.horizontalCenter:parent.horizontalCenter;y:117;spacing:4

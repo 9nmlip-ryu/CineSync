@@ -212,7 +212,7 @@ void Desktop::preference(const QString &key,bool value) {
     if(key=="sync/correct"){prefs.setValue(key,value);room.correct=value;}
     if(key=="sync/wait"){prefs.setValue(key,value);room.bufferWait=value;if(!value)room.webHold({});}
     if(key=="skipHistory"){prefs.setValue(key,value);if(value)rememberPlayback();}
-    if (key=="light") emit themeChanged();
+    if (key=="light") { prefs.remove("theme/personal"); emit themeChanged(); }
     emit updated();
 }
 bool Desktop::dropSource(const QList<QUrl> &urls){

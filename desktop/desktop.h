@@ -76,6 +76,9 @@ public:
     Voice voice;
     bool light() const { return prefs.value("light",false).toBool(); }
     QVariantMap themeColors() const;
+    Q_INVOKABLE QVariantMap previewColors(int mode,QString surface,QString accent) const;
+    Q_INVOKABLE bool setInterface(int mode,QString surface,QString accent);
+    Q_INVOKABLE void resetColors();
     Q_INVOKABLE bool setThemeColor(QString hex, bool custom);
     Q_INVOKABLE void screeningConnect(QString nick,QString invite,QString address,int port,bool withVoice);
     Q_INVOKABLE void roomMenu(QString op);

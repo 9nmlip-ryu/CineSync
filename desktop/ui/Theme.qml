@@ -24,38 +24,65 @@ QtObject {
     readonly property int glow:option("glow",78)
     readonly property int curve:option("curve",31)
     readonly property color seat:rgb("seat",0x87909e)
-    readonly property var colors:desk.themeColors
+    function mix(a,b,n) {
+        let u=Qt.color(a),v=Qt.color(b)
+        return Qt.rgba(u.r+(v.r-u.r)*n,u.g+(v.g-u.g)*n,u.b+(v.b-u.b)*n,1)
+    }
+    function luminance(c) {
+        c=Qt.color(c)
+        function l(v){return v<.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)}
+        return .2126*l(c.r)+.7152*l(c.g)+.0722*l(c.b)
+    }
+    function contrast(a,b) {
+        let x=luminance(a)+.05,y=luminance(b)+.05
+        return Math.max(x,y)/Math.min(x,y)
+    }
+    function legible(s,b,ratio){
+        const dest=contrast("white",b)>contrast("black",b)?"white":"black"
+        let v=Qt.color(s)
+        for(let i=1;i<=40&&contrast(v,b)<ratio;++i)v=mix(s,dest,i/40)
+        return v
+    }
+    // A drag previews the palette without touching preferences or rebuilding native dialogs.
+    property var draft:null
+    readonly property var colors:draft||desk.themeColors
+    readonly property int scheme:colors.scheme??(desk.light?1:0)
+    readonly property color baseSurface:colors.baseSurface||"#18283b"
+    readonly property bool personal:scheme===2
+    function mode(n){draft=null;desk.setInterface(n,baseSurface.toString(),colors.base)}
+    function restore(){draft=null;desk.resetColors()}
     readonly property bool customScreen:option("screen",-1)>=0
     readonly property color screenColor:customScreen?rgb("screen",0):colors.screen
     readonly property color screenGlow:customScreen?screenColor:colors.glow
-    readonly property color onBrand:colors.ink
+    readonly property color brandText:colors.ink
+    readonly property color onBrand:brandText
     readonly property color bright:colors.hover
     readonly property color deep:colors.deep
-    readonly property bool day: desk.light
+    readonly property bool day: colors.day??desk.light
     readonly property color brand: colors.brand
-    readonly property color bg: day ? "#f3f5f8" : "#0e1014"
-    readonly property color side: day ? "#eceff3" : "#121419"
-    readonly property color card: day ? "#ffffff" : "#161920"
-    readonly property color stroke: day ? "#d3dae3" : "#2a2f3a"
-    readonly property color field: day ? "#f1f4f7" : "#0b0d11"
-    readonly property color line: day ? "#d8dee6" : "#232833"
-    readonly property color btn: day ? "#e9edf2" : "#1f232c"
-    readonly property color edge: day ? "#c9d1dc" : "#343a46"
-    readonly property color hover: day ? "#e1e6ed" : "#272c36"
+    readonly property color bg: personal?colors.bg:(day ? "#f3f5f8" : "#0e1014")
+    readonly property color side: personal?colors.side:(day ? "#eceff3" : "#121419")
+    readonly property color card: personal?colors.card:(day ? "#ffffff" : "#161920")
+    readonly property color stroke: personal?colors.stroke:(day ? "#d3dae3" : "#2a2f3a")
+    readonly property color field: personal?colors.field:(day ? "#f1f4f7" : "#0b0d11")
+    readonly property color line: personal?colors.line:(day ? "#d8dee6" : "#232833")
+    readonly property color btn: personal?colors.button:(day ? "#e9edf2" : "#1f232c")
+    readonly property color edge: personal?colors.border:(day ? "#c9d1dc" : "#343a46")
+    readonly property color hover: personal?colors.buttonHover:(day ? "#e1e6ed" : "#272c36")
     readonly property color selected: colors.selected
     readonly property color accent: colors.accent
-    readonly property color ink: day ? "#1c2534" : "#eef1f6"
-    readonly property color dim: day ? "#536073" : "#9aa3b2"
-    readonly property color green: day ? "#08784d" : "#5fd69a"
-    readonly property color whisper: day ? "#7357d6" : "#a98bff"
-    readonly property color greenSoft: day ? "#e1f2e9" : "#192d26"
-    readonly property color dangerBg: day ? "#fce5e8" : "#331c1f"
-    readonly property color dangerInk: day ? "#ac2734" : "#ff8a8a"
-    readonly property color red: day ? "#b5323e" : "#ff9386"
+    readonly property color ink: personal?colors.text:(day ? "#1c2534" : "#eef1f6")
+    readonly property color dim: personal?colors.dim:(day ? "#536073" : "#9aa3b2")
+    readonly property color green: personal?colors.green:(day ? "#08784d" : "#5fd69a")
+    readonly property color whisper: personal?colors.whisper:(day ? "#7357d6" : "#a98bff")
+    readonly property color greenSoft: personal?colors.greenSoft:(day ? "#e1f2e9" : "#192d26")
+    readonly property color dangerBg: personal?colors.dangerBg:(day ? "#fce5e8" : "#331c1f")
+    readonly property color dangerInk: personal?colors.red:(day ? "#ac2734" : "#ff8a8a")
+    readonly property color red: personal?colors.red:(day ? "#b5323e" : "#ff9386")
     readonly property color outline: colors.outline
-    readonly property color bubble: day ? "#e9edf2" : "#1f232c"
-    readonly property color segment: day ? "#e6eaf0" : "#0b0d11"
-    readonly property color checked: day ? "#ffffff" : "#262b35"
+    readonly property color bubble: personal?colors.button:(day ? "#e9edf2" : "#1f232c")
+    readonly property color segment: personal?colors.field:(day ? "#e6eaf0" : "#0b0d11")
+    readonly property color checked: personal?colors.checked:(day ? "#ffffff" : "#262b35")
     // Shared scale for the whole interface: use these instead of new literal values.
     readonly property int textCaption:12
     readonly property int textSmall:13
@@ -82,6 +109,10 @@ QtObject {
         return key && typeof paths[key] === "string" ? key : ""
     }
     readonly property var paths: ({
+    "up":"M6 15L12 9L18 15",
+    "undo":"M4 5v6h6 M4 11a8.5 8.5 0 1 1 1.5 6",
+    "palette":"M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-2q0-1-1-2a2 2 0 0 1 1.5-3H18q3 0 3-3a9 9 0 0 0-9-8 M7 12h.3 M10 8h.3 M15 8h.3",
+    "drops":"M3 7h6 M14 7h7 M3 17h11 M19 17h2 M14 7a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0 M19 17a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0",
     "power":"M12 2v10 M6 5a9 9 0 1 0 12 0",
     "swap":"M3 7h17l-4-4 M21 17H4l4 4",
     "signal":"M4 19v-2 M9 19v-6 M14 19V9 M19 19V5",

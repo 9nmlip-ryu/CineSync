@@ -11,7 +11,14 @@ Item {
     required property var shell
     property bool windowed:false
     signal done()
-    function close(){done()}
+    property bool colorEditor:false
+    function leaveColors(){Theme.draft=null;palettePicker.openSection=-1;colorEditor=false;flick.contentY=0}
+    function enterColors(){
+        colorEditor=true
+        flick.contentY=0
+        palettePicker.openSection=Theme.personal?0:1
+    }
+    function close(){if(colorEditor)leaveColors();else done()}
     // Snapshot the receiver and arguments before an update can recycle the row.
     property bool moduleDialogPending:false
     function moduleDialog(target, method, args) {
@@ -59,7 +66,7 @@ Item {
     function say(s){feedback=s;feedbackReset.restart()}
     function go(n){
         if(indexOfPage(n)<0)n=0
-        if(n===page)return
+        if(n===page){if(colorEditor)leaveColors();return}
         const next=indexOfPage(n),previous=indexOfPage(page)
         const forward=next===previous?n!==currentEntry.page:next>previous
         dissolve.stop();still.visible=false
@@ -86,10 +93,11 @@ Item {
     onVisibleChanged:{
         captureIndex=-1
         if(visible){serial++;flick.contentY=0;opening.restart()}
-        else {dissolve.stop();still.clear();stopTests()}
+        else {if(colorEditor)leaveColors();dissolve.stop();still.clear();stopTests()}
     }
     NumberAnimation {id:opening;target:prefs;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     onPageChanged:{
+        if(colorEditor)leaveColors()
         if(!flick)return
         captureIndex=-1;feedback="";stopTests();flick.contentY=0
         if(visible){slide.restart();fade.restart()}
@@ -152,7 +160,9 @@ Item {
         }
     }
     Btn {x:sidebar.x;y:parent.height-47;width:sidebar.width;height:34;visible:prefs.windowed;kind:"primary";text:"完成";objectName:"finishOptions";onClicked:prefs.close()}
-    Txt {x:201;y:15;height:30;font.pixelSize:Theme.textHeading;font.weight:Font.DemiBold;text:prefs.currentEntry.name}
+    Btn {visible:prefs.colorEditor;x:194;y:13;symbol:"left";size:19;tip:"常规与外观";onClicked:prefs.leaveColors()}
+    Txt {x:prefs.colorEditor?234:201;y:15;height:30;font.pixelSize:Theme.textHeading;font.weight:Font.DemiBold;text:prefs.colorEditor?"界面颜色":prefs.currentEntry.name}
+    Btn {visible:prefs.colorEditor;objectName:"resetColors";x:parent.width-width-25;y:13;symbol:"undo";size:16;pixels:13;text:"恢复默认颜色";ink:Theme.accent;onClicked:{Theme.restore();palettePicker.openSection=-1}}
     Rectangle {
         visible:tabs.count>0
         x:parent.width-width-25;y:12;width:tabRow.width+6;height:36
@@ -405,29 +415,24 @@ Item {
         ScrollBar.vertical:Scroll {interactive:true}
         ColumnLayout {
             id:body;width:flick.width-16;spacing:12
+            ThemePicker {id:palettePicker;visible:prefs.page===0&&prefs.colorEditor;Layout.fillWidth:true}
             Group {
-                visible:prefs.page===0;title:"个人偏好"
-                Line {
-                    label:"界面模式"
-                    Rectangle {
-                        implicitWidth:235;implicitHeight:40;radius:Theme.cornerControl;color:Theme.segment;border.color:Theme.line
-                        Row {
-                            x:4;y:4;spacing:3
-                            Repeater {
-                                model:["深色模式","浅色模式"]
-                                Btn {required property int index;required property string modelData
-                                    width:112;text:modelData;checked:desk.light===(index===1);fill:checked?Theme.checked:"transparent";ink:checked?Theme.ink:Theme.dim
-                                    onClicked:desk.preference("light",index===1)}
-                            }
+                visible:prefs.page===0&&!prefs.colorEditor;title:"个人偏好"
+                Line {label:"外观"
+                    Row {
+                        spacing:-5
+                        Repeater {model:[Theme.bg,Theme.side,Theme.brand]
+                            Rectangle {required property var modelData;width:24;height:24;radius:12;color:modelData;border.color:Theme.edge}
                         }
                     }
+                    Txt {text:["深色模式","浅色模式","自定义"][Theme.scheme];font.pixelSize:13;color:Theme.dim;Layout.rightMargin:4}
+                    Btn {objectName:"openPalette";text:"界面颜色";kind:"normal";symbol:"palette";size:17;implicitWidth:116;onClicked:prefs.enterColors()}
                 }
                 Line {label:"昵称";Field {implicitWidth:240;maximumLength:20;text:prefs.shell.nickname
                     onEditingFinished:{prefs.shell.nickname=text.trim()||"我";desk.saveName(prefs.shell.nickname)}}}
             }
-            ThemePicker {visible:prefs.page===0;Layout.fillWidth:true}
             Group {
-                visible:prefs.page===0;title:"窗口与布局"
+                visible:prefs.page===0&&!prefs.colorEditor;title:"窗口与布局"
                 Flag {label:"显示迷你悬浮窗";key:"miniFloat"}
                 Flag {label:"关闭主窗口时最小化到托盘";key:"tray"}
                 Link {label:"布局";caption:"恢复默认布局";onRun:prefs.shell.resetLayout()}

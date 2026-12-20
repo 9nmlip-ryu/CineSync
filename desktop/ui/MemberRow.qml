@@ -18,7 +18,7 @@ Item {
         Rectangle {
             id:pill;anchors.centerIn:parent;height:21;width:tag.implicitWidth+14;radius:6;visible:!!row.label
             color:row.unread?Theme.brand:Qt.rgba(row.ink.r,row.ink.g,row.ink.b,Theme.day?.09:.14)
-            Txt {id:tag;anchors.centerIn:parent;text:row.label;font.pixelSize:Theme.textCaption;color:row.unread?Theme.onBrand:row.ink}
+            Txt {id:tag;anchors.centerIn:parent;text:row.label;font.pixelSize:Theme.textCaption;color:row.unread?Theme.brandText:row.ink}
         }
         Icon {visible:!!row.icon;name:row.icon;size:16;tint:Theme.red;anchors.centerIn:parent}
     }

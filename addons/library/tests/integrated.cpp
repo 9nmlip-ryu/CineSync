@@ -787,22 +787,47 @@ int main(int argc,char **argv){
     ENSURE(options->isVisible()&&win->property("settingsShown").toBool()&&item("settingsButton")->property("selected").toBool());
     {
         QTest::qWait(180);
-        click(item("preset3"));ENSURE(desk.themeColors()["base"]=="#a38aff");
+        win->resize(1340,1020);QTest::qWait(200);
+        click(item("openPalette"));ENSURE(item("colorMode2")->isVisible());
+        if(app.arguments().contains("--snapshot"))win->grabWindow().save("custom-before.png");
+        ENSURE(item("preset6")->isVisible());
+        click(item("preset6"));ENSURE(desk.themeColors()["base"]=="#a38aff");
         ENSURE(lib->property("accent").value<QColor>()==QColor(desk.themeColors()["accent"].toString()));
-        click(item("customAccent"));ENSURE(item("accentCode")->isVisible());
-        ENSURE(item("accentCode")->property("text")=="#12AB67");
+        ENSURE(item("accentCode")->isVisible());
+        ENSURE(item("accentCode")->property("text")=="#A38AFF");
         ENSURE(item("accentPlane")->width()>200&&item("accentHue")->width()>200);
         click(item("accentHue"));click(item("accentPlane"));
-        ENSURE(item("accentCode")->property("text")!="#12AB67");
+        ENSURE(item("accentCode")->property("text")!="#A38AFF");
         click(item("accentCode"));QTest::keyClick(win,Qt::Key_A,Qt::ControlModifier);
         for(auto key:{Qt::Key_2,Qt::Key_D,Qt::Key_C,Qt::Key_4,Qt::Key_A,Qt::Key_A})QTest::keyClick(win,key);
         ENSURE(item("applyAccent")->isEnabled());
         if(app.arguments().contains("--snapshot")){QTest::qWait(160);win->grabWindow().save("custom-theme.png");}
         click(item("applyAccent"));ENSURE(desk.themeColors()["base"]=="#2dc4aa");
         const auto darkAccent=desk.themeColors()["accent"];
-        desk.preference("light",true);ENSURE(desk.themeColors()["accent"]!=darkAccent);
-        desk.preference("light",false);
-        click(item("resetAccent"));ENSURE(desk.themeColors()["brand"]=="#5aa7ff");
+        click(item("colorMode1"));ENSURE(desk.light()&&desk.themeColors()["base"]=="#2dc4aa");
+        ENSURE(desk.themeColors()["accent"]!=darkAccent);
+        click(item("colorMode0"));ENSURE(!desk.light()&&desk.themeColors()["base"]=="#2dc4aa");
+        click(item("colorMode2"));ENSURE(desk.themeColors()["scheme"]==2);
+        click(item("surfacePreset1"));ENSURE(desk.themeColors()["bg"]=="#102923");
+        ENSURE(win->color()==QColor("#102923"));
+        ENSURE(lib->property("panel").value<QColor>()==QColor(desk.themeColors()["card"].toString()));
+        const auto plane=item("surfacePlane");
+        const auto pos=plane->mapToScene(plane->boundingRect().center()).toPoint();
+        QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,pos);QTest::qWait(50);
+        ENSURE(win->color()!=QColor("#102923")&&desk.themeColors()["bg"]=="#102923");
+        QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,pos);QTest::qWait(50);
+        ENSURE(win->color()==QColor(desk.themeColors()["bg"].toString())&&win->color()!=QColor("#102923"));
+        click(item("surfacePreset1"));
+        if(app.arguments().contains("--snapshot")){QTest::qWait(160);win->grabWindow().save("custom-surface.png");}
+        click(item("cancelSurface"));ENSURE(desk.themeColors()["bg"]=="#18283b");
+        click(item("surfacePreset6"));ENSURE(desk.light()&&win->color()==QColor("#efeaf8"));
+        click(item("colorMode0"));click(item("colorMode2"));ENSURE(win->color()==QColor("#efeaf8"));
+        win->resize(795,560);QTest::qWait(210);
+        ENSURE(item("surfacePreset7")->isVisible()&&item("surfacePreset7")->mapToScene(QPointF()).x()+item("surfacePreset7")->width()<win->width());
+        ENSURE(item("surfaceCode")->mapToScene(QPointF()).x()+item("surfaceCode")->width()<win->width());
+        if(app.arguments().contains("--snapshot"))win->grabWindow().save("custom-narrow.png");
+        click(item("resetColors"));ENSURE(desk.themeColors()["brand"]=="#5aa7ff"&&!desk.light());
+        win->resize(before);QTest::qWait(180);
     }
     {
         for(int i:{0,1,2,3,5,6,7,4,12,13,11,8,9,10}){
