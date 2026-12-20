@@ -4,7 +4,7 @@
 
 当前源码为桌面端 **v1.4.0**、影视库 **v1.3.0** 和浏览器扩展 **v1.3.0**。
 
-**CineSync v1.4.0 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.4.0/CineSync-v1.4.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.4.0/CineSync-v1.4.0-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.4.0/CineSync-v1.4.0-SHA256SUMS.txt)
+**CineSync v1.4.0 · Windows x64**　[下载安装包 R2](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.4.0/CineSync-v1.4.0-Setup-r2.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.4.0/CineSync-v1.4.0-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.4.0/CineSync-v1.4.0-SHA256SUMS-r2.txt)
 
 [发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.4.0) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
 

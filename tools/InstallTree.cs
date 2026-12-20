@@ -111,7 +111,7 @@ internal static class InstallTree {
         foreach(var sub in Directory.GetDirectories(dir))Prune(sub);
         if(Directory.GetFileSystemEntries(dir).Length==0)Directory.Delete(dir);
     }
-    internal static void Apply(string root,string stage,Action verify,bool repair){
+    internal static void Apply(string root,string stage,Action verify,bool repair,bool fresh=false){
         Check(root);Check(stage);
         using(var guard=new Mutex(false,@"Local\CineSync.FixedInstall")){
             try { if(!guard.WaitOne(0))throw new IOException("另一个安装任务正在运行"); }
@@ -124,18 +124,24 @@ internal static class InstallTree {
                     Directory.Move(stage,root);return;
                 }
                 var backup=At(root,".cinesync-rollback");
-                Recover(root,backup);
-                var owned=Read(root);
+                // Keep an existing empty directory and its permissions. Recheck under the lock.
+                if(fresh){
+                    if(!repair||Directory.GetFileSystemEntries(root).Length!=0)
+                        throw new IOException("安装目录已发生变化，请重新选择空目录。");
+                }else Recover(root,backup);
+                var owned=fresh?new Dictionary<string,string>(Fold):Read(root);
                 // A host-only update must not remove an independently managed seed.
                 const string seed="app/addons/library.csaddon";
                 if(!incoming.ContainsKey(seed))owned.Remove(seed);
                 var names=new HashSet<string>(owned.Keys,Fold);names.UnionWith(incoming.Keys);
-                incoming.Add(Index,Hash(At(stage,Index)));owned.Add(Index,Hash(At(root,Index)));
+                incoming.Add(Index,Hash(At(stage,Index)));
+                if(!fresh)owned.Add(Index,Hash(At(root,Index)));
                 var list=new List<string>(names);list.Add(Index);
                 var changes=new List<string>();
                 foreach(string name in list){
                     string path=At(root,name);
                     string before=File.Exists(path)?Hash(path):"-";
+                    if(fresh&&before!="-")throw new IOException("安装目录已发生变化，请重新选择空目录。");
                     string next=incoming.ContainsKey(name)?incoming[name]:"-";
                     if(before!="-"&&((!owned.ContainsKey(name)&&before!=next)||(owned.ContainsKey(name)&&before!=owned[name]&&(!repair||next=="-"))))
                         throw new IOException("目标存在非受管文件或被修改，请先检查并修复");

@@ -46,12 +46,16 @@ $work=Join-Path (Split-Path -Parent $source) ('Dev\setup-'+[guid]::NewGuid().ToS
 Set-Content -LiteralPath "$work\Digest.cs" -Value ('static class Digest {public const string Value="'+$digest+'", Version="'+$version+'.0", Product="CineSync v'+$label+'", Folder="'+$packageName+'";}') -Encoding ascii
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" /reference:System.IO.Compression.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/resource:$zip,client.zip" "/out:$exe" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\InstallTree.cs" "$work\Digest.cs"
 if($LASTEXITCODE){throw 'Installer build failed'}
-$check=Start-Process -FilePath $exe -ArgumentList '--extract', ('"'+$work+'\verified"') -PassThru -Wait -WindowStyle Hidden
-if($check.ExitCode){throw 'Installer extraction failed'}
-foreach($file in $files){
-    $p=Join-Path "$work\verified" ([IO.Path]::GetRelativePath($folder,$file.FullName))
-    if((Get-FileHash -LiteralPath $p).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Extraction mismatch: $p"}
+$empty=Join-Path $work 'empty'
+[void][IO.Directory]::CreateDirectory($empty)
+foreach($dest in @("$work\verified",$empty)){
+    $check=Start-Process -FilePath $exe -ArgumentList '--extract', ('"'+$dest+'"') -PassThru -Wait -WindowStyle Hidden
+    if($check.ExitCode){throw "Installer extraction failed: $dest"}
+    foreach($file in $files){
+        $p=Join-Path $dest ([IO.Path]::GetRelativePath($folder,$file.FullName))
+        if((Get-FileHash -LiteralPath $p).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Extraction mismatch: $p"}
+    }
+    Write-Output "Verified $($files.Count) files under $dest"
 }
 @("$digest  $packageName-win64.zip","$((Get-FileHash -LiteralPath $exe).Hash)  $packageName-Setup.exe") |Set-Content -LiteralPath $hashes -Encoding ascii
-Write-Output "Verified $($files.Count) files under $work\verified"
 Get-Content -LiteralPath $hashes

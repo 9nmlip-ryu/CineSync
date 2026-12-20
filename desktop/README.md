@@ -2,7 +2,7 @@
 
 打开「设置 → 关于与更新」可检查新版。Windows 客户端会核验更新清单的签名和组件的 SHA-256。
 
-使用 CineSync-v1.4.0-Setup.exe 安装，或完整解压便携包后打开根目录的 CineSync.exe。请保留 app、docs 和 extension 子目录。安装程序使用 Windows 自带的 .NET Framework。正式版和测试版安装目录分开，共用当前 Windows 用户的 CineSync 设置，请先从托盘退出正在运行的客户端。
+使用 CineSync-v1.4.0-Setup-r2.exe 安装到新目录或已有空目录，或完整解压便携包后打开根目录的 CineSync.exe。请保留 app、docs 和 extension 子目录。安装程序使用 Windows 自带的 .NET Framework。正式版和测试版安装目录分开，共用当前 Windows 用户的 CineSync 设置，请先从托盘退出正在运行的客户端。
 
 ## 同步与语音诊断
 

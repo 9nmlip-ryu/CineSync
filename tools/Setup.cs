@@ -55,7 +55,7 @@ internal sealed class Setup : Form {
                 note.Text = "正在校验和解压…";
                 note.Refresh();
                 var path = Path.GetFullPath(folder.Text.Trim());
-                if(Directory.Exists(path)&&MessageBox.Show("仅升级或修复已有 CineSync 安装。请先退出客户端。继续？",Product,MessageBoxButtons.YesNo)!=DialogResult.Yes){
+                if(HasContents(path)&&MessageBox.Show("仅升级或修复已有 CineSync 安装。请先退出客户端。继续？",Product,MessageBoxButtons.YesNo)!=DialogResult.Yes){
                     Enabled=true;Cursor=Cursors.Default;return;
                 }
                 Extract(path);
@@ -81,10 +81,17 @@ internal sealed class Setup : Form {
         Controls.Add(install);
         AcceptButton = install;
     }
-    static void Extract(string target) {
-        target=target.TrimEnd(Path.DirectorySeparatorChar);
+    static bool HasContents(string target) {
+        if (Path.GetPathRoot(target)==target) throw new IOException("请指定安装子目录。");
         InstallTree.Check(target);
-        bool legacy=Directory.Exists(target)&&!File.Exists(InstallTree.At(target,InstallTree.Index))&&!Directory.Exists(InstallTree.At(target,".cinesync-rollback"));
+        return Directory.Exists(target) && Directory.GetFileSystemEntries(target).Length!=0;
+    }
+    static void Extract(string target) {
+        bool occupied=HasContents(target);
+        target=target.TrimEnd(Path.DirectorySeparatorChar);
+        bool legacy=occupied&&!File.Exists(InstallTree.At(target,InstallTree.Index))&&!Directory.Exists(InstallTree.At(target,".cinesync-rollback"));
+        if(legacy&&(!File.Exists(InstallTree.At(target,"CineSync.exe"))||!File.Exists(InstallTree.At(target,"app/CineSync.exe"))))
+            throw new IOException("此目录已有其他文件。请选择空目录或新的安装目录。");
         var parent = Directory.GetParent(target);
         if (parent == null) throw new IOException("请指定安装子目录。");
         var temp = Path.Combine(parent.FullName, ".cinesync-" + Guid.NewGuid().ToString("N"));
@@ -110,7 +117,7 @@ internal sealed class Setup : Form {
                         throw new IOException("未找到启动器或主程序。");
                     InstallTree.Inventory(temp);
                     if(legacy)InstallTree.Adopt(target);
-                    InstallTree.Apply(target,temp,null,true);
+                    InstallTree.Apply(target,temp,null,true,!occupied);
                 } finally { if (Directory.Exists(temp)) Directory.Delete(temp,true); }
             }
         }
