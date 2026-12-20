@@ -249,7 +249,8 @@ void Desktop::shell(QWindow *window){
         }
         window->setGeometry(rect);
         auto save=[this]{
-            if(!primary||primary->visibility()!=QWindow::Windowed||primary->height()<520)return;
+            if(!primary||primary->visibility()!=QWindow::Windowed||primary->height()<520||
+               primary->property("viewChanging").toBool())return;
             bool compact=primary->property("compact").toBool();
             prefs.setValue("layout/sizeV2",true);
             prefs.setValue("layout/normal",primary->geometry());

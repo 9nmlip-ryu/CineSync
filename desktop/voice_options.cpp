@@ -1,3 +1,4 @@
+#include "vault.h"
 #include "voice.h"
 #include <QApplication>
 #include <QRandomGenerator>
@@ -35,6 +36,15 @@ void Voice::arrival(){
         else restoreMic=false;
         return;
     }
+    if(pendingChannel==current()&&!pendingToken.isEmpty()){
+        const auto k=credentialKey(current());
+        if(!k.isEmpty()){
+            config.setValue(k,pendingToken);
+            config.setValue("profiles/"+endpoint+"/tokenNames/"+k.section('/',-1),vault(channelPath(current()).toUtf8()));
+            config.sync();
+        }
+    }
+    pendingToken.clear();
     pendingChannel=-1;guard=false;targetName=channels.value(target);
     if(joint.value("server").toString()==endpoint&&joint.value("channel",-1).toInt()==-1)
         config.setValue("joint",joint);
@@ -62,6 +72,8 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
     auto channelField=new QSpinBox;channelField->setRange(-1,2147483647);channelField->setSpecialValueText("默认");channelField->setValue(channel);
     l.addRow("名称",title);l.addRow("地址",hostField);l.addRow("端口",portField);
     l.addRow("昵称",nickField);l.addRow("密码",secret);
+    auto remember=new QCheckBox("在此设备记住密码（连接成功后）");
+    l.addRow(remember);
     l.addRow(privateBox);l.addRow(tcp);
     l.addRow("频道 ID",channelField);l.setRowVisible(channelField,channel>=0);
     auto identities=new QHBoxLayout;identities->setSpacing(9);
@@ -116,6 +128,7 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
     emit profilesChanged();
     if(saveOnly)return;
     enter(hostField->text(),portField->value(),nickField->text(),secret->text());
+    credentialChoice(!address.isEmpty()&&oldKey==newKey?oldKey:QString(),remember->isChecked());
     target=channelField->value();
 }
 void Voice::loadSettings(){
@@ -425,6 +438,7 @@ void Voice::joinChoice(QVariantMap profile,QVariantMap choice,QString fallback,Q
     }
     auto name=config.value("profiles/"+profileKey(address,p)+"/name").toString();
     enter(address,p,name.isEmpty()?fallback:name,password);joint=selection;target=channel;
+    if(!profile.value("invited").toBool())credentialChoice(profile.value("id").toString(),false);
     if(channel>=0)targetName=title;
 }
 QVariantList Voice::profiles(){

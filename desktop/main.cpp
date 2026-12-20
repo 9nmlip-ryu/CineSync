@@ -96,6 +96,11 @@ Desktop::Desktop(const QString &base):
     });
     connect(&player,&QFutureWatcher<LaunchResult>::finished,this,[this]{
         auto result=player.result();
+        if(ticket&&ticket!=room.mediaGeneration()){
+            ticket=0;opening.clear();publish("media.failed",{{"message","选片请求已失效"}});return;
+        }
+        opening["_landing"]=result.position;
+        opening["_length"]=result.duration;
         if (result.window) {
             playingPath=opening["path"].toString();
             watching={result.window,playingPath};
@@ -103,6 +108,7 @@ Desktop::Desktop(const QString &base):
             failures=0;
             remember.start(5000);
             if(opening["resume"].toDouble()>0&&!room.online()&&!progress.isRunning()){
+                progressEpoch=playbackEpoch->load();
                 progress.setFuture(QtConcurrent::run(exchangePlayer,watching,Command{true,true,opening["resume"].toDouble()},playbackEpoch,playbackEpoch->load()));
             }
 
@@ -175,11 +181,13 @@ void Desktop::rememberPlayback(bool force){
 }
 void Desktop::trackPosition(){
     connect(&remember,&QTimer::timeout,this,[this]{
-        if(progress.isRunning()||!watching.window)return;
+        if(progress.isRunning()||!watching.window||!opening.isEmpty())return;
+        progressEpoch=playbackEpoch->load();
         progress.setFuture(QtConcurrent::run(exchangePlayer,watching,Command{},playbackEpoch,playbackEpoch->load()));
     });
     connect(&progress,&QFutureWatcher<Transport>::finished,this,[this]{
         auto p=progress.result();
+        if(progressEpoch!=playbackEpoch->load())return;
         if(!p.valid){
 
             if(++failures>=3){watching={};playingPath.clear();remember.stop();publish("media.closed");}
@@ -245,18 +253,27 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic){
         exe=locatePlayer(prefs.value("player").toString());
         if (exe.isEmpty()) return;
     }
+    ++*playbackEpoch;
+#ifdef Q_OS_WIN
+    row["_manualPause"]=room.online()&&!automatic&&!room.info()["utc"].toDouble();
+    if(row["_manualPause"].toBool()&&room.leading())announce=true;
+#endif
     opening=row;
 
     publish("media.opening",row);
     announcing=announce;
-    auto prior=room.activePlayer();
-    if(!prior.window)prior=watching;
+    // Discovery alone does not give us ownership of an unrelated player.
+    auto prior=watching;
     ticket=room.online()?room.beginOpen():0;
     notify(QString("正在等待 %1 确认当前文件…").arg(platform::player));
-    player.setFuture(QtConcurrent::run([exe,row,prior]() mutable {
+    player.setFuture(QtConcurrent::run([exe,row,prior,guard=ticket?room.openEpoch():playbackEpoch,stamp=ticket?ticket:playbackEpoch->load()]() mutable {
 
         const auto warning=row["captionWarning"].toString();
+#ifdef Q_OS_WIN
+        auto result=launchAndVerify(exe,row,prior,guard,stamp);
+#else
         auto result=launchAndVerify(exe,row,prior);
+#endif
         if(result.window&&!warning.isEmpty())result.message="已播放  ·  "+warning;
         return result;
     }));

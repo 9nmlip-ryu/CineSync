@@ -259,10 +259,35 @@ int main(int argc,char **argv){
         logs.setValue(path,rows);
         ENSURE(journal->setWatchDone(date,webId,"S02E01",false));
         ENSURE(journal->webDone(webId,20001)&&journal->webDone(webId,20002));
+        auto bk=QString(64,'b'),base=QString("https://www.bilibili.com/video/BVexample/");
+        int bid=call({{"op","save"},{"title","赛博朋克：边缘行者"},{"category","动画"},{"url",base},{"key",bk}})["id"].toInt();
+        ENSURE(bid<0&&bid!=webId);
+        auto part=[&](int n){
+            return QJsonObject{{"part",n},{"episode","S2E"+QString::number(n)},{"url",base+"?p="+QString::number(n)}};
+        };
+        QJsonObject batch{{"op","parts"},{"v",1},{"id",bid},{"key",bk},{"batch","00000000-0000-4000-8000-000000000001"},
+            {"source","BVexample"},{"season",2},{"claimed",10},{"total",2},{"i",1},{"items",QJsonArray{part(2)}}};
+        ENSURE(call(batch)["pending"].toBool()&&call(batch)["pending"].toBool());
+        batch["i"]=0;batch["items"]=QJsonArray{part(1)};
+        ENSURE(call(batch)["count"]==2);
+        batch["total"]=1;batch["season"]=1;ENSURE(!call(batch)["ok"].toBool());
+        batch["season"]=2;ENSURE(call(batch)["count"]==2);
+        QJsonObject played{{"op","viewed"},{"key",bk},{"id",bid},{"url",base+"?p=2"},{"episode","S2E1"}};
+        ENSURE(!call(played)["ok"].toBool());played["episode"]="S2E2";
+        ENSURE(call(played)["ok"].toBool()&&journal->webDone(bid,20002));
+        web.webPart(bid,base+"?p=2","undo");
+        ENSURE(!journal->webDone(bid,20002)&&call(played)["ok"].toBool()&&!journal->webDone(bid,20002));
     }
     {
         Library web(dir+"/online","");web.scan();
-        ENSURE(web.movies().size()==1&&web.movies().first().toMap()["quality"]=="S02E01");
+        ENSURE(web.movies().size()==2);
+        bool oldOk=false,partsOk=false;
+        for(auto value:web.movies()){
+            auto row=value.toMap();
+            oldOk|=row["quality"]=="S02E01";
+            partsOk|=row["parts"].toList().size()==2&&!row["parts"].toList().last().toMap()["watched"].toBool();
+        }
+        ENSURE(oldOk&&partsOk);
     }
     Desktop desk(dir);
     ENSURE(desk.setThemeColor("#12AB67",true)&&desk.setThemeColor("#5aa7ff",false));
@@ -392,9 +417,12 @@ int main(int argc,char **argv){
     win->resize(before);QTest::qWait(60);ENSURE(win->property("channelsFolded").toBool());
     // The rest of this test drives the channel column at 1180 and 795 px.
     win->setProperty("autoFoldChannels",false);QTest::qWait(60);ENSURE(!win->property("channelsFolded").toBool());
-    QMetaObject::invokeMethod(win,"resizePanel");QTest::qWait(70);
+    // Wait for the actual compact/full transition, including its final bounds.
+    QMetaObject::invokeMethod(win,"resizePanel");
+    ENSURE(QTest::qWaitFor([&]{return !win->property("viewChanging").toBool()&&win->width()<400;},900));
     ENSURE(win->width()<400);win->setHeight(610);win->setPosition(0,35);QTest::qWait(60);
-    QMetaObject::invokeMethod(win,"resizePanel");QTest::qWait(70);
+    QMetaObject::invokeMethod(win,"resizePanel");
+    ENSURE(QTest::qWaitFor([&]{return !win->property("viewChanging").toBool()&&win->width()>=790;},900));
     ENSURE(win->width()>=790&&win->height()==610&&win->y()==35);
     win->resize(before);QTest::qWait(70);
     auto click=[&](QQuickItem *target){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,target->mapToScene(target->boundingRect().center()).toPoint());QTest::qWait(90);};
@@ -896,7 +924,7 @@ int main(int argc,char **argv){
     ENSURE(!desk.voice.profiles().isEmpty()&&!desk.voice.info()["busy"].toBool());
     QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(100);
     ENSURE(item("roomLobby")&&item("roomLobby")->isVisible());
-    ENSURE(item("roomInvitation")->isVisible()&&!item("roomMethod")->isVisible());
+    ENSURE(item("roomInvitation")->isVisible()&&item("roomMethod")->isVisible());
     for(auto window:app.allWindows())ENSURE(window->objectName()!="connectionWindow"||!window->isVisible());
     click(item("roomAdvanced"));
     ENSURE(item("roomMethod")->isVisible());

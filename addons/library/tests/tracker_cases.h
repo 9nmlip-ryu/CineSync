@@ -1,4 +1,5 @@
 #include "tracker.h"
+#include "version_policy.h"
 class EpisodeTransport final:public QNetworkAccessManager {
 public:
     int hits=0;
@@ -21,6 +22,21 @@ public:
     }
 };
 static int trackingCases(){
+    using namespace VersionPolicy;
+    const qint64 start=2100000000;
+    CHECK(mayFetch(0,false,false,12,start,start)&&mayFetch(1,false,false,12,start,start));
+    CHECK(!mayFetch(2,false,false,12,start,start+21600)&&mayFetch(2,true,false,12,start,start+21600));
+    CHECK(mayFetch(2,false,false,12,start,start+43200)&&!mayFetch(2,false,true,12,start,start+86400));
+    CHECK(interval(start,start+43200)==3600&&interval(start,start+86400)==21600&&
+          interval(start,start+7*86400)==86400&&!interval(start,start+30*86400));
+    QVariantMap requirements{{"sub","中文"},{"target_team","Bird"},{"teamAliases",QStringList{"A"}}};
+    CHECK(!matches(requirements,{{"sub","字幕未知"}},true)&&!matches(requirements,{{"sub","无字幕"}},true));
+    CHECK(matches(requirements,{{"sub","简中"}},true)&&matches(requirements,{{"team","A"}},false));
+    QVariantMap prior{{"ep","S01E09"},{"groupId","test"},{"durationMs",1200000},{"subtitleProbed",true},{"sample","old"},{"audioTracks",QStringList{"ja/stereo"}}};
+    auto improved=prior;improved["sample"]="new";
+    CHECK(comparable(prior,improved,"")&&!comparable(prior,improved,"简中"));
+    improved["ep"]="S02E09";CHECK(!comparable(prior,improved,""));
+    improved["ep"]="S01E09";improved["durationMs"]=1250000;CHECK(!comparable(prior,improved,""));
     QVariantList files{QVariantList{0,"Episode.S01E02.mkv",500},QVariantList{1,"Episode.S01E02.zh.srt",23},
         QVariantList{2,"not-media.exe",33},QVariantList{3,"Other.zh.srt",50}};
     auto selection=Tracker::safeSelection(files,2);
@@ -106,6 +122,10 @@ static int trackingCases(){
     if(qApp->arguments().contains("--snapshot")){
         QTest::qWait(360);
         CHECK(win->grabWindow().save("tracking-preview.png"));
+        auto policy=win->findChild<QObject*>("versionPolicy");CHECK(policy);
+        policy->setProperty("currentIndex",2);QTest::qWait(220);
+        CHECK(win->grabWindow().save("tracking-policy.png"));
+        policy->setProperty("currentIndex",0);
     }
     CHECK(options.size()==4&&options.first().toMap()["episode"].toInt()==2);
     current["until"]=8;
@@ -127,7 +147,27 @@ static int trackingCases(){
     tracker->enable(key,false);tracker->poll();CHECK(count==network->hits);
     CHECK(tracker->select(key)&&!tracker->state()["current"].toMap()["enabled"].toBool());
     tracker->enable(key,true);tracker->close();tracker->poll();CHECK(done()&&desk.jobs().size()==2);
-    tracker->remove(key);CHECK(tracker->state()["rules"].toList().isEmpty()&&desk.jobs().size()==2);
+    // After sleep the persisted first-seen time, not the most recent poll, drives the wait.
+    CHECK(tracker->select(key));
+    auto wait=tracker->state()["current"].toMap();
+    wait["from"]=8;wait["until"]=8;wait["strategy"]=2;wait["hours"]=12;
+    for(auto field:VersionPolicy::fields)wait[field]="";
+    wait["target_team"]="Bird";wait["only"]=false;
+    tracker->save(wait);tracker->close();tracker->poll();
+    CHECK(done()&&desk.jobs().size()==2);
+    auto path="tracking/rules/"+key;prefs.sync();
+    auto waiting=prefs.value(path).toMap();auto times=waiting["timeline"].toMap();
+    auto early=times["8"].toMap();CHECK(early["first"].toLongLong()>0);
+    early["first"]=QDateTime::currentSecsSinceEpoch()-13*3600;times["8"]=early;
+    waiting["timeline"]=times;waiting["next"]=0;waiting["only"]=true;
+    prefs.setValue(path,waiting);prefs.sync();tracker->poll();CHECK(done()&&desk.jobs().size()==2);
+    waiting["only"]=false;waiting["sub"]="简中";
+    prefs.setValue(path,waiting);prefs.sync();tracker->poll();CHECK(done()&&desk.jobs().size()==2);
+    waiting["sub"]="";prefs.setValue(path,waiting);prefs.sync();tracker->poll();
+    CHECK(done()&&desk.jobs().size()==3);
+    tracker->enable(key,true);tracker->poll();CHECK(done()&&desk.jobs().size()==3);
+    prefs.sync();CHECK(prefs.value(path).toMap()["timeline"].toMap()["8"].toMap()["early"].toBool());
+    tracker->remove(key);CHECK(tracker->state()["rules"].toList().isEmpty()&&desk.jobs().size()==3);
     qInfo()<<"Offline season tracking, ranking, queue, incremental indexing and identity checks passed";
     return 0;
 }

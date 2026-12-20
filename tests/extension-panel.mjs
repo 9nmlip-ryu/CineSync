@@ -128,7 +128,7 @@ async function exercise(){
 }
 writeFileSync(join(ext,'content.js'),'\nif (window===top) ('+exercise.toString()+')();',{flag:'a'});
 const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
-  '--disable-sync','--disable-background-networking','--user-data-dir='+join(work,'profile'),
+  '--disable-sync','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--user-data-dir='+join(work,'profile'),
   '--disable-extensions-except='+ext,'--load-extension='+ext,'--remote-debugging-pipe','chrome://extensions/'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
 try{
     await openFixture(browser,'http://'+host+'/watch');

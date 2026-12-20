@@ -200,11 +200,28 @@ void Voice::manageIdentity(QString id,QString op){
     bool ok=true;
     QStringList actions{"导出带密码的身份备份","导入身份备份","恢复 Beta 2.6 身份","重新核对服务器指纹"};
     const auto prefix="profiles/"+id+"/";
+    if(!config.allKeys().filter(prefix+"password/").isEmpty())actions<<"忘记服务器密码";
+    QMap<QString,QString> tokens;
+    for(const auto &key:config.allKeys()){
+        if(!key.startsWith(prefix+"channelToken/"))continue;
+        const auto tag=key.section('/',-1);
+        const auto path=QString::fromUtf8(vault(config.value(prefix+"tokenNames/"+tag).toByteArray(),true));
+        const auto option="忘记频道令牌 · "+(path.isEmpty()?QString("频道"):path.left(60))+" · "+tag.left(8);
+        tokens.insert(option,tag);actions<<option;
+    }
+    if(!tokens.isEmpty())actions<<"忘记此服务器的频道令牌";
     const auto forget=QStringLiteral("清除导入的密码和令牌");
     if(config.contains(prefix+"mumblePassword")||config.contains(prefix+"mumbleTokens"))actions<<forget;
     if(config.contains("identityBackup/"+id))actions<<"切回上一次的身份";
     if(op.isEmpty())op=QInputDialog::getItem(nullptr,"管理身份","选择操作",actions,0,false,&ok);
     if(!ok)return;
+    if(tokens.contains(op)){
+        config.remove(prefix+"channelToken/"+tokens[op]);config.remove(prefix+"tokenNames/"+tokens[op]);config.sync();return;
+    }
+    if(op=="忘记服务器密码"||op=="忘记此服务器的频道令牌"){
+        if(op!="忘记服务器密码")config.remove(prefix+"tokenNames");
+        config.remove(prefix+(op=="忘记服务器密码"?"password":"channelToken"));config.sync();return;
+    }
     if(op==forget){
         if(socket||online()||retry.isActive()){
             QMessageBox::information(nullptr,"管理身份","请先断开语音连接并停止重试。");return;

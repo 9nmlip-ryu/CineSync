@@ -129,6 +129,7 @@ public:
     QString undoText()const{return undoStack.isEmpty()?QString{}:undoStack.last().text;}
     Q_INVOKABLE void undoRemoval();
     Q_INVOKABLE bool importDrop(const QList<QUrl> &urls);
+    Q_INVOKABLE void webPart(int id,QString url,QString action);
     Q_INVOKABLE void markWeb(int id,int season,int episode);
     Q_INVOKABLE void action(const QString &key,int id=0);
     Q_INVOKABLE void search(const QString &words,bool download);
@@ -164,6 +165,8 @@ private:
     QFutureWatcher<QVariantMap> preparing;
     QStringList active;
     QMap<int,QJsonObject> links;
+    QMap<QString,QJsonObject> webBatches;
+    bool storeWeb(int id,QJsonObject item);
     void readBookmarks();
     void addWebRows();
     void linkAction(int id,QString op);
@@ -196,6 +199,8 @@ private:
     bool autoArtwork()const;
     void queueArtwork(QString key,QString title,QString year,bool animation,bool series,QString providerId={});
     void nextArtwork();
+    void localArtwork(QString key,QVariantMap query);
+    void fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources);
     void retrieveArtwork(const QString &key,QVariantMap query,bool anime);
     void artMenu(const QString &key,int id);
     void imageSettings();
@@ -278,7 +283,7 @@ private:
     bool attachTorrent(int id,const QByteArray &data);
     void stopWorker(int id,bool restart=false,bool retain=false);
     void render();
-    void filmMenu(int id);
+    void filmMenu(int id,QString scope="version",QString group={});
     void play(QVariantMap item,bool announce=false,bool automatic=false);
     void publishCatalogue();
     void loadJobs();

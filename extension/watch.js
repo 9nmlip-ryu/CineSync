@@ -30,41 +30,40 @@ function watchMetadata(){
   }
   const heading=document.querySelector('h1,[itemprop="name"]')?.textContent?.trim().slice(0,180)||'';
   return {tags:tags.join(' ').slice(0,1500),types:types.join(' ').slice(0,500),keywords:tag('keywords'),
-    series,episode,selected,heading,title:tag('og:title')||document.title.slice(0,250),site:tag('og:site_name'),href:location.href};
+    ...collectParts(heading||document.title),series,episode,selected,heading,title:tag('og:title')||document.title.slice(0,250),site:tag('og:site_name'),href:location.href};
 }
 
-// Finished episodes of saved web entries: progress stays in the extension, the
-// library only hears "episode N finished" (see background.js finishEpisode).
-function watchProgress(){
-  let key='',item=null,furthest=0,watched=0,duration=0,lastPos=-1,reported=false,askAt=0;
-  function report(entry,next){
-    reported=true;
-    const active=item;
-    chrome.runtime.sendMessage({t:'episodeDone',title:entry.item.title,episode:entry.item.episode,href:entry.href,
-      furthest:entry.furthest,watched:entry.watched,duration:entry.duration,next}).catch(()=>null).then(r=>{if(!r?.done&&!next&&active===item)reported=false;});
-  }
-  return function(signature,entry,progress){
-    if(signature!==key){
-      // Moving on to the next episode counts the previous one at 70%.
-      if(key&&item&&!reported&&duration>60&&furthest>=duration*.7&&watched>=duration*.5)
-        report({item,href:item.href,furthest,watched,duration},true);
-      key=signature;item=entry;furthest=0;watched=0;duration=0;lastPos=-1;reported=false;askAt=0;
+// Only use the current submission's real links. Never synthesize missing P URLs.
+function collectParts(heading){
+  const info=biliTitle(heading,location.href);
+  if(!info)return {};
+  const parts=[],seen=new Set();
+  let activePart='',activeUrl='',selected=false;
+  for(const el of document.querySelectorAll('.video-pod__list a[href],#multi_page a[href],.multi-page a[href],.video-section-list a[href],.anthology-list a[href]')){
+    if(parts.length>=500||!el.getClientRects().length||el.closest('aside,.recommend,.ad-report,[hidden]'))continue;
+    const url=episodeAddress(el.href);
+    if(!url||url.length>1024)continue;
+    const link=new URL(url);
+    if(link.origin!==location.origin||link.pathname.split('/')[2]!==info.source)continue;
+    const part=Number(link.searchParams.get('p'));
+    if(!Number.isInteger(part)||part<1||part>9999||seen.has(part))continue;
+    const label=(el.title||el.textContent).trim().slice(0,120);
+    const extra=/预告|花絮|访谈|特典|\bPV\d*\b|trailer/i.test(label);
+    const explicit=label.match(/第\s*(\d{1,4})\s*[集话話]|(?:^|\s)EP?(\d{1,4})\b/i);
+    const number=Number(explicit?.[1]||explicit?.[2]||0);
+    const candidate=Number(label.match(/^P\s*(\d{1,4})(?:\s|$)/i)?.[1]||0);
+    const episode=number&&!extra?'S'+info.season+'E'+number:'';
+    seen.add(part);parts.push({part,label,episode,url,extra,candidate:extra||episode?0:candidate});
+    const highlighted=!!el.closest('.active,.on,.playing,[aria-current="true"]');
+    if(highlighted||(!selected&&part===Number(new URL(location.href).searchParams.get('p')||1))){
+      selected=highlighted;activePart=episode;activeUrl=url;
     }
-    const pos=Number(progress?.pos),dur=Number(progress?.dur);
-    if(!Number.isFinite(pos)||!Number.isFinite(dur)||dur<=60||dur>6*3600||reported)return;
-    const cross80=furthest<dur*.8&&pos>=dur*.8;
-    duration=dur;
-    const step=pos-lastPos;
-    // Only continuous playback counts; a seek moves the cursor without adding time.
-    if(lastPos>=0&&step>0&&step<=5){watched+=step;furthest=Math.max(furthest,pos);}
-    lastPos=pos;
-    const now=performance.now();
-    if(furthest>=dur*.5&&watched>=dur*.4&&(now>=askAt||cross80)){askAt=now+30000;report({item,href:item.href,furthest,watched,duration},false);}
-  };
+  }
+  return {parts,activePart,activeUrl};
 }
 function watchObserver(){
   let last=0,since=0,signature='',retryAt=0,inFlight=false;
-  const progress=watchProgress();
+  let previous=-1,continuous=0;
   return async function pulse(position){
     const now=performance.now();
     if(document.hidden||chrome.extension.inIncognitoContext||!/^https?:$/.test(location.protocol)||now-last<950)return;
@@ -77,19 +76,22 @@ function watchObserver(){
     const address=episodeAddress(location.href);
     if(!address){signature='';return;}
     const next=JSON.stringify([item.title,item.episode,address]);
-    progress(next,{title:item.title,episode:item.episode,href:address},position);
+    const pos=Number(position?.pos),delta=pos-previous;
+    if(next!==signature||gap>3200||previous<0||!(delta>0&&delta<=gap/1000*3+.3))continuous=0;
+    else continuous+=gap;
+    previous=Number.isFinite(pos)?pos:-1;
     if(next!==signature||gap>3200){
       if(next!==signature)retryAt=0;
       signature=next;since=now;return;
     }
     // Wall-clock dwell filters previews and transient SPA labels. Playback
     // positions never leave the extension.
-    if(inFlight||now-since<6000||now<retryAt)return;
+    if(inFlight||now-since<6000||now<retryAt||continuous<6000)return;
     inFlight=true;
     retryAt=now+30000;
     try{
       const result=await chrome.runtime.sendMessage({t:'episode',title:item.title,episode:item.episode,href:address});
-      if(result?.done&&signature===next)retryAt=Infinity;
+      if(result?.done&&signature===next)retryAt=item.source?now+60000:Infinity;
     }catch{}finally{inFlight=false;}
   };
 }

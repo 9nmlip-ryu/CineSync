@@ -15,6 +15,13 @@ Item {
     property bool barRight:false
     property int count:0
     property bool pulse:false
+    property bool connected:false
+    readonly property color liveFill:hot.hovered?(Theme.day?"#b5e8cf":"#20543e")
+                                               :(Theme.day?"#daf4e6":"#15392d")
+    property bool waveform:false
+    property var levels:[0,0,0,0,0]
+    function sample(v){levels=levels.slice(1).concat([Math.min(100,v)]);silence.restart()}
+    Timer {id:silence;interval:160;onTriggered:entry.levels=[0,0,0,0,0]}
     property string tip:title
     property bool showTip:tight||tip!==title||title.length>5
     property color tint:selected?Theme.accent:Theme.dim
@@ -28,9 +35,11 @@ Item {
     }
     Rectangle {
         x:9;width:parent.width-18;height:parent.height;radius:Theme.cornerControl
-        color:entry.selected?Theme.selected:hot.hovered?Theme.hover:"transparent"
-        border.width:entry.activeFocus&&entry.focusReason!==Qt.MouseFocusReason?2:0;border.color:Theme.accent
+        color:entry.connected?entry.liveFill:entry.selected?Theme.selected:hot.hovered?Theme.hover:"transparent"
+        border.width:entry.activeFocus&&entry.focusReason!==Qt.MouseFocusReason?2:0
+        border.color:entry.connected?Theme.green:Theme.accent
         Behavior on color {ColorAnimation{duration:Theme.fast}}
+        Behavior on border.color {ColorAnimation{duration:Theme.motion}}
     }
     Rectangle {
         visible:entry.selected;x:entry.barRight?parent.width-5:2;width:3;radius:1.5;color:Theme.brand
@@ -40,10 +49,22 @@ Item {
     Item {
         id:mark;width:22;height:22;anchors.horizontalCenter:parent.horizontalCenter
         y:entry.tight?(parent.height-height)/2:9
+        Row {
+            anchors.centerIn:parent;spacing:2;height:22;visible:entry.waveform
+            Repeater {
+                model:5
+                Rectangle {
+                    required property int index
+                    anchors.verticalCenter:parent.verticalCenter;width:2;radius:1;color:Theme.green
+                    height:3+entry.levels[index]*(.19-.035*Math.abs(index-2))
+                    Behavior on height {NumberAnimation{duration:Theme.fast;easing.type:Easing.OutCubic}}
+                }
+            }
+        }
         Image {id:picture;anchors.fill:parent;source:entry.logo;fillMode:Image.PreserveAspectFit;mipmap:true}
         Icon {
             id:glyphIcon
-            visible:picture.status!==Image.Ready&&!!entry.glyph
+            visible:!entry.waveform&&picture.status!==Image.Ready&&!!entry.glyph
             anchors.centerIn:parent;size:22;name:entry.glyph
             tint:entry.tint
             SequentialAnimation on scale {
@@ -69,7 +90,7 @@ Item {
     Txt {
         visible:!entry.tight;y:mark.y+mark.height+4;x:6;width:parent.width-12
         horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight
-        text:entry.title;font.pixelSize:Theme.textCaption;color:entry.selected?Theme.ink:Theme.dim
+        text:entry.title;font.pixelSize:Theme.textCaption;color:entry.connected||entry.selected?Theme.ink:Theme.dim
     }
     ToolTip.visible:hot.hovered&&!entry.quiet&&entry.showTip
     ToolTip.text:entry.tip;ToolTip.delay:550

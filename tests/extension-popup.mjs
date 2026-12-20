@@ -44,7 +44,7 @@ async function test(){
 const page=join(dir,'popup.html');
 writeFileSync(page,source('popup.html').replace(/<script src="([^"]+)"><\/script>/g,
   (_,file)=>(file==='popup.js'?'<script>('+test.toString()+')();</script>':'')+'<script>'+source(file)+'</script>'));
-const result=spawnSync(process.argv[2],['--headless=new','--no-first-run','--disable-background-networking',
+const result=spawnSync(process.argv[2],['--headless=new','--no-first-run','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
   '--user-data-dir='+join(dir,'profile'),'--virtual-time-budget=2000','--dump-dom',pathToFileURL(page).href],
   {encoding:'utf8',timeout:25000,windowsHide:true});
 assert.equal(result.status,0,result.error?.message);

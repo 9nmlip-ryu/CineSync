@@ -296,7 +296,7 @@ function fromPage(p,msg,tab,key){
   if((msg.t==='watchPulse'||msg.t==='frameVideo')&&key!==tab+':0'){
     if(msg.t==='watchPulse'&&p.sender.tab.incognito)return;
     const pulse={t:msg.t};
-    if(msg.t==='watchPulse'&&Number.isFinite(msg.pos)&&Number.isFinite(msg.dur)){pulse.pos=msg.pos;pulse.dur=msg.dur;}
+    if(msg.t==='watchPulse'&&Number.isFinite(msg.pos))pulse.pos=msg.pos;
     ports.get(tab+':0')?.postMessage(pulse);
     return;
   }
@@ -513,37 +513,25 @@ async function trackEpisode(m,s){
   if(!tab.active||tab.incognito)return {};
   const current=await chrome.tabs.sendMessage(tab.id,{op:'watchCheck'},{documentId:s.documentId});
   if(episodeAddress(current?.href)!==url||current.title!==m.title||current.episode!==m.episode)return {};
-  const result=await libraryCall({op:'track',id:row.id,key,url,episode:m.episode});
-  return {done:!!result.ok};
-}
-// Mirrors Diary::finished(web=true): 80% of the episode, where the episode is the
-// online runtime when the page video is longer (clips appended after the credits).
-function finishedEpisode(furthest,duration,runtime){
-  if(!(duration>60)||!(furthest>0))return false;
-  const length=runtime>60&&duration>runtime*1.03?runtime:duration;
-  return furthest>=length*.8;
-}
-async function finishEpisode(m,s){
-  if(!s.tab||s.tab.incognito||s.frameId!==0||s.id!==chrome.runtime.id||!m.title||m.title.length>140||
-     !m.episode||m.episode.length>36||!s.url)return {};
-  const url=episodeAddress(m.href);
-  if(!url||new URL(s.url).origin!==new URL(url).origin)return {};
-  const key=await bookmarkKey(new URL(url).host,m.title);
-  const row=await libraryCall({op:'lookup',key,episode:m.episode});
-  if(!(row.id<0)||!row.tracking)return {done:true};
-  const furthest=Number(m.furthest),watched=Number(m.watched),duration=Number(m.duration);
-  const length=row.runtime>60&&duration>row.runtime*1.03?row.runtime:duration;
-  // Leaving for the next episode after 70% also counts; either way most of it was played.
-  const done=watched>=length*.4&&(finishedEpisode(furthest,duration,row.runtime)||(m.next&&furthest>=length*.7));
-  if(!done)return {};
-  const result=await libraryCall({op:'watched',id:row.id,key,episode:m.episode});
+  let watchedUrl=url;
+  if(row.parts===1){
+    const meta=await chrome.tabs.sendMessage(tab.id,{op:'bookmarkMeta'},{documentId:s.documentId});
+    if(meta?.activeUrl){
+      if(meta.activePart!==m.episode||!episodeAddress(meta.activeUrl))return {};
+      watchedUrl=episodeAddress(meta.activeUrl);
+    }
+    await syncParts(row,key,meta,async()=>{
+      const now=await chrome.tabs.get(tab.id);
+      const live=await chrome.tabs.sendMessage(tab.id,{op:'watchCheck'},{documentId:s.documentId});
+      return now.active&&!now.incognito&&episodeAddress(live?.href)===url&&live.episode===m.episode&&live.title===m.title;
+    });
+  }
+  const final=await chrome.tabs.sendMessage(tab.id,{op:'watchCheck'},{documentId:s.documentId});
+  if(!(await chrome.tabs.get(tab.id)).active||episodeAddress(final?.href)!==url||final.title!==m.title||final.episode!==m.episode)return {};
+  const result=await libraryCall({op:row.parts===1?'viewed':'track',id:row.id,key,url:watchedUrl,episode:m.episode});
   return {done:!!result.ok};
 }
 chrome.runtime.onMessage.addListener((m,s,cb)=>{
-  if(m.t==='episodeDone'){
-    finishEpisode(m,s).then(cb).catch(()=>cb({}));
-    return true;
-  }
   if(m.t==='episode'){
     trackEpisode(m,s).then(cb).catch(()=>cb({}));
     return true;

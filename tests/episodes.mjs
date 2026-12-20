@@ -55,7 +55,7 @@ vm.runInContext(get('watch.js'),ctx);
 ctx.watchMetadata=()=>({title:doc.title,href:page.href});
 const pulse=ctx.watchObserver();
 async function play(count){
-  for(let i=0;i<count;i++){clock+=1200;await pulse();}
+  for(let i=0;i<count;i++){clock+=1200;await pulse({pos:clock/1000});}
 }
 doc.hidden=true;await play(10);
 doc.hidden=false;chrome.extension.inIncognitoContext=true;await play(10);
@@ -69,3 +69,30 @@ assert.equal(sent.length,2);assert.equal(sent[1].episode,'第7集');
 doc.title='剧名 第8集';page.href='https://a.test/play?token=private';await play(10);
 assert.equal(sent.length,2);
 console.log('Visibility, private mode, brief previews, playback interruptions, duplicate events and same-address changes passed');
+
+// Synthetic submission. Only actual links in the current list may become entries.
+{
+ const title='4K简中【赛博朋克：边缘行者 第二季】全10话（未删减）';
+ const base='https://www.bilibili.com/video/BVexample/';
+ const links=[];
+ const fixture=vm.createContext({URL,URLSearchParams,TextEncoder,crypto,location:new URL(base),
+   document:{querySelectorAll:()=>links}});
+ vm.runInContext(get('bookmark.js')+'\n'+get('watch.js'),fixture);
+ const info=fixture.biliTitle(title,base);
+ assert.deepEqual([info.title,info.season,info.quality,info.subtitles,info.claimed],['赛博朋克：边缘行者',2,'4K','简中',10]);
+ function add(n,label,url=base+'?p='+n+'&t=30'){
+   links.push({href:url,title:label,getClientRects:()=>[1],closest:s=>s.includes('.active')&&n===1});
+ }
+ for(let i=1;i<=6;i++)add(i,'P'+i+' 40:21');
+ add(5,'重复');add(7,'推荐','https://www.bilibili.com/video/BVother/?p=7');
+ let list=fixture.collectParts(title);
+ assert.equal(list.parts.length,6);assert.equal(list.activePart,'');assert.equal(list.parts[0].candidate,1);
+ assert.equal(list.parts[0].url,base+'?p=1');
+ links.length=0;
+ for(let i=1;i<=10;i++)add(i,'P'+i+' 第'+i+'话');
+ add(11,'PV 预告');add(12,'花絮');add(13,'访谈','javascript:void(0)');
+ list=fixture.collectParts(title);
+ assert.equal(list.parts.length,12);assert.equal(list.parts.filter(p=>p.episode).length,10);
+ assert.equal(list.activePart,'S2E1');assert.equal(list.parts[10].extra,true);
+ console.log('Bili P1–6 candidates, 10 confirmed episodes, duplicate, wrong source, bonus and invalid links passed');
+}

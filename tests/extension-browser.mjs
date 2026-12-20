@@ -35,7 +35,7 @@ for(const [dir,version] of [[live,previous],[next,current]]){
 // Reproduce a user loading an unpacked extension in developer mode. Without
 // it Chromium disables the extension on the first reload (1 << 24).
 const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
-  '--remote-debugging-pipe','--disable-sync','--disable-background-networking','--user-data-dir='+join(work,'profile'),
+  '--remote-debugging-pipe','--disable-sync','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--user-data-dir='+join(work,'profile'),
   '--disable-extensions-except='+live,'--load-extension='+live,'chrome://extensions/'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
 try {
   await openFixture(browser,base+'/fixture');

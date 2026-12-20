@@ -109,18 +109,27 @@ Rectangle {
     signal action(string key,int ident)
     signal search(string query)
     color:day?"#f3f5f8":"#0e1014"
-    function showDiaryItem(id) {
+    property string webSelection:""
+    readonly property var webParts:file?.parts||[]
+    readonly property var webEntry:webParts.find(p=>p.url===webSelection)||webParts.find(p=>p.url===file?.recentUrl)||webParts[0]
+    function showDiaryItem(id,code="",source="") {
         query.clear()
         if(filterName!=="全部影片")action("clearFilter",0)
         const match=works.find(w=>w.files.some(f=>f.ident===id))
         if(!match){missingEntry.open();return}
         switchPage(1);home=false;choose(match.id);fileId=id;reveal()
+        if(id<0&&code){
+            const m=/S(\d+)E(\d+)/i.exec(code)
+            const part=m&&webParts.find(p=>p.order===Number(m[1])*10000+Number(m[2])&&(!source||p.sourceId===source))
+            webSelection=part?.url||""
+            if(!part&&webParts.length)missingEntry.open()
+        }
         const index=items.findIndex(w=>w.id===match.id)
         if(index>=0)shelf.positionViewAtIndex(index,GridView.Contain)
     }
     Controls.ToolTip {id:missingEntry;text:"该作品已不在影视库中";timeout:2200;anchors.centerIn:parent}
     function choose(id) {
-        managedEpisode="";chosen=id;seasonId=-1;fileId=work?work.lastId:0
+        webSelection="";managedEpisode="";chosen=id;seasonId=-1;fileId=work?work.lastId:0
         if(work && query.text) {
             let code=/S\d+E\d+/i.exec(query.text)
             if(code) for(let s of work.seasons) for(let e of s.entries)
@@ -137,15 +146,22 @@ Rectangle {
             detailScroll.contentY=Math.max(0,Math.min(detailScroll.contentHeight-detailScroll.height,y-episodes.cellHeight))
         })
     }
-    function activate(w) {home=false;choose(w.id);if(w.web)play()}
-    function manageFile(id) {
+    function activate(w) {home=false;choose(w.id)}
+    function manageWork(w){
+        const key=w.id,id=w.files[0].ident
+        Qt.callLater(()=>{
+            const match=page.items.find(row=>row.id===key)
+            if(match?.files.some(f=>f.ident===id))page.request("work",key,id)
+        })
+    }
+    function manageFile(id,scope="manage") {
         if(!id || !picked)return
         managedEpisode=picked.episode.code||""
         fileId=id
         const key=chosen
-        Qt.callLater(function(){page.request("manage",key,id)})
+        Qt.callLater(function(){if(page.chosen===key&&page.work?.files.some(f=>f.ident===id))page.request(scope,key,id)})
     }
-    function play() {if(file) action(file.position?"resume":"play",file.ident)}
+    function play() {if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
     component Label: Text {
         color:page.ink;font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI";font.pixelSize:13
         textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
@@ -303,14 +319,6 @@ Rectangle {
                 }
                 Label {anchors.right:parent.right;width:23;height:parent.height;text:"×";visible:!!query.text;Hit {onClicked:query.clear()}}
             }
-            Switcher {
-                objectName:"viewSwitch";visible:page.local
-                day:page.day
-                model:[{label:"海报墙",name:"wallView"},{label:"列表",name:"listView"}]
-                implicitWidth:page.narrow?124:150
-                currentIndex:page.posters?0:1
-                onPicked:index=>{if((index===0)!==page.posters)page.action("view",0);currentIndex=Qt.binding(()=>page.posters?0:1)}
-            }
             Btn {visible:page.closable;label:"×";onGo:page.action("close",0)}
         }
         Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
@@ -341,14 +349,10 @@ Rectangle {
                 Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0;Layout.leftMargin:15;Layout.topMargin:12;spacing:10
                 RowLayout {
                     Layout.fillWidth:true;Layout.rightMargin:page.work?0:12;spacing:6
-                    Label {
-                        Layout.minimumWidth:0
-                        text:(query.text?"搜索结果":page.filterName==="全部影片"?"全部作品":page.filterName)+"  "+page.workCount
-                        color:page.dim;font.pixelSize:13
+                    Btn {
+                        label:"≡  ·  "+(page.filterName==="全部影片"?"全部作品":page.filterName)+"  "+page.workCount
+                        implicitHeight:28;onGo:page.action("filter",0)
                     }
-                    Label {visible:page.filterName!=="全部影片";text:"清除";font.pixelSize:12;color:page.accent;Hit {onClicked:page.action("clearFilter",0)}}
-                    Btn {label:"筛选";implicitHeight:28;onGo:page.action("filter",0)}
-                    Item {Layout.fillWidth:true}
                     Btn {
                         label:"排序 · "+["最近","名称","添加时间"][page.sortMode];menu:true;implicitHeight:28;onGo:orderMenu.popup()
                         B.ActionMenu {
@@ -358,13 +362,30 @@ Rectangle {
                             Controls.MenuItem {text:"添加时间";onTriggered:page.sortMode=2}
                         }
                     }
-                    Btn {label:"＋ 在线入口";implicitHeight:28;onGo:page.action("bookmark",0)}
+                    Item {Layout.fillWidth:true}
+                    Switcher {
+                        objectName:"viewSwitch";visible:page.local
+                        day:page.day
+                        model:[{label:"海报墙",name:"wallView"},{label:"列表",name:"listView"}]
+                        implicitWidth:page.narrow?124:150
+                        currentIndex:page.posters?0:1
+                        onPicked:index=>{if((index===0)!==page.posters)page.action("view",0);currentIndex=Qt.binding(()=>page.posters?0:1)}
+                    }
                     Btn {label:"管理目录";implicitHeight:28;onGo:page.action("manage",0)}
                 }
                     Item {
                         Layout.fillWidth:true;Layout.fillHeight:true
                         GridView {
                             id:shelf;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
+                            activeFocusOnTab:true
+                            Keys.onPressed:e=>{
+                                const w=page.items[currentIndex];if(!w)return
+                                if(e.key===Qt.Key_Menu||(e.key===Qt.Key_F10&&(e.modifiers&Qt.ShiftModifier)))page.manageWork(w)
+                                else if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return)page.activate(w)
+                                else return
+                                e.accepted=true
+                            }
+                            onModelChanged:Qt.callLater(()=>{if(page.chosen)currentIndex=page.items.findIndex(w=>w.id===page.chosen)})
                             model:StableRows {id:posterRows;entries:page.items}
                             cellWidth:page.posters?width/Math.max(2,Math.floor(width/150)):width
                             cellHeight:page.posters?Math.round(cellWidth*1.25)+55:76
@@ -395,9 +416,16 @@ Rectangle {
                                     }
                                     Label {
                                         x:page.posters?2:58;y:page.posters?cover.height+27:36;width:parent.width-x-4
-                                        text:tile.modelData.meta+(tile.modelData.latest?"    ·    最近看过":"");color:page.dim;font.pixelSize:12
+                                        text:tile.modelData.meta+(tile.modelData.files?.[0]?.countries?.length?" · "+tile.modelData.files[0].countries.join(" / "):"")+(tile.modelData.latest?"    ·    最近看过":"");color:page.dim;font.pixelSize:12
                                     }
-                                    Hit {id:hover;onClicked:page.activate(tile.modelData)}
+                                    Hit {
+                                        id:hover;acceptedButtons:Qt.LeftButton|Qt.RightButton
+                                        onClicked:m=>{
+                                            shelf.currentIndex=tile.index;shelf.forceActiveFocus()
+                                            if(m.button===Qt.RightButton)page.manageWork(tile.modelData)
+                                            else page.activate(tile.modelData)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -474,13 +502,13 @@ Rectangle {
                         id:localDetail
                         anchors.fill:parent;spacing:0
                         NumberAnimation {id:workFade;target:localDetail;property:"opacity";from:.76;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-                        Connections {target:page;function onChosenChanged(){if(page.visible&&page.chosen)workFade.restart()}}
+                        Connections {target:page;function onChosenChanged(){if(page.visible&&page.chosen&&!B.Theme.still)workFade.restart()}}
                         Art {
                             Layout.fillWidth:true;Layout.preferredHeight:Math.max(98,Math.min(220,page.height*.295))
                             work:page.work?page.currentArt(page.work):null;wide:true
                             Column {
                                 z:1;x:21;width:parent.width-42;anchors.bottom:parent.bottom;anchors.bottomMargin:16;spacing:6
-                                Label {text:page.work?page.work.category:"";font.pixelSize:12;color:"#c4d4e8"}
+                                Label {text:(page.work?page.work.category:"")+(page.file?.countries?.length?"  ·  "+page.file.countries.join(" / "):"");width:parent.width;elide:Text.ElideRight;font.pixelSize:12;color:"#c4d4e8"}
                                 Image {id:logo;visible:status===Image.Ready&&(!page.work||!/[\u3400-\u9fff]/.test(page.work.title)||page.pictures.userLogo);source:page.pictures.logo||"";width:Math.min(parent.width*.64,240);height:Math.min(78,page.height*.1);fillMode:Image.PreserveAspectFit;horizontalAlignment:Image.AlignLeft;asynchronous:true}
                                 FilmTitle {objectName:"detailTitle";visible:!logo.visible;text:page.work?page.work.caption:"";width:parent.width;color:"white";font.pixelSize:page.detailsWidth<420?23:32;minimumPixelSize:16;fontSizeMode:Text.HorizontalFit;font.letterSpacing:1;font.bold:true}
                                 Label {text:page.work&&page.work.web?page.work.meta+"  ·  "+page.file.folder:page.work?page.work.meta+"   ·   "+page.work.files.length+" 个文件   "+(page.file.quality||""):"";color:"#d4dfeb";width:parent.width}
@@ -489,7 +517,12 @@ Rectangle {
                         }
                         RowLayout {
                             Layout.fillWidth:true;Layout.margins:11;spacing:7
-                            Btn {visible:!!page.file?.web;enabled:!page.file?.watched;label:page.file?.watched?"已看":"标为已看";onGo:page.provider.markWeb(page.file.ident,1,0)}
+                            Btn {
+                                visible:!!page.file?.web
+                                enabled:page.webEntry?page.webEntry.order>0:!page.file?.watched
+                                label:page.webEntry?.watched?"撤销已看过":!page.webEntry&&page.file?.watched?"已看过":"标为已看过"
+                                onGo:page.webEntry?page.provider.webPart(page.file.ident,page.webEntry.url,page.webEntry.watched?"undo":"mark"):page.provider.markWeb(page.file.ident,1,0)
+                            }
                             Btn {objectName:"playSelection";primary:true;label:page.file&&page.file.web?"打开网页":page.file?(page.file.position?"继续观看":"播放 "+(page.work.series?page.picked.episode.label:"")):"播放";onGo:page.play()}
                             Label {visible:!!page.file&&!!page.file.position&&page.detailsWidth>510;text:page.file?page.picked.episode.label+" · "+page.file.badge:"";color:page.dim}
                             Btn {visible:page.syncEnabled&&!(page.file&&page.file.web);label:"一起看";onGo:if(page.file)page.action("together",page.file.ident)}
@@ -541,6 +574,25 @@ Rectangle {
                             Controls.ScrollBar.vertical:Controls.ScrollBar {}
                             ColumnLayout {
                                 id:detailBody;width:detailScroll.width;spacing:4
+                                Label {
+                                    visible:page.webParts.length>0;Layout.fillWidth:true;Layout.leftMargin:12
+                                    text:"已发现 "+page.webParts.length+" 个入口 · "+new Set(page.webParts.filter(p=>p.order>0).map(p=>p.order)).size+" 集正片"+
+                                         (page.file?.claimed?" · 标题标注 "+page.file.claimed+" 集":"")
+                                }
+                                Flow {
+                                    Layout.fillWidth:true;Layout.margins:10;spacing:5;visible:page.webParts.length>0
+                                    Repeater {
+                                        model:page.webParts
+                                        Btn {
+                                            required property var modelData
+                                            label:(modelData.episode|| (modelData.extra?"附加":modelData.candidate?"第"+modelData.candidate+"集候选":"待核对"))+" · P"+modelData.part
+                                            selected:page.webEntry?.url===modelData.url;seen:modelData.watched
+                                            onGo:page.webSelection=modelData.url
+                                            onDoubleGo:page.provider.webPart(page.file.ident,modelData.url,"open")
+                                        }
+                                    }
+                                }
+                                Btn {visible:!!page.webEntry;Layout.leftMargin:10;label:"修正分集…";onGo:page.provider.webPart(page.file.ident,page.webEntry.url,"edit")}
                         Item {
                             Layout.fillWidth:true;Layout.preferredHeight:episodes.contentHeight;Layout.leftMargin:12
                             visible:!!page.picked&&(page.work.series||page.picked.season.id===-2)
@@ -583,7 +635,7 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth:true;Layout.leftMargin:14;Layout.rightMargin:14;Layout.preferredHeight:37
                             Label {Layout.fillWidth:true;text:page.file&&page.file.web?"已收藏的观看入口":page.picked?page.picked.episode.label+" · "+page.versionCount+" 个版本":""}
-                            Btn {label:page.file&&page.file.web?"复制地址":"文件位置";onGo:page.action("folder",page.selectedId)}
+                            Btn {label:page.file&&page.file.web?"复制地址":"文件位置";onGo:page.webEntry?page.provider.webPart(page.file.ident,page.webEntry.url,"copy"):page.action("folder",page.selectedId)}
                         }
                         Item {
                             Layout.fillWidth:true;Layout.leftMargin:12
@@ -597,6 +649,7 @@ Rectangle {
                                     objectName:"version"+index;width:versions.width-14;height:51
                                     readonly property bool selected:!!page.file && page.file.ident===modelData.ident
                                     color:selected?page.active:fileHit.containsMouse?page.line:page.panel
+                                    Behavior on color {ColorAnimation {duration:B.Theme.motion}}
                                     Rectangle {x:8;y:7;width:3;height:parent.height-14;radius:1.5;visible:version.selected;color:page.accent}
                                     FilmTitle {x:20;y:5;width:parent.width-32;text:version.modelData.filename;color:version.selected?page.accent:page.ink;elide:Text.ElideMiddle}
                                     Label {
@@ -612,7 +665,7 @@ Rectangle {
                                         onClicked:m=>{
                                             if(pressedId!==version.modelData.ident)return
                                             page.fileId=pressedId
-                                            if(m.button===Qt.RightButton)page.manageFile(pressedId)
+                                            if(m.button===Qt.RightButton)page.manageFile(pressedId,"version")
                                         }
                                         onDoubleClicked:m=>{if(m.button===Qt.LeftButton){page.fileId=version.modelData.ident;page.play()}}
                                     }

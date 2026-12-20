@@ -191,7 +191,7 @@ void Room::invalidate() {
     clearProbe();
     pendingVolume=-1;
     if(ready)emit closingMedia();
-    previousPlayer=0;opening=false;
+    previousPlayer=0;opening=false;manualHold=false;missingSamples=0;
     stopLoopback(this);page={};
     browser=false;
     ++*epoch;
@@ -212,7 +212,7 @@ quint64 Room::beginOpen() {
     pendingVolume=-1;
     if(ready)emit closingMedia();
     if(leading())clearProbe();
-    opening=true;
+    opening=true;manualHold=false;missingSamples=0;
     stopLoopback(this);if(leading())page={};
     if(!holdReason.isEmpty())webHold({});
     runId.clear();alignFile.clear();alignTrack=-1;rememberedOffset=adjust=0;
@@ -254,6 +254,7 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
     }
 #endif
     opening=false;previousPlayer=window;
+    manualHold=!leading()&&record.value("_manualPause").toBool();
     local=record;
     ready=true;
     rememberedOffset=adjust=0;
@@ -277,7 +278,12 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
         }
     }
     if(loopbackEnabled&&!simulated&&!startLoopback(this))notice+=" · 无法读取系统输出";
-    if (!leading()) follow(true);
+    if(record.value("_manualPause").toBool()){
+        state={true,false,record.value("_landing").toDouble(),record.value("_length").toDouble()};
+        lastSample=lastBeat=clock.elapsed();
+        if(leading())push(state.position,false,"pause");
+        else notice="本机已暂停，点击播放加入当前进度";
+    }else if (!leading()) follow(true);
     emit changed();emit timeChanged();
 }
 void Room::useSimulator(const Transport &snapshot) {
@@ -323,7 +329,7 @@ void Room::offset(double seconds) {
     emit changed();
 }
 void Room::push(double pos,bool playing,const QString &reason) {
-    if (!ready || !online() || (!leading() && locked)) return;
+    if (manualHold || !ready || !online() || (!leading() && locked)) return;
     QJsonObject packet{{"t","state"},{"op",++op},{"reason",reason},{"pos",pos-adjust},{"playing",playing},{"rtt",rtt}};
     auto id=leading()?ownId:remoteId;
     if (!id.isEmpty()) packet["clip"]=id;
@@ -366,6 +372,13 @@ void Room::seek(double seconds) {
     if(!calibrating)push(seconds,playing,"seek");
 }
 void Room::toggle() {
+    if(manualHold&&ready){
+        manualHold=false;
+        notice="已加入同步";
+        if(!leading()&&remote.active)follow(true);
+        else if(leading()||!locked)toggle();
+        emit changed();return;
+    }
     if (!ready||!state.valid||(!leading()&&locked)) return;
     bool playing=!(pending.active?pending.playing:state.playing);
     double pos=currentPosition();
@@ -388,7 +401,7 @@ bool Room::alignAtKeyframe(double targetPos,double error){
 }
 #endif
 void Room::follow(bool exact,bool toggle) {
-    if (!remote.active || !ready) return;
+    if (manualHold || !remote.active || !ready) return;
 #ifdef Q_OS_WIN
     const bool native=!browser&&!simulated;
     if(native&&!exact&&(pending.active||(pollTicket&&applying)||pot.busy(clock.elapsed())))return;
@@ -523,11 +536,23 @@ void Room::dispatch(){
 void Room::ingest(Transport st,bool applied) {
     if (!ready) return;
     if (!st.valid) {
+        if(!browser&&!simulated&&++missingSamples<4)return;
         auto ticket=beginOpen();
         failed(ticket,discoverPlayers?"检测到播放器关闭或换片，等待新片源":"播放器未响应或已换片，请从影视库重新确认");
         return;
     }
     const auto now=clock.elapsed();
+    missingSamples=0;
+    if(manualHold){
+        state=st;lastSample=now;
+        if(st.playing){
+            manualHold=false;
+            if(!leading()&&remote.active)follow(true);
+            else if(!leading()&&locked)enqueue(false,st.position);
+            emit changed();
+        }
+        emit timeChanged();return;
+    }
     // PotPlayer reads carry the moment the position was taken on the worker
     // thread, before the remaining queries and the hop back to this thread.
     const qint64 at=st.sampled>0?qBound(now-1000,st.sampled-clock.msecsSinceReference(),now):now;

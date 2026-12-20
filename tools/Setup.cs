@@ -17,11 +17,7 @@ internal sealed class Setup : Form {
     readonly Label note = new Label();
     const string Product = Digest.Product;
     static string AvailableFolder(string parent) {
-        var original=Path.Combine(parent, Digest.Folder);
-        var candidate=original;
-        for(int i=2;Directory.Exists(candidate)||File.Exists(candidate);++i)
-            candidate=original+" ("+i+")";
-        return candidate;
+        return Path.Combine(parent,"CineSync");
     }
     Setup() {
         Text = Product + "  ·  安装";
@@ -38,8 +34,8 @@ internal sealed class Setup : Form {
         Controls.Add(folder);
         var browse = new Button {Left = 446, Top = 95, Width = 80, Height = 32, Text = "浏览…"};
         browse.Click += delegate {
-            using (var dlg = new FolderBrowserDialog {Description = "在所选目录中新建 " + Digest.Folder + " 子目录"}) {
-                if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = AvailableFolder(dlg.SelectedPath);
+            using (var dlg = new FolderBrowserDialog {Description = "选择 CineSync 安装目录"}) {
+                if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = dlg.SelectedPath;
             }
         };
         Controls.Add(browse);
@@ -51,7 +47,7 @@ internal sealed class Setup : Form {
         note.Text = "已有版本和个人数据将保留。\n播放本地影片需要另外安装 PotPlayer。";
         Controls.Add(note);
         install.SetBounds(402, 194, 124, 40);
-        install.Text = "安装";
+        install.Text = "安装或修复";
         install.Click += delegate {
             try {
                 Enabled = false;
@@ -59,15 +55,17 @@ internal sealed class Setup : Form {
                 note.Text = "正在校验和解压…";
                 note.Refresh();
                 var path = Path.GetFullPath(folder.Text.Trim());
+                if(Directory.Exists(path)&&MessageBox.Show("仅升级或修复已有 CineSync 安装。请先退出客户端。继续？",Product,MessageBoxButtons.YesNo)!=DialogResult.Yes){
+                    Enabled=true;Cursor=Cursors.Default;return;
+                }
                 Extract(path);
                 if (shortcut.Checked) {
                     try {
-                        string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Product + ".lnk");
-                        for(int index=2;File.Exists(link);++index)
-                            link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Product+" ("+index+").lnk");
-                        if (!File.Exists(link)) {
-                            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                            dynamic item = shell.CreateShortcut(link);
+                        string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"CineSync.lnk");
+                        InstallTree.Check(link);
+                        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                        dynamic item = shell.CreateShortcut(link);
+                        if (!File.Exists(link)||String.Equals(item.TargetPath,Path.Combine(path,"CineSync.exe"),StringComparison.OrdinalIgnoreCase)) {
                             item.TargetPath = Path.Combine(path,"CineSync.exe");
                             item.IconLocation = item.TargetPath + ",0";
                             item.WorkingDirectory = path;
@@ -84,7 +82,9 @@ internal sealed class Setup : Form {
         AcceptButton = install;
     }
     static void Extract(string target) {
-        if (Directory.Exists(target) || File.Exists(target)) throw new IOException("安装目录已存在，请选择一个新目录。");
+        target=target.TrimEnd(Path.DirectorySeparatorChar);
+        InstallTree.Check(target);
+        bool legacy=Directory.Exists(target)&&!File.Exists(InstallTree.At(target,InstallTree.Index))&&!Directory.Exists(InstallTree.At(target,".cinesync-rollback"));
         var parent = Directory.GetParent(target);
         if (parent == null) throw new IOException("请指定安装子目录。");
         var temp = Path.Combine(parent.FullName, ".cinesync-" + Guid.NewGuid().ToString("N"));
@@ -100,7 +100,7 @@ internal sealed class Setup : Form {
                     foreach (var entry in zip.Entries) {
                         if (!entry.FullName.StartsWith(prefix, StringComparison.Ordinal)) throw new IOException("无效的安装包。");
                         if (entry.Name.Length == 0) continue;
-                        var dest = Path.GetFullPath(Path.Combine(temp, entry.FullName.Substring(prefix.Length)));
+                        var dest = InstallTree.At(temp,entry.FullName.Substring(prefix.Length));
                         if (!dest.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException("无效路径。");
                         Directory.CreateDirectory(Path.GetDirectoryName(dest));
                         using (var src = entry.Open())
@@ -108,7 +108,9 @@ internal sealed class Setup : Form {
                     }
                     if (!File.Exists(Path.Combine(temp,"CineSync.exe")) || !File.Exists(Path.Combine(temp,"app","CineSync.exe")))
                         throw new IOException("未找到启动器或主程序。");
-                    Directory.Move(temp,target);
+                    InstallTree.Inventory(temp);
+                    if(legacy)InstallTree.Adopt(target);
+                    InstallTree.Apply(target,temp,null,true);
                 } finally { if (Directory.Exists(temp)) Directory.Delete(temp,true); }
             }
         }

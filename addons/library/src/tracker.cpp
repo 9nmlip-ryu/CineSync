@@ -1,9 +1,14 @@
 #include "tracker.h"
+#include "version_policy.h"
+#include <QStorageInfo>
+#include <QDir>
 #include "library.h"
 #include "titles.h"
 #include "download_source.h"
 #include "extras.h"
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocale>
 
 #include <QTemporaryDir>
 #include <QUrlQuery>
@@ -117,6 +122,13 @@ QVariantMap Tracker::state()const{
         for(int n=1;n<=last;++n)if(!have.contains(n))gaps<<QString::number(n);
         rule["count"]=int(have.size());rule["last"]=last;rule["gaps"]=gaps.join("、");
         rule["saved"]=!saved(rule["id"].toString()).isEmpty();
+        QStringList undoable;
+        auto timeline=rule["timeline"].toMap();
+        for(auto it=timeline.cbegin();it!=timeline.cend();++it){
+            auto t=it->toMap();
+            if(t["switched"].toBool()&&!t["cleaning"].toBool()&&!t["recycled"].toBool())undoable<<it.key();
+        }
+        rule["undoable"]=undoable;
     }
     return {{"rules",rules},{"current",rule},{"rows",offers},{"busy",working()},{"message",message}};
 }
@@ -149,21 +161,30 @@ bool Tracker::open(int fileId){
         selected={{"id",id},{"group",group},{"season",season},{"title",row["displayTitle"]},{"aliases",aliases},
                   {"providerId",row["autoId"]},{"manual",row["manualGroup"]},{"year",row["year"]},{"enabled",false},{"term",cleanTerm(row["displayTitle"].toString())}};
         int last=0;QMap<QString,QMap<QString,int>> scores;
+        QMap<QString,QMap<int,QSet<QString>>> samples;
+        for(const auto &field:VersionPolicy::fields)
+            selected["global_"+field]=lib->prefs.value("tracking/default/"+field);
         for(const auto &item:std::as_const(lib->library)){
             const auto r=lib->decorate(item.toMap());
             auto c=r["ep"].toString();
             if(r["groupId"]!=group||r.contains("extraKind")||r["omitted"].toBool()||c.mid(1).section("E",0,0).toInt()!=season)continue;
             last=qMax(last,c.section('E',1).toInt());
+            if(r["downloadSource"].toBool()||r["temporaryVersion"].toBool())continue;
             const auto tag=decode(QFileInfo(r["path"].toString()).fileName());
             for(QString k:{"team","quality","sub","codec"}){
                 auto val=tag[k].toString();
-                if(!val.isEmpty()&&!val.endsWith("未知")&&val!="其他发布")++scores[k][val];
+                if(!val.isEmpty()&&!val.endsWith("未知")&&val!="其他发布")samples[k][c.section('E',1).toInt()].insert(val);
             }
         }
+        for(auto k:samples.keys())for(const auto &values:samples[k])if(values.size()==1)++scores[k][*values.cbegin()];
         for(const auto &k:scores.keys()){
             int best=0;for(const auto &value:scores[k].keys())if(scores[k][value]>best){
                 best=scores[k][value];selected["prefer_"+k]=value;
             }
+        }
+        for(const auto &k:scores.keys()){
+            auto val=selected["prefer_"+k].toString();
+            if(scores[k][val]>=3&&scores[k][val]*4>=samples[k].size()*3)selected["stable_"+k]=val;
         }
         selected["from"]=qMin(9999,last+1);
         notify();return true;
@@ -180,6 +201,15 @@ QVariantMap Tracker::optionsFor(QVariantMap opts)const{
     const auto term=cleanTerm(opts["term"].toString());
     if(rule.isEmpty()||term.isEmpty())return {};
     rule["term"]=term;
+    rule["strategy"]=qBound(0,opts.value("strategy",0).toInt(),2);
+    rule["hours"]=qBound(0,opts.value("hours",12).toInt(),720);
+    for(auto flag:{"only","weekly","trash","checkExisting"})rule[flag]=opts[flag].toBool();
+    for(const auto &k:VersionPolicy::fields){
+        rule["target_"+k]=opts["target_"+k].toString().simplified().left(55);
+        rule["global_"+k]=lib->prefs.value("tracking/default/"+k);
+    }
+    rule["teamAliases"]=opts["teamAliases"].toString().left(240).split(QRegularExpression("[,， ]+"),Qt::SkipEmptyParts);
+    rule["locks"]=opts["locks"].toString().left(512).split(QRegularExpression("[,， ]+"),Qt::SkipEmptyParts);
     for(QString field:{"team","quality","sub","codec"})rule[field]=opts[field].toString().simplified().left(55);
     rule["from"]=qBound(1,opts["from"].toInt(),9999);
     rule["until"]=qBound(0,opts["until"].toInt(),9999);
@@ -192,6 +222,8 @@ void Tracker::save(QVariantMap opts){
     if(rule.isEmpty()){message="请核对搜索词及起止集数";notify();return;}
     if(lib->requireMediaRoot().isEmpty()){message="请先选择媒体库目录";notify();return;}
     if(!panel||lib->quitting||lib->draining)return;
+    if(opts["asDefault"].toBool())for(auto k:VersionPolicy::fields)lib->prefs.setValue("tracking/default/"+k,rule["target_"+k]);
+    rule["nextWeekly"]=0;rule.remove("checkExisting");
     rule["enabled"]=true;rule["next"]=0;rule["status"]="等待自动检查";
     store(rule);offers.clear();
     message="自动下载已开启，每 60 分钟检查一次。仅下载符合条件的新集。";
@@ -226,10 +258,13 @@ bool Tracker::allowed()const{
 }
 void Tracker::poll(){
     if(working()||!allowed()||panel)return;
+    reconcile();
     const auto now=QDateTime::currentSecsSinceEpoch();
     for(const auto &key:keys()){
         auto rule=saved(key);
         if(!rule["enabled"].toBool()||rule["next"].toLongLong()>now)continue;
+        for(const auto &field:VersionPolicy::fields)
+            rule["global_"+field]=lib->prefs.value("tracking/default/"+field);
         if(!scanned){
             if(lib->foreground||lib->scanOnStartup())lib->scan();
             return;
@@ -287,6 +322,12 @@ void Tracker::finishSearch(){
     auto have=occupied(job,true);
     if(automatic)for(const auto &v:job["queued"].toList())have.insert(v.toInt());
     QMap<int,QVariantMap> best;
+    const auto now=QDateTime::currentSecsSinceEpoch();
+    const int strategy=job["strategy"].toInt();
+    const bool history=job["checkExisting"].toBool()||(automatic&&job["weekly"].toBool()&&job["nextWeekly"].toLongLong()<=now);
+    auto timeline=job["timeline"].toMap();
+    QSet<int> previews;
+    const auto locked=job["locks"].toStringList();
     QSet<QString> seen;
     for(const auto &value:std::as_const(raw)){
         const auto row=value.toMap();
@@ -298,17 +339,44 @@ void Tracker::finishSearch(){
         if(src.startsWith("magnet:?",Qt::CaseInsensitive)){
             if(src.size()>8192||download::identity(src).isEmpty())continue;
         }else if(!url.isValid()||url.scheme()!="https"||url.host().isEmpty()||!url.userInfo().isEmpty())continue;
-        auto p=decode(title,row["author"].toString());
+        auto identity=download::identity(src);
+        if(identity.isEmpty())identity=pathKey(src);
+        if(seen.contains(identity)||job["ignored"].toStringList().contains(identity))continue;
+        auto p=decode(title,strategy?QString():row["author"].toString());
         p["providerId"]=row["providerId"];
         const int n=p["episode"].toInt();
         if(!p["year"].toString().isEmpty()&&!job["year"].toString().isEmpty()&&p["year"]!=job["year"])continue;
-        if(!eligible(p)||p["season"].toInt()!=season||!sameTitle(job,p)||have.contains(n)
-           ||(until&&n>until)||(automatic&&n<job["from"].toInt()))continue;
+        const auto number=QString::number(n);
+        if(!eligible(p)||p["season"].toInt()!=season||!sameTitle(job,p)||locked.contains(number)||
+           (until&&n>until)||!VersionPolicy::matches(job,p,true))continue;
+        const bool replace=have.contains(n);
+        auto record=timeline[number].toMap();
+        QVariantMap old;
+        if(replace){
+            if(!strategy||record["finished"].toBool()||record["pending"].toBool()||!VersionPolicy::matches(job,p,false))continue;
+            if(!history&&(!record["early"].toBool()||record["next"].toLongLong()>now||!VersionPolicy::interval(record["first"].toLongLong(),now)))continue;
+            old=currentFile(job,n);
+            if(old.isEmpty()||VersionPolicy::matches(job,decode(QFileInfo(old["path"].toString()).fileName()),false))continue;
+            if(automatic){
+                if(lib->state("busy").toBool()||!lib->workers.isEmpty())continue;
+                if(!record["early"].toBool()||download::identity(src).isEmpty()||
+                   p["team"].toString().isEmpty()||p["team"]=="其他发布"||
+                   (!row["author"].toString().isEmpty()&&row["author"]!=p["team"])){
+                    previews.insert(n);continue;
+                }
+            }
+        }else if((automatic&&n<job["from"].toInt())||job["checkExisting"].toBool())continue;
+        const bool preferred=strategy&&VersionPolicy::matches(job,p,false);
+        if(strategy&&!record.contains("first")){
+            record["first"]=now;timeline[number]=record;
+        }
+        if(automatic&&!VersionPolicy::mayFetch(strategy,preferred,job["only"].toBool(),job["hours"].toInt(),
+                                             record["first"].toLongLong(),now))continue;
         int score=0;
         QStringList why,summary;
         for(QString k:{"team","quality","sub","codec"}){
-            auto want=job[k].toString(),got=p[k].toString();
-            if(!want.isEmpty()&&want.compare(got,Qt::CaseInsensitive)){score=-1;break;}
+            auto got=p[k].toString();
+            if(strategy&&got==VersionPolicy::target(job,k))score+=k=="sub"?800:k=="team"?400:k=="quality"?200:100;
             if(got.isEmpty())continue;
             summary<<got;
             if(got==job["prefer_"+k].toString()){
@@ -317,17 +385,41 @@ void Tracker::finishSearch(){
             }
         }
         if(score<0)continue;
-        seen.insert(src);
+        if(preferred){score+=5000;why<<"符合首选";}
+        seen.insert(identity);
         auto seeds=qMax(0,row["seeds"].toInt());
         score+=qMin(15,seeds)+(url.scheme()=="magnet"?2:0);
         if(best.contains(n)&&best[n]["score"].toInt()>=score)continue;
         if(why.isEmpty())why<<"片名与季集匹配";
         if(seeds)why<<QString("%1 做种").arg(seeds);
-        best[n]={{"episode",n},{"code",code(season,n)},{"title",title},{"summary",summary.join(" · ")},
+        auto size=row["size"].toString();
+        if(replace){
+            why.prepend("当前 "+QFileInfo(old["path"].toString()).fileName()+" → 首选 · 保留旧件");
+            const auto bytes=old["bytes"].toLongLong();
+            if(bytes>0)why<<QString("旧件 %1，回收站仍占空间").arg(QLocale().formattedDataSize(bytes));
+        }
+        best[n]={{"replace",replace},{"before",old},{"preferred",preferred},{"identity",identity},{"size",size},
+                 {"episode",n},{"code",code(season,n)},{"title",title},{"summary",summary.join(" · ")},
                  {"source",src},{"why",why.join(" · ")},{"score",score}};
     }
     raw.clear();
-    for(const auto &row:std::as_const(best))offers<<row;
+    if(strategy){
+        for(auto key:timeline.keys()){
+            auto t=timeline[key].toMap();
+            if(t["early"].toBool()&&!t["finished"].toBool()&&t["next"].toLongLong()<=now){
+                t["next"]=now+VersionPolicy::interval(t["first"].toLongLong(),now);timeline[key]=t;
+            }
+        }
+        job["timeline"]=timeline;
+        if(automatic){
+            auto rule=saved(job["id"].toString());rule["timeline"]=timeline;
+            if(history)rule["nextWeekly"]=now+7*86400;
+            store(rule);
+        }
+    }
+    for(bool replacement:{false,true})for(const auto &row:std::as_const(best))
+        if(row["replace"].toBool()==replacement)offers<<row;
+    if(!previews.isEmpty())job["reviewCount"]=previews.size();
     if(offers.isEmpty()){done("未找到符合条件且尚未入库或排队的单集");return;}
     if(!automatic){
         plan=job;
@@ -356,7 +448,8 @@ void Tracker::enqueue(QVariantList indexes){
         if(!ok||i<0||i>=offers.size())continue;
         auto item=offers.at(i).toMap();
         int n=item["episode"].toInt();
-        if(reserved.contains(n))continue;
+        if(reserved.contains(n)&&!item["replace"].toBool())continue;
+        if(item["replace"].toBool()&&currentFile(job,n)!=item["before"].toMap())continue;
         reserved.insert(n);batch<<item;
         if(batch.size()>=24)break;
     }
@@ -416,15 +509,44 @@ QJsonArray Tracker::safeSelection(const QVariantList &files,int episode){
 void Tracker::submit(QVariantMap item,QString torrentPath){
     auto id=job["id"].toString();
     const int n=item["episode"].toInt();
+    const bool swap=item["replace"].toBool();
+    const auto number=QString::number(n);
     if(lib->quitting||lib->draining||(automatic&&(!allowed()||!saved(id)["enabled"].toBool()))||
-       occupied(job,true).contains(n)){++errors;return;}
+       (!swap&&occupied(job,true).contains(n))){++errors;return;}
+    if(swap){
+        const auto rule=saved(id);
+        if(rule["locks"].toStringList().contains(number)||rule["ignored"].toStringList().contains(item["identity"].toString())||
+           rule["timeline"].toMap()[number].toMap()["pending"].toBool()){++errors;return;}
+        auto current=currentFile(job,n);
+        if(current.isEmpty()||current!=item["before"].toMap()||!item["preferred"].toBool()||
+           lib->fileInUse(current["path"].toString())||lib->state("busy").toBool()||
+           !lib->installed("organize")||!lib->prefs.value("sort/auto",true).toBool()||lib->prefs.value("sort/mode")=="index"||
+           !saved(id)["enabled"].toBool()||saved(id)["strategy"]!=job["strategy"]){++errors;return;}
+        const auto available=QStorageInfo(lib->prefs.value("sort/default").toString()).bytesAvailable();
+        auto reserve=lib->prefs.value("sort/reserve",0).toLongLong()*1024*1024*1024;
+        if(available<reserve+2*current["bytes"].toLongLong()){++errors;return;}
+    }
     const auto old=lib->tasks.size();
     lib->addJob(torrentPath.isEmpty(),torrentPath.isEmpty()?item["source"].toString():torrentPath,
-                item["title"].toString(),id+"/"+QString::number(n));
+                item["title"].toString(),id+"/"+number+(swap?"/upgrade":""));
     if(lib->tasks.size()<=old){++errors;return;}
     ++added;
     if(!saved(id).isEmpty()){
         auto rule=saved(id);
+        if(job["strategy"].toInt()){
+            auto timeline=rule["timeline"].toMap();
+            auto t=timeline[number].toMap();
+            if(!t.contains("first"))t["first"]=QDateTime::currentSecsSinceEpoch();
+            if(swap){
+                auto prior=item["before"].toMap();
+                t["pending"]=true;t["oldId"]=prior["ident"];t["sample"]=prior["sample"];
+                t["modified"]=prior["modified"];t["oldPath"]=prior["path"];
+            }else{
+                t["early"]=!item["preferred"].toBool();t["finished"]=item["preferred"].toBool();
+                t["next"]=QDateTime::currentSecsSinceEpoch()+3600;
+            }
+            timeline[number]=t;rule["timeline"]=timeline;
+        }
         auto history=rule["queued"].toList();
         if(!history.contains(n))history.append(n);rule["queued"]=history;store(rule);
     }
@@ -434,8 +556,10 @@ void Tracker::done(QString note){
     if(automatic){
         auto rule=saved(job["id"].toString());
         if(!rule.isEmpty()){
+            if(job["reviewCount"].toInt())note+=QString(" · %1 集待确认，请用「检查已有版本」查看").arg(job["reviewCount"].toInt());
             rule["status"]=note;
-            rule["next"]=QDateTime::currentSecsSinceEpoch()+3600;
+            rule["failures"]=succeeded?0:qMin(4,rule["failures"].toInt()+1);
+            rule["next"]=QDateTime::currentSecsSinceEpoch()+3600*(1<<rule["failures"].toInt());
             store(rule);
             if(added)emit lib->toast(rule["title"].toString()+" · "+note,true);
         }
@@ -443,4 +567,173 @@ void Tracker::done(QString note){
     }
     message=note;
     pending=0;automatic=false;job.clear();raw.clear();requests.clear();notify();
+}
+
+QVariantMap Tracker::currentFile(const QVariantMap &rule,int episode)const{
+    QVariantMap result;
+    const auto ep=code(rule["season"].toInt(),episode);
+    for(auto v:std::as_const(lib->library)){
+        auto r=lib->decorate(v.toMap());
+        if(!VersionPolicy::regular(r)||r["ep"]!=ep||r["groupId"]!=rule["group"])continue;
+        if(!result.isEmpty()||lib->prefs.value("items/"+r["ident"].toString()+"/hidden").toBool())return {};
+        result=r;
+    }
+    return result;
+}
+void Tracker::batchCheck(){
+    if(working())return;
+    for(auto key:keys()){
+        auto rule=saved(key);
+        if(!rule["enabled"].toBool()||!rule["weekly"].toBool())continue;
+        rule["nextWeekly"]=0;rule["next"]=0;store(rule);
+    }
+    message="仅已勾选每周检查的季将在关闭面板后分批检查";notify();
+}
+void Tracker::ignore(int index){
+    if(working()||index<0||index>=offers.size())return;
+    auto rule=saved(selected["id"].toString());
+    if(rule.isEmpty())return;
+    auto ignored=rule["ignored"].toStringList();
+    ignored<<offers.takeAt(index).toMap()["identity"].toString();
+    rule["ignored"]=ignored;store(rule);notify();
+}
+void Tracker::undoVersion(QString key,int n){
+    auto rule=saved(key);auto all=rule["timeline"].toMap();
+    auto t=all[QString::number(n)].toMap();
+    const auto old=t["oldPath"].toString();
+    if(!t["switched"].toBool()||lib->fileInUse(old)||!QFileInfo(old).isFile()||t["cleaning"].toBool())return;
+    if(t["recycled"].toBool()||fileStamp(old).modified!=t["modified"].toLongLong()||
+       lib->prefs.value("retired/"+t["oldId"].toString())!=t["sample"])return;
+    for(const auto id:lib->tasks.keys()){
+        if(lib->tasks[id]["episodeKey"]==key+"/"+QString::number(n)){
+            lib->tasks[id].remove("replaced");lib->saveJob(id);break;
+        }
+    }
+    lib->prefs.remove("preferred/"+t["newId"].toString());
+    lib->prefs.setValue("preferred/"+t["oldId"].toString(),t["sample"]);
+    lib->prefs.remove("retired/"+t["oldId"].toString());
+    t["switched"]=false;t["finished"]=true;
+    all[QString::number(n)]=t;rule["timeline"]=all;store(rule);
+    message="已恢复旧版本，保留两份文件";lib->render();emit lib->downloadsChanged();notify();
+}
+// A completed torrent is only a candidate. Wait for the organizer's exact
+// source-to-target mapping and a fresh, probed scan before changing defaults.
+void Tracker::reconcile(){
+    if(!allowed()||lib->state("busy").toBool()||!scanned)return;
+    auto now=QDateTime::currentSecsSinceEpoch();
+    QHash<QString,QVariantMap> byPath;
+    for(auto v:std::as_const(lib->library)){
+        auto r=v.toMap();byPath[r["path"].toString()]=r;
+    }
+    for(const auto &key:keys()){
+        auto rule=saved(key);
+        if(!rule["enabled"].toBool()||!rule["strategy"].toInt())continue;
+        for(const auto &field:VersionPolicy::fields)
+            rule["global_"+field]=lib->prefs.value("tracking/default/"+field);
+        auto all=rule["timeline"].toMap();
+        for(auto number:all.keys()){
+            auto t=all[number].toMap();
+            if(rule["locks"].toStringList().contains(number)||(!t["pending"].toBool()&&!t["switched"].toBool()))continue;
+            const auto base=key+"/"+number;
+            int first=0,upgrade=0;
+            for(auto it=lib->tasks.cbegin();it!=lib->tasks.cend();++it){
+                if(it.value()["episodeKey"]==base)first=it.key();
+                if(it.value()["episodeKey"]==base+"/upgrade")upgrade=it.key();
+            }
+            const auto old=t["oldPath"].toString();
+            auto next=lib->tasks.value(upgrade);
+            auto videos=next["videoPaths"].toObject();
+            if(!upgrade||!next["complete"].toBool()||!next["organized"].toBool()||videos.size()!=1||
+               next["manualFiles"].toBool()||lib->workers.contains(upgrade)||lib->workers.contains(first))continue;
+            auto path=videos.constBegin().value().toString();
+            if(path.isEmpty()||old==path||!byPath.contains(old)||!byPath.contains(path)||lib->fileInUse(path)||lib->fileInUse(old))continue;
+            const auto a=lib->decorate(byPath[old]),b=lib->decorate(byPath[path]);
+            const auto tag=decode(QFileInfo(path).fileName());
+            auto requirement=rule["sub"].toString();
+            if(requirement.isEmpty())requirement=VersionPolicy::target(rule,"sub");
+            const auto oldId=a["ident"].toString(),newId=b["ident"].toString();
+            if(a["ident"]!=t["oldId"]||a["modified"]!=t["modified"]||a["sample"]!=t["sample"]||
+               a["groupId"]!=rule["group"]||a["ep"]!=code(rule["season"].toInt(),number.toInt())||
+               !VersionPolicy::matches(rule,tag,true)||!VersionPolicy::matches(rule,tag,false)||
+               !VersionPolicy::comparable(a,b,requirement)||!relatedFiles(old).isEmpty()||
+               lib->prefs.value("items/"+oldId+"/hidden").toBool()||lib->prefs.value("items/"+newId+"/hidden").toBool()){
+                if(t["pending"].toBool()&&!t["review"].toBool()){
+                    t["review"]=true;all[number]=t;rule["timeline"]=all;
+                    rule["status"]="版本、时长、音轨或字幕无法核实，保留旧版待确认";store(rule);
+                }
+                continue;
+            }
+            const auto stamp=fileStamp(old),fresh=fileStamp(path);
+            if(!stamp.links||!fresh.links||stamp.modified!=a["modified"].toLongLong()||fresh.modified!=b["modified"].toLongLong())continue;
+            const auto source=lib->tasks.value(first);
+            const auto originals=source["videoPaths"].toObject();
+            auto single=[&](int task,const QString &file,const FileStamp &stamp){
+                auto job=lib->tasks.value(task);
+                const auto files=QJsonDocument::fromJson(download::readFile(lib->home+"/tasks/"+QString::number(task)+"/payload.json",32*1024*1024)).array();
+                if(files.size()!=1||job["filePairs"].toObject().size()!=1||job["owner"].toString().isEmpty()||
+                   !job["organized"].toBool()||job["manualFiles"].toBool()||job["selected"].toArray().size()!=1)return false;
+                bool unknown=false;
+                const auto cache=lib->pairedCache(file,&unknown);
+                const auto entry=files.first().toArray();
+                return !unknown&&!cache.isEmpty()&&job["filePairs"].toObject().contains(cache)&&entry.size()==3&&
+                    entry.at(0)==job["selected"].toArray().first()&&entry.at(2).toInteger(-1)==stamp.bytes&&
+                    cache==job["path"].toString()+"/"+QDir::fromNativeSeparators(entry.at(1).toString())&&
+                    stamp.links==2&&fileStamp(cache)==stamp;
+            };
+            if(!single(upgrade,path,fresh)||!relatedFiles(path).isEmpty()){
+                if(!t["review"].toBool()){
+                    t["review"]=true;all[number]=t;rule["timeline"]=all;
+                    rule["status"]="新版为独立副本、包含附属文件或归属待确认，保留原版";store(rule);
+                }
+                continue;
+            }
+            const bool owned=first&&single(first,old,stamp)&&t["early"].toBool()&&source["complete"].toBool()&&source["staged"].toBool()&&
+                !source["manualFiles"].toBool()&&originals.size()==1&&originals.constBegin().value().toString()==old&&
+                !source["owner"].toString().isEmpty()&&source["selected"].toArray().size()==1;
+            if(!owned||source["seed"].toBool()||next["seed"].toBool()){
+                if(!t["review"].toBool()){
+                    t["review"]=true;all[number]=t;rule["timeline"]=all;
+                    rule["status"]="新版本已入库，旧件归属不满足自动切换条件，请人工核对";store(rule);
+                }
+                continue;
+            }
+            if(t["pending"].toBool()){
+                t["pending"]=false;t["finished"]=true;t["switched"]=true;t["newId"]=b["ident"];
+                t["switchedAt"]=now;t["newSample"]=b["sample"];t["newModified"]=b["modified"];
+                t["retire"]=owned&&rule["trash"].toBool();
+                t["review"]=false;
+                rule["status"]=QString("第 %1 集已换版 · 旧件 %2 · ").arg(number,QLocale().formattedDataSize(stamp.bytes))+
+                    (t["retire"].toBool()?"保留 7 天后送回收站":"保留原件，可撤销");
+                all[number]=t;rule["timeline"]=all;store(rule);
+                if(lib->prefs.status()!=QSettings::NoError)return;
+                for(auto field:{"favorite","seen","later","played"}){
+                    auto from="items/"+oldId+"/"+field,to="items/"+newId+"/"+field;
+                    if(lib->prefs.contains(from)&&!lib->prefs.contains(to))lib->prefs.setValue(to,lib->prefs.value(from));
+                }
+                lib->prefs.setValue("preferred/"+newId,b["sample"]);
+                if(owned){
+                    lib->prefs.setValue("retired/"+oldId,a["sample"]);
+                    lib->tasks[first]["replaced"]=true;lib->saveJob(first);
+                }
+                lib->prefs.sync();lib->render();emit lib->downloadsChanged();notify();
+                continue;
+            }
+            if(!owned||!t["retire"].toBool()||!rule["trash"].toBool()||t["cleaning"].toBool()||
+               now-t["switchedAt"].toLongLong()<604800||b["sample"]!=t["newSample"]||b["modified"]!=t["newModified"]||
+               lib->prefs.value("preferred/"+newId)!=b["sample"]||lib->prefs.value("retired/"+oldId)!=a["sample"])continue;
+            bool unknown=false;
+            const auto cache=lib->pairedCache(old,&unknown);
+            if(unknown||cache.isEmpty()||cache!=originals.constBegin().key()||stamp.links!=2||fileStamp(cache)!=stamp||
+               !relatedFiles(cache).isEmpty()||lib->fileInUse(cache)||!lib->cleaning.isEmpty()||lib->removals.contains(first))continue;
+            // Durable intent first. Interrupted cleanup always requires manual review.
+            t["cleaning"]=true;all[number]=t;rule["timeline"]=all;store(rule);
+            if(lib->prefs.status()!=QSettings::NoError)return;
+            if(fileStamp(old)==stamp&&fileStamp(cache)==stamp&&QFile::moveToTrash(cache)&&
+               fileStamp(old).inode==stamp.inode&&fileStamp(old).modified==stamp.modified&&QFile::moveToTrash(old)){
+                t["cleaning"]=false;t["retire"]=false;t["recycled"]=true;all[number]=t;rule["timeline"]=all;
+                rule["status"]="旧件已送回收站，预计可回收 "+QLocale().formattedDataSize(stamp.bytes)+"，实际释放量以清空后为准";
+            }else rule["status"]="旧件清理中断，请人工检查回收站与文件";
+            store(rule);lib->scan();notify();return;
+        }
+    }
 }

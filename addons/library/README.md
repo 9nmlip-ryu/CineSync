@@ -1,6 +1,6 @@
 # 影视库原生模组
 
-CineSync v1.3.2，Windows x64，模组版本 1.2.2。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
+CineSync v1.4.0，Windows x64，模组版本 1.3.0。界面和规则随 provider.dll 的 Qt 资源系统交付，CineSyncTransfer.exe 及其 UCRT64 运行库位于同一签名包的 addon/worker 目录。安装和更新使用一个 library.csaddon。下载引擎沿用 [1.0.2 版本](RELEASE-1.0.2.md)。
 
 1.1.2 改进附加内容和跨年份归组，并通过宿主的 media.catalogue 与 media.play 传递作品编号及规范化别名。开启自动图片和 Wikidata 查询后，模组按作品编号或已解析的中文片名查找元数据，向外部服务发送的查询不含文件路径。IMDb 编号使用 [P345](https://www.wikidata.org/wiki/Property:P345)，TMDB 电影和剧集分别使用 [P4947](https://www.wikidata.org/wiki/Property:P4947) 和 [P4983](https://www.wikidata.org/wiki/Property:P4983)。本地 titles.ini 缓存命中 90 天，无唯一结果 3 天。网络失败不写识别结果，已手动修正的文件优先。
 
@@ -53,13 +53,13 @@ python ./addons/library/tools/prepare-transfer.py --fetch
 
 ## 打包与更新
 
-发布版本在本目录 CMakeLists.txt 的 project 中维护。版本三段各为 0 至 999，serial 必须严格递增。自 1.2.0 起，三段版本按千进制合并后乘 100，再加构建修订号 CINESYNC_LIBRARY_REVISION（默认 0，范围 0 至 99）。同一版本重签不同内容时必须递增修订号。1.0.1 用于架构迁移验收，1.0.2 用于下载器更新。1.0.3 用于运行模式与界面回收。1.0.4 用于侧栏任务状态和快捷操作。1.0.5 用于电影搜索、同名版本与附加视频。1.0.6 用于作品识别、手动归类及下载提醒。1.1.0 用于季集识别和追更。1.1.1 用于列表刷新修复。1.2.0 加入追番日历、观看状态和共同观看记录。1.2.1 修复字幕窗口关闭或切换时可能发生的崩溃。下次签名从 1.2.2 起，同步填写 notes/版本号.txt，使用不超过 500 个字符的纯文本。
+发布版本在本目录 CMakeLists.txt 的 project 中维护。版本三段各为 0 至 999，serial 必须严格递增。自 1.2.0 起，三段版本按千进制合并后乘 100，再加构建修订号 CINESYNC_LIBRARY_REVISION（默认 0，范围 0 至 99）。同一版本重签不同内容时必须递增修订号。1.0.1 用于架构迁移验收，1.0.2 用于下载器更新。1.0.3 用于运行模式与界面回收。1.0.4 用于侧栏任务状态和快捷操作。1.0.5 用于电影搜索、同名版本与附加视频。1.0.6 用于作品识别、手动归类及下载提醒。1.1.0 用于季集识别和追更。1.1.1 用于列表刷新修复。1.2.0 加入追番日历、观看状态和共同观看记录。1.2.1 修复字幕窗口关闭或切换时可能发生的崩溃。1.3.0 加入网页分集和本地版本偏好。签名前同步填写 notes/版本号.txt，使用不超过 500 个字符的纯文本。
 
 以下示例供下一次发布使用。先将 CMakeLists.txt 更新到未签过的新版本，再使用现有发布者的本地 DPAPI 密钥，输出选空目录。环境变量只传文件路径。不要将私钥文件放在源码、模组包、安装目录或发布目录。
 
 ```powershell
 $dev=(Resolve-Path ../Dev).Path
-$out="$dev/releases/library-1.2.2"
+$out="$dev/releases/library-1.3.0"
 ./addons/library/tools/build.ps1 -DevDir $dev -OutputDirectory $out -KeyFile $env:CINESYNC_LIBRARY_KEYFILE
 node tools/check-bundle.mjs "$out/library.csaddon"
 ```
@@ -72,7 +72,7 @@ node tools/check-bundle.mjs "$out/library.csaddon"
 
 ## 测试
 
-独立构建运行十项 CTest，另测本地任务、回环磁力元数据和队列。用 -CheckCache 加测硬链接与副本保护，临时目录必须允许创建硬链接。测试使用模拟媒体、临时资料和回环服务。不要在真实资料目录运行测试。下面的 $baseline 指向已通过签名和清单校验的 1.0.0 引擎，旁边应有对应的六个运行库。
+独立构建运行十五项 CTest，另测本地任务、回环磁力元数据和队列。用 -CheckCache 加测硬链接与副本保护，临时目录必须允许创建硬链接。测试使用模拟媒体、临时资料和回环服务。不要在真实资料目录运行测试。下面的 $baseline 指向已通过签名和清单校验的 1.0.0 引擎，旁边应有对应的六个运行库。
 
 ```powershell
 $dev=(Resolve-Path ../Dev).Path
@@ -96,10 +96,10 @@ $env:QT_QUICK_BACKEND="software"
 & "$cm/ctest.exe" --test-dir $hostBuild --output-on-failure
 ```
 
-跨版本验收使用预先构建的 WorkspaceUpgrade.exe，通过生产模组管理器在临时资料中加载签名包。$installedPath 指向 v1.2.2 正式 ZIP 的全新解压副本，$out 指向已签名的交付目录。accept.ps1 校验原始清单和包内文件，运行 19 个步骤并比对全部 241 个安装文件。此流程只使用公钥，测试中的破坏性改动仅作用于隔离副本。
+跨版本验收使用预先构建的 WorkspaceUpgrade.exe，通过生产模组管理器在临时资料中加载签名包。$installedPath 指向含旧版影视库的正式 ZIP 全新解压副本，$out 指向新版签名包目录。$expectedManifest 指向可信的原版文件清单，每行依次为 SHA-256、两个空格和相对安装根目录的 Windows 路径。accept.ps1 校验清单和包内文件，运行 19 个步骤并复核安装文件。测试仅使用隔离副本。
 
 ```powershell
-./addons/library/tools/accept.ps1 -Install $installedPath -HostBuild $hostBuild -DevDir $dev -Scratch "$dev/accept-$([guid]::NewGuid())" -PackageDir $out
+./addons/library/tools/accept.ps1 -Install $installedPath -HostBuild $hostBuild -DevDir $dev -Scratch "$dev/accept-$([guid]::NewGuid())" -PackageDir $out -ExpectedManifest $expectedManifest
 ```
 
 ## 数据与恢复

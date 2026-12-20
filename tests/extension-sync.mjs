@@ -89,7 +89,7 @@ async function run(path,expected){
   writeFileSync(join(ext,'background.js'),'('+worker.toString()+')('+JSON.stringify(base)+');');
   const before=steps.length;
   const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
-    '--disable-sync','--disable-background-networking','--autoplay-policy=no-user-gesture-required',
+    '--disable-sync','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--autoplay-policy=no-user-gesture-required',
     '--user-data-dir='+join(ext,'..',path.replace(/\W/g,'')+'-profile'),
     '--disable-extensions-except='+ext,'--load-extension='+ext,'--remote-debugging-pipe','chrome://extensions/'],{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
   try{

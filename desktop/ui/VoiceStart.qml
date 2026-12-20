@@ -9,8 +9,8 @@ Flickable {
     boundsBehavior:Flickable.StopAtBounds
     ScrollBar.vertical:Scroll {}
     readonly property var info:voice.info
-    readonly property var servers:voice.profiles.slice().sort((a,b)=>Number(b.recent)-Number(a.recent))
-    readonly property bool locked:info.busy||info.passwordNeeded||!!info.pending
+    readonly property var servers:voice.profiles.filter(p=>!info.syncOnly||!info.connected||p.address.toLowerCase()!==info.host.toLowerCase()||Number(p.port)!==Number(info.port)).sort((a,b)=>Number(b.recent)-Number(a.recent))
+    readonly property bool locked:!info.connected&&info.busy||info.passwordNeeded||!!info.pending
     property bool temporary:false
     readonly property string target:temporary?"":(servers.find(p=>p.address.toLowerCase()===info.host.toLowerCase()&&Number(p.port)===Number(info.port))?.id||"")
     readonly property bool issue:!info.connected&&(locked||!!info.notice&&info.notice!=="已断开")
@@ -33,10 +33,10 @@ Flickable {
             if(start.locked&&!current)return
             if(pending)voice.trust(start.info.pending)
             else if(busy)return
-            else if(verify)voice.retryPassword(secret.text)
+            else if(verify){voice.retryPassword(secret.text);voice.credentialChoice(server.id||"",remember.checked)}
             else if(manual){
                 start.temporary=true
-                voice.enter(address.text,Number(port.text),nick.text,secret.text)
+                voice.enter(address.text,Number(port.text),nick.text,secret.text);voice.credentialChoice("",remember.checked)
             }else{
                 start.temporary=false
                 voice.server("join",server.id)
@@ -54,9 +54,10 @@ Flickable {
         Field {
             id:secret;visible:(login.manual||login.verify)&&!login.pending&&!login.busy
             Layout.fillWidth:true;echoMode:TextInput.Password
-            placeholderText:login.verify?(start.info.identityRejected?"用户密码（使用证书时留空）":"服务器密码"):"服务器密码（可选，不保存）"
+            placeholderText:login.verify?(start.info.identityRejected?"用户密码（使用证书时留空）":"服务器密码"):"服务器密码（可选）"
             onAccepted:login.connectNow()
         }
+        CheckBox {id:remember;visible:secret.visible;text:"在此设备记住密码";palette.windowText:Theme.ink}
         Txt {
             visible:login.current&&!!text;Layout.fillWidth:true;wrapMode:Text.WrapAnywhere
             text:login.pending?"请核对服务器证书 SHA-256\n"+start.info.pending:start.info.notice
@@ -85,6 +86,7 @@ Flickable {
         Layout.fillWidth:true;Layout.fillHeight:true
         implicitHeight:Math.max(hero?100:148,box.implicitHeight+34)
         border.color:active?Theme.accent:Theme.stroke
+        Behavior on border.color {ColorAnimation {duration:Theme.motion}}
         gradient:Gradient {
             orientation:Gradient.Horizontal
             GradientStop {position:0;color:Theme.card}
@@ -142,7 +144,20 @@ Flickable {
     }
     ColumnLayout {
         id:cards;y:24;x:width<460?14:28;width:Math.max(1,start.width-(start.width<516?28:56));spacing:18
-        Loader {active:!start.servers.length;visible:active;Layout.fillWidth:true;sourceComponent:temp}
+        Card {
+            visible:start.info.syncOnly&&start.info.connected
+            Layout.fillWidth:true;implicitHeight:96
+            RowLayout {
+                anchors.fill:parent;anchors.margins:18
+                ColumnLayout {
+                    Layout.fillWidth:true
+                    Txt {text:"当前同步频道 · 仅观影";color:Theme.dim}
+                    Txt {text:start.info.title+" / "+start.info.room;font.bold:true;Layout.fillWidth:true;elide:Text.ElideRight}
+                }
+                Btn {text:"闭麦加入语音";kind:"primary";onClicked:voice.setAudioEnabled(true)}
+            }
+        }
+        Loader {active:!start.servers.length&&!start.info.connected;visible:active;Layout.fillWidth:true;sourceComponent:temp}
         Repeater {
             model:start.servers.slice(0,1)
             ServerCard {required property var modelData;server:modelData;hero:true}

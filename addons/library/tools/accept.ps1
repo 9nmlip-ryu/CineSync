@@ -1,7 +1,8 @@
 # Run in PowerShell 7 on Windows. Never use a live user profile.
 param([Parameter(Mandatory)][string]$Install,[Parameter(Mandatory)][string]$HostBuild,
       [Parameter(Mandatory)][string]$Scratch,[Parameter(Mandatory)][string]$PackageDir,
-      [Parameter(Mandatory)][string]$DevDir)
+      [Parameter(Mandatory)][string]$DevDir,
+      [Parameter(Mandatory)][string]$ExpectedManifest)
 $ErrorActionPreference='Stop'
 $source=Split-Path -Parent $PSScriptRoot
 $repo=[IO.Path]::GetFullPath("$source/../..")
@@ -40,6 +41,15 @@ New-Item -ItemType Directory $update|Out-Null
 foreach($file in 'library.csaddon','library.json','SHA256SUMS.txt'){
     Copy-Item -LiteralPath "$inputDir/$file" -Destination "$update/$file"
 }
+$seed="$Install/app/addons/library.csaddon"
+& node "$repo/tools/check-bundle.mjs" $seed
+if($LASTEXITCODE){throw 'Seed signature or payload verification failed'}
+$oldBytes=[IO.File]::ReadAllBytes($seed)
+$oldLength=[Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($oldBytes,4))
+$oldHeader=[Text.Encoding]::UTF8.GetString($oldBytes,8,$oldLength)|ConvertFrom-Json
+$oldDoc=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($oldHeader.body))|ConvertFrom-Json
+$oldVersion=[string]$oldDoc.version
+if($oldVersion -notmatch '^\d+\.\d+\.\d+$' -or $oldDoc.platform -ne 'win-x64'){throw 'Expected a Windows seed'}
 & node "$repo/tools/check-bundle.mjs" "$update/library.csaddon"
 if($LASTEXITCODE){throw 'Bundle signature or payload verification failed'}
 $sums=Get-Content -LiteralPath "$update/SHA256SUMS.txt"
@@ -52,13 +62,14 @@ $json=[Text.Encoding]::UTF8.GetString($package,8,$length)
 if($json -cne [IO.File]::ReadAllText("$update/library.json")){throw 'Detached manifest mismatch'}
 $doc=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($json|ConvertFrom-Json).body))|ConvertFrom-Json
 $version=[string]$doc.version
-if($version -notmatch '^\d+\.\d+\.\d+$' -or $doc.serial -le 1000001 -or $doc.platform -ne 'win-x64'){throw 'Expected a new Windows release'}
+if($version -notmatch '^\d+\.\d+\.\d+$' -or $doc.serial -le $oldDoc.serial -or [version]$version -le [version]$oldVersion -or $doc.platform -ne 'win-x64'){throw 'Expected a new Windows release'}
 $worker=@($doc.files|Where-Object {$_.name -ceq 'addon/worker/CineSyncTransfer.exe'})
 if($worker.Count -ne 1){throw 'Missing or duplicate signed worker'}
 Write-InstallHashes before
-if((Get-Content "$Scratch/before.sha256").Count -ne 241){throw 'Expected the full v1.2.2 installation'}
+$expected=@(Get-Content -LiteralPath $ExpectedManifest)
+if(!$expected.Count -or (Compare-Object $expected @(Get-Content "$Scratch/before.sha256"))){throw 'Installation differs from the reference manifest'}
 & "$Install/CineSync.exe" --smoke --require-workspace --show-settings 12 | Out-Host
 if($LASTEXITCODE){throw 'Installed host smoke failed'}
-Invoke-ModuleCase main init 1.0.0
-& "$PSScriptRoot/lifecycle.ps1" -Scratch $Scratch -Install $Install -Version $version -WorkerHash $worker[0].sha256
+Invoke-ModuleCase main init $oldVersion
+& "$PSScriptRoot/lifecycle.ps1" -Scratch $Scratch -Install $Install -BaselineVersion $oldVersion -Version $version -WorkerHash $worker[0].sha256
 if((Get-Content "$Scratch/cases.txt").Count -ne 19){throw 'Incomplete lifecycle coverage'}

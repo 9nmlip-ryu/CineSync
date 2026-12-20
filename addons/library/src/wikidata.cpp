@@ -18,7 +18,8 @@ QStringList claims(const QJsonObject &entity,const QString &key){
         if(claim["rank"]=="deprecated")continue;
         auto v=claim["mainsnak"].toObject()["datavalue"].toObject()["value"];
         auto s=v.toString();
-        if(key=="P31")s=v.toObject()["id"].toString();
+        if(key=="P1476")s=v.toObject()["text"].toString().simplified();
+        if(key=="P31"||key=="P495"||key=="P364")s=v.toObject()["id"].toString();
         if(key=="P577"&&v.toObject()["precision"].toInt()>=9){
             const auto date=v.toObject()["time"].toString();
             if(date.startsWith('+'))s=date.mid(1,4);
@@ -30,9 +31,11 @@ QStringList claims(const QJsonObject &entity,const QString &key){
 const QString api="https://www.wikidata.org/w/api.php?format=json&";
 QUrl searchUrl(const QVariantMap &q){
     const auto id=q["id"].toString();
-    if(id.isEmpty())
-        return QUrl::fromEncoded(api.toLatin1()+"action=wbsearchentities&language=zh&type=item&limit=15&search="+
+    if(id.isEmpty()){
+        const auto lang=q["english"].toBool()?"en":"zh";
+        return QUrl::fromEncoded(api.toLatin1()+"action=wbsearchentities&language="+lang+"&type=item&limit=15&search="+
             QUrl::toPercentEncoding(Titles::convert(q["name"].toString())));
+    }
     auto statement="haswbstatement:"+property(id,q["series"].toBool())+"="+id.section(':',1);
     return QUrl::fromEncoded(api.toLatin1()+"action=query&list=search&srnamespace=0&srlimit=15&srsearch="+QUrl::toPercentEncoding(statement));
 }
@@ -53,7 +56,13 @@ QVariantMap Titles::identityQuery(const QVariantMap &row){
     const auto name=row["title"].toString().simplified();
     static const QRegularExpression safe(R"(^[\p{Han}\p{N} A-Za-z·，。《》：!！'"()（）-]{1,64}$)");
     static const QRegularExpression han(R"(\p{Han})");
-    if(!safe.match(name).hasMatch()||!han.match(name).hasMatch())return {};
+    if(!safe.match(name).hasMatch())return {};
+    if(!han.match(name).hasMatch()){
+        static const QRegularExpression plain(R"((?i)^[a-z][a-z0-9'() -]{2,63}$)");
+        static const QRegularExpression release(R"((?i)\b(?:[48]k|(?:480|720|1080|2160)[pi]|web|hevc|avc|bluray|dts|remux|[xh]26[45]|s\d+e\d+)\b)");
+        if(!plain.match(name).hasMatch()||release.match(name).hasMatch())return {};
+        return {{"name",name},{"year",year},{"series",series},{"english",true}};
+    }
     return {{"name",name},{"year",year},{"series",series}};
 }
 QVariantMap Titles::wikiRecord(const QVariantMap &query,const QJsonObject &entities){
@@ -73,9 +82,14 @@ QVariantMap Titles::wikiRecord(const QVariantMap &query,const QJsonObject &entit
         QStringList names;QString original;
         for(const QString lang:{"zh-hans","zh-cn","zh","zh-hant","zh-tw","en"}){
             auto label=e["labels"].toObject()[lang].toObject()["value"].toString().simplified();
-            if(lang=="en")original=label;
+            // A localized label alone cannot establish the original language or title.
             if(!label.isEmpty())names<<label;
         }
+        auto originals=claims(e,"P1476");
+        if(originals.size()==1){original=originals.first();names<<original;}
+        QStringList countries;
+        static const QMap<QString,QString> region{{"Q142","法国"},{"Q30","美国"},{"Q17","日本"},{"Q148","中国"},{"Q145","英国"},{"Q183","德国"},{"Q16","加拿大"},{"Q884","韩国"},{"Q38","意大利"},{"Q408","澳大利亚"}};
+        for(auto c:claims(e,"P495"))countries<<region.value(c,c);
         const auto aliases=e["aliases"].toObject();
         for(const auto &group:aliases)for(auto a:group.toArray()){
             const auto term=a.toObject()["value"].toString().simplified();
@@ -99,7 +113,7 @@ QVariantMap Titles::wikiRecord(const QVariantMap &query,const QJsonObject &entit
         if(!series&&localYear.isEmpty())return {};
         if(!name.isEmpty())names.prepend(query["name"].toString());
         selected={{"providerId",imdb},{"providerIds",ids},{"names",names},{"original",original},
-                  {"year",localYear},{"series",series},{"source","wikidata"}};
+                  {"year",localYear},{"series",series},{"source","wikidata"},{"countries",countries},{"languages",claims(e,"P364")},{"basis",id.isEmpty()?"名称、类型与年份":"来源编号与类型"}};
     }
     return selected;
 }

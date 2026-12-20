@@ -2,11 +2,18 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
 
-// Home page (v4 demo): voice channel card first, then the room card and
+// Home page: voice channel card first, then the room card and
 // quick actions, then the running modules.
 Flickable {
     id:home
     required property var shell
+    property real patternPhase:0
+    Timer {
+        objectName:"patternClock";interval:50;repeat:true
+        running:home.visible&&home.Window.active&&!Theme.still&&!home.shell.settingsShown
+                &&home.contentY<cards.y+cards.height+26&&home.contentY+home.height>cards.y+26
+        onTriggered:home.patternPhase=(home.patternPhase+1/120)%1
+    }
     readonly property var talk:shell.talk
     readonly property var room:shell.room
     readonly property var here:talk.online?talk.all.filter(u=>u.channel===talk.channel):[]
@@ -88,10 +95,127 @@ Flickable {
         }
 
         GridLayout {
+            id:cards
             columns:home.columns;columnSpacing:16;rowSpacing:16;Layout.fillWidth:true
 
+            component Pattern:Canvas {
+                required property int kind
+                readonly property bool lit:kind===1&&home.room.online
+                readonly property bool light:Theme.day&&!lit
+                readonly property color primary:lit?"#bce7ff":Theme.accent
+                readonly property color secondary:light?"#067e88":"#55e0ce"
+                readonly property real phase:home.patternPhase
+                readonly property bool busy:kind===0?!!home.here.length:lit
+                anchors.fill:parent;enabled:false
+                opacity:busy?.24:light?.73:.91
+                onPrimaryChanged:requestPaint()
+                onLightChanged:requestPaint()
+                onPhaseChanged:if(visible)requestPaint()
+                onVisibleChanged:if(visible)requestPaint()
+                onWidthChanged:requestPaint()
+                onHeightChanged:requestPaint()
+                onPaint:{
+                    const c=getContext("2d"),w=width,h=height,a=phase*2*Math.PI
+                    if(w<10||h<10)return
+                    c.reset()
+                    c.beginPath();c.roundedRect(1,1,w-2,h-2,17,17);c.clip()
+                    c.lineCap="round"
+                    const y=Math.round(h*.536)
+                    const size=Math.min(1.3,w/280,h/236)
+                    const ink=primary,mint=secondary
+                    function circle(x,y,r,col,alpha){
+                        c.globalAlpha=alpha;c.fillStyle=col
+                        c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()
+                    }
+                    function glow(x,y,r,col,alpha){
+                        const g=c.createRadialGradient(x,y,0,x,y,r)
+                        g.addColorStop(0,col);g.addColorStop(1,"transparent")
+                        c.globalAlpha=alpha;c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2)
+                    }
+                    function stroke(col,width,alpha){
+                        c.strokeStyle=col;c.lineWidth=width;c.globalAlpha=alpha;c.stroke()
+                    }
+                    const mix=c.createLinearGradient(0,0,w,0)
+                    mix.addColorStop(0,ink);mix.addColorStop(.64,mint);mix.addColorStop(1,ink)
+                    if(kind===0){
+                        // Phase-shifted sound waves taper out before the edges.
+                        glow(w*(.56+.15*Math.sin(a)),y,116,mint,.12)
+                        for(let k=0;k<13;k++){
+                            c.beginPath()
+                            for(let i=0;i<=106;i++){
+                                const t=i/106,envelope=Math.sin(t*Math.PI)
+                                const f=Math.sin(12*t+a+.19*k)*.68+Math.sin(21*t-2*a+.09*k)*.32
+                                const yy=y+size*(envelope*f*37+(k-6)*1.3)
+                                if(!i)c.moveTo(0,yy);else c.lineTo(t*w,yy)
+                            }
+                            stroke(mix,k%6?1:1.65,k%6?.28:.85)
+                        }
+                    }else if(kind===1){
+                        // A curved silver screen with a travelling reflection.
+                        c.translate(w*.55,y);c.scale(size,size)
+                        glow(19*Math.sin(a),-11,78,ink,.22)
+                        c.beginPath();c.moveTo(-71,-27);c.quadraticCurveTo(0,-41,71,-27)
+                        c.lineTo(71,9);c.quadraticCurveTo(0,0,-71,9);c.closePath()
+                        const sheen=c.createLinearGradient(-71,0,71,0)
+                        sheen.addColorStop(0,ink);sheen.addColorStop(.51+.39*Math.sin(a),mint);sheen.addColorStop(1,ink)
+                        c.fillStyle=sheen;c.globalAlpha=.23;c.fill();stroke(sheen,1.25,.86)
+                        c.beginPath();c.moveTo(-5,-23);c.lineTo(8,-14);c.lineTo(-5,-5);c.closePath()
+                        c.fillStyle=mint;c.globalAlpha=.9;c.fill()
+                        for(let row=0;row<3;row++)for(let j=0;j<8+row;j++){
+                            const x=(j-3.5-row/2)*17
+                            c.fillStyle=ink;c.globalAlpha=.35+.18*Math.cos(.036*x-a+row*.48)
+                            c.beginPath();c.roundedRect(x-7,11+row*10+x*x/1090,14,7,3,3);c.fill()
+                        }
+                    }else{
+                        // Quick actions: accelerating lights along the header, clear of the buttons.
+                        const span=Math.min(202,w-102)
+                        if(span<82)return
+                        c.translate(w-span-12,23)
+                        c.scale(span/200,.77*Math.min(1,span/169))
+                        c.lineJoin="round"
+                        function lane(t,j){
+                            return 4.6-8*t+Math.sin(t*6.5-.58-.26*Math.cos(a))*5.6
+                                  +j*(1.1+1.65*Math.sin(t*Math.PI)+.78*Math.sin(t*6.28+a))
+                                  +1.6*Math.sin(8.4*t+a+j*.25)
+                        }
+                        function segment(start,end,j,col,weight,alpha){
+                            const count=Math.ceil((end-start)*65)
+                            if(count<1)return
+                            c.beginPath()
+                            c.moveTo(start*200,lane(start,j))
+                            for(let n=1;n<=count;n++){
+                                const t=start+(end-start)*n/count
+                                c.lineTo(t*200,lane(t,j))
+                            }
+                            stroke(col,weight,alpha)
+                        }
+                        const gradient=c.createLinearGradient(0,0,200,0)
+                        const clearInk=Qt.rgba(ink.r,ink.g,ink.b,0)
+                        gradient.addColorStop(0,clearInk)
+                        gradient.addColorStop(.32,Qt.rgba(ink.r,ink.g,ink.b,.74))
+                        gradient.addColorStop(.81,mint)
+                        gradient.addColorStop(1,Qt.rgba(mint.r,mint.g,mint.b,0))
+                        glow(142+14*Math.cos(a),-1,52,ink,.13)
+                        for(let j=-3;j<=3;j++){
+                            segment(0,1,j,gradient,j===0?1.35:1,j===0?.54:.31)
+                        }
+                        for(let j=0;j<3;j++){
+                            const t=(2*phase+.215*j+.08)%1
+                            const x=.27*t+.73*t*t,track=2*j-2
+                            const opacity=Math.pow(Math.sin(t*Math.PI),.67)
+                            const start=Math.max(0,x-.36),finish=lane(x,track)
+                            const trail=c.createLinearGradient(200*start,0,Math.max(.1,x*200),0)
+                            trail.addColorStop(0,clearInk);trail.addColorStop(.64,ink);trail.addColorStop(1,mint)
+                            segment(start,x,track,trail,j===1?1.7:1.25,opacity*.94)
+                            glow(x*200,finish,j===1?15:10,j===1?mint:ink,.39*opacity)
+                            circle(x*200,finish,j===1?2.1:1.54,mint,.96*opacity)
+                        }
+                    }
+                }
+            }
             // Voice channel card.
             Card {
+                Pattern {kind:0}
                 id:voiceCard;objectName:"homeVoiceCard";visible:home.shell.hasVoice
                 Layout.columnSpan:home.columns===3?1:home.columns;Layout.preferredWidth:3
                 implicitHeight:voiceBody.implicitHeight+40
@@ -179,6 +303,7 @@ Flickable {
 
             // Room card: art background while a room is running.
             Card {
+                Pattern {kind:1}
                 id:roomCard;objectName:"homeRoomCard";visible:home.shell.hasSync
                 Layout.preferredWidth:2
                 implicitHeight:roomBody.implicitHeight+40
@@ -241,6 +366,7 @@ Flickable {
             Card {
                 Layout.preferredWidth:2
                 Layout.preferredHeight:Math.max(home.columns>1?236:0,implicitHeight)
+                Pattern {kind:2}
                 implicitHeight:quick.implicitHeight+32
                 ColumnLayout {
                     id:quick;x:16;y:16;width:parent.width-32;spacing:6

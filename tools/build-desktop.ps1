@@ -32,6 +32,8 @@ if ($Deploy) {
     New-Item -Path $package,$target,$docs -ItemType Directory | Out-Null
     Copy-Item -LiteralPath "$build\launcher\CineSync.exe" -Destination $package
     Copy-Item -LiteralPath "$build\CineSync.exe" -Destination $target
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/out:$target\CineSync.Update.exe" "$PSScriptRoot\Update.cs" "$PSScriptRoot\InstallTree.cs"
+    if ($LASTEXITCODE) { throw 'Update helper build failed' }
     if ($LocalAddon) {
         Copy-Item -LiteralPath "$build\addon" -Destination "$target\addon" -Recurse
     }
@@ -70,6 +72,14 @@ if ($Deploy) {
     foreach ($name in "libwinpthread-1.dll","libgcc_s_seh-1.dll","libstdc++-6.dll") {
         Copy-Item -LiteralPath "$compiler\$name" -Destination $target
     }
+    # The previous client verifies every file but does not forward its manifest.
+    # Carry a deterministic inventory inside that signed component set.
+    $inventory = @("CineSync/1")
+    foreach ($f in (Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName)) {
+        $rel=[IO.Path]::GetRelativePath($package,$f.FullName).Replace('\','/')
+        $inventory+=((Get-FileHash -LiteralPath $f.FullName).Hash.ToLowerInvariant()+[char]9+$rel)
+    }
+    [IO.File]::WriteAllLines("$docs\install-tree.txt",$inventory,[Text.UTF8Encoding]::new($false))
     # Verify deployment without the development SDK in PATH.
     $savePath = $env:Path
     $savePlatform = $env:QT_QPA_PLATFORM

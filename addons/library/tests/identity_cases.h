@@ -23,6 +23,8 @@ static int groupCases(){
     auto entry=QJsonDocument::fromJson(R"json({
       "labels":{"zh":{"value":"晴空回声"},"en":{"value":"Sky Echo"}},
       "claims":{"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q11424"}}}}],
+        "P1476":[{"mainsnak":{"datavalue":{"value":{"text":"Sky Echo","language":"en"}}}}],
+        "P495":[{"mainsnak":{"datavalue":{"value":{"id":"Q142"}}}},{"mainsnak":{"datavalue":{"value":{"id":"Q30"}}}}],
         "P345":[{"mainsnak":{"datavalue":{"value":"tt1234567"}}}],
         "P4947":[{"mainsnak":{"datavalue":{"value":"42"}}}],
         "P4983":[{"mainsnak":{"datavalue":{"value":"87"}}}],
@@ -30,6 +32,9 @@ static int groupCases(){
       })json").object();
     QJsonObject results{{"Q1",entry}};
     auto record=Titles::wikiRecord(q,results);
+    CHECK(record["countries"].toStringList()==QStringList({"法国","美国"})&&record["languages"].toStringList().isEmpty());
+    auto translated=entry;auto facts=entry["claims"].toObject();facts.remove("P1476");translated["claims"]=facts;
+    CHECK(Titles::wikiRecord(q,{{"Q1",translated}})["original"].toString().isEmpty());
     CHECK(record["original"]=="Sky Echo"&&record["providerIds"].toStringList().contains("tmdb:42"));
     CHECK(Titles::wikiRecord(q,{{"Q1",entry},{"Q2",entry}}).isEmpty());
     CHECK(Titles::wikiRecord(Titles::identityQuery(film("1990")),results).isEmpty());
@@ -41,6 +46,9 @@ static int groupCases(){
     auto tv=QJsonDocument::fromJson(QJsonDocument(entry).toJson().replace("Q11424","Q5398426")).object();
     CHECK(Titles::wikiRecord(request,{{"Q4",tv}})["providerIds"].toStringList().contains("tmdb:87"));
     auto latin=film("2023");latin["title"]="Sky Echo";
+    CHECK(Titles::identityQuery(latin)["english"].toBool());
+    auto dirty=latin;dirty["title"]="Sky Echo BluRay HEVC";
+    CHECK(Titles::identityQuery(dirty).isEmpty());
     QVariantList raw{row,latin};
     auto found=Titles::resolve(raw,{record});
     CHECK(found[0].toMap()["providerId"]=="tmdb:42"&&found[1].toMap()["providerId"]=="tmdb:42");

@@ -17,7 +17,7 @@ const {WebSocketServer}=createRequire(new URL('../server/package.json',import.me
 if(!process.argv[2])throw Error('Browser executable required');
 const work=mkdtempSync(join(tmpdir(),'cinesync-episodes-')),ext=join(work,'extension');
 const requests=[],events=[];
-// The optional finite WebM fixture exercises completion at high playback speed.
+// The optional finite WebM fixture exercises continuous viewing at high playback speed.
 const fixture=process.argv[3]?readFileSync(process.argv[3]):null;
 const host='127.0.0.1';
 const player=createServer((req,res)=>{
@@ -61,7 +61,7 @@ const library=new WebSocketServer({server});
 library.on('connection',socket=>socket.on('message',data=>{
   const request=JSON.parse(data);
   requests.push(request);
-  socket.send(JSON.stringify(request.op==='lookup'?{id:-42,tracking:true}:{ok:true}));
+  socket.send(JSON.stringify(request.op==='lookup'?{id:-42,tracking:true,parts:fixture?1:0}:{ok:true}));
 }));
 const service=start(config({PUBLIC_ORIGIN:'http://127.0.0.1',PORT:'0',QUIET:'true',REQUIRE_CODE:'false',
   CODES_FILE:join(work,'codes.json')}));
@@ -81,17 +81,17 @@ if(!fixture)writeFileSync(join(ext,'content.js'),`
   },12000);
 `,{flag:'a'});
 const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run','--no-default-browser-check',
-  '--disable-sync','--disable-background-networking','--user-data-dir='+join(work,'profile'),
+  '--disable-sync','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--user-data-dir='+join(work,'profile'),
   '--remote-debugging-pipe','--disable-extensions-except='+ext,'--load-extension='+ext,'chrome://extensions/'],
   {windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});
 try{
   await openFixture(browser,'http://'+address+'/vodplay/12-1-2.html');
   if(fixture){
-    for(let i=0;i<240&&!requests.some(r=>r.op==='watched')&&browser.exitCode===null;i++)await delay(200);
+    for(let i=0;i<240&&!requests.some(r=>r.op==='viewed')&&browser.exitCode===null;i++)await delay(200);
     await delay(4000);
-    assert.deepEqual(requests.filter(r=>r.op==='watched'),[{op:'watched',id:-42,key,episode:'第2集'}]);
+    assert.deepEqual(requests.filter(r=>r.op==='viewed'),[{op:'viewed',id:-42,key,episode:'第2集',url:'http://'+address+'/vodplay/12-1-2.html'}]);
     assert(!requests.some(r=>'dur' in r||'pos' in r||'watched' in r||'furthest' in r));
-    console.log('Single completion from finite cross-origin video, no progress leakage passed');
+    console.log('Single viewing from finite cross-origin video, no progress leakage passed');
   }else{
   for(let i=0;i<140&&requests.length<4&&browser.exitCode===null;i++)await delay(200);
   console.log('Synthetic player events',events,'library requests',requests);

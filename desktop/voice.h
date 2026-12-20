@@ -116,6 +116,7 @@ public:
     void transmitText(QString text,QString jpeg={},bool channelOnly=false);
     Q_INVOKABLE QVariantMap offer(QString invite) const;
     void speakerReference(QByteArray pcm);
+    Q_INVOKABLE void credentialChoice(QString id,bool remember);
     Q_INVOKABLE void retryPassword(QString password);
     Q_INVOKABLE void recoverIdentity();
     Q_INVOKABLE void retryNow();
@@ -264,6 +265,8 @@ private:
     bool mic=false,deaf=false,authenticated=false,simulated;
     QVariantList chat;
     int current() const;
+    QString credentialKey(int channel=-1);
+    QByteArray pendingToken;
     void authorize();
     void stop(const QString &reason);
     bool blocked() const;

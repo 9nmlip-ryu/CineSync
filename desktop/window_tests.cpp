@@ -11,6 +11,7 @@
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScreen>
 #include <windows.h>
 
 extern void setupDialogs(QApplication &);
@@ -32,9 +33,182 @@ public:
     }
 };
 #define REQUIRE(x) do {if(!(x)){qWarning()<<"FAIL"<<__LINE__<<#x;return 1;}}while(false)
+// The compact fixture below tests native operations. Exercise the real shell
+// separately so its page translation and sync strip participate in layout.
+static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
+    QTemporaryDir home;REQUIRE(home.isValid());
+    Desktop desk(home.path());
+    for(auto key:{"sync/discover","notify/movie","notify/voice","notify/popup"})desk.preference(key,false);
+    QQmlApplicationEngine engine;
+    auto ctx=engine.rootContext();
+    ctx->setContextProperty("desk",&desk);
+    ctx->setContextProperty("screening",&desk.room);
+    ctx->setContextProperty("voice",&desk.voice);
+    ctx->setContextProperty("webPlayer",&desk.web);
+    engine.load(QUrl("qrc:/Main.qml"));REQUIRE(!engine.rootObjects().isEmpty());
+    auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());REQUIRE(win);
+    desk.shell(win);win->setGeometry(60,50,1180,810);win->show();
+    desk.room.host("Test","127.0.0.1",0);
+    REQUIRE(QTest::qWaitFor([&]{return desk.room.online();},2500));
+    DWORD owner=0;GetWindowThreadProcessId(h,&owner);REQUIRE(owner==pid);
+    desk.room.opened(desk.room.beginOpen(),{{"path",video.absoluteFilePath()},{"bytes",video.size()}},quintptr(h),false);
+    desk.preference("embedPlayer",true);
+    auto cleanup=qScopeGuard([&]{desk.preference("embedPlayer",false);desk.releasePlayer();});
+    auto pages=win->findChild<QQuickItem*>("pageContent");
+    auto picture=win->findChild<QQuickItem*>("embedPicture");
+    REQUIRE(pages&&picture);
+    auto nativeCrop=[&]{
+        RECT window{},clip{};
+        if(!IsWindowVisible(h)||!GetWindowRect(h,&window)||GetWindowRgnBox(h,&clip)!=SIMPLEREGION)return QRect();
+        return QRect(window.left+clip.left,window.top+clip.top,clip.right-clip.left,clip.bottom-clip.top);
+    };
+    REQUIRE(QTest::qWaitFor([&]{return desk.embedding()["shown"].toBool()&&picture->isVisible();},2400));
+    QTest::qWait(350);
+    const auto crop=nativeCrop();
+    const auto pos=picture->mapToScene(QPointF());
+    REQUIRE(!crop.isEmpty());
+    auto trace=[&](int i,int j){
+        RECT r{},box{};
+        GetWindowRect(h,&r);
+        const auto shape=GetWindowRgnBox(h,&box);
+        const auto scale=win->devicePixelRatio();
+        const auto at=picture->mapToScene(QPointF());
+        POINT point{qRound(at.x()*scale),qRound(at.y()*scale)};
+        ClientToScreen(reinterpret_cast<HWND>(win->winId()),&point);
+        const QRect want(point.x,point.y,qRound(picture->width()*scale),qRound(picture->height()*scale));
+        qInfo()<<"Main.qml sample"<<i<<j<<"DPR"<<scale<<"desktop"<<win->screen()->availableGeometry()
+               <<"window"<<win->geometry()<<"scene"<<at<<picture->size()<<"expected"<<want
+               <<"native"<<nativeCrop()<<"frame"<<QRect(r.left,r.top,r.right-r.left,r.bottom-r.top)
+               <<"region"<<shape<<box.left<<box.top<<box.right<<box.bottom
+               <<"same handle"<<(desk.room.activePlayer().window==quintptr(h))<<"shown"<<desk.embedding()["shown"];
+    };
+    trace(-1,-1);
+    auto open=[&](int n){return QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(n)));};
+    for(int i=0;i<4;++i){
+        REQUIRE(open(4));
+        QTest::qWait(i%2?50:260);
+        RECT clip{};
+        REQUIRE(IsWindowVisible(h)&&GetWindowRgnBox(h,&clip)==NULLREGION&&!picture->isVisible());
+        REQUIRE(open(2));
+        REQUIRE(QTest::qWaitFor([&]{return desk.embedding()["shown"].toBool();},1000));
+        for(int j=0;j<16;++j){
+            const auto sample=nativeCrop();
+            const bool same=desk.room.activePlayer().window==quintptr(h);
+            if(j==0||sample!=crop||!same)trace(i,j);
+            REQUIRE(pages->opacity()==1&&picture->mapToScene(QPointF())==pos);
+            REQUIRE(sample==crop&&same);
+            QTest::qWait(15);
+        }
+    }
+    qInfo()<<"Main.qml: 4 animated home / movie returns, stable origin, opacity and native crop at DPR"<<win->devicePixelRatio();
+    // Run the actual channel button and the CineSync title-bar command.
+    // Fullscreen of the external player is a separate test below.
+    auto frameSize=[&]{
+        RECT r{};
+        if(!GetWindowRect(h,&r))return QSize();
+        return QSize(r.right-r.left,r.bottom-r.top);
+    };
+    auto expected=[&]{
+        const auto at=picture->mapToScene(QPointF());
+        const auto scale=win->devicePixelRatio();
+        POINT p{qRound(at.x()*scale),qRound(at.y()*scale)};
+        ClientToScreen(reinterpret_cast<HWND>(win->winId()),&p);
+        return QRect(p.x,p.y,qRound(picture->width()*scale),qRound(picture->height()*scale));
+    };
+    const auto frame=frameSize();
+    REQUIRE(frame.isValid()&&nativeCrop()==expected());
+    auto settles=[&]{
+        return QTest::qWaitFor([&]{
+            return !win->property("viewChanging").toBool()&&!win->property("channelSliding").toBool()
+                &&desk.room.activePlayer().window==quintptr(h)&&desk.embedding()["shown"].toBool()
+                &&!desk.embedding()["fullscreen"].toBool()&&frameSize()==frame&&nativeCrop()==expected();
+        },1400);
+    };
+    for(int step=0;step<6;++step){
+        const bool maximize=step==2||step==5;
+        const bool prior=win->property("channelsShown").toBool();
+        REQUIRE(QMetaObject::invokeMethod(win,maximize?"maximize":"toggleChannels"));
+        QElapsedTimer elapsed;elapsed.start();
+        bool slid=false;
+        do{
+            QTest::qWait(8);
+            slid|=win->property("channelSliding").toBool();
+            REQUIRE(desk.room.activePlayer().window==quintptr(h));
+            REQUIRE(frameSize()==frame&&IsWindowVisible(h));
+        }while(elapsed.elapsed()<300);
+        REQUIRE(settles());
+        REQUIRE((win->visibility()==QWindow::Maximized)==(step>=2&&step<=4));
+        if(maximize)REQUIRE(!slid);
+        else{
+            REQUIRE(prior!=win->property("channelsShown").toBool());
+            REQUIRE(slid||win->property("motionReduced").toBool());
+        }
+        trace(4,step);
+    }
+    REQUIRE(nativeCrop()==crop);
+    for(int n:{1,0,2,0}){
+        REQUIRE(QMetaObject::invokeMethod(win,"setView",Q_ARG(QVariant,QVariant(n))));
+        QTest::qWait(280);
+        REQUIRE(win->property("compact").toBool()==(n==1));
+        REQUIRE(win->property("theaterOnly").toBool()==(n==2));
+        if(n==1){
+            RECT clip{};
+            REQUIRE(IsWindowVisible(h)&&GetWindowRgnBox(h,&clip)==NULLREGION&&!desk.embedding()["shown"].toBool());
+        }else REQUIRE(settles());
+    }
+    REQUIRE(nativeCrop()==crop);
+    qInfo()<<"Main.qml: channel slides, app maximize/restore, compact, full and theater kept the native frame at DPR"<<win->devicePixelRatio();
+    // Reproduce Windows' interactive size loop without moving the user's
+    // cursor. Keep the child live and at one resolution until the release.
+    auto bounds=[](HWND handle){
+        RECT r{};
+        if(!handle||!IsWindowVisible(handle)||!GetWindowRect(handle,&r))return QRect();
+        return QRect(r.left,r.top,r.right-r.left,r.bottom-r.top);
+    };
+    HWND videoWindow=GetWindow(h,GW_CHILD);
+    while(videoWindow&&bounds(videoWindow)!=crop)videoWindow=GetWindow(videoWindow,GW_HWNDNEXT);
+    REQUIRE(videoWindow);
+    const auto main=reinterpret_cast<HWND>(win->winId());
+    const QRect original=win->geometry();
+    // All four edges and all four corners, including a direction reversal
+    // and both crossings of the automatic channel folding breakpoint.
+    const QList<QMargins> motions{
+        {-130,0,0,0},{0,-80,0,0},{0,0,210,0},{0,0,0,72},
+        {-140,-88,0,0},{0,-80,190,0},{-120,0,0,82},{0,0,220,85}
+    };
+    int steps=0;
+    for(const auto &m:motions){
+        REQUIRE(settles());
+        const auto startSize=bounds(videoWindow).size();
+        SendMessageW(main,WM_ENTERSIZEMOVE,0,0);
+        for(int i=1;i<=16;++i){
+            const auto progress=(i<=12?i:24-i)/12.0;
+            win->setGeometry(original.marginsAdded(m*progress));
+            QTest::qWait(16);
+            const auto child=bounds(videoWindow);
+            REQUIRE(frameSize()==frame&&child.size()==startSize);
+            const auto visible=nativeCrop();
+            REQUIRE(!visible.isEmpty()&&child.contains(visible));
+            REQUIRE(desk.room.activePlayer().window==quintptr(h)&&desk.embedding()["shown"].toBool());
+            ++steps;
+        }
+        SendMessageW(main,WM_EXITSIZEMOVE,0,0);
+        // A shrink already has a matching crop before the queued resize
+        // reaches the child. Check both, including the released child.
+        REQUIRE(QTest::qWaitFor([&]{return bounds(videoWindow)==expected()&&nativeCrop()==expected();},1000));
+        REQUIRE(settles());
+        qInfo()<<"Main.qml size loop"<<m<<"released to"<<win->geometry()<<"child"<<bounds(videoWindow);
+        win->setGeometry(original);
+        QTest::qWait(100);
+        REQUIRE(settles()&&bounds(videoWindow)==crop);
+    }
+    qInfo()<<"Main.qml: 8 edge/corner resizing loops,"<<steps<<"steps with stable live video size, aligned on release at DPR"<<win->devicePixelRatio();
+    return 0;
+}
 int main(int argc,char **argv){
     QApplication app(argc,argv);
     app.setProperty("offlineArtwork",true);
+    app.setProperty("offlineCaptions",true);
     const auto a=app.arguments();
     REQUIRE(a.size()==5&&a[1]=="--demo"&&app.platformName()=="windows");
     wchar_t name[180]={};DWORD n=0;
@@ -46,6 +220,7 @@ int main(int argc,char **argv){
     REQUIRE(pid&&pid==a[3].toUInt()&&GetClassNameW(h,name,180)&&QString::fromWCharArray(name).startsWith("PotPlayer"));
     QFileInfo video(a[4]);REQUIRE(video.isFile()&&video.fileName()=="abtest.mp4");
     DialogLabels labels;app.installTranslator(&labels);setupDialogs(app);
+    REQUIRE(mainPageSwitches(h,pid,video)==0);
     QTemporaryDir t;REQUIRE(t.isValid());
     Desktop desk(t.path());
     // We have two fixtures on the same desktop. Otherwise closing the first
@@ -180,10 +355,49 @@ ApplicationWindow {
     REQUIRE(hover("chatTab","roomPreview"));
     REQUIRE(hover("timeTab","roomPreview"));
     qInfo()<<"both hover rails over native video OK";
+    const auto frameBefore=rect();
+    const auto pictureBefore=picture->size();
+    auto masked=[&]{
+        RECT clip{};
+        const auto center=frameBefore.center();
+        HWND hit=WindowFromPoint(POINT{center.x(),center.y()});
+        return IsWindowVisible(h)&&GetWindowRgnBox(h,&clip)==NULLREGION&&IsRectEmpty(&clip)
+            &&(!hit||GetAncestor(hit,GA_ROOT)!=h)&&!desk.embedding()["shown"].toBool();
+    };
+    auto player=[&](int command,int param=0){
+        DWORD owner=0;DWORD_PTR result=0;
+        GetWindowThreadProcessId(h,&owner);
+        return owner==pid&&SendMessageTimeoutW(h,WM_USER,command,param,SMTO_ABORTIFHUNG,650,&result)
+                ?int(result):-1;
+    };
+    for(int n=0;n<100;++n){
+        const int state=n<50?2:1;
+        if(n==0||n==50){
+            REQUIRE(player(0x5007,state)>=0);
+            REQUIRE(QTest::qWaitFor([&]{return player(0x5006)==state;},1200));
+        }
+        w->setProperty("mode",3);
+        REQUIRE(masked());
+        if(n%10==0){QTest::qWait(130);REQUIRE(masked());}
+        REQUIRE(desk.embedding()["active"].toBool());
+        w->setProperty("mode",2);
+        REQUIRE(QTest::qWaitFor(docked,1100));
+        REQUIRE(desk.room.activePlayer().window==quintptr(h)&&rect()==frameBefore);
+        REQUIRE(player(0x5006)==state);
+    }
+    qInfo()<<"100 page cycles (50 playing, 50 paused), mapped and masked off-page, no hit or frame movement, aligned on return at DPR"<<w->devicePixelRatio();
     w->setProperty("settingsShown",true);
-    REQUIRE(QTest::qWaitFor([&]{return !IsWindowVisible(h);},1500));
+    REQUIRE(masked());
+    w->resize(850,555);QTest::qWait(180);
+    REQUIRE(masked());
     w->setProperty("settingsShown",false);
     REQUIRE(QTest::qWaitFor(docked,1800));
+    // A resize updates the window first and the QML layout on the next frame.
+    // Wait for the old size as well as alignment, or both rectangles can
+    // still match the enlarged layout when we click the right-hand toggle.
+    w->resize(800,530);
+    REQUIRE(QTest::qWaitFor([&]{return picture->size()==pictureBefore&&rect()==frameBefore&&docked();},1800));
+    REQUIRE(w->contentItem()->contains(toggle->mapToScene(toggle->boundingRect().center())));
     clickToggle();
     REQUIRE(QTest::qWaitFor([&]{return !desk.embedding()["active"].toBool()&&rect()==start;},1600));
     w->setProperty("showRoomUi",false);

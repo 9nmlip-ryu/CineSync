@@ -14,7 +14,7 @@ function libraryCall(data){
 }
 
 // Keep navigation parameters, never add player time or copy signed/login links
-// into the library automatically. Explicit manual saves retain the user's URL.
+// into the library automatically. Manual and automatic saves share this policy.
 function episodeAddress(href){
   if(typeof href!=='string'||href.length>8192)return '';
   let url;
@@ -23,7 +23,9 @@ function episodeAddress(href){
   const clean=params=>{
     for(const key of [...params.keys()]){
       if(/token|secret|password|passwd|credential|session|ticket|auth|signature|(?:api|pass|access)[_-]?key|^key$|^sig$|^code$|^pwd$/i.test(key))return false;
-      if(/^(?:t|time|start|start_time|timestamp|seek|position|progress|spm.*|utm_.*|fbclid)$/i.test(key))params.delete(key);
+      if(!/^(?:p|part|id|vid|v|aid|bvid|cid|season|sid|nid|ji|ep|episode|episodeNumber|episode_number|episode_no)$/i.test(key)||
+         !/^[\w-]{1,80}$/.test(params.get(key)))params.delete(key);
+      else params.set(key,params.get(key));
     }
     return true;
   };
@@ -71,6 +73,8 @@ function inferBookmark(page,tabTitle){
   const compact=x=>String(x||'').replace(/[０-９]/g,d=>String.fromCharCode(d.charCodeAt(0)-65248)).replace(/\s+/g,' ').trim().slice(0,300);
   const raw=compact(page.title||tabTitle);
   const tab=compact(tabTitle),heading=compact(page.heading);
+  const bili=biliTitle(heading||raw,page.href);
+  if(bili)return {...bili,episode:page.activePart||bili.episode};
   const explicit=episodeLabel(tab)||episodeLabel(heading)||episodeLabel(raw);
   const selected=episodeLabel(page.selected,true);
   const part=/^S\d/i.test(explicit)?explicit:selected||episodeLabel(page.episode,true)||explicit||episodeFromUrl(page.href);
@@ -104,4 +108,34 @@ function inferBookmark(page,tabTitle){
   }
   if(!kind&&part){kind=/[话話]/.test(part)?'动画':'电视剧';basis='集号推测，请确认';}
   return {title:(title||raw).slice(0,140),category:kind,basis:basis||'请确认分类',episode:part.slice(0,36)};
+}
+
+function biliTitle(raw,href){
+  let u;
+  try{u=new URL(href)}catch{return null}
+  if(!/(^|\.)bilibili\.com$/i.test(u.hostname))return null;
+  const source=u.pathname.match(/^\/video\/(BV[\w]+|av\d+)/i)?.[1];
+  const quoted=raw.match(/【([^【】]{2,140})】/);
+  if(!source||!quoted)return null;
+  const digits='零一二三四五六七八九十';
+  const sn=quoted[1].match(/第\s*([一二三四五六七八九十\d]+)\s*季/);
+  const n=sn?.[1]||'1',a=n.split('十');
+  const season=Number(n)||(a.length===2?(digits.indexOf(a[0])||1)*10+digits.indexOf(a[1]):digits.indexOf(n));
+  return {source,season:Math.max(1,season),title:quoted[1].replace(/第\s*[一二三四五六七八九十\d]+\s*季/,'').trim(),
+    quality:raw.match(/4K|2160p|1080p|720p/i)?.[0]||'',subtitles:raw.match(/简中|繁中|简日双语|繁日双语/)?.[0]||'',
+    claimed:Number(raw.match(/全\s*(\d{1,4})\s*[集话話]/)?.[1]||0),raw:raw.slice(0,240),episode:'',basis:'投稿标题，分集待核对',category:'动画'};
+}
+
+async function syncParts(row,key,meta,check){
+  if(row.parts!==1||!row.tracking||!meta?.parts?.length)return;
+  const info=biliTitle(meta.heading||meta.title,meta.href);
+  if(!info)return;
+  const batch=crypto.randomUUID(),parts=meta.parts.slice(0,500),total=Math.ceil(parts.length/10);
+  for(let i=0;i<total;i++){
+    if(!await check())throw Error('页面已变化，分集未保存');
+    const packet={op:'parts',v:1,batch,i,total,key,id:row.id,source:info.source,season:info.season,
+      claimed:info.claimed,raw:info.raw,quality:info.quality,subtitles:info.subtitles,items:parts.slice(i*10,i*10+10)};
+    if(new TextEncoder().encode(JSON.stringify(packet)).length>31000||!(await libraryCall(packet)).ok)
+      throw Error('部分链接未通过核对，请刷新后重试');
+  }
 }

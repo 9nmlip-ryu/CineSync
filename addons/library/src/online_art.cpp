@@ -59,8 +59,12 @@ QVariantMap matchArtwork(QJsonArray items,QString title,QString year,bool anime,
         }
         if(std::none_of(aliases.cbegin(),aliases.cend(),[&](const QString &alias){return normalizedTitle(alias)==query;}))continue;
         for(auto key:urls.keys())if(!allowed(urls[key].toUrl(),anime))urls.remove(key);
+        if(matches.contains(id)&&matches.value(id)!=urls)return {};
         matches.insert(id,urls);
         records[id]={{"providerId",(anime?"anilist:":"imdb:")+id},{"names",aliases},{"original",anime?item["title"].toObject()["native"].toString():QString()},{"series",series},{"year",year}};
+        const auto country=item[anime?"countryOfOrigin":"country"].toString().simplified();
+        if(!country.isEmpty()&&country.size()<160)records[id]["countries"]=country.split(QRegularExpression("[,，]\\s*"),Qt::SkipEmptyParts);
+        records[id]["source"]=anime?"AniList":"Cinemeta";records[id]["basis"]="名称与类型唯一匹配";
 
     }
     if(metadata&&matches.size()==1)*metadata=records.first();
@@ -68,7 +72,10 @@ QVariantMap matchArtwork(QJsonArray items,QString title,QString year,bool anime,
 }
 
 bool Library::autoArtwork()const{
-    return installed("art")&&!QCoreApplication::instance()->property("offlineArtwork").toBool()&&prefs.value("images/auto",true).toBool();
+    const auto app=QCoreApplication::instance();
+    const bool offline=app->property("offlineArtwork").toBool();
+    if(offline&&!app->property("labArtworkOptIn").toBool())return false;
+    return installed("art")&&prefs.value(offline?"images/labAuto":"images/auto",!offline).toBool();
 }
 void Library::queueArtwork(QString key,QString title,QString year,bool animation,bool series,QString providerId){
     if(!autoArtwork()||lookedUp.contains("online/"+key)||complete(pictures.value(key).toMap()))return;
@@ -97,7 +104,8 @@ void Library::nextArtwork(){
         if(!pictures.contains(key)||complete(pictures[key].toMap()))continue;
         lookedUp.insert("online/"+key);
         const auto id=query["providerId"].toString();
-        if(id.startsWith("bangumi:"))onlinePictures(key,query["name"].toString(),false,true,id);
+        if(query.contains("stamp"))localArtwork(key,query);
+        else if(id.startsWith("bangumi:"))onlinePictures(key,query["name"].toString(),false,true,id);
         else if(id.startsWith("imdb:"))retrieveArtwork(key,query,false);
         else if(!apiToken.isEmpty())onlinePictures(key,query["name"].toString(),false,false,id);
         else retrieveArtwork(key,query,query["anime"].toBool());
@@ -117,7 +125,7 @@ void Library::retrieveArtwork(const QString &key,QVariantMap query,bool anime){
         url=QUrl("https://v3-cinemeta.strem.io/meta/"+QString(series?"series/":"movie/")+ref.section(':',1)+".json");
     }else if(anime){
         url=QUrl("https://graphql.anilist.co");
-        const auto body=QStringLiteral("query($s:String){Page(page:1,perPage:8){media(type:ANIME,search:$s,isAdult:false){id format seasonYear title{romaji english native} synonyms coverImage{large extraLarge} bannerImage}}}");
+        const auto body=QStringLiteral("query($s:String){Page(page:1,perPage:8){media(type:ANIME,search:$s,isAdult:false){id format seasonYear countryOfOrigin title{romaji english native} synonyms coverImage{large extraLarge} bannerImage}}}");
         payload=QJsonDocument(QJsonObject{{"query",body},{"variables",QJsonObject{{"s",title}}}}).toJson(QJsonDocument::Compact);
     }else{
         auto type=series?"series":"movie";
@@ -147,7 +155,20 @@ void Library::retrieveArtwork(const QString &key,QVariantMap query,bool anime){
         }
         auto found=matchArtwork(items,lookup,exact?QString():query["year"].toString(),anime,series,&metadata);
         if(exact)metadata["year"]=root["meta"].toObject()["releaseInfo"].toString().left(4);
-        if(!key.startsWith("web/")&&!metadata.isEmpty())rememberTitle(metadata);
+        if(!metadata.isEmpty()){
+            const auto matched=metadata["providerId"].toString();
+            if(!ref.isEmpty()&&matched!=ref){
+                bool linked=false;
+                for(const auto &record:std::as_const(titleRecords)){
+                    auto ids=record.toMap()["providerIds"].toStringList();
+                    if(ids.contains(ref)&&ids.contains(matched)){linked=true;break;}
+                }
+                if(!linked)return;
+            }
+            if(!exact&&!series&&query["year"].toString().size()!=4)return;
+            if(!key.startsWith("web/"))rememberTitle(metadata);
+            else prefs.setValue("work/"+pathKey(key)+"/verified",metadata);
+        }
         if(found.isEmpty()){
             if(exact)return;
             if(anime==query["anime"].toBool()&&(anime||series))retrieveArtwork(key,query,!anime);

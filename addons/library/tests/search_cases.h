@@ -89,7 +89,9 @@ static int searchTransportTest(){
         if(url.toEncoded().contains("Example%20Movie%202020"))hosts.insert(url.host());
     CHECK(hosts.contains("rss.knaben.org")&&hosts.contains("therarbg.com")&&hosts.contains("apibay.org"));
     auto linked=service.resolveTitles({QVariantMap{{"title","Example Movie"},{"year","2020"}},QVariantMap{{"title","测试影片"},{"year","2020"}}});
-    CHECK(linked[0]==linked[1]&&linked[0].toMap()["caption"]=="测试影片（Example Movie）");
+    // The search hit identifies an alias, but contains no original-title claim.
+    CHECK(linked[0]==linked[1]&&linked[0].toMap()["caption"]=="测试影片");
+    CHECK(linked[0].toMap()["original"].toString().isEmpty()&&linked[0].toMap()["lookup"]=="Example Movie");
     return 0;
 }
 static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root){

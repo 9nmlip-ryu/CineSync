@@ -14,13 +14,36 @@ ColumnLayout {
     property bool join:false
     property bool switching:false
     readonly property bool viaMumble:!join&&method.currentIndex===5
+    readonly property var methods:["auto","tailscale","lan","interface","web","mumble"]
+    property string selectedProfile:""
+    property bool continueSync:false
     property bool openedSync:false
+    Timer {
+        id:deadline;interval:30000
+        onTriggered:{dialog.cancelSync();dialog.notice="连接超时，请重试"}
+    }
+    Timer {
+        id:resumeSync;interval:100;repeat:true;running:dialog.continueSync
+        onTriggered:{
+            if(!dialog.viaMumble||!dialog.openedSync){dialog.cancelSync();return}
+            if(!voice.info.connected){
+                if(!voice.info.busy){dialog.continueSync=false;deadline.stop();dialog.notice=voice.info.notice}
+                return
+            }
+            if(!voice.info.syncOnly||voice.info.host.toLowerCase()!==syncHost.text.trim().toLowerCase()||
+               voice.info.port!==Number(syncPort.text)){dialog.cancelSync();return}
+            if(voice.info.moving||voice.info.guard||voice.info.channel<0)return
+            dialog.continueSync=false;deadline.stop();dialog.start()
+        }
+    }
     function cancelSync(){
+        continueSync=false;deadline.stop()
         if(openedSync&&voice.info.syncOnly&&!screening.info.mumble)voice.leave()
         openedSync=false
         syncPassword.clear()
     }
     onViaMumbleChanged:if(!viaMumble&&openedSync)cancelSync()
+    onVisibleChanged:if(!visible&&continueSync)cancelSync()
     property bool advanced:false
     property bool waiting:false
     property string notice:""
@@ -46,6 +69,9 @@ ColumnLayout {
         return n>=0?n:choices.length?0:-1
     }
     function arrived(){
+        const savedMethod=state.mumble?"mumble":state.cloud?"web":join?"auto":methods[method.currentIndex]
+        if(savedMethod)desk.navigation("roomMethod",savedMethod)
+        if(savedMethod==="interface")desk.navigation("roomAddress",net.currentText)
         let plan=pendingVoice
         pendingVoice=null
         waitReset();finished()
@@ -58,12 +84,19 @@ ColumnLayout {
         if(waiting)return
         installedPlayer=desk.playerInstalled()
         join=false
-        if(viaChannel===true){method.currentIndex=5;advanced=true}
+        method.currentIndex=viaChannel===true?5:Math.max(0,methods.indexOf(desk.preferenceText("layout/roomMethod")))
+        advanced=method.currentIndex===5||method.currentIndex===3
         notice="";waitReset();saved=voice.jointPreference()
         server.currentIndex=Qt.binding(()=>restoreServer())
         channel.currentIndex=restoreChannel()
         together.checked=desk.installed("voice")&&!voice.info.online&&!!saved.server&&profile.id===saved.server&&(saved.channel<0||channel.currentIndex>0)
         nickname.text=shell.nickname;addresses=screening.addresses
+        if(method.currentIndex===3){
+            const remembered=desk.preferenceText("layout/roomAddress")
+            if(remembered)net.currentIndex=addresses.indexOf(remembered)
+            if(net.currentIndex<0)notice="上次的网卡不可用，请重新选择"
+        }
+        selectedProfile="";rememberSync.checked=false
         syncHost.text=voice.info.host;syncPort.text=String(voice.info.port)
         syncNick.text=voice.info.nick||shell.nickname
         if(!inlineView&&!state.online)nickname.forceActiveFocus()
@@ -85,6 +118,8 @@ ColumnLayout {
             }
             openedSync=true
             voice.enterSync(syncHost.text,Number(syncPort.text),syncNick.text,syncPassword.text)
+            voice.credentialChoice(selectedProfile,rememberSync.checked)
+            continueSync=true;deadline.restart()
             syncPassword.clear()
             return
         }
@@ -114,9 +149,29 @@ ColumnLayout {
             else if(dialog.waiting&&!screening.info.connecting){dialog.notice=screening.info.status;dialog.waiting=false;dialog.pendingVoice=null}
         }
     }
+    RowLayout {
+        Layout.fillWidth:true
+        Txt {Layout.fillWidth:true;text:"连接方式";horizontalAlignment:Text.AlignRight}
+        Combo {
+            id:method;objectName:"roomMethod";visible:dialog.inlineView||!dialog.join
+            model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]
+            enabled:!dialog.busy
+            onCurrentIndexChanged:if(dialog.inlineView){
+                dialog.join=false
+                if(currentIndex===3||currentIndex===5)dialog.advanced=true
+            }
+        }
+    }
+    Txt {
+        Layout.fillWidth:true;visible:dialog.inlineView&&!(dialog.nearby.count&&(method.currentIndex===0||method.currentIndex===5))
+        color:Theme.dim;wrapMode:Text.Wrap
+        text:dialog.busy||dialog.continueSync?"正在查询房间…":method.currentIndex===5?
+             (voice.info.connected?"当前频道未发现房间":"尚未连接 Mumble，连接后可查看频道房间"):
+             method.currentIndex===0?"未发现可验证的在线房间，可通过邀请加入":"此方式暂不提供在线列表，请使用邀请"
+    }
     Card {
         Layout.fillWidth:true;implicitHeight:Math.max(86,banner.implicitHeight+30)
-        visible:dialog.inlineView&&voice.info.connected
+        visible:dialog.inlineView&&voice.info.connected&&!!dialog.nearby.count&&(method.currentIndex===0||method.currentIndex===5)
         objectName:"channelRoomBanner"
         border.color:Qt.rgba(Theme.green.r,Theme.green.g,Theme.green.b,.42)
         gradient:Gradient {
@@ -136,7 +191,7 @@ ColumnLayout {
             }
             Btn {objectName:"joinChannelRoom";text:dialog.nearby.count?"加入":"同步";fill:Theme.green;ink:Theme.day?"white":"#091923"
                 implicitWidth:76;implicitHeight:40;enabled:!dialog.busy
-                onClicked:desk.screeningConnect(dialog.shell.nickname||voice.info.nick||"我","","Mumble 频道",0,false)}
+                onClicked:if(dialog.nearby.count){method.currentIndex=5;dialog.start()}}
         }
     }
     RowLayout {
@@ -166,12 +221,23 @@ ColumnLayout {
             Btn {
                 objectName:joining?"joinRoomNow":"createRoomNow"
                 Layout.fillWidth:true;implicitHeight:40;visible:!cancelable||channel&&!!voice.info.pending
-                text:channel?(voice.info.connected?"在当前频道同步":voice.info.pending?"已核对指纹，信任并连接":"仅连接同步"):(joining?"加入":"创建")
+                text:channel?(voice.info.connected?"在当前频道同步":voice.info.pending?"已核对指纹，信任并连接":"创建或加入并进入"):(joining?"加入":"创建")
                 kind:joining&&dialog.inlineView?"normal":"primary"
                 enabled:!dialog.busy&&(!channel||!voice.info.busy||voice.info.connected||!!voice.info.pending)
                 onClicked:dialog.start(joining)
             }
             Btn {visible:cancelable;text:"取消";onClicked:if(dialog.busy)screening.leave();else dialog.cancelSync()}
+        }
+    }
+    component Outline:Canvas {
+        anchors.fill:parent;visible:dialog.inlineView;enabled:false
+        property color line:Theme.stroke
+        onLineChanged:requestPaint()
+        onWidthChanged:requestPaint()
+        onHeightChanged:requestPaint()
+        onPaint:{
+            const c=getContext("2d");c.reset();c.strokeStyle=line;c.lineWidth=1.5
+            c.setLineDash([5,4]);c.beginPath();c.roundedRect(1,1,width-2,height-2,12,12);c.stroke()
         }
     }
     GridLayout {
@@ -181,7 +247,8 @@ ColumnLayout {
             Layout.fillWidth:true;Layout.fillHeight:true
             visible:dialog.inlineView||!dialog.join
             implicitHeight:createBox.implicitHeight+(dialog.inlineView?42:0)
-            border.width:dialog.inlineView?1:0
+            border.width:0
+            Outline {}
             color:dialog.inlineView?Theme.card:"transparent"
             ColumnLayout {
                 id:createBox;anchors.fill:parent;anchors.margins:dialog.inlineView?21:0;spacing:12
@@ -198,24 +265,20 @@ ColumnLayout {
                 ColumnLayout {
                     visible:!dialog.inlineView||dialog.advanced
                     Layout.fillWidth:true;enabled:!dialog.busy;spacing:8
-                    RowLayout {
-                        Layout.fillWidth:true
-                        Txt {text:"连接方式";Layout.fillWidth:true}
-                        Combo {id:method;onCurrentIndexChanged:if(dialog.inlineView)dialog.join=false;objectName:"roomMethod";model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]}
-                    }
                     ColumnLayout {
                         visible:method.currentIndex===5&&!voice.info.connected;Layout.fillWidth:true;spacing:8
                         Combo {visible:voice.profiles.length>0;Layout.fillWidth:true;model:voice.profiles;textRole:"title"
                             currentIndex:voice.profiles.findIndex(p=>p.address===syncHost.text&&p.port===Number(syncPort.text))
-                            onActivated:{let p=voice.profiles[currentIndex];syncHost.text=p.address;syncPort.text=String(p.port);syncNick.text=p.nick||shell.nickname;syncPassword.clear()}
+                            onActivated:{let p=voice.profiles[currentIndex];syncHost.text=p.address;syncPort.text=String(p.port);syncNick.text=p.nick||shell.nickname;dialog.selectedProfile=p.id;syncPassword.clear()}
                             enabled:!voice.info.busy}
                         RowLayout {
                             Layout.fillWidth:true;enabled:!voice.info.busy
-                            Field {id:syncHost;objectName:"syncHost";Layout.fillWidth:true;placeholderText:"Mumble 服务器地址";maximumLength:253}
-                            Field {id:syncPort;Layout.preferredWidth:86;validator:IntValidator{bottom:1;top:65535}}
+                            Field {id:syncHost;onTextEdited:dialog.selectedProfile="";objectName:"syncHost";Layout.fillWidth:true;placeholderText:"Mumble 服务器地址";maximumLength:253}
+                            Field {id:syncPort;onTextEdited:dialog.selectedProfile="";Layout.preferredWidth:86;validator:IntValidator{bottom:1;top:65535}}
                         }
-                        Field {id:syncNick;Layout.fillWidth:true;enabled:!voice.info.busy;placeholderText:"Mumble 昵称";maximumLength:64}
+                        Field {id:syncNick;onTextEdited:dialog.selectedProfile="";Layout.fillWidth:true;enabled:!voice.info.busy;placeholderText:"Mumble 昵称";maximumLength:64}
                         Field {id:syncPassword;Layout.fillWidth:true;enabled:!voice.info.busy;echoMode:TextInput.Password;placeholderText:"密码（使用已注册证书时可留空）";onAccepted:dialog.start()}
+                        CheckBox {id:rememberSync;text:"在此设备记住密码";enabled:!voice.info.busy;palette.windowText:Theme.ink}
                         Txt {visible:dialog.openedSync&&!!text;Layout.fillWidth:true;color:Theme.dim;wrapMode:Text.WrapAnywhere
                             text:voice.info.pending?"请向管理员核对服务器证书 SHA-256\n"+voice.info.pending:voice.info.notice}
                         Btn {visible:dialog.openedSync&&voice.info.identityRejected;text:"恢复本机 Beta 2.6 身份…";onClicked:voice.recoverIdentity()}
@@ -248,11 +311,12 @@ ColumnLayout {
         Card {
             Layout.fillWidth:true;Layout.fillHeight:true;visible:dialog.inlineView||dialog.join
             implicitHeight:joinBox.implicitHeight+(dialog.inlineView?42:0)
-            border.width:dialog.inlineView?1:0
+            border.width:0
+            Outline {}
             color:dialog.inlineView?Theme.card:"transparent"
             ColumnLayout {
                 id:joinBox;anchors.fill:parent;anchors.margins:dialog.inlineView?21:0;spacing:12
-                Txt {visible:dialog.inlineView;text:"加入房间";font.pixelSize:18;font.bold:true}
+                Txt {visible:dialog.inlineView;text:"手动加入";font.pixelSize:18;font.bold:true}
                 Field {visible:!dialog.inlineView;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
                     text:nickname.text;onTextEdited:nickname.text=text}
                 Field {id:invitation;objectName:"roomInvitation";Layout.fillWidth:true;placeholderText:"粘贴房间邀请链接"
@@ -294,7 +358,7 @@ ColumnLayout {
         property bool ready:false
         implicitWidth:labelSize.implicitWidth+38
         implicitHeight:36;rounding:10
-        background:Rectangle {radius:10;color:parent.hovered?Theme.hover:Theme.card;border.color:Theme.stroke}
+        background:Rectangle {radius:10;color:parent.hovered?Theme.hover:Theme.card;border.color:Theme.stroke;Behavior on color {ColorAnimation {duration:Theme.fast}}}
         contentItem:Row {
             leftPadding:12;rightPadding:12;spacing:7
             Rectangle {width:8;height:8;radius:4;anchors.verticalCenter:parent.verticalCenter;color:ready?Theme.green:"#dca344"}

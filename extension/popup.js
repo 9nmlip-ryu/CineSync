@@ -66,11 +66,19 @@ async function bookmarkToolbar(tab){
     busy=true;render();
     try{
       const current=await chrome.tabs.get(tab.id);
-      if(current.url!==tab.url)throw Error('页面已经切换，请重新打开弹窗');
-      const data={op:'save',key,id:existing,title:title.value.trim(),category:cat.value,url:tab.url,episode:proposed.episode,tracking:tracking.checked};
+      if(!current.active||current.incognito||current.url!==tab.url)throw Error('页面已经切换，请重新打开弹窗');
+      const data={op:'save',key,id:existing,title:title.value.trim(),category:cat.value,url:episodeAddress(tab.url),episode:proposed.episode,tracking:tracking.checked};
       let r=await libraryCall(data);
       if(r.conflict&&confirm('已有同名作品，更新它的观看地址？'))r=await libraryCall({...data,id:r.conflict});
       if(!r.ok)throw Error(r.error||'未保存，可修改作品名后重试');
+      if(tracking.checked&&meta.parts?.length){
+        const row=await libraryCall({op:'lookup',key});
+        if(row.id===r.id)await syncParts(row,key,meta,async()=>{
+          const t=await chrome.tabs.get(tab.id);
+          const check=await chrome.tabs.sendMessage(t.id,{op:'bookmarkMeta'},{frameId:0});
+          return t.active&&!t.incognito&&t.url===tab.url&&check.href===meta.href&&check.heading===meta.heading;
+        });
+      }
       existing=r.id;note.textContent='已保存到影视库 · 本地资源';btn.textContent='更新观看入口';
     }catch(e){note.textContent=e.message;}finally{busy=false;render();}
   };

@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QSaveFile>
+#include <QStorageInfo>
 #include <QMenu>
 #include <QDialogButtonBox>
 #include <QListWidget>
@@ -157,6 +158,7 @@ QVariantList Library::jobs() const {
             const auto time=stamp?QDateTime::fromMSecsSinceEpoch(stamp).toString("yyyy-MM-dd HH:mm"):QString("已完成");
             sub=time+"    "+formatted(size);
             rates=deleted?QString("本地文件已删除"):missing?QString("部分文件已删除（%1/%2）").arg(missing).arg(media.size()):QString();
+            if(j["replaced"].toBool())rates.prepend("已换版 · ");
             if(missing&&!j["sourceMissing"].toBool())rates+=" · 下载原件仍保留";
             if(workers.contains(id))rates+=(rates.isEmpty()?"":" · ")+j["state"].toString()+" ↑ "+formatted(j["upload"].toInteger())+"/s";
         }
@@ -237,7 +239,9 @@ void Library::addJob(bool magnet,QString source,QString title,QString episodeKey
         if(key.isEmpty()){emit toast("无法读取有效的种子文件",false);return;}
     }
     if(tracked)for(const auto &task:std::as_const(tasks))
-        if(task["identity"]==key||task["episodeKey"]==episodeKey)return;
+        if(task["identity"]==key||task["episodeKey"]==episodeKey||
+           (task["episodeKey"].toString().section('/',0,1)==episodeKey.section('/',0,1)&&
+            (!episodeKey.endsWith("/upgrade")||!task["complete"].toBool())))return;
     // The same BTIH may arrive as base32, hexadecimal, or a .torrent.
     auto duplicate=[&]{
         for(int id:tasks.keys()){
@@ -506,6 +510,12 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     QPointer<QProcess> process=workers[id];
     if(tasks[id].contains("episodeKey")&&!tasks[id]["manualFiles"].toBool()){
         auto selected=Tracker::safeSelection(files,tasks[id]["episodeKey"].toString().section('/',1).toInt());
+        if(tasks[id]["episodeKey"].toString().endsWith("/upgrade")){
+            const auto free=QStorageInfo(tasks[id]["path"].toString()).bytesAvailable();
+            const auto reserve=prefs.value("sort/reserve",0).toLongLong()*1024*1024*1024;
+            const auto size=files.value(0).toList().value(2).toLongLong();
+            if(files.size()!=1||size<=0||size>(free-reserve)/2)selected={};
+        }
         if(selected.isEmpty()){
             tasks[id]["manualFiles"]=true;
             saveJob(id);stopJob(id);return;

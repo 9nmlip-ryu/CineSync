@@ -100,7 +100,7 @@ bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next){
     DWORD_PTR result=0;
     return SendMessageTimeoutW(old,WM_CLOSE,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,800,&result)!=0;
 }
-LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior) {
+LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior,Epoch epoch,quint64 generation) {
     const auto path=record["path"].toString();
     QFileInfo fi(path);
     if (!fi.isFile() || fi.isSymLink() || fi.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0)
@@ -127,31 +127,60 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
     HWND reply=receiver(actual);
     if (!reply) return {"无法创建回读窗口"};
     quintptr verified=0;
-    QString result="未确认播放器实例，请手动检查播放文件";
+    if(!epoch){epoch=std::make_shared<std::atomic_uint64_t>(generation);}
+    if(epoch->load()!=generation){DestroyWindow(reply);return {"选片已取消"};}
+    const bool pause=record.value("_manualPause").toBool();
+    Transport landing;
+    QString result="播放器未在时限内打开指定文件，请检查弹窗或重选";
     const auto sub=record.value("subtitleFile").toString();
-    if (QProcess::startDetached(exe,(QStringList{QDir::toNativeSeparators(path)}+(sub.isEmpty()?QStringList{}:QStringList{"/sub="+QDir::toNativeSeparators(sub)})),QFileInfo(exe).absolutePath())) {
+    if (QProcess::startDetached(exe,(QStringList{QDir::toNativeSeparators(path)}+(pause?QStringList{"/pause"}:QStringList{})+(sub.isEmpty()?QStringList{}:QStringList{"/sub="+QDir::toNativeSeparators(sub)})),QFileInfo(exe).absolutePath())) {
         QElapsedTimer wait;
         wait.start();
-        bool found=false;
-        while (!found && wait.elapsed()<12000) {
-            for (auto cls : {L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}) {
+        quintptr commanded=0;
+        while(wait.elapsed()<12000&&epoch->load()==generation){
+            HWND match=nullptr;
+            for(auto cls:{L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}){
                 HWND hwnd=nullptr;
-                while ((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr)) && wait.elapsed()<12000) {
-                    if (queryPath(reply,hwnd,actual).compare(path,Qt::CaseInsensitive)==0) {
-                        if(found){DestroyWindow(reply);return {"多个 PotPlayer 窗口打开了同一影片，请在房间操作中选择实例"};}
-                        found=true;
-                        verified=reinterpret_cast<quintptr>(hwnd);
-                        result="已核对 PotPlayer 文件  ·  "+fi.fileName();
+                while((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))&&wait.elapsed()<12000){
+                    DWORD pid=0;
+                    GetWindowThreadProcessId(hwnd,&pid);
+                    auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+                    if(!process)continue;
+                    wchar_t name[32768];DWORD n=32768;
+                    const bool same=QueryFullProcessImageNameW(process,0,name,&n)&&
+                        !QFileInfo(QString::fromWCharArray(name,n)).canonicalFilePath().compare(QFileInfo(exe).canonicalFilePath(),Qt::CaseInsensitive);
+                    CloseHandle(process);
+                    if(!same||queryPath(reply,hwnd,actual).compare(path,Qt::CaseInsensitive))continue;
+                    if(match){DestroyWindow(reply);return {"多个 PotPlayer 窗口打开了同一影片，请选择实例"};}
+                    match=hwnd;
+                }
+            }
+            if(match){
+                PotTarget candidate{reinterpret_cast<quintptr>(match),path};
+                auto sample=exchangePlayer(candidate,{},epoch,generation);
+                result=GetLastActivePopup(match)!=match?"播放器可能有弹窗，请处理后重试":"已找到影片，等待播放器响应超时，请重试";
+                if(sample.valid&&sample.duration>0){
+                    const double start=qBound(0.,record.value("resume").toDouble(),sample.duration);
+                    if(commanded!=candidate.window){
+                        commanded=candidate.window;
+                        // Issue one absolute command. Only a subsequent read can confirm it.
+                        if(pause||!sample.playing||record.value("fromStart").toBool())
+                            exchangePlayer(candidate,{true,!pause,pause?start:0.},epoch,generation);
+                    }else if(sample.playing!=pause&&(!pause||qAbs(sample.position-start)<1.5)){
+                        verified=candidate.window;landing=sample;
+                        result=pause?"已暂停，等待手动播放":"已确认 PotPlayer 播放";
+                        break;
                     }
                 }
             }
-            if (!found) QThread::msleep(250);
+            QThread::msleep(100);
         }
     } else result="无法启动 PotPlayer，请在设置中指定程序";
     DestroyWindow(reply);
+    if(epoch->load()!=generation)return {"选片请求已失效"};
     if(verified&&prior.window&&prior.window!=verified)
         closeReplacedPlayer(prior,{verified,path});
-    return {result,verified};
+    return {result,verified,landing.position,landing.duration};
 }
 // Read-only hint. dispatch() still verifies the bound window and file, and
 // rereads both status and position before a change can be published.

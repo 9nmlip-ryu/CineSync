@@ -207,6 +207,9 @@ QVariantMap Library::decorate(QVariantMap row) const{
         if(level>rank&&categories.contains(name)){kind=name;rank=level;why=basis;}
     };
     prefer(row["typeHint"].toString(),row["typeRank"].toInt(),row["typeWhy"].toString());
+    // An identified episode can live in a mixed Films folder. Do not
+    // override more specific genre evidence or a manual classification.
+    if(show&&kind=="电影"&&why=="上级目录")prefer("电视剧",58,"季集编号");
     if(known)prefer("动画",87,"动画别名");
     prefer(prefs.value(wk+"matchedType").toString(),91,"匹配的在线作品");
     if(!match.isEmpty())prefer(match["category"].toString(),105,"手动匹配作品");
@@ -611,6 +614,11 @@ void Library::indexTitles(QVariantList &rows)const{
         row["autoYear"]=name["filmYear"];
         row["autoOriginal"]=row["nfoOriginal"].toString().isEmpty()?name["original"]:row["nfoOriginal"];
         row["autoId"]=name["providerId"];
+        if(!row["skipGrouping"].toBool()&&!row["autoId"].toString().isEmpty()){
+            const auto scope=row["ep"].toString().isEmpty()?"film/"+row["year"].toString()+"/":QString("series/");
+            auto trusted=titleRecords.value(pathKey(scope+row["autoId"].toString())).toMap();
+            for(auto field:{"countries","languages"})if(row[field].toStringList().isEmpty())row[field]=trusted[field];
+        }
         row.remove("groupRef");if(name.contains("groupRef"))row["groupRef"]=name["groupRef"];
         row["autoAnime"]=name["animated"];
         rows[i]=row;
@@ -643,14 +651,15 @@ void Library::rememberTitle(QVariantMap metadata){
         if(name.size()<2||name.size()>140||name.contains("://")||name.contains('\\')||names.size()>=32)continue;
         if(!names.contains(name))names<<name;
     }
-    if(metadata["original"].toString().isEmpty())metadata["original"]=old["original"];
+    for(auto k:{"countries","languages","original"})
+        if(!old[k].toStringList().isEmpty()||!old[k].toString().isEmpty())metadata[k]=old[k];
     auto links=old["providerIds"].toStringList();
     // Preserve conflicting evidence so reconcile can reject the entire bridge.
     for(const auto &link:metadata["providerIds"].toStringList())
         if(Titles::validId(link)&&!links.contains(link))links<<link;
     metadata["providerIds"]=links;
     if(names.isEmpty()||(names==old["names"].toStringList()&&metadata["original"]==old["original"]&&
-                         metadata["providerIds"]==old["providerIds"]))return;
+                         metadata["countries"]==old["countries"]&&metadata["languages"]==old["languages"]&&metadata["providerIds"]==old["providerIds"]))return;
     metadata["year"]=year;metadata["names"]=names;
     titleRecords[key]=metadata;
     QSettings index(home+"/titles.ini",QSettings::IniFormat);

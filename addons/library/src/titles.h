@@ -19,6 +19,7 @@ struct FilmEdition {
     QStringList years,names;
 };
 QList<FilmEdition> editions(const QString &title,const QString &year={});
+QString numberedFilmYear(const QString &title);
 QStringList filmNames(const QString &title,const QString &year={});
 bool animated(const QString &title);
 QVariantList resolve(const QVariantList &entries,const QVariantList &references={});

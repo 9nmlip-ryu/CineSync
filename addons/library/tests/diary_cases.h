@@ -65,7 +65,7 @@ static int diaryCases(){
     // Watched rule: credits skipped locally, padded web videos capped by the online runtime.
     CHECK(Diary::finished(1300,1440,0,false)&&!Diary::finished(1000,1440,0,false));
     CHECK(Diary::finished(6600,7200,0,false)&&!Diary::finished(6000,7200,0,false));
-    CHECK(!Diary::finished(1150,1800,0,true)&&Diary::finished(1150,1800,1420,true));
+    CHECK(!Diary::finished(1150,1800,0,true)&&!Diary::finished(1150,1800,1420,true));
     // Matching takes only a single exact name.
     const QByteArray hits=R"({"data":[{"id":10,"name":"North Star","name_cn":"北极星"},{"id":11,"name":"North Star Movie"}]})";
     CHECK(Diary::pick("bangumi",hits,{"北极星"},true)=="bangumi:10");

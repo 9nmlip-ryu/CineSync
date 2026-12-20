@@ -22,13 +22,17 @@ function call(method,params={},sessionId){
     browser.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
   });
 }
+  // Edge can load the fixture without the Chromium developer-mode toolbar.
+  const loaded=async()=> (await call('Target.getTargets')).targetInfos.some(t=>
+    t.type==='service_worker'&&/^chrome-extension:\/\/[a-p]{32}\/background\.js$/.test(t.url));
+  if(await loaded())return call('Target.createTarget',{url});
   const {targetId}=await call('Target.createTarget',{url:'chrome://extensions/'});
   const {sessionId}=await call('Target.attachToTarget',{targetId,flatten:true});
   let enabled=false;
   for(let i=0;i<45&&!enabled;i++){
     await delay(120);
     const {result}=await call('Runtime.evaluate',{expression:'(()=>{const b=document.querySelector("extensions-manager")?.shadowRoot?.querySelector("extensions-toolbar")?.shadowRoot?.querySelector("#devMode"); if(!b)return false; if(!b.checked){b.click();return false;} return true;})()'},sessionId);
-    enabled=result.value;
+    enabled=result.value||await loaded();
   }
   if(!enabled)throw Error('Unable to enable developer mode in test profile');
   await call('Target.createTarget',{url});

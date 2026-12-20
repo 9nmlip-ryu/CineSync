@@ -37,7 +37,7 @@ struct LiveKit {
         drop=reinterpret_cast<Drop>(lib.resolve("livekit_ffi_drop_handle"));
         dispose=reinterpret_cast<Dispose>(lib.resolve("livekit_ffi_dispose"));
         if(!init||!invoke||!drop||!dispose)return;
-        init([](const uint8_t*,size_t){},false,"cpp","1.3.2");
+        init([](const uint8_t*,size_t){},false,"cpp","1.4.0");
         request=invoke;
     }
     ~LiveKit(){if(request)dispose();}

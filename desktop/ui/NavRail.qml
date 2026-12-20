@@ -105,20 +105,29 @@ Rectangle {
                 objectName:chat?"voiceTab":"movieTab"
                 title:bar.shell.railName(page)
                 glyph:chat?(bar.talking?"talk":"chat"):"film"
-                pulse:chat&&bar.talking
-                tint:pulse?Theme.green:selected?Theme.accent:Theme.dim
+                connected:live
+                waveform:chat&&live&&bar.talking&&bar.shell.channelsFolded
+                pulse:chat?bar.talking&&!waveform:live&&!!screening.timeline.playing
+                Connections {
+                    target:destination.waveform?voice:null
+                    function onSpeakerLevel(session,strength){
+                        if(bar.people.some(u=>u.id===session&&!u.mute&&!u.muted&&!u.deaf))destination.sample(strength)
+                    }
+                    function onMeter(){if(!bar.muted)destination.sample(Math.sqrt(voice.inputLevel)*10)}
+                }
+                tint:live?Theme.green:selected?Theme.accent:Theme.dim
                 selected:bar.shell.mode===page&&!bar.shell.settingsShown
                 count:chat&&!selected?(bar.shell.talk.unread||0):0
                 showTip:!bar.shell.channelsFolded||(!live&&tight)
-                onHoveredChanged:if(live){if(hovered)card.offer(destination);else card.later()}
+                onHoveredChanged:if(live){if(hovered)card.offer(destination);else card.later(destination)}
                 onLiveChanged:if(!live&&card.page===page)card.close()
                 Accessible.onPressAction:bar.go(page)
                 Rectangle {
                     objectName:destination.chat?"voiceLamp":"movieLamp"
-                    visible:destination.live&&!destination.count
+                    visible:destination.live
                     width:10;height:10;radius:5;border.width:2;border.color:Theme.side
                     color:!destination.chat&&bar.roomAttention?bar.busyColor:Theme.green
-                    x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
+                    x:parent.width/2+(destination.count?-16:6);y:bar.tight?(parent.height-22)/2-3:6
                 }
                 Icon {
                     objectName:"railMicMuted";visible:destination.chat&&bar.muted
@@ -187,7 +196,7 @@ Rectangle {
                     index<bar.dragFrom&&index>=bar.dragTarget?1:0
                 z:moving?2:0
                 y:moving?bar.dragY:(index+offset)*bar.step
-                Behavior on y {enabled:!tab.moving&&bar.dragFrom>=0;NumberAnimation{duration:100;easing.type:Easing.OutCubic}}
+                Behavior on y {enabled:!tab.moving&&bar.dragFrom>=0;NumberAnimation{duration:Theme.fast;easing.type:Easing.OutCubic}}
                 Rectangle {
                     z:-1;visible:tab.moving;anchors.fill:parent;anchors.margins:1
                     color:Theme.card;border.color:Theme.accent;radius:Theme.cornerControl
@@ -304,18 +313,44 @@ Rectangle {
         popupType:desk.embedding.active?Popup.Window:Popup.Item
         property int page:-1
         property var anchorItem:null
+        property var candidate:null
+        property real bottomEdge:0
         readonly property bool movie:page===2
         readonly property bool viaChannel:!movie&&!!bar.shell.room.mumble&&!!bar.shell.room.online
-        function offer(item){if(!bar.shell.channelsFolded)return;if(!visible){anchorItem=item;page=item.page;delay.restart()}else if(page===item.page)hide.stop();else show(item)}
-        function show(item){delay.stop();anchorItem=item;page=item.page;y=Math.max(0,Math.min(bar.height-height,item.mapToItem(bar,0,0).y-6));open();hide.stop()}
-        function later(){delay.stop();hide.restart()}
+        readonly property bool inside:cardHover.hovered||leaveButton.hovered||leaveButton.pressed
+        // Crossing a neighbouring live icon on the diagonal must not redirect
+        // the exit button to the other connection.
+        function offer(item){
+            if(!bar.shell.channelsFolded)return
+            if(visible&&item===anchorItem){delay.stop();candidate=null;hide.stop();return}
+            candidate=item
+            delay.restart()
+        }
+        function show(item){
+            if(!item?.live||leaveButton.pressed)return
+            delay.stop();hide.stop();candidate=null
+            anchorItem=item;page=item.page
+            bottomEdge=item.mapToItem(bar,0,0).y-6+height
+            if(!visible)open()
+        }
+        function later(item){
+            if(candidate===item){delay.stop();candidate=null}
+            if(visible&&!inside)hide.restart()
+        }
+        onInsideChanged:{
+            if(inside){delay.stop();candidate=null;hide.stop()}
+            else if(visible)hide.restart()
+        }
+        onClosed:{delay.stop();hide.stop();candidate=null;anchorItem=null}
+        // Preserve the button position when speaker/film details appear or disappear.
+        y:Math.max(0,Math.min(bar.height,bottomEdge)-height)
         x:bar.width+6;width:248;padding:14
         background:Card{}
-        Timer {id:delay;interval:380;onTriggered:if(bar.shell.channelsFolded&&card.anchorItem?.hovered)card.show(card.anchorItem)}
-        Timer {id:hide;interval:280;onTriggered:if(cardHover.hovered||card.anchorItem?.hovered)restart();else card.close()}
+        Timer {id:delay;interval:380;onTriggered:if(bar.shell.channelsFolded&&card.candidate?.hovered&&!card.inside)card.show(card.candidate)}
+        Timer {id:hide;interval:460;onTriggered:if(!card.inside&&!card.anchorItem?.hovered&&!delay.running)card.close()}
         contentItem:Column {
             spacing:6
-            HoverHandler {id:cardHover}
+            HoverHandler {id:cardHover;blocking:false;margin:card.padding+6}
             Txt {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textBody;font.bold:true
                 text:card.movie?(bar.shell.room.demo?"周末放映室":"观影房间"):(bar.shell.talk.title||bar.shell.talk.host||"")+" / "+(bar.shell.talk.room||"")
@@ -332,6 +367,7 @@ Rectangle {
             }
             Txt {
                 visible:!card.movie&&bar.speakers.length>0;width:parent.width;wrapMode:Text.Wrap
+                maximumLineCount:2;elide:Text.ElideRight
                 font.pixelSize:Theme.textSmall;color:Theme.green
                 text:"正在说话：" + bar.speakers.join("、")
             }
@@ -341,8 +377,9 @@ Rectangle {
             }
             Item {width:1;height:4}
             Btn {
-                objectName:"cardLeave";width:parent.width;implicitHeight:Theme.controlRegular
+                id:leaveButton;objectName:"cardLeave";width:parent.width;implicitHeight:Theme.controlRegular
                 kind:"danger";symbol:"leave";size:15;pixels:Theme.textSmall
+                ink:down?Theme.ink:hovered?"white":Theme.red
                 text:card.movie?"退出观影房间":card.viaChannel?"关闭语音，保留同步":"退出语音"
                 onClicked:{
                     card.close()

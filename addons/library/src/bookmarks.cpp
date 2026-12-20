@@ -1,4 +1,7 @@
 #include "titles.h"
+#include <QUrlQuery>
+#include <QJsonArray>
+#include <QInputDialog>
 #include "library.h"
 #include <QWebSocket>
 #include "art_selection.h"
@@ -24,6 +27,19 @@ namespace {
 bool safePage(const QString &text){
     QUrl u(text,QUrl::StrictMode);
     return text.size()<=8192&&u.isValid()&&(u.scheme()=="https"||u.scheme()=="http")&&!u.host().isEmpty()&&u.userInfo().isEmpty()&&!text.contains(QRegularExpression("[\\x00-\\x1f]"));
+}
+QString cleanPage(QString text){
+    if(!safePage(text))return {};
+    QUrl url(text);QUrlQuery query;
+    static const QRegularExpression allowed("^(p|part|id|vid|v|aid|bvid|cid|season|sid|nid|ji|ep|episode|episodeNumber|episode_number|episode_no)$",QRegularExpression::CaseInsensitiveOption);
+    for(auto pair:QUrlQuery(url).queryItems()){
+        if(!allowed.match(pair.first).hasMatch()||query.hasQueryItem(pair.first)||
+           !QRegularExpression("^[A-Za-z0-9_-]{1,80}$").match(pair.second).hasMatch())continue;
+        query.addQueryItem(pair.first,pair.second);
+    }
+    url.setQuery(query);
+    if(!QRegularExpression(R"(^!?/[a-zA-Z0-9/_-]+(?:\?(?:ep|episode|id)=\d+)?$|^(?:ep=)?\d+$)").match(url.fragment()).hasMatch())url.setFragment({});
+    return url.toString(QUrl::FullyEncoded);
 }
 QString normalize(QString name){return name.simplified().normalized(QString::NormalizationForm_KC).toCaseFolded();}
 // Explicit seasons sort before episode numbers. Unknown labels are never
@@ -76,6 +92,16 @@ void Library::listenBookmarks(quint16 port){
 }
 void Library::readBookmarks(){
     if(!installed("library"))return;
+    if(prefs.value("webFormat").toInt()<2){
+        // Additive migration. Never overwrite the original encrypted blobs or diary references.
+        for(const auto &k:prefs.allKeys()){
+            if(k=="nextLink"||k.startsWith("webItems/")||k.startsWith("diary/webDone/")||k.startsWith("diary/log/")){
+                if(!prefs.contains("webBackup1/"+k))prefs.setValue("webBackup1/"+k,prefs.value(k));
+            }
+        }
+        prefs.sync();if(prefs.status()!=QSettings::NoError)return;
+        prefs.setValue("webFormat",2);prefs.sync();
+    }
     prefs.beginGroup("webItems");
     for(auto k:prefs.childKeys()){
         auto item=QJsonDocument::fromJson(vault(prefs.value(k).toByteArray(),true)).object();
@@ -83,10 +109,92 @@ void Library::readBookmarks(){
     }
     prefs.endGroup();
 }
+bool Library::storeWeb(int id,QJsonObject item){
+    auto bytes=vault(QJsonDocument(item).toJson(QJsonDocument::Compact));
+    if(bytes.isEmpty()||!links.contains(id))return false;
+    const auto key="webItems/"+QString::number(id);
+    auto original=prefs.value(key);
+    prefs.setValue(key,bytes);prefs.sync();
+    if(prefs.status()!=QSettings::NoError){prefs.setValue(key,original);return false;}
+    links[id]=item;return true;
+}
 QJsonObject Library::bookmark(QJsonObject request){
+    if(draining||quitting)return {};
+    if(request.contains("url"))request["url"]=cleanPage(request["url"].toString());
     auto key=request["key"].toString();
     if(!key.isEmpty()&&!QRegularExpression("^[a-f0-9]{64}$").match(key).hasMatch())return {};
     const auto op=request["op"].toString();
+    if(op=="parts"||op=="viewed"){
+        const int id=request["id"].toInt();
+        auto item=links.value(id);
+        if(id>=0||key.isEmpty()||item["key"]!=key||!item["tracking"].toBool(true))return {};
+        const QUrl before(item["url"].toString());
+        auto same=[&](const QUrl &u){return u.isValid()&&u.scheme()==before.scheme()&&u.authority()==before.authority();};
+        if(op=="viewed"){
+            const auto label=request["episode"].toString();
+            int order=episodeOrder(label);
+            auto url=request["url"].toString();
+            if(setting("skipHistory")||!safePage(url)||order<=0||label.size()>36||!same(QUrl(url)))return {};
+            if(!item["parts"].toArray().isEmpty()){
+                bool ok=false;
+                for(auto v:item["parts"].toArray()){
+                    auto part=v.toObject();
+                    if(part["url"]==url&&episodeOrder(part["episode"].toString())==order)ok=true;
+                }
+                if(!ok)return {};
+            }
+            item["recent"]=label;item["recentUrl"]=url;
+            if(order>episodeOrder(item["episode"].toString())){item["episode"]=label;item["url"]=url;}
+            item["played"]=QDateTime::currentSecsSinceEpoch();
+            if(!storeWeb(id,item))return {};
+            journal->recordWeb(id,order/10000,order%10000,false,pathKey(url));
+            render();return {{"ok",true}};
+        }
+        const auto now=QDateTime::currentMSecsSinceEpoch();
+        webBatches.removeIf([now](auto it){return it.value()["until"].toInteger()<now;});
+        const auto batch=request["batch"].toString(),source=request["source"].toString();
+        const int total=request["total"].toInt(),i=request["i"].toInt(-1),season=request["season"].toInt();
+        auto rows=request["items"].toArray();
+        if(request["v"]!=1||total<1||total>50||i<0||i>=total||season<1||season>99||rows.isEmpty()||rows.size()>10||
+           !QRegularExpression("^[a-fA-F0-9-]{36}$").match(batch).hasMatch()||
+           !QRegularExpression("^(BV[A-Za-z0-9]+|av[0-9]+)$").match(source).hasMatch()||
+           !(before.host()=="bilibili.com"||before.host().endsWith(".bilibili.com"))||
+           before.path().section('/',2,2)!=source)return {};
+        auto meta=request;meta.remove("i");meta.remove("items");
+        if(!webBatches.contains(batch)){
+            if(webBatches.size()>=8)return {};
+            webBatches[batch]={{"meta",meta},{"until",now+30000}};
+        }
+        auto &pending=webBatches[batch];const auto seq=QString::number(i);
+        if(pending["meta"]!=meta||(pending.contains(seq)&&pending[seq].toArray()!=rows))return {};
+        pending[seq]=rows;
+        QJsonArray merged;
+        for(int n=0;n<total;n++){
+            auto name=QString::number(n);
+            if(!pending.contains(name))return {{"ok",true},{"pending",true}};
+            for(auto v:pending[name].toArray())merged.append(v);
+        }
+        webBatches.remove(batch);
+        QMap<QString,QJsonObject> parts;
+        for(auto v:item["parts"].toArray())parts[v.toObject()["url"].toString()]=v.toObject();
+        for(auto v:merged){
+            auto row=v.toObject();auto url=cleanPage(row["url"].toString());
+            QUrl u(url);int part=row["part"].toInt();
+            auto label=row["episode"].toString();int order=episodeOrder(label);
+            if(!same(u)||u.path().section('/',1,2)!="video/"+source||url.size()>1024||part<1||part>9999||
+               QUrlQuery(u).queryItemValue("p").toInt()!=part||
+               (!label.isEmpty()&&(order<=0||order/10000!=season||order%10000==0)))return {};
+            if(parts.value(url)["manual"].toBool())continue;
+            parts[url]={{"url",url},{"part",part},{"source",source},{"episode",row["extra"].toBool()?QString():label},
+                        {"candidate",qBound(0,row["candidate"].toInt(),9999)},{"label",row["label"].toString().left(120)},{"extra",row["extra"].toBool()}};
+        }
+        if(parts.size()>500)return {};
+        QJsonArray list;for(auto v:parts)list.append(v);
+        item["parts"]=list;item["claimed"]=qBound(0,request["claimed"].toInt(),9999);
+        for(auto field:{"raw","quality","subtitles"})item[field]=request[field].toString().left(240);
+        if(!storeWeb(id,item))return {};
+        render();return {{"ok",true},{"count",list.size()}};
+    }
     if(op=="track"||op=="tracking"){
         const int id=request["id"].toInt();
         auto item=links.value(id);
@@ -94,11 +202,13 @@ QJsonObject Library::bookmark(QJsonObject request){
         if(op=="tracking"){
             if(!request["tracking"].isBool())return {};
             item["tracking"]=request["tracking"];
+            webBatches.clear();
         }else{
             const auto url=request["url"].toString(),episode=request["episode"].toString().simplified();
             const QUrl before(item["url"].toString()),after(url);
             if(!item["tracking"].toBool(true)||!safePage(url)||before.scheme()!=after.scheme()||
                before.authority()!=after.authority()||episode.size()>36||episodeOrder(episode)<=0)return {};
+            if(!item["parts"].toArray().isEmpty())return {{"ok",true},{"updated",false}};
             const int previous=episodeOrder(item["episode"].toString());
             if(previous<0||episodeOrder(episode)<=previous)return {{"ok",true},{"updated",false}};
             for(auto it=links.cbegin();it!=links.cend();++it)
@@ -116,13 +226,13 @@ QJsonObject Library::bookmark(QJsonObject request){
         return {{"ok",true},{"updated",true}};
     }
     if(op=="watched"){
-        // The extension reports only that an episode was finished, never a position.
+        // Legacy notifications count as having watched, never as completion.
         const int id=request["id"].toInt();
         const auto item=links.value(id);
         const auto episode=request["episode"].toString().simplified();
         const int order=episodeOrder(episode);
         if(id>=0||key.isEmpty()||item["key"]!=key||!item["tracking"].toBool(true)||episode.size()>36||order<=0||setting("skipHistory"))return {};
-        journal->recordWeb(id,order/10000,order%10000);
+        journal->recordWeb(id,order/10000,order%10000,false);render();
         return {{"ok",true}};
     }
     if(op=="lookup"){
@@ -130,7 +240,7 @@ QJsonObject Library::bookmark(QJsonObject request){
             // Online episode length lets the extension ignore clips appended after the episode.
             const int order=episodeOrder(request["episode"].toString().simplified());
             const int runtime=order>0?journal->runtime("web/"+QString::number(-it.key())+"#1",order%10000):0;
-            return {{"id",it.key()},{"title",it->value("title")},{"category",it->value("category")},
+            return {{"parts",1},{"id",it.key()},{"title",it->value("title")},{"category",it->value("category")},
                     {"episode",it->value("episode")},{"tracking",it->value("tracking").toBool(true)},{"runtime",runtime}};
         }
         auto title=request["title"].toString().simplified();
@@ -162,6 +272,15 @@ QJsonObject Library::bookmark(QJsonObject request){
     const bool tracking=request["tracking"].toBool(links.value(id).value("tracking").toBool(true));
     QJsonObject item{{"title",title},{"url",url},{"category",category},{"key",key},{"tracking",tracking},
                      {"episode",request["episode"].toString().simplified().left(40)},{"played",QDateTime::currentSecsSinceEpoch()}};
+    auto prior=links.value(id);
+    if(!prior.isEmpty()){
+        if(!prior["parts"].toArray().isEmpty()&&episodeOrder(prior["episode"].toString())>episodeOrder(item["episode"].toString())){
+            item["episode"]=prior["episode"];
+        }
+        if(!prior["parts"].toArray().isEmpty()&&(QUrl(prior["url"].toString()).authority()!=QUrl(url).authority()||prior["key"]!=key))
+            return {{"error","来源已变化，请另存新作品"}};
+        for(auto k:prior.keys())if(!item.contains(k))item[k]=prior[k];
+    }
     auto encoded=vault(QJsonDocument(item).toJson(QJsonDocument::Compact));
     if(encoded.isEmpty())return {{"error","当前账户加密失败"}};
     prefs.setValue("webItems/"+QString::number(id),encoded);
@@ -185,9 +304,52 @@ void Library::addWebRows(){
         if(display.isEmpty())display=prefs.value(wk+"zh",localizedName(title,names)).toString();
         const auto aliases=Titles::names(title);
         if(!Titles::matches(title+" "+site+" "+display+" "+label,query,aliases+QStringList{title,display}))continue;
-        visible<<QVariantMap{{"aliases",aliases},{"ident",i.key()},{"displayTitle",display.isEmpty()?title:display},{"title",title},{"seriesName",title},{"groupId",key},{"customEpisode",true},
+        QVariantList parts;
+        auto sorted=r["parts"].toArray();
+        for(auto v:sorted){
+            auto f=v.toObject().toVariantMap();
+            int order=episodeOrder(f["episode"].toString());
+            f["sourceId"]=pathKey(f["url"].toString());f["order"]=order;f["watched"]=order>0&&journal->webDone(i.key(),order);
+            parts<<f;
+        }
+        std::stable_sort(parts.begin(),parts.end(),[](const QVariant &a,const QVariant &b){
+            int x=a.toMap()["order"].toInt(),y=b.toMap()["order"].toInt();
+            if((x>0)!=(y>0))return x>0;
+            return x==y?a.toMap()["part"].toInt()<b.toMap()["part"].toInt():x<y;
+        });
+        auto meta=prefs.value(wk+"verified").toMap();
+        visible<<QVariantMap{{"countries",meta["countries"]},{"bilingualTitle",Titles::caption(display,meta["original"].toString())},{"parts",parts},{"claimed",r["claimed"].toInt()},{"recentUrl",r["recentUrl"].toString()},{"aliases",aliases},{"ident",i.key()},{"displayTitle",display.isEmpty()?title:display},{"title",title},{"seriesName",title},{"groupId",key},{"customEpisode",true},
             {"customTitle",true},{"web",true},{"watched",journal->webDone(i.key(),qMax(0,episodeOrder(label)))},{"ep",""},{"category",kind},{"favorite",true},{"played",r["played"].toInteger()},
             {"filename",label.isEmpty()?title:label},{"folder",site},{"size","在线"},{"sub",site+" "+label},{"quality",label}};
+    }
+}
+void Library::webPart(int id,QString url,QString action){
+    if(draining||quitting||!links.contains(id))return;
+    auto item=links.value(id);auto rows=item["parts"].toArray();
+    const auto now=QDate::currentDate().toString(Qt::ISODate);
+    for(int i=0;i<rows.size();++i){
+        auto row=rows[i].toObject();
+        if(row["url"]!=url||!safePage(url))continue;
+        int order=episodeOrder(row["episode"].toString());
+        if(action=="edit"){
+            bool ok=false;
+            auto label=QInputDialog::getText(nullptr,"修正分集","季集编号（如 S02E01），留空设为附加内容",QLineEdit::Normal,row["episode"].toString(),&ok).trimmed();
+            if(!ok||item!=links.value(id)||(!label.isEmpty()&&episodeOrder(label)<=0))return;
+            row["episode"]=label;row["manual"]=true;row["extra"]=label.isEmpty();
+            rows[i]=row;item["parts"]=rows;if(storeWeb(id,item))render();return;
+        }
+        if(action=="open"){QDesktopServices::openUrl(QUrl(url,QUrl::StrictMode));return;}
+        if(action=="copy"){QApplication::clipboard()->setText(url);return;}
+        if(order<=0)return;
+        if(action=="mark"){
+            if(setting("skipHistory")){notify("已关闭观看记录");return;}
+            journal->recordWeb(id,order/10000,order%10000,true,pathKey(url));render();return;
+        }
+        if(action=="undo"){
+            const auto ep=QString("S%1E%2").arg(order/10000,2,10,QChar('0')).arg(order%10000,2,10,QChar('0'));
+            if(!journal->setWatchDone(now,id,ep,false))notify("请在日历中选择实际观看日期撤销");
+        }
+        return;
     }
 }
 void Library::markWeb(int id,int season,int episode){
@@ -203,7 +365,7 @@ void Library::markWeb(int id,int season,int episode){
 }
 void Library::linkAction(int id,QString op){
     if(id&&!links.contains(id))return;
-    auto entry=links.value(id);auto url=entry["url"].toString();
+    auto entry=links.value(id);auto url=cleanPage(entry["url"].toString());
     if(op=="folder"){QApplication::clipboard()->setText(url);notify("已复制观看地址");return;}
     if(op=="play"||op=="resume"){
         if(safePage(url)&&QDesktopServices::openUrl(QUrl(url,QUrl::StrictMode))){
@@ -220,6 +382,7 @@ void Library::linkAction(int id,QString op){
         auto copy=menu.addAction("复制观看地址");
         auto remove=menu.addAction("移除在线入口");
         auto a=menu.exec(QCursor::pos());
+        if(links.value(id)!=entry)return;
         if(a==copy){linkAction(id,"folder");return;}
         if(a==remove&&links.value(id)==entry){
             const auto stored=prefs.value("webItems/"+QString::number(id));

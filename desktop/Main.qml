@@ -6,10 +6,10 @@ import "qrc:/ui" as B
 ApplicationWindow {
     id: win
     width: 1180; height: 810
-    minimumWidth: compact?260:theaterOnly?560:790
+    minimumWidth: compact||viewTransition.resizing?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.3.2  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.4.0  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -147,14 +147,26 @@ ApplicationWindow {
     onNarrowWindowChanged:narrowChoice=-1
     readonly property bool channelsFolded:narrowWindow?narrowChoice!==0:foldedByUser
     readonly property bool channelsShown:compact||(!theaterOnly&&!channelsFolded)
+    // Only explicit toggles should animate the column over a native
+    // picture. Crossing the auto-fold threshold on maximize/restore must
+    // lay out the whole page at the destination in the same frame.
+    property bool channelCommand:false
     function toggleChannels(){
+        channelCommand=true
+        Qt.callLater(()=>channelCommand=false)
         if(narrowWindow){narrowChoice=channelsFolded?0:1;return}
         foldedByUser=!foldedByUser
         desk.layoutValue("channels",foldedByUser?1:0)
     }
     // 0 = folded, 1 = open. The column slides in under the rail.
     property real channelsOpen:channelsShown?1:0
-    Behavior on channelsOpen {enabled:win.initialized&&!win.compact&&!B.Theme.still;NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on channelsOpen {
+        enabled:win.initialized&&!win.compact&&!win.viewChanging&&!B.Theme.still&&
+                (win.channelCommand||!pages.pinnedPicture)
+        NumberAnimation {id:channelMotion;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
+    }
+    readonly property bool channelSliding:channelMotion.running
+    readonly property bool channelDragging:railHandle.pressed
     readonly property int channelWidth:Math.round(leftSize*Math.max(0,Math.min(1,channelsOpen)))
     readonly property int leftSize:compact?width:theaterOnly?0:Math.min(rail,Math.max(200,width-554-navSize))
     readonly property string scene:"view-"+(voiceSession?1:0)+(movieSession?1:0)
@@ -206,6 +218,7 @@ ApplicationWindow {
     onTalkChanged:{if(talk.online)voiceSession=true;else if(!talk.busy)voiceSession=false}
     onRoomChanged:{if(room.online)movieSession=true;else if(!room.connecting)movieSession=false}
     onClosing:close=>{
+        viewTransition.finish()
         if(closingConfirmed)return
         if(desk.hideInTray()){close.accepted=false;return}
         if((room.host&&room.members.length>1&&!room.demo)||(talk.online&&!talk.demo)){
@@ -238,30 +251,111 @@ ApplicationWindow {
         if((mode===0||mode>=5)&&!compact)return
         let narrow=preference===""?scene==="view-00":preference==="1"
         if(narrow!==compact)resizeKeepingPosition(false)
-        theater=preference==="2"&&room.online
+        setTheater(preference==="2"&&room.online)
     }
     function resizePanel(){resizeKeepingPosition(true)}
     // 0 full window, 1 side panel only, 2 theatre only (needs an online room).
     function setView(n){
         if(n===2&&!room.online)return
-        if(n!==2&&theater){theater=false;if(!compact)desk.layoutValue(scene,0)}
+        if(n!==2&&theater){setTheater(false);if(!compact)desk.layoutValue(scene,0)}
         if((n===1)!==compact)resizePanel()
-        if(n===2){openPage(2);theater=true;desk.layoutValue(scene,2)}
+        if(n===2){openPage(2);setTheater(true);desk.layoutValue(scene,2)}
+    }
+    // Keep a single live scene. Only geometry is interpolated; no snapshots,
+    // layers or delayed copies of chat, credentials or native video.
+    readonly property bool viewChanging:viewTransition.active
+    readonly property bool motionReduced:B.Theme.still
+    QtObject {
+        id:viewTransition
+        property bool active:false
+        property bool resizing:false
+        property real progress:0
+        property var from:({})
+        property var to:({})
+        readonly property bool nativeVideo:!!desk.embedding?.active||
+            (!!screeningView.item?.embedded&&!!desk.embedding?.available)
+        readonly property int railEdge:active?blend("nav"):win.navSize
+        readonly property int column:active?blend("column"):win.channelWidth
+        readonly property int sideSize:active?blend("side"):win.leftSize
+        readonly property real pageAlpha:active?from.alpha+(to.alpha-from.alpha)*progress:1
+        readonly property int pageEdge:railEdge+column
+        property int pageWidth:0
+        function blend(key){return Math.round(from[key]+(to[key]-from[key])*progress)}
+        function begin(resize){
+            const origin={x:win.x,w:win.width,nav:railEdge,column:column,side:sideSize,
+                          alpha:active?pageAlpha:win.compact?0:1}
+            slide.stop()
+            active=false
+            resizing=resize
+            from=origin;to=origin;progress=0
+            active=true
+        }
+        function run(w,x){
+            const nav=win.navSize
+            const folded=win.autoFoldChannels&&w<1200
+                ?(win.narrowWindow?win.narrowChoice!==0:true):win.foldedByUser
+            const sidebar=win.compact?w:win.theaterOnly?0:Math.min(win.rail,Math.max(200,w-554-nav))
+            const columnSize=win.compact||!folded?sidebar:0
+            // Slide the whole navigation rail away. Keep the channel contents
+            // at their normal size even when only a sliver is exposed.
+            if(!from.side)from.side=sidebar
+            to={x:x,w:w,nav:nav,column:columnSize,side:sidebar||from.side,alpha:win.compact?0:1}
+            if(!win.compact)pageWidth=Math.max(0,w-nav-columnSize)
+            if(win.motionReduced||!win.initialized||!win.visible||nativeVideo||
+               win.visibility===Window.Hidden||win.visibility===Window.Minimized){
+                finish()
+            }else slide.start()
+        }
+        function place(){
+            if(!active||!resizing)return
+            const nextW=blend("w"),nextX=blend("x")
+            // Keep a docked edge fixed in a single window manager transaction.
+            if(win.width!==nextW||win.x!==nextX)win.setGeometry(nextX,win.y,nextW,win.height)
+        }
+        function finish(){
+            if(!active)return
+            slide.stop()
+            progress=1;place()
+            resizing=false;active=false
+        }
+        onProgressChanged:place()
+        onNativeVideoChanged:if(nativeVideo)finish()
+    }
+    NumberAnimation {
+        id:slide;target:viewTransition;property:"progress";from:0;to:1
+        duration:B.Theme.layoutMotion;easing.type:Easing.InOutCubic
+        onFinished:viewTransition.finish()
+    }
+    function setTheater(next){
+        if(next===theater)return
+        if(compact||mode!==2||!room.online){theater=next;return}
+        const w=viewChanging?viewTransition.to.w:width
+        const targetX=viewChanging?viewTransition.to.x:x
+        viewTransition.begin(viewTransition.resizing)
+        theater=next
+        viewTransition.run(w,targetX)
     }
     function resizeKeepingPosition(save){
         if(maxed)showNormal()
-        let gx=x,gy=y,sw=screen.virtualX+screen.width
+        const gx=x,sw=screen.virtualX+screen.width
         const fixed=Math.abs(gx+width-sw)<12
-        if(compact)sideWidth=Math.min(width,580);else fullWidth=width
+        if(!viewTransition.resizing){
+            if(compact)sideWidth=Math.min(width,580)
+            else {fullWidth=width;viewTransition.pageWidth=pages.width}
+        }
+        viewTransition.begin(true)
         compact=!compact
         if(save)desk.layoutValue(scene,compact?1:theaterOnly?2:0)
-        width=Math.min(screen.width,compact?sideWidth:Math.max(minimumWidth,fullWidth))
-        x=Math.max(screen.virtualX,Math.min(sw-width,fixed?sw-width:gx));y=gy
+        const w=Math.min(screen.width,compact?sideWidth:Math.max(theaterOnly?560:790,fullWidth))
+        viewTransition.run(w,Math.max(screen.virtualX,Math.min(sw-w,fixed?sw-w:gx)))
     }
-    NumberAnimation {id:resizeFade;target:win.contentItem;property:"opacity";from:.8;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-    onTheaterOnlyChanged:{if(theaterOnly)settingsShown=false;if(initialized&&visible)resizeFade.restart()}
-    onCompactChanged:{if(compact)settingsShown=false;if(initialized&&visible)resizeFade.restart()}
-    function maximize(){if(maxed)showNormal();else showMaximized()}
+    NumberAnimation {id:headerFade;target:headerRow;property:"opacity";from:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+    function showViewHeader(){
+        if(initialized&&visible&&!motionReduced)headerFade.restart()
+    }
+    onTheaterOnlyChanged:{if(theaterOnly)settingsShown=false;showViewHeader()}
+    onCompactChanged:{if(compact)settingsShown=false;showViewHeader()}
+    function maximize(){viewTransition.finish();if(maxed)showNormal();else showMaximized()}
     function openPage(n){
         if(n>=5){
             const p=providers.find(p=>p.page===n)
@@ -430,6 +524,11 @@ ApplicationWindow {
     }
     Rectangle {
         id:header
+        // Keep window controls under the pointer as the right edge moves.
+        // The full toolbar only fits after the panel has opened far enough.
+        readonly property bool miniTools:viewTransition.resizing?win.width-2*panelInset*(1-fullFraction)<640:win.compact
+        readonly property real fullFraction:viewTransition.resizing?viewTransition.pageAlpha:win.compact?0:1
+        readonly property real panelInset:Math.max(8,((viewTransition.resizing?win.sideWidth:win.width)-252)/2)
         // Budget for the window buttons and schedule first. On narrower
         // windows the member and player shortcuts can be reached in the page.
         readonly property int freeSpace:win.width-(win.theaterOnly?310:win.navSize+win.channelWidth+30)
@@ -442,13 +541,15 @@ ApplicationWindow {
         }
         Rectangle {height:1;width:parent.width;y:60;color:B.Theme.line}
         RowLayout {
-            anchors.fill:parent;anchors.bottomMargin:1;anchors.leftMargin:win.compact?Math.max(8,(win.width-252)/2):16
-            anchors.rightMargin:win.compact?Math.max(8,(win.width-252)/2):6;spacing:5
+            id:headerRow
+            anchors.fill:parent;anchors.bottomMargin:1
+            anchors.leftMargin:16*header.fullFraction+header.panelInset*(1-header.fullFraction)
+            anchors.rightMargin:6*header.fullFraction+header.panelInset*(1-header.fullFraction);spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
-            B.Txt {text:"CineSync";font.pixelSize:B.Theme.textHeading;visible:!win.compact&&!win.shortHeader;Layout.leftMargin:3}
-            Item {visible:!win.compact&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(win.navSize+win.channelWidth-191,win.width-985));Layout.minimumWidth:0}
+            B.Txt {text:"CineSync";font.pixelSize:B.Theme.textHeading;visible:!header.miniTools&&!win.shortHeader;Layout.leftMargin:3}
+            Item {visible:!header.miniTools&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(viewTransition.pageEdge-191,win.width-985));Layout.minimumWidth:0}
             RowLayout {
-                visible:!win.compact;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
+                visible:!header.miniTools;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:B.Theme.textTitle}
                 B.Btn {
                     objectName:"backButton";visible:win.canGoBack&&!win.theaterOnly
@@ -488,7 +589,7 @@ ApplicationWindow {
                 }
                 Rectangle {color:B.Theme.edge;implicitWidth:1;implicitHeight:20;Layout.leftMargin:4}
             }
-            Item {Layout.fillWidth:win.compact;visible:win.compact}
+            Item {Layout.fillWidth:header.miniTools;visible:header.miniTools}
             // Side-panel-only is a window size, so it sits with the window buttons.
             // The theatre view is switched from the room page instead.
             B.Btn {
@@ -504,7 +605,7 @@ ApplicationWindow {
                     required property int index
                     objectName:"windowButton"+index
                     symbol:modelData;tip:["最小化",win.maxed?"还原":"最大化","关闭"][index]
-                    implicitWidth:win.compact?Math.min(52,(win.width-117)/3):39;implicitHeight:37
+                    implicitWidth:header.miniTools?Math.min(52,(win.width-117)/3):39;implicitHeight:37
                     ink:index===2?B.Theme.red:B.Theme.dim
                     onClicked:{if(index===0)win.showMinimized();else if(index===1)win.maximize();else win.close()}
                 }
@@ -513,23 +614,24 @@ ApplicationWindow {
     }
     B.NavRail {
         id:nav;objectName:"navRail";z:5
-        shell:win;x:0;y:61;height:parent.height-61;width:win.navSize;visible:win.navSize>0
+        shell:win;x:viewTransition.railEdge-width;y:61;height:parent.height-61
+        width:win.viewChanging?78:win.navSize;visible:viewTransition.railEdge>0
     }
     // Clip a full-width column behind the rail. The workspace shares this
     // moving edge at every frame, including when a gesture reverses.
     Item {
-        x:win.navSize;y:61;width:win.channelWidth;height:parent.height-y
+        x:viewTransition.railEdge;y:61;width:viewTransition.column;height:parent.height-y
         clip:true;visible:width>0
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
-            width:win.leftSize;height:parent.height;x:parent.width-width
+            width:viewTransition.sideSize;height:parent.height;x:parent.width-width
         }
     }
     // One handle on the channel column's edge: drag to resize, drag past the minimum
     // to fold, drag out from the rail's edge to unfold, click to toggle, double-click to reset.
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
-        visible:!win.compact&&!win.theaterOnly
+        visible:!win.compact&&!win.theaterOnly&&!win.viewChanging
         x:win.navSize+win.channelWidth-6;y:61;height:win.height-61;width:12
         property real pull:0
         property bool folding:false
@@ -562,15 +664,22 @@ ApplicationWindow {
     }
     Item {
         id:pages;objectName:"pageContent"
-        // Page change: a short fade with an 8 px rise, as on macOS.
-        transform:Translate {id:pageShift}
+        // A native video window cannot follow a QML fade. On return to a
+        // docked player, expose the page at its final origin in one frame.
+        readonly property bool pinnedPicture:win.mode===2&&!win.settingsShown&&!!desk.embedding?.active
+        property real rise:0
+        property real fade:1
+        opacity:pinnedPicture?1:fade*viewTransition.pageAlpha
+        transform:Translate {y:pages.pinnedPicture?0:pages.rise}
         ParallelAnimation {
             id:pageTransition
-            NumberAnimation {target:pages;property:"opacity";from:B.Theme.still?1:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-            NumberAnimation {target:pageShift;property:"y";from:B.Theme.still?0:8;to:0;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
+            NumberAnimation {target:pages;property:"fade";from:B.Theme.still?1:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+            NumberAnimation {target:pages;property:"rise";from:B.Theme.still?0:8;to:0;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
         }
-        clip:true;visible:!win.compact;x:win.theaterOnly?0:win.navSize+win.channelWidth;y:61
-        width:Math.max(0,parent.width-x);height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
+        clip:true;visible:!win.compact||win.viewChanging;enabled:!win.compact
+        x:viewTransition.pageEdge;y:61
+        width:viewTransition.resizing?viewTransition.pageWidth:Math.max(0,parent.width-x)
+        height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         Page {
             id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
             readonly property bool keep:desk.workspace?.runMode==="resident"

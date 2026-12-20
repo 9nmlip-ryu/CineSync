@@ -269,12 +269,33 @@ void Voice::trust(const QString &fingerprint){
     config.setValue("pin/"+QString::fromLatin1(QCryptographicHash::hash((host.toLower()+":"+QString::number(port)).toUtf8(),QCryptographicHash::Sha256).toHex()),expected);
     authorize();
 }
+void Voice::credentialChoice(QString id,bool remember){
+    if(!socket||authenticated)return;
+    auto k="profiles/"+id+"/";
+    if(!id.isEmpty()&&endpoint==id&&config.value(k+"server").toString().compare(host,Qt::CaseInsensitive)==0&&
+       config.value(k+"port",64738).toInt()==port&&config.value(k+"name").toString()==nick)
+        socket->setProperty("savedProfile",true);
+    socket->setProperty("rememberPassword",remember&&!pass.isEmpty());
+}
+QString Voice::credentialKey(int channel){
+    if(!socket||expected.isEmpty()||!socket->isEncrypted()||socket->localCertificate().isNull()||
+       expected!=QString::fromLatin1(socket->peerCertificate().digest(QCryptographicHash::Sha256).toHex(':').toUpper()))return {};
+    auto scope=QJsonArray{endpoint,nick,expected,QString::fromLatin1(socket->localCertificate().digest(QCryptographicHash::Sha256).toHex())};
+    if(channel>=0){scope.append(channel);scope.append(channelPath(channel));}
+    return "profiles/"+endpoint+(channel<0?"/password/":"/channelToken/")+QString::fromLatin1(
+        QCryptographicHash::hash(QJsonDocument(scope).toJson(QJsonDocument::Compact),QCryptographicHash::Sha256).toHex());
+}
 void Voice::authorize(){
     authenticated=true;heardAt=elapsed.elapsed();
     send(0,num(1,0x010400)+str(2,"CineSync")+str(3,QSysInfo::kernelType()=="darwin"?"macOS":"Windows"));
     QByteArray access;
     if(socket&&socket->property("savedProfile").toBool()&&!expected.isEmpty()){
         const auto prefix="profiles/"+endpoint+"/";
+        const auto savedKey=credentialKey();
+        if(pass.isEmpty()&&!savedKey.isEmpty()&&config.contains(savedKey)){
+            protectedPass=config.value(savedKey).toByteArray();
+            pass=QString::fromUtf8(vault(protectedPass,true));
+        }
         if(pass.isEmpty()&&config.value(prefix+"mumbleNick").toString()==nick){
             protectedPass=config.value(prefix+"mumblePassword").toByteArray();
             pass=QString::fromUtf8(vault(protectedPass,true));
@@ -292,6 +313,7 @@ void Voice::authorize(){
     pass.clear();notice="验证中…";emit changed();read();
 }
 void Voice::stop(const QString &s){
+    pendingToken.clear();
     const auto key="profiles/"+endpoint+"/";
     if(online()&&!previewing&&config.contains(key+"server")&&channels.contains(current())){
         config.setValue(key+"lastChannel",channels.value(current()));
@@ -367,7 +389,7 @@ QString Voice::summary()const{
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
     const auto net=link.stats();
-    return QString("CineSync v1.3.2 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v1.4.0 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),net.active?"UDP":"TCP",ms(tunnelPing.ms),ms(net.ping),line("up"),line("down"))
         .arg(net.sentUdp).arg(net.sent-net.sentUdp).arg(net.received).arg(tunnelCount).arg(net.switches).arg(net.history.mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(jitterMs(net))+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
@@ -453,17 +475,25 @@ void Voice::setDeaf(bool on){
     deaf=on;publishRoute();QMetaObject::invokeMethod(&sound,[this,on]{sound.silence(on);},Qt::QueuedConnection);
     selfUpdate();
 }
-void Voice::changeChannel(int id){changeChannelWithToken(id,{});}
+void Voice::changeChannel(int id){
+    QString token;
+    if(socket&&socket->property("savedProfile").toBool()){
+        const auto key=credentialKey(id);
+        if(!key.isEmpty()&&config.contains(key))token=QString::fromUtf8(vault(config.value(key).toByteArray(),true));
+    }
+    changeChannelWithToken(id,token);
+}
 void Voice::changeChannelWithToken(int id,QString token){
     if(!online()||!channels.contains(id)||id==current())return;
     if(pendingChannel>=0)return;
+    pendingToken.clear();
     if(!guard)restoreMic=mic&&voiceTarget==0;
     setMic(false);resetFocus();target=id;pendingChannel=id;targetName=channels.value(id);guard=true;
     send(9,num(1,session)+num(5,id)+(token.isEmpty()?QByteArray():str(20,token)));
     notice="正在切换频道，已闭麦";emit changed();
     QTimer::singleShot(7000,this,[this,id,g=generation]{
         if(g==generation&&pendingChannel==id){
-            pendingChannel=-1;restoreMic=false;notice="未收到切换确认，请核对当前频道";emit changed();
+            pendingToken.clear();pendingChannel=-1;restoreMic=false;notice="未收到切换确认，请核对当前频道";emit changed();
         }
     });
 }
@@ -618,6 +648,10 @@ void Voice::dispatch(int type,const QByteArray &data){
             if(p.n.contains(2))maxBandwidth=int(p.n[2]);
             if(p.t.contains(3))welcome=p.text(3).left(2048);
             if(p.n.contains(4))permissions[0]=p.n[4];
+            if(socket&&socket->property("rememberPassword").toBool()&&!protectedPass.isEmpty()){
+                const auto k=credentialKey();
+                if(!k.isEmpty()){config.setValue(k,protectedPass);config.sync();}
+            }
             session=id;notice.clear();emit event(dataOnly?"Mumble 同步连接成功":fromRetry?"语音已重新连接":"语音认证成功");
             config.setValue("server",host);config.setValue("port",port);config.setValue("name",nick);
             if(dataOnly){mic=false;deaf=true;restoreMic=false;}

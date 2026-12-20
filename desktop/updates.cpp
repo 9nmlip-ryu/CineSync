@@ -24,7 +24,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.3.2";
+constexpr auto version="1.4.0";
 constexpr auto feed="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/win-x64/";
 constexpr auto releasePublicKey="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=";
 constexpr qint64 maxBytes=400ll*1024*1024;
@@ -120,6 +120,7 @@ QJsonObject validate(QByteArray data,QByteArray signature,QString channel,QByteA
 QString install(const QUrl &base,const QJsonObject &manifest,const QString &app){
     QTemporaryDir stage(QFileInfo(app).absolutePath()+"/CineSync-"+manifest["version"].toString()+"-XXXXXX");
     require(stage.isValid(),"更新目录不可写");
+    QByteArray index="CineSync/1\n";
     auto components=manifest["components"].toObject();
     for(auto name:components.keys()){
         auto comp=components[name].toObject(),files=comp["files"].toObject();
@@ -153,6 +154,7 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app)
                 QFile f(app+"/"+path);require(f.open(QIODevice::ReadOnly),"无法复用组件");raw=f.read(maxBytes);
             }else raw=archive->fileData(path);
             require(digest(raw)==files[path].toString(),"更新文件校验失败");
+            index+=digest(raw).toLatin1()+"\t"+path.toUtf8()+"\n";
             QFile out(stage.filePath(path));QDir().mkpath(QFileInfo(out).absolutePath());
             require(out.open(QIODevice::NewOnly|QIODevice::WriteOnly)&&out.write(raw)==raw.size()&&out.flush(),"更新写入失败");
         }
@@ -163,6 +165,12 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app)
     env.insert("QT_QPA_PLATFORM","offscreen");env.insert("QT_QUICK_BACKEND","software");probe.setProcessEnvironment(env);
     probe.start(exe,{"--smoke"});
     require(probe.waitForFinished(25000)&&probe.exitStatus()==QProcess::NormalExit&&probe.exitCode()==0,"新版自检失败，继续使用当前版本");
+    if(!base.isLocalFile()){
+        require(compact&&QFileInfo::exists(stage.filePath("app/CineSync.Update.exe")),"此版本需要通过安装程序升级");
+        QFile marker(stage.filePath(".cinesync-install"));
+        require(marker.open(QFile::NewOnly|QFile::WriteOnly)&&marker.write(index)==index.size()&&marker.flush(),"更新记录写入失败");
+        marker.close();
+    }
     stage.setAutoRemove(false);
     // Watch the actual client process for startup acknowledgement and rollback.
     return compact?stage.filePath("app/CineSync.exe"):exe;
@@ -285,6 +293,9 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
             QMessageBox::information(nullptr,"公开版更新",QString("公开版 %1 已发布。此开发版需从相同渠道更新。").arg(m["version"].toString()));
             return;
         }
+        if(!QFileInfo::exists(packageRoot(QCoreApplication::applicationDirPath())+"/.cinesync-install")){
+            QMessageBox::information(nullptr,"更新","当前目录没有安装记录。请使用安装器安装到固定目录，保留此副本。");return;
+        }
         if(QMessageBox::question(nullptr,"发现新版",QString("下载并校验 %1 的变更组件？").arg(m["version"].toString()))!=QMessageBox::Yes)return;
         desk->setProperty("checking",true);
         auto job=new QFutureWatcher<QStringList>(desk);
@@ -292,9 +303,36 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
             desk->setProperty("checking",false);job->deleteLater();auto result=job->result();
             if(result.size()==1){QMessageBox::warning(nullptr,"更新",result[0]);return;}
             auto path=result[1];
-            if(desk->voice.online()||desk->room.online()||
-               QMessageBox::question(nullptr,"已完成自检","切换到新版本？启动异常时会自动重新打开当前版本。")!=QMessageBox::Yes){
-                QDesktopServices::openUrl(QUrl::fromLocalFile(packageRoot(QFileInfo(path).absolutePath())));return;
+            auto stage=packageRoot(QFileInfo(path).absolutePath());
+            QFile index(stage+"/.cinesync-install");
+            if(!index.open(QFile::ReadOnly))return;
+            const auto bytes=index.readAll();
+            QMap<QString,QString> expected;
+            for(auto key:m["components"].toObject().keys()){
+                auto files=m["components"].toObject()[key].toObject()["files"].toObject();
+                for(auto name:files.keys())expected.insert(name,files[name].toString());
+            }
+            QByteArray canonical="CineSync/1\n";
+            for(auto key:m["components"].toObject().keys()){
+                auto files=m["components"].toObject()[key].toObject()["files"].toObject();
+                for(auto name:files.keys())canonical+=expected[name].toLatin1()+"\t"+name.toUtf8()+"\n";
+            }
+            if(bytes!=canonical)return;
+            qApp->setProperty("upgradeIndex",digest(bytes));
+            qApp->setProperty("upgradeHelper",expected["app/CineSync.Update.exe"]);
+            const bool busy=desk->voice.online()||desk->room.online();
+            if(QMessageBox::question(nullptr,"已完成自检",busy?"正常退出后安装新版并重启？":"立即切换到新版本？启动异常时将回退。")!=QMessageBox::Yes){
+                index.close();
+                for(auto it=expected.cbegin();it!=expected.cend();++it){
+                    QFile file(stage+"/"+it.key());
+                    if(file.open(QFile::ReadOnly)&&digest(file.readAll())==it.value()){file.close();file.remove();}
+                }
+                index.remove();
+                return;
+            }
+            if(busy){
+                qApp->setProperty("stagedUpgrade",path);
+                emit desk->toast("更新将在正常退出后安装并重启",true);return;
             }
             qApp->setProperty("stagedUpgrade",path);
             qApp->quit();

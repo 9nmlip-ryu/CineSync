@@ -319,6 +319,42 @@ struct VoiceChecks {
         CHECK(store(db+"-wal","active")&&!m.preview(src));
         CHECK(readFile(db)==dbBefore&&readFile(json)==settings);
         CHECK(!m.preview({json,{},{}})&&!m.preview({}));
+        // New credentials are separate from the imported Mumble fields.
+        server.received=false;
+        v.enterSync("127.0.0.1",port,"Existing","test-only-pass");v.credentialChoice(id,true);
+        CHECK(QTest::qWaitFor([&]{return server.received;},3500));
+        const auto protectedKey=v.credentialKey();
+        CHECK(!protectedKey.isEmpty()&&!v.config.contains(protectedKey));
+        CHECK(server.login.text(2)=="test-only-pass");
+        server.peer->write(QByteArray::fromHex("0005000000020801"));
+        CHECK(QTest::qWaitFor([&]{return v.online()&&v.config.contains(protectedKey);},2500));
+        CHECK(v.dataOnly&&!v.mic);
+        v.channels[8]="Room";v.users[v.session].channel=8;v.pendingChannel=v.target=8;v.targetName="Room";
+        const auto tokenKey=v.credentialKey(8);
+        v.pendingToken=vault("test-only-token");CHECK(!v.config.contains(tokenKey));v.arrival();
+        CHECK(!tokenKey.isEmpty()&&v.config.contains(tokenKey)&&v.credentialKey(9)!=tokenKey);
+        v.channels[8]="New";CHECK(v.credentialKey(8)!=tokenKey);
+        CHECK(!readFile(dest).contains("test-only-pass")&&!readFile(dest).contains("test-only-token"));
+        v.leave();server.received=false;
+        v.server("join",id);
+        CHECK(QTest::qWaitFor([&]{return server.received;},3500));
+        CHECK(server.login.text(2)=="test-only-pass");
+        v.leave();server.received=false;
+        qInfo()<<"PASS local TLS: explicit saved card reuses password in same session";
+        {
+            Voice reload(dest,true);
+            reload.server("join",id);
+            CHECK(QTest::qWaitFor([&]{return server.received;},3500));
+            CHECK(server.login.text(2)=="test-only-pass");
+            reload.leave();server.received=false;
+            reload.enterSync("127.0.0.1",port,"Existing",{});
+            CHECK(QTest::qWaitFor([&]{return server.received;},3500));
+            CHECK(!server.login.t.contains(2));reload.leave();
+            reload.manageIdentity(id,"忘记服务器密码");
+            CHECK(!reload.config.contains(protectedKey)&&reload.config.contains(tokenKey));
+            reload.manageIdentity(id,"忘记此服务器的频道令牌");CHECK(!reload.config.contains(tokenKey));
+        }
+        qInfo()<<"PASS local TLS: delayed credential save, scoped token, restart, manual isolation, selective forget";
         qInfo()<<"Mumble migration: preview, conflict, persistence, undo and loopback TLS passed";
         return 0;
     }

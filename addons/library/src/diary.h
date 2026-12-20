@@ -25,9 +25,9 @@ public:
     void clearLog();
     // Opening episode N marks N-1 as watched when 70% of it was seen (skipped credits).
     void opened(const QVariantMap &row);
-    // A saved web entry reported a finished episode (the extension decides, see finished()).
+    // Web events record a viewing, never automatic completion.
     bool webDone(int id,int order)const;
-    void recordWeb(int id,int season,int episode);
+    void recordWeb(int id,int season,int episode,bool manual=true,QString source={});
     // Episode length from online metadata in seconds, 0 when unknown.
     int runtime(const QString &key,int episode)const;
     // Watched rule shared by local files and, mirrored in extension/watch.js, web pages.

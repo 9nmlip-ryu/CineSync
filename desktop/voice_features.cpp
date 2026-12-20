@@ -1,4 +1,6 @@
 #include "voice.h"
+#include "vault.h"
+#include <QMessageBox>
 #include "mumble_wire.h"
 #include <QApplication>
 #include <QClipboard>
@@ -99,7 +101,7 @@ void Voice::denied(const Packet &p){
     if(!p.text(4).isEmpty())notice+=" · "+plain(p.text(4)).left(200);
     if(pendingChannel>=0&&(type==9||type==0||type==1||type==7)
         &&(!p.n.contains(2)||int(p.n[2])==pendingChannel)&&(!p.n.contains(1)||(p.n[1]&6))){
-        pendingChannel=-1;restoreMic=false;target=current();targetName=channels.value(target);
+        pendingToken.clear();pendingChannel=-1;restoreMic=false;target=current();targetName=channels.value(target);
         guard=true;notice+=" · 仍在原频道，已闭麦";
     }
     if(voiceTarget&&(p.n.value(1)&(8|256))){setMic(false);resetFocus();}
@@ -218,11 +220,18 @@ void Voice::action(QString op,int id,QString value){
     else if(op=="server")detail(op,session);
     else if(op=="token"||op=="temporary"){
         bool ok=false;auto g=generation;
-        auto token=QInputDialog::getText(nullptr,"频道访问",op=="token"?"本次连接的访问令牌（留空清除）":"仅本次进入使用的令牌",QLineEdit::Password,{},&ok);
+        auto token=QInputDialog::getText(nullptr,"频道访问",op=="token"?"本次连接的访问令牌（留空清除）":"进入此频道的访问令牌",QLineEdit::Password,{},&ok);
         if(!ok||g!=generation||!online()||dataOnly)return;
         if(op=="token")send(2,token.isEmpty()?QByteArray():str(3,token.left(256)));
         else if(room&&channels.contains(id)&&id!=current()&&pendingChannel<0){
+            bool remember=false;
+            if(!token.isEmpty()){
+                QMessageBox choice(QMessageBox::Question,"频道访问","仅为此频道记住令牌？一次性令牌请选择否。",QMessageBox::Yes|QMessageBox::No);
+                choice.setDefaultButton(QMessageBox::No);remember=choice.exec()==QMessageBox::Yes;
+            }
+            if(g!=generation||pendingChannel>=0||!online())return;
             changeChannelWithToken(id,token.left(256));
+            if(remember&&pendingChannel==id)pendingToken=vault(token.left(256).toUtf8());
         }
     }else if((op=="text"||op=="broadcast")&&room&&!guard){
         auto raw=html?value.toHtmlEscaped().replace("\n","<br/>"):value;

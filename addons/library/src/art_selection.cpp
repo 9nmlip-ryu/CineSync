@@ -19,7 +19,7 @@ QVariantMap nfoMetadata(const QFileInfo &file,bool series){
     if(!file.isFile()||file.isSymLink()||file.size()>1048576)return {};
     QFile input(file.absoluteFilePath());
     if(!input.open(QIODevice::ReadOnly))return {};
-    QXmlStreamReader xml(input.read(1048576));QString root,display,original,year;
+    QXmlStreamReader xml(input.read(1048576));QString root,display,original,year;QStringList regions,languages;
     QStringList names;
     QMap<QString,QString> ids;
     static const QRegularExpression digits("^[1-9][0-9]{0,11}$"),imdb("^tt[0-9]{6,12}$");
@@ -36,6 +36,10 @@ QVariantMap nfoMetadata(const QFileInfo &file,bool series){
                 if(tag=="originaltitle")original=name;
                 if(display.isEmpty())display=chineseTitle(name);
             }
+        }else if(work&&(tag=="country"||tag=="originallanguage")){
+            auto value=xml.readElementText().simplified();
+            auto &list=tag=="country"?regions:languages;
+            if(!value.isEmpty()&&value.size()<=60&&!list.contains(value)&&list.size()<16)list<<value;
         }else if(work&&!series&&(tag=="year"||tag=="premiered")){
             const auto value=xml.readElementText().trimmed().left(4);
             if(value.toInt()>=1888&&value.toInt()<2040)year=value;
@@ -48,7 +52,7 @@ QVariantMap nfoMetadata(const QFileInfo &file,bool series){
         }
     }
     if(xml.hasError())return {};
-    QVariantMap out{{"metaNames",names},{"nfoName",display},{"nfoOriginal",original},{"year",year}};
+    QVariantMap out{{"countries",regions},{"languages",languages},{"metaNames",names},{"nfoName",display},{"nfoOriginal",original},{"year",year}};
     out["providerIds"]=QStringList(ids.values());
     for(QString type:{"tmdb","tvdb","imdb","anilist","bangumi"})if(ids.contains(type)){
         out["providerId"]=ids[type];break;
@@ -170,6 +174,7 @@ void selectLocalArt(QVariantList &movies,const QStringList &roots){
                 if(!nfoCache.contains(key))nfoCache.insert(key,nfoMetadata(f,series));
                 const auto meta=nfoCache.value(key);
                 if(r["year"].toString().isEmpty()&&!meta["year"].toString().isEmpty())r["year"]=meta["year"];
+                for(auto k:{"countries","languages"})if(!meta[k].toStringList().isEmpty())r[k]=meta[k];
                 if(r["nfoOriginal"].toString().isEmpty())r["nfoOriginal"]=meta["nfoOriginal"];
                 if(r["nfoName"].toString().isEmpty())r["nfoName"]=meta["nfoName"];
                 r["metaNames"]=r["metaNames"].toStringList()+meta["metaNames"].toStringList();

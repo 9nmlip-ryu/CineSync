@@ -120,6 +120,33 @@ static int protocolCases(){
     }));
     CHECK(seen==QStringList{"ok"});return 0;
 }
+static int manualSelection(){
+    Room a,b;
+    a.host("A","127.0.0.1",0);CHECK(until([&]{return a.leading();}));
+    b.join("B",a.invitation());CHECK(until([&]{return b.online()&&a.info()["members"].toList().size()==2;}));
+    a.useSimulator({true,false,45,400});b.useSimulator({true,false,0,400});
+    auto first=film(1,1,"test");first["_manualPause"]=true;first["_landing"]=45.;first["_length"]=400.;
+    a.opened(a.beginOpen(),first,1,true);
+    CHECK(until([&]{return !b.info()["film"].toString().isEmpty();}));
+    b.opened(b.beginOpen(),film(1,1,"test"),1,false);
+    CHECK(until([&]{return b.timeline()["position"].toDouble()==45;}));
+    a.setLocked(true);
+    CHECK(until([&]{return b.info()["locked"].toBool();}));
+    auto pick=film(1,1,"test");
+    pick["_manualPause"]=true;pick["_landing"]=12.;pick["_length"]=400.;
+    b.useSimulator({true,false,12,400});
+    b.opened(b.beginOpen(),pick,1,false);
+    CHECK(b.info()["manualHold"].toBool());
+    a.seek(109);
+    until([]{return false;},600);
+    CHECK(b.info()["manualHold"].toBool()&&qAbs(b.timeline()["position"].toDouble()-12)<0.1);
+    CHECK(qAbs(a.timeline()["position"].toDouble()-109)<0.1);
+    b.toggle();
+    CHECK(until([&]{return !b.info()["manualHold"].toBool()&&qAbs(b.timeline()["position"].toDouble()-109)<0.1;}));
+    a.setLocked(false);
+    CHECK(until([&]{return !b.info()["locked"].toBool();}));
+    return 0;
+}
 static int lateProbe(){
     QTemporaryDir dir;Room a,b;
     auto source=probeFilm(dir,0),delay=probeFilm(dir,1);
@@ -425,6 +452,7 @@ int main(int argc,char **argv) {
         });
         CHECK(until([&]{return won;}));
     }
+    CHECK(manualSelection()==0);
     if(app.arguments().contains("--cloud"))return cloudTest(app.arguments().last());
     if (argc>1) return integration(app.arguments().contains("--host"));
     CHECK(testAlignment()==0);

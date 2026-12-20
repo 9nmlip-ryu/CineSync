@@ -47,6 +47,7 @@ struct Dictionary {
     QVariantList groups;
     QHash<QString,QStringList> byName;
     QHash<QString,QStringList> films;
+    QHash<QString,QString> numberedFilms;
     QHash<QString,QList<FilmEdition>> editions;
     QSet<QString> animation;
     Dictionary(){
@@ -56,7 +57,16 @@ struct Dictionary {
                 const auto entry=v.toObject();
                 const auto prefix=entry["year"].toString()+"/";
                 const auto group=(v.isArray()?v:entry["names"]).toVariant().toStringList();
-                for(const auto &name:group)films.insert(prefix+key(name),group);
+                for(const auto &name:group){
+                    const auto k=key(name);
+                    films.insert(prefix+k,group);
+                    // A short numeric sequel may lack a year. Only an exact,
+                    // uniquely dated film alias can disambiguate that number.
+                    if(k.isEmpty()||!k.back().isDigit()||prefix=="/")continue;
+                    const auto year=entry["year"].toString();
+                    if(!numberedFilms.contains(k))numberedFilms.insert(k,year);
+                    else if(numberedFilms.value(k)!=year)numberedFilms[k].clear();
+                }
                 if(!entry["edition"].toString().isEmpty()&&group.size()>=2){
                     QStringList years{entry["year"].toString()};
                     years.append(entry["otherYears"].toVariant().toStringList());
@@ -158,6 +168,9 @@ QList<FilmEdition> editions(const QString &title,const QString &year){
     return possible;
 }
 
+QString numberedFilmYear(const QString &title){
+    return dictionary().numberedFilms.value(key(title));
+}
 QStringList filmNames(const QString &title,const QString &year){
     const auto &d=dictionary();
     const auto k=key(title);
@@ -368,7 +381,8 @@ QVariantList resolve(const QVariantList &input,const QVariantList &referenceData
             if(original.isEmpty()&&!name.isEmpty()&&name.front().isLetter()&&name.front().unicode()<128)original=name;
         }
         if(display.isEmpty())display=all.value(0);
-        if(native.isEmpty()||key(native)==key(display))native=original;
+        // Lookup aliases remain searchable even when their role is unknown.
+        if(native.isEmpty()&&!known.isEmpty()&&known.contains(original))native=original;
         const auto canonical=separate.value(i.key(),known.isEmpty()?display:known.first());
         resolved[i.key()]={{"canonical",canonical},{"distinct",separate.contains(i.key())},{"display",display},{"lookup",original},{"names",all},
                            {"original",native},{"caption",caption(display,native)},
@@ -379,6 +393,9 @@ QVariantList resolve(const QVariantList &input,const QVariantList &referenceData
     for(int n=0;n<rows.size();++n){
         auto item=resolved.value(root(rows[n]));
         const auto r=entries[n].toMap();
+        if(item["original"].toString().isEmpty()&&!r["nfoOriginal"].toString().isEmpty()){
+            item["original"]=r["nfoOriginal"];item["caption"]=caption(item["display"].toString(),r["nfoOriginal"].toString());
+        }
         if(!r["providerId"].toString().isEmpty()&&!r["year"].toString().isEmpty())item["filmYear"]=r["year"];
         if(r.contains("edition")){
             item["edition"]=r["edition"];

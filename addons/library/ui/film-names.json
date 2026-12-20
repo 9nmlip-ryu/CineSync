@@ -45,6 +45,11 @@
   ["The Godfather", "教父"],
   ["The Godfather Part II", "教父2", "教父 第二部"],
   ["The Godfather Part III", "教父3", "教父 第三部"],
+  {"year":"1988","names":["The Naked Gun: From the Files of Police Squad!","白头神探","笑彈龍虎榜","The Naked Gun","白头神探1"]},
+  {"year":"1991","names":["The Naked Gun 2½: The Smell of Fear","白头神探2","白头神探2½","The Naked Gun 2","The Naked Gun 2½","The Naked Gun 2 The Smell of Fear","The Naked Gun 2 1 2 The Smell of Fear"]},
+  {"year":"1994","names":["Naked Gun 33⅓: The Final Insult","白头神探3","白头神探33⅓","The Naked Gun 33⅓ The Final Insult","The Naked Gun 33⅓","The Naked Gun 33","Naked Gun 33⅓","Naked Gun 33","The Naked Gun 3","Naked Gun 3","The Naked Gun 33 The Final Insult"]},
+  {"year":"2025","names":["The Naked Gun","新白头神探","白头神探","白头神探2025"]},
+  {"year":"2026","names":["The Sheep Detectives","绵羊侦探团","綿羊偵探團","Three Bags Full: A Sheep Detective Movie"]},
   ["The Naked Gun", "白头神探", "笑彈龍虎榜"],
   ["The Menu", "菜单", "五星饗魘"],
   ["Mad Max Fury Road", "疯狂的麦克斯 狂暴之路", "瘋狂麥斯 憤怒道"]

@@ -28,6 +28,11 @@ public:
     Q_INVOKABLE void queue(QVariantList indexes);
     Q_INVOKABLE void close();
     void poll();
+    void reconcile();
+    Q_INVOKABLE void undoVersion(QString rule,int episode);
+    Q_INVOKABLE void batchCheck();
+    Q_INVOKABLE void ignore(int index);
+    QVariantMap currentFile(const QVariantMap &rule,int episode)const;
     static QJsonArray safeSelection(const QVariantList &files,int episode);
 signals:
     void changed();

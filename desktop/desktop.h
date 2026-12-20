@@ -19,8 +19,12 @@ QString sessionKey(const QString &path);
 QString safeFileName(QString name);
 QString locatePlayer(const QString &configured);
 QVariantMap manualMedia(const QString &path);
-struct LaunchResult {QString message; quintptr window=0;};
-LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior);
+struct LaunchResult {QString message; quintptr window=0; double position=0,duration=0;};
+LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior
+#ifdef Q_OS_WIN
+    ,Epoch epoch={},quint64 generation=0
+#endif
+);
 class Desktop final : public QObject {
     Q_OBJECT
     Q_PROPERTY(double continueAt READ continueAt NOTIFY playbackChanged)
@@ -62,6 +66,7 @@ public:
     // kept directly above CineSync in z-order and moved with the area. Never reparented.
     QVariantMap embedding() const;
     Q_INVOKABLE void embedPlayer(qreal x,qreal y,qreal width,qreal height);
+    Q_INVOKABLE void embedViewport(QRectF area,QRectF target,bool hold);
     Q_INVOKABLE void releasePlayer();
     // Ask the bound PotPlayer to toggle its own fullscreen.
     Q_INVOKABLE void playerFullscreen();
@@ -96,7 +101,7 @@ public:
     Q_INVOKABLE void navigation(QString key,QString value){
         if(key=="memberView" && QStringList{"auto","cards","compact"}.contains(value))
             prefs.setValue("layout/memberView",value);
-        if(QStringList{"tabs","pins","entries","lastPage"}.contains(key)&&value.size()<=16384)
+        if(QStringList{"roomMethod","roomAddress","tabs","pins","entries","lastPage"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
     Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
@@ -129,8 +134,10 @@ private:
         QByteArray placement,originalRegion;
         QRect clip;
         QMargins chrome;
-        QRectF area;
-        QRect placed;
+        QRectF area,content;
+        QRect placed,sizingSurface;
+        QSize sizingStart;
+        bool dirty=false,retry=false;
         bool held=false,full=false,shown=false;
     } snap;
     quintptr lastEmbedTarget=0;
@@ -162,6 +169,7 @@ private:
     std::shared_ptr<std::atomic_bool> stop=std::make_shared<std::atomic_bool>(false);
     QFutureWatcher<QString> sampling;
     PotTarget watching;
+    quint64 progressEpoch=0;
     Epoch playbackEpoch=std::make_shared<std::atomic_uint64_t>(0);
     int failures=0;
     void trackPosition();

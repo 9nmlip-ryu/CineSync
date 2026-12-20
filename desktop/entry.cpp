@@ -1,6 +1,8 @@
 #include "desktop.h"
 #ifdef Q_OS_WIN
 #include "handover.h"
+#include <tlhelp32.h>
+#include <QCryptographicHash>
 #endif
 #include <QApplication>
 #include <QTranslator>
@@ -31,6 +33,59 @@
 #endif
 
 #include "dialog_labels.h"
+#ifdef Q_OS_WIN
+// Capture only the launching process while the old handover is still alive.
+// A path from the command line is never sufficient for in-place adoption.
+static QString legacyParent(){
+    auto args=QCoreApplication::arguments();
+    if(args.value(1)!="--upgrade-start"||args.value(2).size()!=32)return {};
+    auto event=OpenEventW(SYNCHRONIZE,FALSE,upgrade::eventName(args[2]).toStdWString().c_str());
+    if(!event)return {};
+    CloseHandle(event);
+    auto snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+    if(snapshot==INVALID_HANDLE_VALUE)return {};
+    DWORD parent=0;PROCESSENTRY32W row{};row.dwSize=sizeof(row);
+    if(Process32FirstW(snapshot,&row))do{
+        if(row.th32ProcessID==GetCurrentProcessId()){parent=row.th32ParentProcessID;break;}
+    }while(Process32NextW(snapshot,&row));
+    CloseHandle(snapshot);
+    if(!parent)return {};
+    auto handle=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,parent);
+    if(!handle)return {};
+    wchar_t name[32768];DWORD size=32768;
+    bool valid=QueryFullProcessImageNameW(handle,0,name,&size);
+    CloseHandle(handle);
+    if(!valid)return {};
+    auto path=QDir::fromNativeSeparators(QString::fromWCharArray(name,size));
+    auto root=QDir::cleanPath(QFileInfo(path).absolutePath()+"/..");
+    auto stage=QDir::cleanPath(QCoreApplication::applicationDirPath()+"/..");
+    if(!path.endsWith("/app/CineSync.exe",Qt::CaseInsensitive)||root==stage||
+       QFileInfo(root).absolutePath()!=QFileInfo(stage).absolutePath()||!QFileInfo(stage).fileName().startsWith("CineSync-"))return {};
+    QFile old(path);
+    if(!old.open(QFile::ReadOnly)||old.size()>100*1024*1024||
+       QCryptographicHash::hash(old.readAll(),QCryptographicHash::Sha256).toHex()!="f564413a593aa8ce2fca3d8a3b779a583d1ded6d6cf14e1f5ed84d88d0816f1d")return {};
+    return root;
+}
+static bool prepareLegacy(QApplication &app,const QString &root){
+    auto stage=QDir::cleanPath(app.applicationDirPath()+"/..");
+    QFile manifest(stage+"/docs/install-tree.txt");
+    if(!manifest.open(QFile::ReadOnly)||manifest.size()>1024*1024)return false;
+    auto bytes=manifest.readAll();
+    auto hash=[](const QByteArray &b){return QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex();};
+    QFile helper(stage+"/app/CineSync.Update.exe");
+    if(!helper.open(QFile::ReadOnly))return false;
+    const auto helperHash=hash(helper.readAll());
+    if(!bytes.startsWith("CineSync/1")||!bytes.contains(helperHash+"\tapp/CineSync.Update.exe"))return false;
+    bytes+=hash(bytes)+"\tdocs/install-tree.txt\n";
+    QFile marker(stage+"/.cinesync-install");
+    if(!marker.open(QFile::WriteOnly|QFile::NewOnly)||marker.write(bytes)!=bytes.size()||!marker.flush())return false;
+    app.setProperty("upgradeIndex",hash(bytes));
+    app.setProperty("upgradeHelper",helperHash);
+    app.setProperty("legacyRoot",root);
+    app.setProperty("stagedUpgrade",app.applicationFilePath());
+    return true;
+}
+#endif
 static int runClient(QApplication &app);
 int main(int argc,char **argv) {
 #ifdef Q_OS_WIN
@@ -59,7 +114,20 @@ int main(int argc,char **argv) {
     const int result=runClient(app);
 #ifdef Q_OS_WIN
     const auto verified=app.property("stagedUpgrade").toString();
-    if(!verified.isEmpty()&&!upgrade::launch(verified)){
+    if(!verified.isEmpty()){
+        auto stage=QFileInfo(verified).dir().absoluteFilePath("..");
+        stage=QDir::cleanPath(stage);
+        const auto legacy=app.property("legacyRoot").toString();
+        auto root=legacy.isEmpty()?QDir::cleanPath(app.applicationDirPath()+"/.."):legacy;
+        QStringList args{root,stage,app.property("upgradeIndex").toString(),QString::number(app.applicationPid())};
+        if(!legacy.isEmpty())args<<"legacy132";
+        QFile helper(stage+"/app/CineSync.Update.exe");
+        const auto file=QDir::tempPath()+"/CineSync-"+QUuid::createUuid().toString(QUuid::Id128)+".exe";
+        if(helper.copy(file)){
+            QFile check(file);
+            if(check.open(QFile::ReadOnly)&&QCryptographicHash::hash(check.readAll(),QCryptographicHash::Sha256).toHex()==app.property("upgradeHelper").toByteArray()&&
+               QProcess::startDetached(file,args,QDir::tempPath()))return result;
+        }
         QMessageBox::warning(nullptr,"更新已回退","新版未能完成启动，将重新打开当前版本。");
         if(!QProcess::startDetached(app.applicationFilePath(),{}))return 10;
     }
@@ -193,7 +261,16 @@ static int runClient(QApplication &app){
         desktop.voice.preview();emit desktop.showRoom();desktop.room.demo(app.arguments().value(app.arguments().indexOf("--demo")+1).toInt());
     }else{
 #ifdef Q_OS_WIN
+        const auto parent=legacyParent();
         upgrade::acknowledge();
+        if(app.arguments().value(1)=="--upgrade-start"&&!QFileInfo::exists(app.applicationDirPath()+"/../.cinesync-install"))
+            QTimer::singleShot(3500,&app,[parent,&app]{
+                if(!parent.isEmpty()){
+                    if(QMessageBox::question(nullptr,"首次升级","检测到 1.3.2 的启动位置。核验全部旧文件后继续使用此固定目录？\n"+QDir::toNativeSeparators(parent),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+                    if(prepareLegacy(app,parent)){app.quit();return;}
+                }
+                QMessageBox::information(nullptr,"首次升级","未能确认安装归属，已保留旧目录。请使用安装器选择固定目录。");
+            });
 #endif
 
         if(desktop.installed("sync")&&desktop.setting("webBridge"))desktop.web.enable(true);

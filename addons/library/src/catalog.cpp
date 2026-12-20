@@ -38,16 +38,20 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     if (title.isEmpty()) title=name;
     QString episode, resolution=row["quality"].toString();
     if(resolution.isEmpty())resolution=q.captured().toUpper();
-    auto desc=parse.call({name+"."+fi.suffix(),folder,QFileInfo(fi.dir().absolutePath()).dir().dirName(),title});
+    const auto knownYear=!y.hasMatch()&&!title.isEmpty()&&title.back().isDigit()
+        ?Titles::numberedFilmYear(title):QString();
+    auto desc=parse.call({name+"."+fi.suffix(),folder,QFileInfo(fi.dir().absolutePath()).dir().dirName(),title,QString(),knownYear});
+    row["numberedFilm"]=!desc.isError()&&desc.property("numberedFilm").toBool();
     if (!desc.isError()) {
         title=desc.property("title").toString();
         episode=desc.property("ep").toString();
     }
     QStringList sub;
-    for(const auto &s : {y.captured(1),episode,resolution,duration})if(!s.isEmpty())sub<<s;
-    row["title"]=title;row["year"]=y.captured(1);row["ep"]=episode;
+    const auto releaseYear=row["numberedFilm"].toBool()?knownYear:y.captured(1);
+    for(const auto &s : {releaseYear,episode,resolution,duration})if(!s.isEmpty())sub<<s;
+    row["title"]=title;row["year"]=releaseYear;row["ep"]=episode;
     row["quality"]=resolution;row["badge"]=episode.isEmpty()?"电影":"电视剧";
-    row["sub"]=sub.join("  ·  ");row["labelVersion"]=6;
+    row["sub"]=sub.join("  ·  ");row["labelVersion"]=8;
 }
 
 static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=false) {
@@ -80,7 +84,16 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=
     QVariantMap row{{"duration",seconds},{"bytes",size},
             {"sample",QString::fromLatin1(hash.result().toHex())},{"tracks",tracks},
             {"fraction",0.0},{"detail",fi.fileName()+"    ·    "+QLocale().formattedDataSize(size)}};
-    if(!quick){CaptionIO::inspect(row,report);row["movieHash"]=CaptionIO::movieHash(fp);row["captionVersion"]=1;}
+    if(!quick){
+        QStringList audio;
+        static const QRegularExpression track(R"(Stream #0:\d+(?:\[[^\]]*\])?(?:\(([^)]+)\))?:\s*Audio:\s*([^,\r\n]+),\s*([^,\r\n]+),\s*([^,\r\n]+))");
+        auto it=track.globalMatch(report);
+        while(it.hasNext()){
+            const auto m=it.next();
+            audio<<((m.captured(1).isEmpty()||m.captured(1)=="und")?QString("und"):m.captured(1)+"/"+m.captured(4));
+        }
+        row["audioTracks"]=audio;
+        CaptionIO::inspect(row,report);row["movieHash"]=CaptionIO::movieHash(fp);row["captionVersion"]=1;}
     labelMovie(row,fi,parse,duration);
     return row;
 }
@@ -193,7 +206,7 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             const QString stamp=QString::number(identity.volume)+"/"+QString::number(identity.inode);
             if(row.contains("stamp")&&row["stamp"]!=stamp)row.clear();
             if(row.isEmpty())++result.inspected;else ++result.reused;
-            if (row["labelVersion"].toInt()!=6||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
+            if (row["labelVersion"].toInt()!=8||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
                 if(!row.contains("quality")||(!importing&&row["captionVersion"].toInt()!=1)){
                     row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;

@@ -183,6 +183,8 @@ public:
     void configureAudio(bool loopback,bool file);
     PotTarget activePlayer()const{return ready&&!browser&&!simulated?target:PotTarget{};}
     QString localPath()const{return target.path;}
+    Epoch openEpoch()const{return epoch;}
+    bool changingMedia()const{return opening;}
     quint64 mediaGeneration()const{return epoch->load();}
     bool correct=true,bufferWait=true;
     void setThreshold(double value){threshold=qBound(.05,value,3.);}
@@ -378,6 +380,8 @@ private:
     void process(const QJsonObject &o);
     void pulse();
     void follow(bool exact,bool toggle=false);
+    bool manualHold=false;
+    int missingSamples=0;
     bool opening=false,identifying=false;
     qint64 lastScan=-1500,lastCorrection=-3000;
     quintptr previousPlayer=0;

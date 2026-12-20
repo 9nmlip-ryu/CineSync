@@ -364,6 +364,18 @@ void Library::render() {
         row["played"]=prefs.value(key+"played",0);
         auto seconds=prefs.value(key+"position",0).toInt();
         row["position"]=seconds;
+        if(!row["sample"].toString().isEmpty()){
+            row["preferred"]=prefs.value("preferred/"+id)==row["sample"];
+            if(prefs.value("retired/"+id)==row["sample"]){
+                bool available=false;
+                for(const auto &other:std::as_const(library)){
+                    auto f=other.toMap();
+                    if(!f["sample"].toString().isEmpty()&&prefs.value("preferred/"+f["ident"].toString())==f["sample"]&&
+                       f["ep"]==row["ep"]&&decorate(f)["groupId"]==row["groupId"]&&QFileInfo::exists(f["path"].toString())){available=true;break;}
+                }
+                if(available)continue;
+            }
+        }
         row["favorite"]=fav;
         row["seen"]=prefs.value(key+"seen").toBool();
         if (prefs.value(key+"seen").toBool()) row["badge"]="已看";
@@ -451,6 +463,7 @@ void Library::action(const QString &key,int id) {
     else if (key=="manage") {
         QMenu menu;
         auto add=menu.addAction("添加媒体目录…");
+        auto web=menu.addAction("添加网页链接…");
         auto refreshNow=menu.addAction("重新扫描");
         auto old=menu.addAction("导入兼容版媒体目录…");
         auto sort=menu.addAction("自动整理与迁移目录…");
@@ -468,7 +481,8 @@ void Library::action(const QString &key,int id) {
         auto roots=prefs.value("roots").toStringList();
         for (auto path:roots) dirs->addAction(path)->setData(path);
         auto a=menu.exec(QCursor::pos());
-        if(a==add)action("add");
+        if(a==web)action("bookmark");
+        else if(a==add)action("add");
         else if(a==old)importRoots();
         else if(a==refreshNow){filingAttempts.clear();scan();}
         else if(a==sort)organizeSettings();
@@ -524,7 +538,7 @@ void Library::action(const QString &key,int id) {
     else if(key=="limits"&&enabled())downloadSettings();
     else if(key=="bt-queue"&&enabled())pauseQueue(!queuePaused);
 }
-void Library::filmMenu(int id) {
+void Library::filmMenu(int id,QString scope,QString expectedGroup) {
     for (auto &entry:library) {
         auto r=entry.toMap();
         if (r["ident"].toInt()!=id) continue;
@@ -536,6 +550,7 @@ void Library::filmMenu(int id) {
         auto art=menu.addAction("封面、横幅与标题…");
         watch->setVisible(installed("sync"));
         auto row=decorate(r);
+        if(prefs.value(key+"position").toDouble()>0)open->setText("从头播放");
         auto types=menu.addMenu("作品分类    ·    "+row["category"].toString());
         for(auto name:categories){auto opt=types->addAction(name);opt->setCheckable(true);opt->setChecked(row["category"]==name);}
         auto organize=menu.addAction("分类、迁移与整理…");
@@ -549,21 +564,50 @@ void Library::filmMenu(int id) {
         extraAction->setObjectName("extraToggle");
         menu.addSeparator();
         QMap<QAction*,QString> flags;
+        QList<QAction*> orderedFlags;
         for (auto pair : {std::pair{"favorite","收藏"},std::pair{"seen","已看"},std::pair{"later","想看"}}) {
             auto a=menu.addAction((prefs.value(key+pair.first).toBool()?QString("取消"):QString("标为"))+pair.second);
-            flags[a]=pair.first;
+            flags[a]=pair.first;orderedFlags<<a;
         }
         menu.addSeparator();
         auto folder=menu.addAction("打开所在文件夹");
         auto hide=menu.addAction("仅从影视库移除");
         auto erase=menu.addAction("彻底删除选中文件…");
+        auto valid=[&]{
+            if(draining||quitting||(!expectedGroup.isEmpty()&&row["groupId"]!=expectedGroup))return false;
+            for(const auto &v:std::as_const(visible)){
+                auto current=v.toMap();
+                if(current["ident"].toInt()==id&&current["path"]==r["path"]&&current["groupId"]==row["groupId"]&&current["sample"]==r["sample"])return true;
+            }
+            return false;
+        };
+        if(!valid())return;
+        if(scope!="version"){
+            for(auto a:menu.actions())menu.removeAction(a);
+            if(scope=="manage")menu.addAction(detail);
+            auto info=menu.addMenu("作品资料");
+            info->addActions({rename,aliasesAction,art,types->menuAction()});
+            auto identify=menu.addMenu("识别与归属");
+            if(scope=="work"){
+                identify->addAction(match);
+            }else{
+                identify->addActions({group,match,extraAction});
+                auto tags=menu.addMenu("文件标记");
+                tags->addActions(orderedFlags);
+                menu.addAction(organize);organize->setText("迁移与整理…");
+                menu.addSeparator();
+                auto remove=menu.addMenu("移除与删除");
+                remove->addActions({hide,recycle});remove->addSeparator();remove->addAction(erase);
+            }
+        }
         auto a=menu.exec(QCursor::pos());
-        if (!a) return;
+        if(!a||!valid())return;
         if(a==erase||a==recycle){deleteLocal(r,a==erase);return;}
         if(types->actions().contains(a)){
             prefs.setValue("work/"+pathKey(row["groupId"].toString())+"/category",a->text());render();return;
         }
         if (a==open) {
+            r["fromStart"]=true;
             if (state("online").toBool()) play(r,false);
             else play(r);
         } else if (a==watch) {
@@ -584,7 +628,7 @@ void Library::filmMenu(int id) {
             bool ok=false;
             auto title=QInputDialog::getText(nullptr,"归入作品","同名剧集合并，留空自动识别",QLineEdit::Normal,
                 prefs.value(key+"seriesName").toString(),&ok);
-            if(ok){
+            if(ok&&valid()){
                 prefs.remove(key+"match");
                 prefs.setValue(key+"seriesName",title.trimmed());
                 prefs.setValue(key+"groupPinned",!title.trimmed().isEmpty());
@@ -597,7 +641,7 @@ void Library::filmMenu(int id) {
             auto display="work/"+pathKey(row["groupId"].toString())+"/displayName";
             auto title=QInputDialog::getText(nullptr,"修正片名","仅修改这部作品的显示名称，留空恢复自动识别",QLineEdit::Normal,
                 row["displayTitle"].toString(),&ok);
-            if(ok){if(title.trimmed().isEmpty())prefs.remove(display);else prefs.setValue(display,title.trimmed().left(140));}
+            if(ok&&valid()){if(title.trimmed().isEmpty())prefs.remove(display);else prefs.setValue(display,title.trimmed().left(140));}
         } else if (a==detail) {
             QMessageBox box;
             box.setTextFormat(Qt::PlainText);

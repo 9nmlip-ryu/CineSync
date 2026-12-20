@@ -44,7 +44,7 @@ $digest=(Get-FileHash -LiteralPath $zip).Hash
 $work=Join-Path (Split-Path -Parent $source) ('Dev\setup-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
 Set-Content -LiteralPath "$work\Digest.cs" -Value ('static class Digest {public const string Value="'+$digest+'", Version="'+$version+'.0", Product="CineSync v'+$label+'", Folder="'+$packageName+'";}') -Encoding ascii
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" /reference:System.IO.Compression.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/resource:$zip,client.zip" "/out:$exe" "$PSScriptRoot\Setup.cs" "$work\Digest.cs"
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" /reference:System.IO.Compression.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/resource:$zip,client.zip" "/out:$exe" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\InstallTree.cs" "$work\Digest.cs"
 if($LASTEXITCODE){throw 'Installer build failed'}
 $check=Start-Process -FilePath $exe -ArgumentList '--extract', ('"'+$work+'\verified"') -PassThru -Wait -WindowStyle Hidden
 if($check.ExitCode){throw 'Installer extraction failed'}

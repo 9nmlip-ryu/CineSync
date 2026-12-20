@@ -380,9 +380,20 @@ Item {
             anchors.bottom:parent.bottom;anchors.bottomMargin:32
             width:parent.width
             readonly property bool splitTools:roomPage.embedded&&roomPage.embedState.available&&width<900
-            height:!visible?0:roomPage.folded?50:splitTools?187:152
-            visible:!roomPage.saved("hallNoPlayer")
-            Behavior on height {NumberAnimation{duration:B.Theme.motion;easing.type:Easing.OutCubic}}
+            // Item.visible inherits the tab's visibility. Treating a tab
+            // change as a fold animates the controls from zero on return and
+            // repeatedly forces the native video window to resize.
+            readonly property bool controlsEnabled:!roomPage.saved("hallNoPlayer")
+            function controlHeight(w){
+                return !controlsEnabled?0:roomPage.folded?50:
+                    roomPage.embedded&&roomPage.embedState.available&&w<900?187:152
+            }
+            height:controlHeight(width)
+            visible:controlsEnabled
+            Behavior on height {
+                enabled:!roomPage.embedded||!roomPage.embedState.available
+                NumberAnimation{duration:B.Theme.motion;easing.type:Easing.OutCubic}
+            }
             clip:true
             readonly property string statusText:!roomPage.time.ready?"等待片源":roomPage.info.waiting?"等待缓冲":roomPage.time.playing?"正在播放":"已暂停"
             readonly property string titleText:webPlayer.selected?webPlayer.status:roomPage.info.local||(roomPage.info.film?roomPage.info.film+"  "+roomPage.info.ep:"选择本机片源")
@@ -449,7 +460,7 @@ Item {
                     y:38;height:52;anchors.horizontalCenter:parent.horizontalCenter;spacing:roomPage.small?9:16
                     B.Btn {symbol:"back";size:26;tip:"快退 10 秒";enabled:roomPage.allow;onClicked:screening.seek(roomPage.time.position-10)}
                     B.Btn {symbol:roomPage.time.playing?"pause":"play";objectName:"togglePlay";kind:"primary";tip:roomPage.time.playing?"暂停":"播放"
-                        implicitWidth:52;implicitHeight:52;rounding:26;size:23;enabled:roomPage.allow;onClicked:screening.toggle()}
+                        implicitWidth:52;implicitHeight:52;rounding:26;size:23;enabled:roomPage.allow||!!roomPage.info.manualHold;onClicked:screening.toggle()}
                     B.Btn {symbol:"next";size:26;tip:"快进 10 秒";enabled:roomPage.allow;onClicked:screening.seek(roomPage.time.position+10)}
                 }
                 // 全屏 acts on the picture, so it stays with the player controls.
@@ -496,23 +507,25 @@ Item {
         Item {
             id:stage;objectName:"roomStage"
             x:1;width:parent.width-2
-            height:Math.max(0,parent.height-(player.visible?player.height+12:0)-32)
+            height:Math.max(0,parent.height-(player.controlsEnabled?player.height+12:0)-32)
             readonly property int stripWidth:62
             // Too narrow for both: the open panel takes the place of the chat or the picture.
             readonly property bool narrow:width<700
             property real desired:Number(desk.preferenceText("layout/hall-v4-width"))||360
-            readonly property int panelWidth:narrow?width-stripWidth-10:Math.round(Math.max(300,Math.min(width-stripWidth-10-330,desired)))
+            function panelWidthAt(w){return w<700?w-stripWidth-10:Math.round(Math.max(300,Math.min(w-stripWidth-10-330,desired)))}
+            readonly property int panelWidth:panelWidthAt(width)
             readonly property bool open:roomPage.current!==""
             readonly property bool flip:roomPage.flipped
-            readonly property int mainWidth:open?(narrow?0:width-stripWidth-20-panelWidth):width-stripWidth-10
+            function videoWidth(w){return open?(w<700?0:w-stripWidth-20-panelWidthAt(w)):w-stripWidth-10}
+            readonly property int mainWidth:videoWidth(width)
             B.Card {
                 id:mainCard;objectName:roomPage.embedded?"pictureCard":"roomChatCard"
                 visible:stage.mainWidth>0
                 x:stage.flip?stage.width-stage.mainWidth:0
                 width:stage.mainWidth;height:parent.height
                 color:roomPage.embedded?"#07090c":B.Theme.card
-                Behavior on width {enabled:!roomPage.still&&!split.pressed&&!roomPage.embedded;SpringAnimation{spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.25}}
-                Behavior on x {enabled:!roomPage.still&&!split.pressed&&!roomPage.embedded;SpringAnimation{spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.25}}
+                Behavior on width {enabled:!roomPage.still&&!split.pressed&&!roomPage.embedded&&!roomPage.shell?.viewChanging;SpringAnimation{spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.25}}
+                Behavior on x {enabled:!roomPage.still&&!split.pressed&&!roomPage.embedded&&!roomPage.shell?.viewChanging;SpringAnimation{spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.25}}
                 // Chat when not embedded.
                 Item {
                     anchors.fill:parent;visible:!roomPage.embedded
@@ -535,7 +548,7 @@ Item {
                 Item {id:picture;objectName:"embedPicture";anchors.fill:parent;anchors.margins:6;visible:roomPage.embedded}
                 Column {
                     anchors.centerIn:parent;spacing:12
-                    visible:roomPage.embedded&&(!roomPage.embedState.active||!roomPage.embedState.shown)
+                    visible:roomPage.embedded&&!roomPage.embedState.active
                     B.Icon {name:"film";size:34;tint:B.Theme.dim;anchors.horizontalCenter:parent.horizontalCenter}
                     B.Txt {
                         anchors.horizontalCenter:parent.horizontalCenter;color:B.Theme.dim;font.pixelSize:B.Theme.textBody
@@ -587,14 +600,32 @@ Item {
             }
             B.Card {
                 id:sidePanel;objectName:"roomPanel"
-                visible:stage.open;clip:true
-                x:stage.flip?stage.stripWidth+10:stage.width-stage.stripWidth-10-stage.panelWidth
+                // Keep the previous page alive through the exit. Never animate
+                // the native video rectangle or intercept clicks while closing.
+                property string shownKey:""
+                Component.onCompleted:shownKey=roomPage.current
+                readonly property string targetKey:roomPage.current
+                onTargetKeyChanged:if(targetKey){
+                    if(shownKey&&shownKey!==targetKey&&stage.open&&visible&&!roomPage.still)swapPage.restart()
+                    shownKey=targetKey
+                }
+                property real reveal:stage.open?1:0
+                Behavior on reveal {
+                    enabled:roomPage.visible&&!roomPage.still&&!split.pressed
+                    NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
+                }
+                visible:stage.open||reveal>0;enabled:stage.open;clip:true
+                opacity:reveal
+                x:(stage.flip?stage.stripWidth+10:stage.width-stage.stripWidth-10-stage.panelWidth)
+                    +(stage.flip?-1:1)*Math.round(24*(1-reveal))
                 width:stage.panelWidth;height:parent.height
-                B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[roomPage.current]||""}
+                B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[sidePanel.shownKey]||""}
                 Loader {
+                    id:sideContent
+                    NumberAnimation {id:swapPage;target:sideContent;property:"opacity";from:.35;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
                     x:0;y:48;width:parent.width;height:parent.height-48
-                    active:stage.open
-                    sourceComponent:roomPage.current==="chat"?chatPanel:roomPage.current==="timer"?timerPanel:hallPanel
+                    active:stage.open||sidePanel.reveal>0
+                    sourceComponent:sidePanel.shownKey==="chat"?chatPanel:sidePanel.shownKey==="timer"?timerPanel:hallPanel
                 }
             }
             B.Card {
@@ -671,10 +702,17 @@ Item {
                 x:stage.flip?stage.stripWidth+6:stage.width-stage.stripWidth-width-6
                 y:0;width:Math.min(stage.panelWidth,420);height:stage.height;padding:1
                 focus:false;modal:false
+                // Use a stable hover target even for a separate popup window.
+                enter:Transition {
+                    NumberAnimation {property:"opacity";from:0;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+                }
+                exit:Transition {
+                    NumberAnimation {property:"opacity";to:0;duration:B.Theme.fast;easing.type:Easing.InCubic}
+                }
                 background:B.Card{}
                 contentItem:Item {
                     HoverHandler {id:overPreview}
-                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:preview.anchorEntry?.title||""}
+                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
                     Loader {
                         id:previewInput
                         x:0;y:48;width:parent.width;height:parent.height-48
@@ -688,21 +726,49 @@ Item {
             Item {
                 id:placement
                 readonly property bool tracking:roomPage.embedded&&roomPage.embedState.available
+                // A real page change must conceal immediately. During a window
+                // resize the layout can report a transient zero before polish.
+                readonly property bool selected:!!roomPage.shell&&roomPage.shell.mode===2&&
+                    !roomPage.shell.settingsShown&&!roomPage.shell.compact&&roomPage.visible
+                onSelectedChanged:{
+                    if(!tracking||!roomPage.embedState.active)return
+                    if(selected)picture.Window.window?.update()
+                    else desk.embedPlayer(0,0,0,0)
+                }
                 Connections {
                     target:placement.tracking?picture.Window.window:null
                     function onAfterAnimating(){placement.syncArea()}
                 }
                 function syncArea(){
                     if(!tracking)return
-                    if(!picture.visible||picture.width<8||picture.height<8||!roomPage.shell||roomPage.shell.settingsShown||roomPage.shell.mode!==2){
+                    if(!selected||!picture.visible||picture.width<8||picture.height<8){
                         desk.embedPlayer(0,0,0,0)
                         return
                     }
                     const at=picture.mapToItem(null,0,0)
-                    desk.embedPlayer(at.x,at.y,picture.width,picture.height)
+                    const shell=roomPage.shell
+                    const drag=split.pressed||!!shell.channelDragging
+                    const sliding=!!shell.channelSliding
+                    if(!sliding&&!drag){
+                        desk.embedPlayer(at.x,at.y,picture.width,picture.height)
+                        return
+                    }
+                    // Reveal the larger picture by clipping it, not by
+                    // continuously renegotiating the decoder's surface size.
+                    const view=Qt.rect(at.x,at.y,picture.width,picture.height)
+                    if(drag){desk.embedViewport(view,view,true);return}
+                    const delta=shell.channelWidth-(shell.channelsShown?shell.leftSize:0)
+                    const w=stage.width+delta
+                    const full=stage.videoWidth(w)
+                    const off=stage.flip?w-full:0
+                    const h=player.height-player.controlHeight(player.width+delta)
+                    const goal=Qt.rect(at.x-delta+off-mainCard.x,at.y,
+                                       full-(mainCard.width-picture.width),picture.height+h)
+                    desk.embedViewport(view,goal,delta<=0)
                 }
                 onTrackingChanged:Qt.callLater(()=>{
                     if(tracking)syncArea()
+                    else if(roomPage.embedded)desk.embedPlayer(0,0,0,0)
                     else desk.releasePlayer()
                 })
             }

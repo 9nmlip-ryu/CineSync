@@ -54,7 +54,8 @@ Item {
     }
     function goToday(){year=now.getFullYear();month=now.getMonth()+1;picked=now.getDate()}
     function run(item){
-        if(item.act==="play"||item.act==="web")library.action("play",item.ident)
+        if(item.act==="web")library.showDiaryItem(item.ident,"S"+item.season+"E"+item.episode)
+        else if(item.act==="play")library.action("play",item.ident)
         else if(item.act==="downloads")library.switchPage(2)
     }
 
@@ -131,7 +132,7 @@ Item {
         C.ToolTip.visible:hover.hovered&&titleLabel.truncated
         C.ToolTip.text:dataRow.title
         C.ToolTip.delay:550
-        function openEntry(){if(!following&&!deleting)cal.library.showDiaryItem(dataRow.id)}
+        function openEntry(){if(!following&&!deleting)cal.library.showDiaryItem(dataRow.id,dataRow.episode||"",dataRow.sourceId||"")}
         Keys.onReturnPressed:openEntry()
         Keys.onEnterPressed:openEntry()
         HoverHandler {id:hover}
@@ -178,7 +179,7 @@ Item {
             Chip {
                 objectName:record.following?"":"watchStatus"
                 visible:!record.following&&!record.deleting&&!record.actions
-                text:record.dataRow.done?"已看完":"未看完";seen:!!record.dataRow.done;partial:!seen
+                text:record.dataRow.web?(record.dataRow.done?"已看过":"未看"):record.dataRow.done?"已看完":"未看完";seen:!!record.dataRow.done;partial:!seen
             }
             Btn {
                 objectName:record.following?"":"undoWatch";visible:record.deleting
@@ -186,7 +187,7 @@ Item {
             }
             Btn {
                 objectName:record.following?"":"watchDone";visible:!record.following&&record.actions
-                size:12;label:record.dataRow.done?"标为未看完":"✓ 标为已看完"
+                size:12;label:record.dataRow.web?(record.dataRow.done?"撤销已看过":"标为已看过"):record.dataRow.done?"标为未看完":"✓ 标为已看完"
                 fill:record.dataRow.done?cal.warnBg:cal.seenBg;foreground:record.dataRow.done?cal.warnInk:cal.seenInk
                 outline:cal.alpha(foreground,.28)
                 onGo:{const w=record.dataRow;cal.service.setWatchDone(w.date,w.id,w.episode,!w.done)}
@@ -465,7 +466,7 @@ Item {
                             model:cal.updates
                             Entry {required property var modelData;Layout.fillWidth:true
                                 webItem:modelData;title:modelData.title;note:modelData.state;mark:cal.accent
-                                action:modelData.act==="play"?"播放":modelData.act==="web"?"打开网页":modelData.act==="downloads"?"查看下载":""
+                                action:modelData.act==="play"?"播放":modelData.act==="web"?"查看分集":modelData.act==="downloads"?"查看下载":""
                                 onGo:cal.run(modelData)}
                         }
                     }

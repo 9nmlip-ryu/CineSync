@@ -6,6 +6,8 @@
 #include <QTimer>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <QAbstractNativeEventFilter>
+#include <functional>
 #endif
 
 // "嵌入画面": PotPlayer keeps its own process, window, input queue, renderer and audio path.
@@ -14,6 +16,27 @@
 // processes' input queues, so a busy PotPlayer would freeze CineSync's input.
 
 #ifdef Q_OS_WIN
+// Qt forwards both mouse and keyboard system resize loops to this
+// window. Observe only the main HWND. A plain move retains normal tracking.
+class EmbedResizeFilter final:public QObject,public QAbstractNativeEventFilter {
+    QPointer<QWindow> window;
+    std::function<void(bool)> resize;
+public:
+    EmbedResizeFilter(QObject *owner,QWindow *host,std::function<void(bool)> callback)
+        :QObject(owner),window(host),resize(std::move(callback)){
+        QCoreApplication::instance()->installNativeEventFilter(this);
+    }
+    ~EmbedResizeFilter()override{
+        if(auto app=QCoreApplication::instance())app->removeNativeEventFilter(this);
+    }
+    bool nativeEventFilter(const QByteArray &,void *raw,qintptr *)override{
+        const auto m=static_cast<MSG*>(raw);
+        if((m->message==WM_ENTERSIZEMOVE||m->message==WM_EXITSIZEMOVE||m->message==WM_CANCELMODE)
+           &&window&&window->handle()&&m->hwnd==reinterpret_cast<HWND>(window->winId()))
+            resize(m->message==WM_ENTERSIZEMOVE);
+        return false;
+    }
+};
 static DWORD potProcess(HWND h) {
     wchar_t name[64]={}; DWORD pid=0;
     if(!h||!GetClassNameW(h,name,64))return 0;
@@ -53,12 +76,41 @@ static QRect childBounds(HWND pot,HWND surface){
     return QRect(r.left,r.top,r.right-r.left,r.bottom-r.top);
 }
 static void placeSurface(HWND surface,const QRect &area){
+    // A resized video frame cannot reuse pixels from the previous bounds.
+    // Let the renderer supply them instead of copying a stale sub-rectangle.
     SetWindowPos(surface,nullptr,area.x(),area.y(),area.width(),area.height(),
-        SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_ASYNCWINDOWPOS|SWP_NOSENDCHANGING);
+        SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_ASYNCWINDOWPOS|SWP_NOSENDCHANGING|SWP_NOCOPYBITS);
 }
 static void restoreRegion(HWND pot,const QByteArray &saved){
     HRGN original=saved.isEmpty()?nullptr:ExtCreateRegion(nullptr,DWORD(saved.size()),reinterpret_cast<const RGNDATA*>(saved.constData()));
     if(!SetWindowRgn(pot,original,TRUE)&&original)DeleteObject(original);
+}
+// Keep the player and its render surface mapped across a page change. An
+// empty window region excludes both drawing and hit testing. Check again on
+// the placement timer because a skin change can reset a foreign window region.
+static bool maskPicture(HWND pot){
+    RECT bounds{};
+    if(GetWindowRgnBox(pot,&bounds)==NULLREGION)return true;
+    auto empty=CreateRectRgn(0,0,0,0);
+    if(!empty)return false;
+    if(!SetWindowRgn(pot,empty,TRUE)){DeleteObject(empty);return false;}
+    return GetWindowRgnBox(pot,&bounds)==NULLREGION;
+}
+static bool applyClip(HWND pot,const QRect &area){
+    if(area.isEmpty())return maskPicture(pot);
+    RECT b{};
+    if(GetWindowRgnBox(pot,&b)==SIMPLEREGION&&b.left==area.x()&&b.top==area.y()&&
+       b.right==area.right()+1&&b.bottom==area.bottom()+1)return true;
+    auto region=CreateRectRgn(area.x(),area.y(),area.right()+1,area.bottom()+1);
+    if(!region)return false;
+    if(SetWindowRgn(pot,region,TRUE))return true;
+    DeleteObject(region);return false;
+}
+static QRect physicalRect(QWindow *window,const QRectF &area){
+    const auto ratio=window->devicePixelRatio();
+    POINT origin{};ClientToScreen(reinterpret_cast<HWND>(window->winId()),&origin);
+    return QRect(origin.x+qRound(area.x()*ratio),origin.y+qRound(area.y()*ratio),
+                 qRound(area.width()*ratio),qRound(area.height()*ratio));
 }
 #endif
 
@@ -77,20 +129,77 @@ QVariantMap Desktop::embedding() const {
 
 void Desktop::embedPlayer(qreal x,qreal y,qreal width,qreal height) {
     const QRectF area(x,y,width,height);
-    if(snap.held&&snap.area==area)return;
+    embedViewport(area,area,false);
+}
+
+void Desktop::embedViewport(QRectF area,QRectF target,bool hold) {
+    // When shrinking, retain the previous render size while the channel
+    // column covers it. On expansion, size once and uncover progressively.
+    if(hold&&snap.held&&snap.shown&&!snap.content.isEmpty()&&snap.content.intersects(area)
+       &&(target==area||snap.content.contains(target)||target.isEmpty()))target=snap.content;
+    if(target.isEmpty())target=area;
+    if(snap.held&&!snap.dirty&&snap.area==area&&snap.content==target){
+#ifdef Q_OS_WIN
+        // A left/top drag can move the client origin before Qt delivers
+        // the new size. Trim the old cutout to this intermediate frame.
+        // Moving the child now would move it back again on the next frame.
+        if(!snap.sizingSurface.isEmpty()&&snap.shown&&!snap.full&&primary&&!area.isEmpty()){
+            auto pot=reinterpret_cast<HWND>(snap.window);
+            if(potProcess(pot)!=snap.pid)return;
+            const auto limit=physicalRect(primary,area).translated(-snap.placed.topLeft());
+            const auto trimmed=snap.clip.intersected(limit);
+            if(trimmed!=snap.clip&&applyClip(pot,trimmed)){
+                if(!trimmed.isEmpty())snap.clip=trimmed;
+                else snap.dirty=true;
+            }
+        }
+#endif
+        return;
+    }
     if(!snapTimer){
         snapTimer=new QTimer(this);
         snapTimer->setInterval(60);
         connect(snapTimer,&QTimer::timeout,this,&Desktop::placePlayer);
         connect(qApp,&QCoreApplication::aboutToQuit,this,&Desktop::releasePlayer);
         if(primary){
+#ifdef Q_OS_WIN
+            new EmbedResizeFilter(snapTimer,primary,[this](bool enter){
+                if(!enter){
+                    if(snap.sizingSurface.isEmpty())return;
+                    snap.sizingSurface={};
+                    snap.dirty=true;
+                    if(primary)primary->requestUpdate();
+                    return;
+                }
+                auto pot=reinterpret_cast<HWND>(snap.window);
+                auto surface=reinterpret_cast<HWND>(snap.surface);
+                RECT r{};
+                if(!snap.held||!snap.shown||snap.full||!primary||
+                   !belongsToPlayer(pot,surface,snap.pid)||!GetWindowRect(surface,&r))return;
+                snap.sizingStart=primary->size();
+                snap.sizingSurface=QRect(r.left,r.top,r.right-r.left,r.bottom-r.top);
+            });
+#endif
+            // Window state, size and coordinates change separately before
+            // QML finishes the same layout. Consume them together on the
+            // next animation step. The timer also covers a stopped scene.
+            auto update=[this]{
+                if(!snap.held||!primary)return;
+                if(!primary->isVisible()||primary->visibility()==QWindow::Minimized){
+                    placePlayer();
+                    return;
+                }
+                snap.dirty=true;
+                primary->requestUpdate();
+            };
             for(auto signal:{&QWindow::xChanged,&QWindow::yChanged,&QWindow::widthChanged,&QWindow::heightChanged})
-                connect(primary,signal,this,[this]{if(snap.held)placePlayer();});
-            connect(primary,&QWindow::visibilityChanged,this,[this]{if(snap.held)placePlayer();});
-            connect(primary,&QWindow::activeChanged,this,[this]{if(snap.held)placePlayer();});
+                connect(primary,signal,this,update);
+            connect(primary,&QWindow::visibilityChanged,this,update);
+            connect(primary,&QWindow::activeChanged,this,update);
+            connect(primary,&QWindow::screenChanged,this,update);
         }
     }
-    snap.area=area;
+    snap.area=area;snap.content=target;snap.dirty=false;
     if(!snap.held){snap.held=true;snapTimer->start();}
     placePlayer();
 }
@@ -99,7 +208,7 @@ void Desktop::releasePlayer() {
     if(snapTimer)snapTimer->stop();
     const bool was=snap.held||snap.window;
     freePlayer();
-    snap.held=false;snap.area={};
+    snap.held=false;snap.area={};snap.content={};snap.dirty=false;
     if(was)emit embeddingChanged();
 }
 
@@ -122,7 +231,7 @@ void Desktop::freePlayer() {
         }
     }
 #endif
-    snap.surface=0;snap.originalSurface={};
+    snap.surface=0;snap.originalSurface={};snap.sizingSurface={};
     snap.clip={};snap.chrome={};snap.originalRegion.clear();
     snap.window=0;snap.pid=0;snap.placement.clear();snap.placed={};snap.full=false;snap.shown=false;
 }
@@ -151,8 +260,14 @@ void Desktop::placePlayer() {
     const auto before=embedding();
     auto finish=[&]{if(before!=embedding())emit embeddingChanged();};
     const auto target=snapAvailable()?room.activePlayer().window:0;
+    if(!target&&snap.window&&room.changingMedia()){
+        auto old=reinterpret_cast<HWND>(snap.window);
+        if(potProcess(old)==snap.pid&&!IsHungAppWindow(old)&&IsWindowVisible(old))ShowWindow(old,SW_HIDE);
+        snap.shown=false;finish();return;
+    }
     if(snap.window&&snap.window!=target)freePlayer();
     auto pot=reinterpret_cast<HWND>(target);
+    if(pot&&IsHungAppWindow(pot)){finish();return;}
     if(!snap.held||!pot||!IsWindow(pot)){if(snap.window&&!IsWindow(pot))snap.window=0;finish();return;}
     auto main=reinterpret_cast<HWND>(primary->winId());
     if(snap.window&&potProcess(pot)!=snap.pid){freePlayer();finish();return;}
@@ -178,9 +293,7 @@ void Desktop::placePlayer() {
         snap.window=target;snap.placed={};
     }
     const qreal ratio=primary->devicePixelRatio();
-    POINT corner{LONG(qRound(snap.area.x()*ratio)),LONG(qRound(snap.area.y()*ratio))};
-    ClientToScreen(main,&corner);
-    const QRect picture(corner.x,corner.y,qRound(snap.area.width()*ratio),qRound(snap.area.height()*ratio));
+    const QRect picture=physicalRect(primary,snap.area);
     RECT now{};GetWindowRect(pot,&now);
     const QRect current(now.left,now.top,now.right-now.left,now.bottom-now.top);
     // PotPlayer's own fullscreen or maximize: leave it alone until it comes back.
@@ -189,9 +302,19 @@ void Desktop::placePlayer() {
     const auto &m=monitor.rcMonitor;
     const bool wasFull=snap.full;
     snap.full=IsZoomed(pot)||(current!=snap.placed&&now.left<=m.left&&now.top<=m.top&&now.right>=m.right&&now.bottom>=m.bottom);
+    const bool mainVisible=primary->isVisible()&&primary->visibility()!=QWindow::Minimized;
+    if(snap.area.isEmpty()||!mainVisible){
+        // Only page changes can reuse the last valid crop. Minimize/tray,
+        // unplaced players and masking failures still require a real hide.
+        if(IsWindowVisible(pot)&&(!mainVisible||snap.full||snap.clip.isNull()||!maskPicture(pot)))
+            ShowWindow(pot,SW_HIDE);
+        snap.shown=false;finish();return;
+    }
     if(snap.full){
         if(!snap.clip.isNull()){restoreRegion(pot,snap.originalRegion);snap.clip={};}
-        snap.shown=true;finish();return;
+        if(!IsWindowVisible(pot))SetWindowPos(pot,nullptr,0,0,0,0,
+            SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);
+        snap.shown=IsWindowVisible(pot);finish();return;
     }
     if(wasFull){
         // Fullscreen transitions can rebuild the skinned top-level frame.
@@ -202,12 +325,12 @@ void Desktop::placePlayer() {
     const bool show=picture.width()>=8&&picture.height()>=8&&primary->isVisible()&&
                     primary->visibility()!=QWindow::Minimized&&primary->visibility()!=QWindow::Hidden&&!covered(primary,snap.area);
     if(!show){
-        if(IsWindowVisible(pot))SetWindowPos(pot,nullptr,0,0,0,0,SWP_HIDEWINDOW|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
+        if(IsWindowVisible(pot))SetWindowPos(pot,nullptr,0,0,0,0,SWP_HIDEWINDOW|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
         snap.shown=false;finish();return;
     }
-    // A top-level WM_SIZE makes PotPlayer discard its region and repaint
-    // the skin. Reserve the available width once. Slide and resize only
-    // the video container inside it as the two sidebars move.
+    // The player redraws its entire skin and can discard its region on
+    // WM_SIZE. Keep the same backing frame for a display's usable area.
+    // A different monitor/DPI or a spanning window can still change it.
     auto surface=reinterpret_cast<HWND>(snap.surface);
     if(wasFull||!belongsToPlayer(pot,surface,snap.pid)){
         snap.chrome={};
@@ -219,46 +342,94 @@ void Desktop::placePlayer() {
         snap.surface=reinterpret_cast<quintptr>(surface);
         snap.originalSurface=surface?childBounds(pot,surface):QRect();
     }
-    QRect viewport=picture;
-    if(surface){
-        POINT origin{};
-        ClientToScreen(main,&origin);
-        viewport.setLeft(qMin(int(origin.x),picture.left()));
-        viewport.setWidth(qMax(viewport.width(),qRound(primary->width()*ratio)));
+    QRect content=surface?physicalRect(primary,snap.content):picture;
+    if(surface&&!snap.sizingSurface.isEmpty()&&primary->size()!=snap.sizingStart){
+        // Keep the live video at its original physical size for the drag.
+        // Pin it to the stationary edge where possible. A corner drag or
+        // automatic column change can push the original completely outside
+        // the picture, so keep the largest possible intersection on screen.
+        content=snap.sizingSurface;
+        auto pin=[](int pos,int low,int high){
+            return qBound(qMin(low,high),pos,qMax(low,high));
+        };
+        content.moveLeft(pin(content.left(),picture.left(),picture.right()+1-content.width()));
+        content.moveTop(pin(content.top(),picture.top(),picture.bottom()+1-content.height()));
     }
-    const auto wanted=viewport.marginsAdded(snap.chrome);
-    const QRect clip=picture.translated(-wanted.topLeft());
-    if(surface){
-        POINT client{};
-        ClientToScreen(pot,&client);
-        const auto childArea=clip.translated(current.topLeft()-QPoint(client.x,client.y));
-        if(childBounds(pot,surface)!=childArea)placeSurface(surface,childArea);
+    QRect viewport=content;
+    MONITORINFO host{};host.cbSize=sizeof(host);
+    if(surface&&GetMonitorInfoW(MonitorFromWindow(main,MONITOR_DEFAULTTONEAREST),&host)){
+        const auto &r=host.rcWork;
+        // Leave enough space above and below that this frame cannot be
+        // mistaken for the player's own fullscreen window.
+        const int w=qMax(content.width(),int(r.right-r.left));
+        const int h=qMax(content.height(),int(r.bottom-r.top)-qRound(80*ratio));
+        viewport=QRect(qBound(content.right()+1-w,int(r.left),content.left()),
+                       qBound(content.bottom()+1-h,int(r.top)+qRound(60*ratio),content.top()),w,h);
     }
+    const QRect wanted=viewport.marginsAdded(snap.chrome);
+    const QRect clip=picture.intersected(content).translated(-wanted.topLeft());
+    // Never grow a cutout past the actual child. Its window belongs to
+    // another process and may acknowledge a resize one frame later.
+    auto childClip=[&]{
+        RECT r{},p{};
+        if(!GetWindowRect(surface,&r)||!GetWindowRect(pot,&p))return QRect();
+        return QRect(r.left-p.left,r.top-p.top,r.right-r.left,r.bottom-r.top);
+    };
+    const bool hidden=!IsWindowVisible(pot);
     RECT bounds{};
-    const auto shape=GetWindowRgnBox(pot,&bounds);
-    if(clip!=snap.clip||shape!=SIMPLEREGION||bounds.left!=clip.x()||bounds.top!=clip.y()||
-       bounds.right!=clip.right()+1||bounds.bottom!=clip.bottom()+1){
-        auto region=CreateRectRgn(clip.x(),clip.y(),clip.right()+1,clip.bottom()+1);
-        if(region){
-            if(SetWindowRgn(pot,region,TRUE))snap.clip=clip;
-            else DeleteObject(region);
-        }
+    const bool masked=GetWindowRgnBox(pot,&bounds)==NULLREGION;
+    const bool initial=snap.placed.isNull();
+    if(surface&&current!=wanted&&!hidden&&!masked){
+        const auto safe=clip.intersected(childClip());
+        if(!applyClip(pot,safe))maskPicture(pot);
     }
-    // Keep PotPlayer directly above the main window and below anything that is above both,
-    // including CineSync's own dialogs.
     HWND above=GetWindow(main,GW_HWNDPREV);
     const bool reorder=above!=pot;
-    // A decorated skin can impose its own minimum width (703 physical
-    // pixels on the default skin) during WM_WINDOWPOSCHANGING. The
-    // picture surface is frameless and must stay within its card.
-    UINT flags=SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS|SWP_NOOWNERZORDER|SWP_NOSENDCHANGING;
+    UINT flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_NOSENDCHANGING;
     if(!reorder)flags|=SWP_NOZORDER;
-    if(!IsWindowVisible(pot))flags|=SWP_SHOWWINDOW;
-    if(snap.placed.isNull())flags|=SWP_FRAMECHANGED;
-    if(reorder||current!=wanted||(flags&(SWP_SHOWWINDOW|SWP_FRAMECHANGED)))
+    if(current.topLeft()==wanted.topLeft())flags|=SWP_NOMOVE;
+    if(current.size()==wanted.size())flags|=SWP_NOSIZE;
+    if(initial)flags|=SWP_FRAMECHANGED;
+    if(reorder||current!=wanted||initial)
         SetWindowPos(pot,reorder?(above?above:HWND_TOP):nullptr,wanted.x(),wanted.y(),wanted.width(),wanted.height(),flags);
-    snap.placed=wanted;snap.shown=true;
+    snap.placed=wanted;
+    bool ready=true;
+    QRect safe=clip;
+    if(surface){
+        const QRect goal=content.translated(-wanted.topLeft());
+        const auto child=childClip();
+        if(child!=goal){
+            safe=clip.intersected(child);
+            if(!masked&&!hidden&&!initial&&!applyClip(pot,safe))maskPicture(pot);
+            POINT client{};ClientToScreen(pot,&client);
+            placeSurface(surface,goal.translated(wanted.topLeft()-QPoint(client.x,client.y)));
+            // Give the queued position change a bounded chance to land
+            // before painting the expanded region. Never wait indefinitely.
+            if(childClip()!=goal)SendMessageTimeoutW(surface,WM_NULL,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,4,nullptr);
+            const auto actual=childClip();
+            ready=actual==goal;
+            safe=ready?clip:clip.intersected(actual);
+        }
+    }
+    if(!ready&&(masked||hidden||initial))safe={};
+    const bool cropped=applyClip(pot,safe);
+    if(cropped&&!safe.isEmpty())snap.clip=safe;
+    else if(!cropped||snap.clip.isNull())snap.clip=clip;
+    if(!cropped&&!maskPicture(pot))ShowWindow(pot,SW_HIDE);
+    if(hidden&&ready&&cropped&&!safe.isEmpty())
+        SetWindowPos(pot,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_SHOWWINDOW|SWP_NOACTIVATE);
+    snap.shown=cropped&&!safe.isEmpty()&&IsWindowVisible(pot);
+    if((!ready||!cropped)&&!snap.retry){
+        snap.retry=true;
+        QTimer::singleShot(8,this,[this]{
+            // At most one fast follow-up. A stalled foreign renderer
+            // must fall back to the regular placement heartbeat.
+            if(snap.held&&!snap.area.isEmpty())placePlayer();
+            snap.retry=false;
+        });
+    }
     finish();
+
 #endif
 }
 

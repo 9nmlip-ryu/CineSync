@@ -8,6 +8,7 @@
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QTest>
@@ -24,6 +25,111 @@ static QQuickItem *findVisible(QQuickItem *parent,const QString &name){
 }
 
 struct VoiceChecks {
+    static bool views(const QString &path,bool snapshots){
+        CHECK(QGuiApplication::platformName()=="offscreen");
+        Desktop desk(path);desk.room.discoverPlayers=false;desk.voice.preview();
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){
+            for(const auto &e:errors)warnings<<e.toString();
+        });
+        auto ctx=engine.rootContext();
+        ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+        ctx->setContextProperty("screening",&desk.room);ctx->setContextProperty("webPlayer",&desk.web);
+        engine.load(QUrl("qrc:/Main.qml"));
+        CHECK(!engine.rootObjects().isEmpty());
+        auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());CHECK(win);
+        const auto screen=win->screen()->geometry();
+        const int full=qMin(1180,qMax(790,screen.width()));
+        win->setProperty("autoFoldChannels",false);
+        win->setGeometry(screen.right()+1-full,32,full,700);
+        win->show();win->requestActivate();
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
+        QTest::qWait(330);
+        auto get=[&](QString name){return findVisible(win->contentItem(),name);};
+        auto active=[&]{return win->property("viewChanging").toBool();};
+        auto click=[&](QString name){
+            auto b=get(name);if(!b)return false;
+            QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,b->mapToScene(b->boundingRect().center()).toPoint());
+            QTest::mouseMove(win,QPoint(1,1));
+            return true;
+        };
+        const bool still=win->property("motionReduced").toBool();
+        auto bounds=[&](int width,int minimum){
+            qInfo()<<"window bounds"<<win->geometry()<<"minimum"<<win->minimumWidth()<<win->minimumHeight();
+            return win->minimumWidth()==minimum&&win->minimumHeight()==520&&win->width()==width&&
+                win->height()==700&&win->y()==32&&qAbs(win->x()+width-screen.right()-1)<=1;
+        };
+        auto settle=[&](QString name){
+            bool middle=false;
+            // Save only this synthetic offscreen scene. Compress after the
+            // transition to keep PNG encoding out of the measured intervals.
+            QVector<QImage> frames;
+            QElapsedTimer elapsed;elapsed.start();
+            for(int frame=0;frame<60;++frame){
+                auto page=get("pageContent"),side=get("channelSidebar");
+                if(active()&&page&&side){
+                    CHECK(qAbs(page->x()-side->mapToScene({side->width(),0}).x())<1.1);
+                    if(name.startsWith("panel")){
+                        CHECK(qAbs(win->x()+win->width()-screen.right()-1)<=1);
+                        if(win->width()>315&&win->width()<full)middle=true;
+                    }else if(page->x()>0&&page->x()<78+306)middle=true;
+                }
+                if(name.startsWith("cinema")){
+                    auto chat=get("roomChatCard"),hall=get("roomPanel");
+                    if(chat&&hall){
+                        const auto gap=qMax(hall->x()-chat->x()-chat->width(),chat->x()-hall->x()-hall->width());
+                        CHECK(qAbs(gap-10)<=1);
+                    }
+                }
+                qInfo()<<"view"<<name<<elapsed.elapsed()<<win->geometry()<<(page?page->x():-1)<<active();
+                if(snapshots)frames.append(win->grabWindow());
+                if(!active())break;
+                QTest::qWait(snapshots?9:15);
+            }
+            CHECK(!active()&&(still||middle));
+            if(snapshots){
+                for(int i=0;i<frames.size();++i)
+                    CHECK(frames[i].save(QString("%1-%2.png").arg(name).arg(i,2,10,QChar('0'))));
+                QTest::qWait(320);
+                CHECK(win->grabWindow().save(name+"-end.png"));
+            }
+            return true;
+        };
+        if(snapshots)CHECK(win->grabWindow().save("panel-start.png"));
+        CHECK(click("panelButton")&&settle("panel-in"));
+        CHECK(bounds(315,260)&&win->property("compact").toBool()&&!get("pageContent"));
+        CHECK(click("panelButton")&&settle("panel-out"));
+        CHECK(bounds(full,790)&&!win->property("compact").toBool());
+        CHECK(click("panelButton"));QTest::qWait(75);
+        CHECK(QMetaObject::invokeMethod(win,"resizePanel"));
+        CHECK(QTest::qWaitFor([&]{return !active();},900));
+        CHECK(bounds(full,790)&&win->property("sideWidth")==315&&!win->property("compact").toBool());
+        desk.room.host("小林","127.0.0.1",0);
+        CHECK(QTest::qWaitFor([&]{return desk.room.online();},2000));
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+        QTest::qWait(320);
+        if(snapshots)CHECK(win->grabWindow().save("cinema-start.png"));
+        CHECK(click("theaterToggle")&&settle("cinema-in"));
+        CHECK(bounds(full,560)&&win->property("theaterOnly").toBool()&&!get("navRail")&&get("pageContent")&&get("pageContent")->x()==0);
+        QTest::keyClick(win,Qt::Key_Escape);
+        CHECK(settle("cinema-out")&&!win->property("theaterOnly").toBool());
+        CHECK(get("navRail")&&get("channelSidebar")&&bounds(full,790));
+        // Default auto-fold should settle without a second slide after a
+        // view change. Check the shared edge and a second, user-sized panel.
+        win->setProperty("autoFoldChannels",true);
+        QTest::qWait(270);
+        CHECK(!get("channelSidebar")&&get("pageContent")&&get("pageContent")->x()==78);
+        CHECK(click("panelButton")&&QTest::qWaitFor([&]{return !active();},900)&&bounds(315,260));
+        win->setGeometry(screen.right()+1-380,32,380,700);
+        CHECK(QMetaObject::invokeMethod(win,"resizePanel"));
+        CHECK(QTest::qWaitFor([&]{return !active();},900)&&bounds(full,790));
+        CHECK(!win->property("channelSliding").toBool()&&win->property("sideWidth")==380);
+        CHECK(!get("channelSidebar")&&get("pageContent")&&get("pageContent")->x()==78);
+        CHECK(warnings.isEmpty());
+        qInfo()<<"PASS full, compact, right edge, reversal, theatre and Escape";
+        return true;
+    }
     static bool members(const QString &path,bool snapshots){
         Desktop desk(path);
         desk.preference("voiceCards",true);
@@ -246,6 +352,11 @@ struct VoiceChecks {
         win->show();
         QTest::qWait(280);
         auto get=[&](QString name){return findVisible(win->contentItem(),name);};
+        const auto folder=QFileInfo(qEnvironmentVariable("CINESYNC_VOICE_SHOT")).absolutePath();
+        auto snapshot=[&](QString file){
+            if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(folder+"/"+file+".png");
+        };
+        auto itemCenter=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
         auto tab=get("voiceTab");auto card=win->findChild<QObject*>("connectionCard");
         CHECK(tab&&card&&!win->findChild<QObject*>("brandButton")&&get("homeTab"));
         CHECK(get("homeTab")->y()==10&&get("homeTab")->mapToScene(QPointF()).y()<tab->mapToScene(QPointF()).y());
@@ -263,6 +374,16 @@ struct VoiceChecks {
         QTest::mouseMove(win,center);QTest::qWait(520);
         CHECK(card->property("visible").toBool());
         if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(qEnvironmentVariable("CINESYNC_VOICE_SHOT"));
+        auto leave=get("cardLeave");CHECK(leave);
+        const auto exitCenter=itemCenter(leave);
+        // The 14 px padding and the button must both keep the card open.
+        QTest::mouseMove(win,leave->mapToScene({-8,leave->height()/2}).toPoint());QTest::qWait(540);
+        CHECK(card->property("visible").toBool());
+        QTest::mouseMove(win,exitCenter);
+        v.speaking.clear();emit v.changed();QTest::qWait(540);
+        CHECK(card->property("visible").toBool()&&qAbs(itemCenter(leave).y()-exitCenter.y())<=1);
+        QTest::mouseMove(win,QPoint(520,420));
+        CHECK(QTest::qWaitFor([&]{return !card->property("visible").toBool();},1000));
         QTest::mouseMove(win,QPoint(18,24));CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));
         v.speaking.remove(3);v.mic=true;emit v.changed();
         QTest::qWait(380);QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center);
@@ -338,20 +459,52 @@ struct VoiceChecks {
         win->resize(1280,760);
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(350);
-        CHECK(get("roomLobby")&&get("channelRoomBanner")&&get("createRoomNow")&&get("joinRoomNow"));
-        CHECK(!get("syncHost")&&!get("roomMethod"));
-        const auto folder=QFileInfo(qEnvironmentVariable("CINESYNC_VOICE_SHOT")).absolutePath();
-        auto snapshot=[&](QString file){
-            if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(folder+"/"+file+".png");
-        };
+        CHECK(get("roomLobby")&&!get("channelRoomBanner")&&get("createRoomNow")&&get("joinRoomNow"));
+        CHECK(!get("syncHost")&&get("roomMethod"));
         snapshot("room-offline");
-        v.leave();
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+        CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(320);
+        CHECK(win->property("channelsFolded").toBool()&&v.online());
+        auto switcher=get("voiceView");CHECK(switcher);
+        const int previousView=switcher->property("currentIndex").toInt();
+        CHECK(QMetaObject::invokeMethod(switcher,"picked",Q_ARG(int,0)));
+        QTest::qWait(240);CHECK(get("voiceCards"));
+        snapshot("voice-connected");
+        QTest::mouseMove(win,itemCenter(tab));
+        CHECK(QTest::qWaitFor([&]{return card->property("visible").toBool();},900));
+        leave=get("cardLeave");CHECK(leave);
+        QTest::mouseMove(win,itemCenter(leave));QTest::qWait(540);
+        CHECK(card->property("visible").toBool()&&leave->property("hovered").toBool());
+        snapshot("voice-hover");
+        CHECK(QMetaObject::invokeMethod(switcher,"picked",Q_ARG(int,previousView)));
+        QTest::qWait(240);
+        CHECK(switcher->property("currentIndex").toInt()==previousView&&card->property("visible").toBool());
+        QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,itemCenter(leave));
+        QTest::qWait(520);
+        CHECK(card->property("visible").toBool()&&leave->property("pressed").toBool());
+        QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,itemCenter(leave));
+        CHECK(QTest::qWaitFor([&]{return !v.online()&&!card->property("visible").toBool();},1000));
+        CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));
+        qInfo()<<"PASS folded voice card: padding, speaker change, leave, reopen and held exit";
         QTest::qWait(300);
         win->resize(1280,760);
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+        // Complete the automatic expansion before requesting the fixture's
+        // exact size, even on the 800-pixel offscreen display.
+        CHECK(QTest::qWaitFor([&]{return !win->property("viewChanging").toBool();},900));
         win->resize(1280,760);
         QTest::qWait(320);
+        CHECK(win->size()==QSize(1280,760));
         CHECK(get("voiceStart")&&get("temporaryServer")&&get("addVoiceServer")&&!get("recentServer"));
+        auto serverArea=[&](const QString &item){
+            auto list=get("voiceStart"),tile=get(item);
+            if(!list||!tile)return false;
+            const auto top=list->mapToScene({0,0}).y();
+            const auto y=tile->mapToItem(list,{0,0}).y();
+            qInfo()<<"Voice server viewport"<<win->size()<<top<<list->height()<<item<<y<<tile->height();
+            return list->height()>win->height()*.55&&top<win->height()*.4&&y>=0&&y+tile->height()<=list->height();
+        };
+        CHECK(serverArea("temporaryServer"));
         snapshot("voice-empty");
         for(int i=0;i<3;++i){
             const QString host=QString("voice%1.example").arg(i);
@@ -373,7 +526,45 @@ struct VoiceChecks {
         snapshot("voice-trust");
         v.pending.clear();v.notice.clear();emit v.changed();QTest::qWait(120);
         CHECK(!get("已核对指纹，信任并连接")&&get("recentServer"));
+        CHECK(serverArea("recentServer"));
         snapshot("voice-saved");
+        win->resize(790,520);QTest::qWait(280);
+        CHECK(serverArea("recentServer"));
+        snapshot("voice-small");
+        QStringList extra;
+        for(int i=0;i<20;++i){
+            const auto host=QString("room%1.invalid").arg(i);
+            const auto path="profiles/"+v.profileKey(host,64738);
+            extra<<path;
+            v.config.setValue(path+"/server",host);
+            v.config.setValue(path+"/title",QString("放映厅 %1").arg(i+1));
+            v.config.setValue(path+"/name","小刘");
+        }
+        emit v.profilesChanged();QTest::qWait(230);
+        auto servers=get("voiceStart");CHECK(servers);
+        const auto end=servers->property("contentHeight").toReal()-servers->height();
+        CHECK(end>2*servers->height()&&serverArea("recentServer"));
+        servers->setProperty("contentY",end);QTest::qWait(180);
+        CHECK(serverArea("addVoiceServer")&&serverArea("temporaryServer"));
+        snapshot("voice-long-bottom");
+        servers->setProperty("contentY",0.0);
+        for(const auto &key:extra)v.config.remove(key);
+        emit v.profilesChanged();QTest::qWait(150);
+        CHECK(serverArea("recentServer"));
+        qInfo()<<"PASS long server list, top, add and temporary connection reachable";
+        win->resize(1280,760);QTest::qWait(280);
+        // Start in sync-only mode. Emitting an online voice session first would
+        // cause Main to close its tab when that synthetic voice session ends.
+        v.dataOnly=true;v.preview();v.mic=false;emit v.changed();
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+        QTest::qWait(280);
+        CHECK(!get("voiceLamp")&&get("voiceStart"));
+        CHECK(serverArea("闭麦加入语音"));
+        snapshot("voice-sync-only");
+        v.leave();
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+        QTest::qWait(260);
+        CHECK(serverArea("recentServer"));
         // Exercise the actual form buttons, restricting both listeners to loopback.
         desk.room.discoverPlayers=false;
         auto press=[&](const QString &key){
@@ -422,7 +613,49 @@ struct VoiceChecks {
         CHECK(get("roomInvitation"));
         get("roomInvitation")->setProperty("text",guestHost.invitation());
         CHECK(press("joinRoomNow")&&QTest::qWaitFor([&]{return desk.room.online();},2500));
-        desk.room.leave();guestHost.leave();
+        v.preview();v.mic=false;v.speaking.clear();emit v.changed();
+        CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(300);
+        auto movie=get("movieTab");CHECK(movie&&win->property("channelsFolded").toBool());
+        QTest::mouseMove(win,QPoint(22,30));QTest::qWait(170);
+        for(bool light:{false,true}){
+            desk.preference("light",light);QTest::qWait(220);
+            const auto color=tab->property("tint").value<QColor>();
+            const auto normalFill=tab->property("liveFill").value<QColor>();
+            CHECK(get("voiceLamp")&&get("movieLamp")&&get("railMicMuted"));
+            CHECK(color.green()>color.red()&&color.green()>color.blue());
+            CHECK(color==movie->property("tint").value<QColor>());
+            CHECK(normalFill==movie->property("liveFill").value<QColor>());
+            CHECK(normalFill.green()>normalFill.red()&&normalFill.green()>normalFill.blue());
+            CHECK((normalFill.lightness()>125)==light);
+            snapshot(light?"rail-both-light":"rail-both-dark");
+            QTest::mouseMove(win,itemCenter(tab));QTest::qWait(165);
+            const auto fill=tab->property("liveFill").value<QColor>();
+            CHECK(fill!=normalFill&&fill.green()>fill.red()&&fill.green()>fill.blue());
+            CHECK(movie->property("liveFill").value<QColor>()==normalFill);
+            qInfo()<<"PASS rail colors"<<light<<color.name()<<normalFill.name()<<fill.name();
+            QTest::mouseMove(win,QPoint(22,30));QTest::qWait(170);
+        }
+        desk.preference("light",false);QTest::qWait(200);
+        QTest::mouseMove(win,itemCenter(tab));
+        CHECK(QTest::qWaitFor([&]{return card->property("visible").toBool();},1000));
+        // Briefly crossing the room icon en route to the voice card must
+        // not redirect the button to the other connection.
+        QTest::mouseMove(win,itemCenter(movie));QTest::qWait(100);
+        leave=get("cardLeave");CHECK(leave);
+        QTest::mouseMove(win,itemCenter(leave));QTest::qWait(540);
+        CHECK(card->property("visible").toBool()&&card->property("page").toInt()==3);
+        CHECK(leave->property("text").toString()=="退出语音");
+        QTest::mouseMove(win,itemCenter(movie));
+        CHECK(QTest::qWaitFor([&]{return card->property("visible").toBool()&&card->property("page").toInt()==2;},1000));
+        leave=get("cardLeave");CHECK(leave&&leave->property("text").toString()=="退出观影房间");
+        QTest::mouseMove(win,itemCenter(leave));QTest::qWait(540);
+        CHECK(leave->property("hovered").toBool());
+        snapshot("movie-hover");
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,itemCenter(leave));
+        CHECK(QTest::qWaitFor([&]{return !desk.room.online()&&!card->property("visible").toBool();},1000));
+        CHECK(v.online()&&get("voiceLamp")&&!get("movieLamp"));
+        qInfo()<<"PASS cross-icon hover and explicit room exit preserved voice";
+        v.leave();guestHost.leave();
         CHECK(warnings.isEmpty());
         qInfo()<<"PASS voice tree updates, listener changes, filtering and rapid section clicks";
         return true;
@@ -464,6 +697,22 @@ struct VoiceChecks {
         v.post("Test","New",-1,{},false);
         QTest::qWait(100);
         CHECK(feed->property("count").toInt()==72&&feed->property("atYEnd").toBool());
+        auto view=get("voiceView");
+        CHECK(view&&view->property("currentIndex").toInt()==1);
+        const auto origin=view->mapToScene(QPointF());
+        const auto roomId=v.info()["channel"].toInt();
+        CHECK(v.channels.contains(roomId));
+        const auto originalName=v.channels[roomId];
+        v.channels[roomId]=QString(90,QChar(0x5f71));
+        emit v.changed();
+        for(int choice:{0,1,0,1}){
+            CHECK(QMetaObject::invokeMethod(view,"picked",Q_ARG(int,choice)));
+            QTest::qWait(240);
+            qInfo()<<"voiceView"<<win->size()<<choice<<origin<<view->mapToScene(QPointF());
+            CHECK(view->property("currentIndex").toInt()==choice&&view->mapToScene(QPointF())==origin);
+        }
+        v.channels[roomId]=originalName;
+        emit v.changed();
         desk.room.demo(2);
         CHECK(QTest::qWaitFor([&]{return desk.room.info()["members"].toList().size()==3;},4000));
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
@@ -480,6 +729,81 @@ struct VoiceChecks {
         return true;
     }
 };
+
+// Exercise the live timer and the actual room controls, including interrupted transitions.
+static bool checkMotion(const QString &path){
+    Desktop desk(path);
+    desk.preference("homeSetupHidden",true);
+    desk.preference("hallMembersFold",true);
+    QQmlApplicationEngine engine;
+    QStringList warnings;
+    QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){
+        for(const auto &e:errors)warnings<<e.toString();
+    });
+    auto ctx=engine.rootContext();
+    ctx->setContextProperty("desk",&desk);
+    ctx->setContextProperty("voice",&desk.voice);
+    ctx->setContextProperty("screening",&desk.room);
+    ctx->setContextProperty("webPlayer",&desk.web);
+    engine.load(QUrl("qrc:/Main.qml"));
+    CHECK(!engine.rootObjects().isEmpty());
+    auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    CHECK(win);
+    win->resize(1320,800);win->show();win->requestActivate();
+    auto page=[&](int n){return QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(n)));};
+    auto find=[&](QString name){return findVisible(win->contentItem(),name);};
+    auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
+    auto click=[&](QQuickItem *item){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(item));};
+    CHECK(page(4));
+    QTest::qWait(350);
+    auto home=find("homeView");
+    CHECK(home&&find("homeVoiceCard")&&find("homeRoomCard"));
+    const auto clock=home->findChild<QObject*>("patternClock");
+    CHECK(clock);
+    const auto phase=home->property("patternPhase");
+    const bool still=desk.reduceMotion();
+    if(!still){
+        CHECK(QTest::qWaitFor([&]{return home->property("patternPhase")!=phase;},1200));
+    }else CHECK(!clock->property("running").toBool());
+    CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(10))));
+    CHECK(!clock->property("running").toBool());
+    CHECK(QMetaObject::invokeMethod(win,"closePreferences"));
+    desk.room.demo(3);
+    CHECK(QTest::qWaitFor([&]{return desk.room.online();},3000));
+    CHECK(page(2));
+    QTest::qWait(410);
+    CHECK(!clock->property("running").toBool());
+    auto seats=find("seatsTab"),timer=find("timeTab");
+    auto panel=win->findChild<QQuickItem*>("roomPanel");
+    auto preview=win->findChild<QObject*>("roomPreview");
+    CHECK(seats&&timer&&panel&&preview&&!panel->isVisible());
+    const auto pausedPhase=home->property("patternPhase");
+    QTest::mouseMove(win,center(seats));
+    CHECK(QTest::qWaitFor([&]{return preview->property("visible").toBool()&&preview->property("opacity").toDouble()==1;},2000));
+    CHECK(!panel->isVisible());
+    QTest::mouseMove(win,QPoint(220,36));
+    CHECK(QTest::qWaitFor([&]{return !preview->property("visible").toBool();},1800));
+    bool intermediate=false;
+    auto connection=QObject::connect(panel,&QQuickItem::opacityChanged,[&]{
+        if(panel->opacity()>0&&panel->opacity()<1)intermediate=true;
+    });
+    click(seats);
+    CHECK(QTest::qWaitFor([&]{return panel->isVisible()&&panel->opacity()==1;},1400));
+    QObject::disconnect(connection);
+    CHECK(still||intermediate);
+    CHECK(panel->property("shownKey")=="hall");
+    click(seats);QTest::qWait(40);click(timer);QTest::qWait(320);
+    CHECK(panel->property("shownKey")=="timer"&&panel->opacity()==1&&panel->isEnabled());
+    click(timer);QTest::mouseMove(win,QPoint(220,36));
+    CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1200));
+    CHECK(home->property("patternPhase")==pausedPhase);
+    CHECK(page(4));
+    if(!still)CHECK(QTest::qWaitFor([&]{return home->property("patternPhase")!=pausedPhase;},1300));
+    if(!warnings.isEmpty())qWarning()<<warnings;
+    CHECK(warnings.isEmpty());
+    qInfo()<<"PASS home clock, settings cover, off-page pause, room hover, pin, reversal and resume; reduced motion"<<still;
+    return true;
+}
 
 static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool library,bool snapshot){
     qInfo()<<"Settings profile"<<voice<<sync<<installed<<library;
@@ -611,6 +935,14 @@ int main(int argc,char **argv){
     QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyhbd.ttc");
     app.setFont(QFont("Microsoft YaHei",10));
 #endif
+    if(app.arguments().contains("--motion")){
+        QTemporaryDir profile;
+        return profile.isValid()&&checkMotion(profile.path())?0:1;
+    }
+    if(app.arguments().contains("--views")){
+        QTemporaryDir profile;
+        return profile.isValid()&&VoiceChecks::views(profile.path(),app.arguments().contains("--snapshot"))?0:1;
+    }
     if(app.arguments().contains("--members")){
         QTemporaryDir profile;
         if(!profile.isValid()||!VoiceChecks::members(profile.path(),app.arguments().contains("--snapshot")))return 1;

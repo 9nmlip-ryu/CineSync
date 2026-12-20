@@ -60,9 +60,12 @@ Item {
         ColumnLayout {
             anchors.fill:parent;anchors.margins:1;spacing:0
             RowLayout {
-                Layout.fillWidth:true;Layout.margins:10;Layout.leftMargin:12;Layout.rightMargin:12;spacing:8
+                // An empty nested layout can take the entire stretch allocation.
+                // Only the server list should stretch when voice is disconnected.
+                visible:page.stateInfo.online
+                Layout.fillWidth:true;Layout.fillHeight:false;Layout.margins:10;Layout.leftMargin:12;Layout.rightMargin:12;spacing:8
                 RowLayout {
-                    visible:page.stateInfo.online&&page.cards;Layout.fillWidth:true;Layout.leftMargin:8;spacing:0
+                    Layout.fillWidth:true;Layout.leftMargin:8;spacing:0
                     B.Txt {text:page.stateInfo.room||"";font.pixelSize:B.Theme.textTitle;font.bold:true;elide:Text.ElideRight;Layout.maximumWidth:Math.max(50,parent.width-54)}
                     B.Txt {
                         color:B.Theme.dim;elide:Text.ElideRight;Layout.fillWidth:true;Layout.leftMargin:10
@@ -70,10 +73,15 @@ Item {
                     }
                 }
                 B.Segmented {
-                    objectName:"voiceView";visible:page.stateInfo.online
+                    objectName:"voiceView"
                     model:["成员","聊天"];currentIndex:page.cards?0:1
                     onPicked:i=>{page.cards=i===0;desk.preference("voiceCards",page.cards)}
                 }
+            }
+            RowLayout {
+                Layout.fillWidth:true;Layout.fillHeight:false;Layout.leftMargin:12;Layout.rightMargin:12
+                Layout.topMargin:page.stateInfo.online?0:10;Layout.bottomMargin:8;spacing:8
+                Item {Layout.fillWidth:true;visible:page.stateInfo.online&&page.cards}
                 B.Btn {
                     id:memberLayout;objectName:"memberLayout"
                     visible:page.stateInfo.online&&page.cards
@@ -182,10 +190,8 @@ Item {
                 B.Btn {text:"停止并恢复频道";kind:"outline";onClicked:voice.action("normal")}
             }
             B.Btn {Layout.margins:10;Layout.leftMargin:22;visible:page.stateInfo.online&&page.stateInfo.guard;enabled:!page.stateInfo.moving;kind:"outline";text:"确认当前频道并保持闭麦";onClicked:voice.action("confirm")}
-        B.Btn {visible:page.stateInfo.connected&&page.stateInfo.syncOnly;kind:"primary";Layout.fillWidth:true;Layout.margins:12
-            text:"在当前同步频道加入语音（默认闭麦）";onClicked:voice.setAudioEnabled(true)}
             B.VoiceStart {
-                visible:!page.stateInfo.connected
+                visible:!page.stateInfo.online
                 Layout.fillWidth:true;Layout.fillHeight:true
             }
             // Member cards.

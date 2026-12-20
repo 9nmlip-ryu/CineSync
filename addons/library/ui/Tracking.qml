@@ -15,12 +15,21 @@ Popup {
     property string lookupKey: ""
     readonly property bool stale: lookupKey !== JSON.stringify(options())
     function options() {
-        return {term:term.text, team:team.text, quality:quality.currentIndex>0?quality.currentText:"",
+        return {strategy:policy.currentIndex,hours:Number(waitHours.text),only:only.checked,weekly:weekly.checked,
+                trash:trash.checked,asDefault:defaults.checked,locks:locked.text,teamAliases:aliases.text,
+                target_team:preferred.text,target_quality:qualityPref.currentIndex?qualityPref.currentText:"",
+                target_sub:subPref.currentIndex?subPref.currentText:"",target_codec:codecPref.currentIndex?codecPref.currentText:"",
+                term:term.text, team:team.text, quality:quality.currentIndex>0?quality.currentText:"",
                 sub:sub.currentIndex>0?sub.currentText:"", codec:codec.currentIndex>0?codec.currentText:"",
                 from:Number(startAt.text), until:Number(endAt.text)}
     }
     function restore() {
         picks = []; lookupKey = ""
+        policy.currentIndex=rule.strategy||0;waitHours.text=String(rule.hours??12)
+        only.checked=!!rule.only;weekly.checked=!!rule.weekly;trash.checked=!!rule.trash;defaults.checked=false
+        preferred.text=rule.target_team||"";aliases.text=(rule.teamAliases||[]).join(",");locked.text=(rule.locks||[]).join(",")
+        for(let pair of [[qualityPref,rule.target_quality],[subPref,rule.target_sub],[codecPref,rule.target_codec]])
+            pair[0].currentIndex=Math.max(0,pair[0].model.indexOf(pair[1]))
         term.text = rule.term || ""; team.text = rule.team || ""
         for (let pair of [[quality,rule.quality],[sub,rule.sub],[codec,rule.codec]])
             pair[0].currentIndex = Math.max(0,pair[0].model.indexOf(pair[1]))
@@ -56,6 +65,7 @@ Popup {
             RowLayout {
                 Btn {visible:panel.editing; text:"全部规则";enabled:!panel.s.busy;onClicked:panel.present(0)}
                 Line {font.pixelSize:19;font.bold:true;text:panel.editing?(panel.rule.title+"   ·   第 "+panel.rule.season+" 季"):"自动下载规则"}
+                Btn {visible:!panel.editing;text:"批量检查";enabled:!panel.s.busy;onClicked:panel.service.batchCheck()}
                 Btn {text:"关闭";onClicked:panel.close()}
             }
             Hint {
@@ -75,10 +85,47 @@ Popup {
             }
             RowLayout {
                 visible:panel.editing;enabled:!panel.s.busy
+                Txt {text:"必须满足"}
                 Field {id:team;Layout.fillWidth:true;placeholderText:panel.rule.prefer_team?"优先 "+panel.rule.prefer_team:"指定发布组（可选）";maximumLength:55}
                 Combo {id:quality;Layout.preferredWidth:122;model:["全部画质","4K","1080p","720p","480p"]}
                 Combo {id:sub;Layout.preferredWidth:124;model:["全部字幕","简中","繁中","简繁中","中日双语","中英双语","中文","无字幕"]}
                 Combo {id:codec;Layout.preferredWidth:117;model:["全部编码","HEVC","AVC","AV1"]}
+            }
+            RowLayout {
+                visible:panel.editing;enabled:!panel.s.busy
+                Txt {text:"版本策略"}
+                Combo {id:policy;objectName:"versionPolicy";Layout.preferredWidth:170;model:["保持现有","抢先看，后换版","优先等首选"]}
+                Field {id:waitHours;visible:policy.currentIndex===2&&!only.checked;Layout.preferredWidth:54;text:"12";validator:IntValidator{bottom:0;top:720}}
+                Txt {visible:waitHours.visible;text:"小时"}
+                CheckBox {id:only;visible:policy.currentIndex===2;text:"只等首选";palette.windowText:Theme.ink}
+                Btn {visible:policy.currentIndex>0;text:"检查已有版本";onClicked:{
+                    const opts=panel.options();panel.lookupKey=JSON.stringify(opts);opts.checkExisting=true
+                    panel.picks=[];panel.service.lookup(opts)
+                }}
+            }
+            ColumnLayout {
+                visible:panel.editing&&policy.currentIndex>0;enabled:!panel.s.busy;Layout.fillWidth:true
+                RowLayout {
+                    Txt {text:"优先选择"}
+                    Field {id:preferred;Layout.fillWidth:true;placeholderText:panel.rule.stable_team||panel.rule.global_team||"首选组"}
+                    Combo {id:qualityPref;Layout.preferredWidth:122;model:quality.model}
+                    Combo {id:subPref;Layout.preferredWidth:124;model:sub.model}
+                    Combo {id:codecPref;Layout.preferredWidth:117;model:codec.model}
+                }
+                RowLayout {
+                    Field {id:aliases;Layout.fillWidth:true;placeholderText:"同组别名，逗号分隔"}
+                    Field {id:locked;Layout.fillWidth:true;placeholderText:"锁定集号，如 1,3"}
+                    CheckBox {id:defaults;text:"另存为全局偏好";palette.windowText:Theme.ink}
+                }
+                RowLayout {
+                    CheckBox {id:weekly;text:"每周空闲检查本季";palette.windowText:Theme.ink}
+                    CheckBox {id:trash;text:"7 天后将唯一配对的抢先版送回收站";palette.windowText:Theme.ink}
+                    Btn {
+                        readonly property var changes:panel.rule.undoable||[]
+                        visible:changes.length>0;text:"撤销第 "+(changes[0]||"")+" 集换版"
+                        onClicked:panel.service.undoVersion(panel.rule.id,Number(changes[0]))
+                    }
+                }
             }
             Hint {
                 visible:panel.editing
@@ -92,7 +139,7 @@ Popup {
                 Btn {visible:!!panel.rule.enabled;text:"暂停下载";onClicked:panel.service.enable(panel.rule.id,false)}
                 Item {Layout.fillWidth:true}
                 Btn {text:"全选";visible:panel.rows.length>0&&!panel.stale;onClicked:panel.picks=panel.rows.slice(0,24).map((_,i)=>i)}
-                Btn {text:"下载所选 ("+panel.picks.length+")";kind:"primary";enabled:panel.picks.length>0&&!panel.stale
+                Btn {text:(policy.currentIndex===2?"现在就下 (":"下载所选 (")+panel.picks.length+")";kind:"primary";enabled:panel.picks.length>0&&!panel.stale
                     onClicked:{panel.service.queue(panel.picks);panel.picks=[]}}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.stroke}
@@ -122,9 +169,12 @@ Popup {
                         }
                         ColumnLayout {
                             spacing:2;Layout.fillWidth:true;Layout.minimumWidth:0
-                            Line {font.bold:true;text:panel.editing?modelData.code+"   "+(modelData.episode<=panel.rule.last?"缺集":"新集")+"   ·   "+modelData.summary:modelData.title+"   ·   第 "+modelData.season+" 季   ·   "+(modelData.enabled?"自动下载":"已暂停")}
+                            Line {font.bold:true;text:panel.editing?modelData.code+"   "+(modelData.replace?"换版":modelData.episode<=panel.rule.last?"缺集":"新集")+"   ·   "+modelData.summary:modelData.title+"   ·   第 "+modelData.season+" 季   ·   "+(modelData.enabled?"自动下载":"已暂停")}
                             Hint {text:panel.editing?modelData.why:modelData.status||""}
-                            Hint {visible:panel.editing;text:modelData.title||""}
+                            Hint {visible:panel.editing;text:(modelData.replace?"下载 "+(modelData.size||"待确认")+" · 峰值预留双份 · ":"")+(modelData.title||"")}
+                        }
+                        Btn {visible:panel.editing&&!!panel.rule.saved&&policy.currentIndex>0;text:"忽略"
+                            onClicked:{panel.picks=[];panel.service.ignore(index)}
                         }
                         Btn {visible:!panel.editing;text:"查看";onClicked:if(panel.service.select(modelData.id))panel.restore()}
                         Btn {visible:!panel.editing;text:modelData.enabled?"暂停":"恢复";onClicked:panel.service.enable(modelData.id,!modelData.enabled)}

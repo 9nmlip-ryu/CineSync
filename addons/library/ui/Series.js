@@ -17,7 +17,7 @@ function clean(s) {
         .replace(/^\s*\[[^\]]+\]\[([^\]]+)\].*$/,"$1")
         .replace(/\s*\[.*$/,"").replace(/[._]+/g," ").replace(/^[\s\-–—(]+|[\s\-–—(]+$/g,"").trim()
 }
-function parse(filename,parent,ancestor,title,ep) {
+function parse(filename,parent,ancestor,title,ep,filmYear) {
     var name=String(filename||"").replace(/\.[a-zA-Z0-9]{2,5}$/,"").replace(/【/g,"[").replace(/】/g,"]")
     var fallback=/^S(\d{1,2})E(\d{1,4})$/i.exec(ep||"")
     var sm=/(?:^|[\s.\-_[(])(?:S(?:eason)?[ ._-]*|第)([0-9一二三四五六七八九十]{1,2})(?:季|期|(?=$|[ ._\-\])]|E\d))/i
@@ -31,8 +31,25 @@ function parse(filename,parent,ancestor,title,ep) {
     // Explicit episode codes stay valid even after a quality tag.
     var stem=name.replace(/(?:^|[\s._\[(\-])(?:truehd|dts(?:[. -]?hd)?(?:[. -]?ma)?|ddp?|e?ac[. -]?3|aac|flac|atmos)[. \-]*[125678][. ][01](?:[. ][24])?|(?:[xh][. ]?26[45]|10[ .]?bit|8[ .]?bit)(?!\d)/gi,
                           function(tag){return "x".repeat(tag.length)})
-    var marker=m || special || /第\s*(\d{1,4})\s*[话話集回]/.exec(name) ||
+    // Release suffixes can contain unlabelled channel counts (x265.5.1).
+    // A fractional sequel number (2.1.2, 33.1.3) is part of a film's name.
+    // Do not discard explicit SxxExx, EP or bracketed episode markers.
+    var release=/(?:^|[ ._(\[-])(?:[48]k|(?:480|720|1080|2160)[pi]|blu[ ._-]?ray|web[ ._-]?dl|hevc|avc|[xh][. ]?26[45])(?=$|[ ._\])\-])/i.exec(name)
+    var year=/(?:[ ._(\[-])(?:18[89]|19\d|20[0-3])\d(?=$|[ ._\])\-])/.exec(name)
+    var limit=release&&release.index>0?release.index:name.length
+    if(year)limit=Math.min(limit,year.index)
+    stem=stem.slice(0,limit)
+    stem=stem.replace(/([ ._-])\d{1,3}(?:[ ._-]1[ ._-][234]|[½⅓¼])(?=$|[ ._-])/g,
+        function(token){return "x".repeat(token.length)})
+    if(year&&!ss&&!folderSeason){
+        stem=stem.replace(/([ ._-])\d{1,3}(?=$|[ ._-])/g,
+            function(token){return "x".repeat(token.length)})
+    }
+    var explicitMarker=m || special || /第\s*(\d{1,4})\s*[话話集回]/.exec(name) ||
         /(?:^|[\s.\-_\[])(?:EP?|Episode)[ ._-]*(\d{1,4})(?!\d)/i.exec(name) ||
+        /\[\s*(\d{1,3})(?:v\d+)?\s*\]/i.exec(name)
+    var numbered=!!filmYear&&!explicitMarker&&!fallback&&!ss&&!folderSeason
+    var marker=numbered?null:explicitMarker ||
         /(?:^|\[\s*| [–—-] |[_\.])(\d{1,3})(?:v\d+)?(?=$|[\s.\]_\-])/i.exec(stem) ||
         /\s(\d{2,3})(?:v\d+)?(?=\s*(?:$|\[|\())/i.exec(stem)
     var n=m?Number(m[2]):special?Number(special[2]||1):marker?Number(marker[1]):fallback?Number(fallback[2]):0
@@ -52,7 +69,7 @@ function parse(filename,parent,ancestor,title,ep) {
     }
     if (!show && name.indexOf("][")>0 && (work.indexOf("][")>=0 || work.indexOf("[")===0))
         work=clean(name)||work
-    return {title:work||name,show:show,season:season,number:n,kind:kind,
+    return {title:work||name,numberedFilm:numbered,show:show,season:season,number:n,kind:kind,
             ep:show?"S"+pad(season)+"E"+pad(n):""}
 }
 function group(rows,aliases) {
@@ -62,7 +79,7 @@ function group(rows,aliases) {
         for (var b=0;b<set.length;b++) lookup["#"+key(set[b])]=set
     }
     for(var i=0;i<rows.length;i++) {
-        var r=rows[i], desc=parse(r.filename,r.folder,r.ancestor,r.title,r.ep)
+        var r=rows[i], desc=parse(r.filename,r.folder,r.ancestor,r.title,r.ep,r.numberedFilm)
         if (r.customTitle) desc.title=r.title
         if (r.customEpisode) {
             var ep=/^S(\d+)E(\d+)$/i.exec(r.ep)
@@ -115,7 +132,7 @@ function group(rows,aliases) {
             var s=g.seasons[k]
             s.entries.sort(function(a,b){return a.num-b.num || a.kind.localeCompare(b.kind)})
             for (var q=0;q<s.entries.length;q++) s.entries[q].files.sort(function(a,b){
-                return (Number(b.played)||0)-(Number(a.played)||0) || a.ident-b.ident
+                return Number(!!b.preferred)-Number(!!a.preferred) || (Number(b.played)||0)-(Number(a.played)||0) || a.ident-b.ident
             })
         }
         var count=g.seasons.length-(g.extraCount?1:0), versions=g.files.length-g.extraCount

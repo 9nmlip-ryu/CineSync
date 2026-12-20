@@ -26,6 +26,9 @@ QString cached(const QString &path){
     QFileInfo info(path);
     return info.isFile()?QUrl::fromLocalFile(path).toString():QString();
 }
+QString checkedFile(const QString &kind,const QString &stamp){
+    return kind+"-verified-"+stamp.left(16)+".png";
+}
 QString autoFile(const QString &kind){
     return kind=="thumb"?"thumb-scene-v2.png":kind+"-auto.png";
 }
@@ -40,7 +43,8 @@ void Library::storeImage(QString key,QString kind,QByteArray data,bool manual){
     if(size.width()>2200||size.height()>2200)reader.setScaledSize(size.scaled(2200,2200,Qt::KeepAspectRatio));
     auto image=reader.read();
     if(image.isNull()){if(manual)notify("无法解码图片");return;}
-    auto target=folder+"/"+(manual?kind+"-user.png":autoFile(kind));
+    const auto stamp=pictures[key].toMap()["identityStamp"].toString();
+    auto target=folder+"/"+(manual?kind+"-user.png":kind=="thumb"||stamp.isEmpty()?autoFile(kind):checkedFile(kind,stamp));
     QSaveFile file(target);
     if(!file.open(QFile::WriteOnly)||!image.save(&file,"PNG")||!file.commit()){notify("封面缓存无法写入");return;}
     auto entry=pictures.value(key).toMap();
@@ -72,9 +76,13 @@ void Library::searchArtwork(const QString &value){
 }
 void Library::refreshPictures(){
     queueIdentities();
+    QHash<QString,QString> previous;
     for(auto it=pictures.begin();it!=pictures.end();){
         if(it.key().startsWith("search/"))++it;
-        else it=pictures.erase(it);
+        else{
+            previous[it.key()]=it.value().toMap()["identityStamp"].toString();
+            it=pictures.erase(it);
+        }
     }
     static QThreadPool thumbs;
     thumbs.setMaxThreadCount(1);
@@ -110,17 +118,44 @@ void Library::refreshPictures(){
         if(current.isEmpty()||r["ep"].toString()<current["ep"].toString()||
             (r["ep"]==current["ep"]&&r["bytes"].toLongLong()>current["bytes"].toLongLong()))current=r;
     }
+    // A TMDB canonical key can still have a verified IMDb mapping in
+    // Wikidata. Keep movie years and TV IDs in separate namespaces.
+    QHash<QString,QStringList> mapped;
+    for(const auto &v:std::as_const(titleRecords)){
+        const auto record=v.toMap();
+        if(record["source"]!="wikidata")continue;
+        auto refs=record["providerIds"].toStringList();
+        refs<<record["providerId"].toString();
+        const auto scope=record["series"].toBool()?QString("tv/"):record["year"].toString()+"/";
+        for(const auto &ref:std::as_const(refs))if(Titles::validId(ref))mapped[scope+ref]<<refs;
+    }
     for(auto it=representatives.cbegin();it!=representatives.cend();++it){
         auto key=it.key();const auto &r=it.value();
         auto folder=home+"/art/"+pathKey(key)+"/";QVariantMap entry;
         const auto prior=home+"/art/"+pathKey(r["legacyGroup"].toString())+"/";
+        const bool anime=r["category"]=="动画",series=!r["ep"].toString().isEmpty();
+        auto ids=r["providerIds"].toStringList();
+        ids<<r["autoId"].toString();
+        const auto scope=series?QString("tv/"):r["year"].toString()+"/";
+        const auto direct=ids;
+        for(const auto &ref:direct)ids<<mapped.value(scope+ref);
+        ids.removeIf([](const QString &s){return !Titles::validId(s);});
+        ids.removeDuplicates();ids.sort();
+        const auto stamp=pathKey("art-v2|"+key+"|"+r["category"].toString()+"|"+r["year"].toString()+
+                                 "|"+ids.join(",")+"|"+r["work"].toString());
+        entry["identityStamp"]=stamp;
+        if(previous.value(key)!=stamp){
+            lookedUp.remove("online/"+key);
+            artQueue.remove(key);
+        }
         for(QString kind:{"poster","banner","logo","thumb"}){
             QString url=cached(folder+kind+"-user.png");
             if(url.isEmpty()&&prior!=folder)url=cached(prior+kind+"-user.png");
             if(kind=="logo"&&!url.isEmpty())entry["userLogo"]=true;
             if(url.isEmpty())url=local[key][kind].toString();
-            if(url.isEmpty())url=cached(folder+autoFile(kind));
-            if(url.isEmpty()&&prior!=folder)url=cached(prior+autoFile(kind));
+            if(url.isEmpty())url=cached(folder+(kind=="thumb"?autoFile(kind):checkedFile(kind,stamp)));
+            if(url.isEmpty()&&!autoArtwork())url=cached(folder+autoFile(kind));
+            if(url.isEmpty()&&kind=="thumb"&&prior!=folder)url=cached(prior+autoFile(kind));
             if(!url.isEmpty())entry[kind]=url;
         }
         pictures[key]=entry;
@@ -133,8 +168,15 @@ void Library::refreshPictures(){
             });
             w->setFuture(QtConcurrent::run(&thumbs,thumbnail,r["path"].toString()));
         }
-        if(r["edition"]!="版本待确认")queueArtwork(key,r["work"].toString(),r["year"].toString(),r["category"]=="动画",
-            !r["ep"].toString().isEmpty(),r["autoId"].toString());
+        if(r["edition"]=="版本待确认")continue;
+        const auto name=r["work"].toString(),year=r["year"].toString();
+        queueArtwork(key,name,year,anime,series,r["autoId"].toString());
+        if(artQueue.contains(key)){
+            auto &q=artQueue[key];
+            q["ids"]=ids;q["stamp"]=stamp;
+            q["aliases"]=r["aliases"].toStringList()<<r["autoOriginal"].toString()<<r["displayTitle"].toString();
+            q["known"]=!r["nfoOriginal"].toString().isEmpty()||(!series&&!Titles::filmNames(name,year).isEmpty());
+        }
     }
     emit artChanged();
 }
@@ -180,16 +222,26 @@ void Library::artMenu(const QString &key,int id){
 void Library::imageSettings(){
     QDialog dlg;dlg.setWindowTitle("在线海报来源");dlg.setMinimumWidth(450);
     auto form=new QFormLayout(&dlg);
-    form->addRow(new QLabel("手动和本地图片优先。联网查图只按片名检索，不发送视频、网址或本地路径。"));
+    auto explain=[form](const QString &text){
+        auto note=new QLabel(text);
+        note->setWordWrap(true);
+        form->addRow(note);
+    };
+    explain("手动和本地图片优先。联网查图会查询片名或作品编号，不发送视频或本地路径。");
     auto token=new QLineEdit(apiToken);token->setEchoMode(QLineEdit::Password);
     form->addRow("TMDB 读取令牌（本次运行）",token);
     auto automatic=new QCheckBox("联网自动补全海报和横幅，重名无法区分时跳过");
-    automatic->setChecked(prefs.value("images/auto",true).toBool());form->addRow(automatic);
-    form->addRow(new QLabel("默认使用 Cinemeta、MetaHub 和 AniList。可手动查找 Bangumi，或填写 TMDB 令牌。\nThis product uses the TMDB API but is not endorsed or certified by TMDB."));
+    const bool optIn=qApp->property("offlineArtwork").toBool()&&qApp->property("labArtworkOptIn").toBool();
+    const auto setting=optIn?"images/labAuto":"images/auto";
+    automatic->setChecked(prefs.value(setting,!optIn).toBool());form->addRow(automatic);
+    explain("动画优先使用 Bangumi，AniList 补图。\n"
+            "电影和剧集使用 Cinemeta，按作品编号向 IMDb 核对。\n"
+            "填写 TMDB 令牌后优先使用其图片。\n"
+            "This product uses the TMDB API but is not endorsed or certified by TMDB.");
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);form->addRow(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
-    if(dlg.exec()){apiToken=token->text().trimmed();prefs.setValue("images/auto",automatic->isChecked());artTimer.stop();artQueue.clear();lookedUp.clear();refreshPictures();}
+    if(dlg.exec()){apiToken=token->text().trimmed();prefs.setValue(setting,automatic->isChecked());artTimer.stop();artQueue.clear();lookedUp.clear();refreshPictures();}
 }
 void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm,QString ref){
     QFile f(":"+modulePage("art").path());if(!f.open(QFile::ReadOnly))return;

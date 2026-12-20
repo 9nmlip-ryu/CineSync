@@ -689,6 +689,59 @@ static int migrationTest(){
 
 
 
+static int filmSeriesTest(Library &desk,QQuickWindow *win,QQuickItem *library,const QString &root){
+    const QStringList files{
+        "The.Naked.Gun.From.the.Files.of.Police.Squad.1988.1080p.BluRay.HEVC.x265.5.1.mkv",
+        "The Naked Gun From the Files of Police Squad (1988).720p.mp4",
+        "The Naked Gun 2.1.2.The.Smell.of.Fear.1991.1080p.mkv",
+        "The Naked Gun 33.1.3.The.Final.Insult.1994.1080p.mkv",
+        "The.Naked.Gun.2025.1080p.mkv",
+        "The.Sheep.Detectives.2026.1080p.mkv"
+    };
+    for(const auto &f:files)CHECK(writeFile(root+"/"+f,f.toUtf8()));
+    QSignalSpy scans(&desk,&Library::scanned);
+    desk.action("scan");CHECK(scans.wait(10000)&&desk.movies().size()==files.size());
+    CHECK(QMetaObject::invokeMethod(library,"switchPage",Q_ARG(QVariant,QVariant(1))));
+    library->setProperty("posters",false);
+    library->setProperty("sortMode",1);
+    win->resize(1360,740);
+    QSet<QString> keys;
+    QString original;
+    for(const auto &v:desk.movies()){
+        auto r=v.toMap();
+        qInfo()<<r["filename"].toString()<<r["bilingualTitle"].toString()<<r["groupId"].toString()<<r["ep"].toString();
+        keys.insert(r["groupId"].toString());
+        if(r["year"]=="1988"&&r["ep"].toString().isEmpty())original=r["groupId"].toString();
+    }
+    CHECK(!original.isEmpty());
+    CHECK(QMetaObject::invokeMethod(library,"choose",Q_ARG(QVariant,QVariant(original))));
+    QTest::qWait(420);
+    if(qEnvironmentVariableIsSet("CINESYNC_FILM_SHOT"))
+        CHECK(win->grabWindow().save(qEnvironmentVariable("CINESYNC_FILM_SHOT")));
+    CHECK(keys.size()==5&&library->property("workCount").toInt()==5&&library->property("versionCount").toInt()==2);
+    for(const auto &v:desk.movies()){
+        auto r=v.toMap();CHECK(r["category"]=="电影"&&r["ep"].toString().isEmpty());
+        if(r["year"]=="1988")CHECK(r["groupId"]==original&&r["displayTitle"]=="白头神探");
+        if(r["year"]=="1991")CHECK(r["displayTitle"]=="白头神探2");
+        if(r["year"]=="1994")CHECK(r["displayTitle"]=="白头神探3");
+    }
+    QTemporaryDir shortNames;
+    CHECK(shortNames.isValid()&&QDir(shortNames.path()).mkdir("Season 2"));
+    auto inspectName=[&](QString filename){
+        const auto p=shortNames.filePath(filename);
+        return writeFile(p,filename.toUtf8())?oneMovie(p):QVariantMap();
+    };
+    auto sequel=inspectName("The.Naked.Gun.33.mkv");
+    CHECK(sequel["year"]=="1994"&&sequel["ep"].toString().isEmpty()&&sequel["numberedFilm"].toBool());
+    CHECK(inspectName("The Naked Gun 2.mp4")["year"]=="1991");
+    CHECK(inspectName("Season 2/The.Naked.Gun.33.mkv")["ep"]=="S02E33");
+    CHECK(inspectName("The.Naked.Gun.33.S01E02.mkv")["ep"]=="S01E02");
+    CHECK(inspectName("The.Naked.Gun.mp4")["year"].toString().isEmpty());
+    qInfo()<<"PASS short sequel aliases, season folder, explicit episode, ambiguous year";
+    qInfo()<<"PASS movie sequels, fractional titles, audio suffixes, same film in two versions";
+    return 0;
+}
+
 static int titleMetadataTest(){
     QTemporaryDir home;CHECK(home.isValid());
     const auto root=home.filePath("媒体库");
@@ -824,6 +877,8 @@ static int residualCacheTest(bool recycle=false){
 }
 
 #include "search_cases.h"
+#include "film_art_cases.h"
+#include "public_art.h"
 #include "identity_cases.h"
 #include "extras_cases.h"
 #include "tracker_cases.h"
@@ -832,7 +887,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     const bool online = app.arguments().contains("--online-search");
 #ifdef Q_OS_WIN
-    if(app.arguments().contains("--history-preview")||app.arguments().contains("--queue")||app.arguments().contains("--tracking")){
+    if(app.arguments().contains("--public-art")||app.arguments().contains("--film-art")||app.arguments().contains("--films")||app.arguments().contains("--history-preview")||app.arguments().contains("--queue")||app.arguments().contains("--tracking")){
         for(const auto &face:{"msyh.ttc","msyhbd.ttc","segoeui.ttf"}){
             auto file=qEnvironmentVariable("WINDIR")+"/Fonts/"+face;
             if(QFileInfo::exists(file))QFontDatabase::addApplicationFont(file);
@@ -840,6 +895,8 @@ int main(int argc, char **argv) {
     }
 #endif
     app.setProperty("offlineArtwork", !online);
+    if(app.arguments().contains("--public-art"))return publicArtTest();
+    if(app.arguments().contains("--film-art"))return artworkCases();
     if(app.arguments().contains("--identity"))return identityCases();
     if(app.arguments().contains("--extras"))return extrasCases();
     if(app.arguments().contains("--tracking"))return trackingCases();
@@ -891,6 +948,7 @@ int main(int argc, char **argv) {
     win->show();
     auto library = win->findChild<QQuickItem *>("library");
     CHECK(library);
+    if(app.arguments().contains("--films"))return filmSeriesTest(desk,win,library,root);
     if(app.arguments().contains("--movie-search"))return movieSearchTest(desk,library,root);
     if(app.arguments().contains("--public-movie"))return publicMovie(desk,library,app.arguments().value(2,"茶馆1982"));
     if(app.arguments().contains("--hover"))return titleHoverTest(win,library);
