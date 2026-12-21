@@ -68,7 +68,7 @@ Item {
             anchors.centerIn:parent;size:22;name:entry.glyph
             tint:entry.tint
             SequentialAnimation on scale {
-                running:entry.pulse&&!Theme.still;loops:Animation.Infinite
+                running:entry.pulse&&glyphIcon.visible&&!Theme.still&&entry.Window.visibility!==Window.Minimized&&entry.Window.visibility!==Window.Hidden;loops:Animation.Infinite
                 NumberAnimation {from:1;to:1.08;duration:360;easing.type:Easing.InOutSine}
                 NumberAnimation {from:1.08;to:1;duration:360;easing.type:Easing.InOutSine}
                 onRunningChanged:if(!running)glyphIcon.scale=1

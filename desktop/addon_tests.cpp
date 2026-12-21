@@ -5,6 +5,7 @@
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QQuickWindow>
 #include <QQuickItem>
 #include <QAbstractButton>
@@ -129,6 +130,20 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(a&&b&&a!=b&&a->property("label")=="alpha"&&b->property("label")=="bravo");
     CHECK(panel(b)&&panel(b)->parentItem()->objectName()=="addonContainer-bravo");
     auto second=panel(b);
+    auto home=[&]{
+        return QMetaObject::invokeMethod(w,"openPage",Q_ARG(QVariant,QVariant(4)))&&w->property("mode")==4;
+    };
+    auto setCard=[&](const QString &id,bool visible){
+        return QMetaObject::invokeMethod(w,"setHomeCard",Q_ARG(QVariant,QVariant("addon:"+id)),Q_ARG(QVariant,QVariant(visible)));
+    };
+    auto alphaCard=[&]{return item("fixtureHome-alpha");};
+    auto waitCard=[&](bool simple,const QString &theme){
+        return QTest::qWaitFor([&]{
+            auto c=alphaCard();
+            return c&&c->isVisible()&&c->width()>0&&c->height()>0&&c->property("simple")==simple
+                &&c->property("scheme").toString()==theme;
+        },1800);
+    };
     if(stage){
         CHECK(manager.status().contains("alpha")&&manager.status().contains("已恢复"));
         QSettings prefs(dir+"/addon-host.ini",QSettings::IniFormat);
@@ -142,12 +157,25 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         CHECK(panel(b)==second);
         CHECK(item("addonTab-bravo")&&item("addonTab-alpha"));
         CHECK(item("addonTab-bravo")->y()<item("addonTab-alpha")->y());
+        // Hidden by stable ID before the update. The old signed package has
+        // been restored and re-enabled, but the user's choice still applies.
+        CHECK(home());QTest::qWait(80);
+        CHECK(!alphaCard()&&!item("homeCard-addon:alpha")&&item("homeButton-addon:bravo"));
+        CHECK(QMetaObject::invokeMethod(w,"resetHomeCards")&&waitCard(false,"dark"));
+        QPointer<QQuickItem> beforeDisable=alphaCard();
+        manager.panelAction("alpha",false,false);
+        CHECK(QTest::qWaitFor([&]{return !beforeDisable&&!alphaCard()&&!panel(a);},1500));
+        CHECK(panel(b)==second&&!item("addonTab-alpha"));
+        manager.panelAction("alpha",false,true);
+        CHECK(panel(a)&&panel(b)==second&&waitCard(false,"dark"));
         CHECK(QMetaObject::invokeMethod(b,"openRequested")&&w->property("mode")==6);
         CHECK(QMetaObject::invokeMethod(b,"setInstalled",Q_ARG(bool,false)));
         CHECK(!panel(b)&&panel(a)&&w->property("mode")!=6);
         CHECK(QMetaObject::invokeMethod(b,"setInstalled",Q_ARG(bool,true))&&panel(b)&&panel(a));
+        second=panel(b); // Reinstall creates a new panel.
         // A dormant signed package must not execute its factory, even to
         // create a sidebar entry. First use retains the original page ID.
+        CHECK(home());
         for(int n=0;n<8;++n){
             auto id="lazy"+QString::number(n);
             address="https://fixtures.invalid/"+id+".json";
@@ -155,6 +183,11 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
             auto stub=manager.providers().last().toMap();
             CHECK(stub["glyph"]=="route");
             CHECK(stub["id"]==id&&stub["dormant"].toBool()&&!stub["plugin"].value<QObject*>());
+            if(!n){
+                CHECK(setCard(id,false)&&setCard(id,true));
+                QTest::qWait(80);
+                CHECK(manager.providers().last().toMap()["dormant"].toBool());
+            }
             CHECK(!QFileInfo::exists(dir+"/external/"+id+"/sidebar.qml"));
             auto dormant=item("addonTab-"+id);
             CHECK(dormant&&dormant->opacity()<.7&&!item("activity-"+id)->isVisible());
@@ -163,6 +196,15 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
             if(!n){QTest::qWait(60);click(item("addonTab-"+id),Qt::LeftButton);}
             else CHECK(QMetaObject::invokeMethod(w,"openPage",Q_ARG(QVariant,stub["page"])));
             CHECK(w->property("mode")==stub["page"]&&QFileInfo::exists(dir+"/external/"+id+"/sidebar.qml"));
+            if(n<=1){
+                // A broken card must not make its panel or another card unusable.
+                // lazy0's file is absent, lazy1 points into alpha's resources.
+                CHECK(home()&&waitCard(false,"dark"));
+                const auto name="homeFallback-addon:"+id;
+                CHECK(QTest::qWaitFor([&]{auto fallback=item(name);return fallback&&fallback->isVisible();},1500));
+                CHECK(!item("fixtureHome-"+id)&&QMetaObject::invokeMethod(item(name),"clicked"));
+                CHECK(w->property("mode")==stub["page"]&&panel(b)==second);
+            }
         }
         w->resize(1024,640);QTest::qWait(170);
         auto viewport=w->findChild<QQuickItem*>("tabViewport");
@@ -289,6 +331,37 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(manager.subscriptions().size()==2);
     CHECK(panel(a)&&panel(a)->parentItem()->objectName()=="addonContainer-alpha");
     auto first=panel(a);
+    // Only the signed provider DLL has this QML resource. The same host
+    // continues to offer a normal button for the unmodified legacy provider.
+    CHECK(home()&&waitCard(false,"dark"));
+    CHECK(item("homeCard-addon:alpha")&&item("homeButton-addon:bravo"));
+    CHECK(!item("homeButton-addon:alpha")&&!item("homeCard-addon:bravo"));
+    CHECK(setCard("bravo",false));
+    CHECK(QTest::qWaitFor([&]{return !item("homeButton-addon:bravo");},1500));
+    CHECK(panel(b)==second&&item("addonTab-bravo")&&alphaCard());
+    CHECK(setCard("bravo",true));
+    CHECK(QTest::qWaitFor([&]{return item("homeButton-addon:bravo")!=nullptr;},1500));
+    CHECK(QMetaObject::invokeMethod(item("homeButton-addon:bravo"),"clicked"));
+    CHECK(w->property("mode")==6&&panel(b)==second&&second->isVisible());
+    CHECK(home()&&waitCard(false,"dark"));
+    desk.preference("light",true);
+    CHECK(waitCard(false,"light"));
+    desk.preference("simpleHome",true);
+    CHECK(waitCard(true,"light")&&!alphaCard()->property("awake").toBool());
+    desk.preference("simpleHome",false);desk.preference("light",false);
+    CHECK(waitCard(false,"dark"));
+    if(!desk.reduceMotion())CHECK(QTest::qWaitFor([&]{return alphaCard()&&alphaCard()->property("awake").toBool();},1500));
+    QPointer<QQuickItem> beforeHide=alphaCard();
+    CHECK(setCard("alpha",false));
+    CHECK(QTest::qWaitFor([&]{return !beforeHide&&!alphaCard()&&!item("homeCard-addon:alpha");},1500));
+    CHECK(panel(a)==first&&panel(b)==second&&item("addonTab-alpha")&&!item("homeButton-addon:alpha"));
+    CHECK(setCard("alpha",true)&&waitCard(false,"dark"));
+    click(alphaCard(),Qt::LeftButton);
+    CHECK(w->property("mode")==5&&panel(a)==first&&first->isVisible());
+    CHECK(QTest::qWaitFor([&]{return !alphaCard()||!alphaCard()->property("awake").toBool();},1500));
+    CHECK(home()&&waitCard(false,"dark"));
+    CHECK(setCard("alpha",false));
+    CHECK(QTest::qWaitFor([&]{return !alphaCard();},1500));
     // Persist a real drag across the destruction and recreation of the host.
     auto alphaItem=item("addonTab-alpha"),bravoItem=item("addonTab-bravo");
     CHECK(alphaItem&&bravoItem);
@@ -519,6 +592,6 @@ int main(int argc,char **argv){
     int result=run(app,root.path(),net,0);
     if(!result)result=run(app,root.path(),net,1);
     AddonManager::releaseTestImage();
-    if(!result)qInfo()<<"PASS signed subscriptions, deferred first use, tab overflow, ordering, focus, sidebar, room cues, restart and rollback";
+    if(!result)qInfo()<<"PASS signed cards, fallback, hiding, theme, subscriptions, deferred first use, tab overflow, ordering, focus, sidebar, room cues, restart and rollback";
     return result;
 }

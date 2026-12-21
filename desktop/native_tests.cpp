@@ -155,6 +155,7 @@ int main(int argc,char **argv){
         Voice probe(dir+"/test.ini",true);
         probe.enter("127.0.0.1",app.arguments().last().toInt(),"Native","incorrect");
         ENSURE(QTest::qWaitFor([&]{return !probe.info()["pending"].toString().isEmpty();},8000));
+        probe.trust("obsolete");ENSURE(!probe.info()["pending"].toString().isEmpty()&&!probe.online());
         probe.trust(probe.info()["pending"].toString());
         ENSURE(QTest::qWaitFor([&]{return probe.info()["passwordNeeded"].toBool();},4000));
         ENSURE(!probe.info()["busy"].toBool()&&!probe.info()["identityRejected"].toBool());
@@ -225,7 +226,11 @@ int main(int argc,char **argv){
         ENSURE(QTest::qWaitFor([&]{return probe.info()["guard"].toBool();},2000));
         ENSURE(!probe.info()["mic"].toBool());
         probe.privateChat(-1);ENSURE(!probe.submit("wrong channel"));
-        probe.setMic(true);ENSURE(probe.info()["mic"].toBool()&&!probe.info()["guard"].toBool());
+        probe.setMic(true);ENSURE(!probe.info()["mic"].toBool()&&probe.info()["guard"].toBool());
+        ENSURE(probe.syncBus().unconfirmedMove);
+        probe.action("confirm",-1,probe.channelTarget());
+        ENSURE(!probe.info()["guard"].toBool()&&!probe.info()["mic"].toBool()&&!probe.syncBus().unconfirmedMove);
+        probe.setMic(true);ENSURE(probe.info()["mic"].toBool());
         probe.setDeaf(true);ENSURE(!probe.info()["mic"].toBool());
         probe.leave();ENSURE(!probe.online());
         probe.option("startup",1);
@@ -294,13 +299,13 @@ int main(int argc,char **argv){
         ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(R"({"version":"99.0.0"})")>0);
         mf.close();ENSURE(d.syncExtension()&&d.extensionStatus().contains("99.0.0"));
         ENSURE(QFile::remove(mf.fileName())&&d.syncExtension()&&mf.open(QFile::ReadOnly));
-        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="1.3.0");mf.close();
+        ENSURE(QJsonDocument::fromJson(mf.readAll()).object()["version"]=="1.3.1");mf.close();
         ENSURE(mf.open(QFile::ReadOnly));
         auto legacyManifest=QJsonDocument::fromJson(mf.readAll()).object();mf.close();
         legacyManifest["version"]="2.9.1";
         ENSURE(mf.open(QFile::WriteOnly|QFile::Truncate)&&mf.write(QJsonDocument(legacyManifest).toJson())>0);mf.close();
         ENSURE(d.syncExtension()&&d.extensionInfo()["local"]=="2.9.1");
-        ENSURE(d.syncExtension(true)&&d.extensionInfo()["local"]=="1.3.0");
+        ENSURE(d.syncExtension(true)&&d.extensionInfo()["local"]=="1.3.1");
         ENSURE(QFile::exists(extension+"/watch.js"));
         ENSURE(d.themeColors()["base"]=="#5aa7ff");
         ENSURE(!d.setThemeColor("#ffee",true)&&!d.setThemeColor("red",true));
@@ -416,8 +421,22 @@ int main(int argc,char **argv){
     desk.web.selectBrowser(false);ENSURE(!desk.web.selected());
     Room viewer;viewer.join("Guest",desk.room.invitation());
     ENSURE(QTest::qWaitFor([&]{return viewer.online()&&desk.room.info()["members"].toList().size()>1;},3000));
+    int warnings=0;
+    auto confirmHost=[&](QMessageBox::StandardButton answer){
+        QTimer::singleShot(40,qApp,[&,answer]{
+            if(auto box=qobject_cast<QMessageBox*>(qApp->activeModalWidget())){
+                if(box->windowTitle()=="结束影厅"&&box->text().contains("另外 1 人")&&
+                   box->defaultButton()==box->button(QMessageBox::No))++warnings;
+                box->button(answer)->click();
+            }
+        });
+    };
+    confirmHost(QMessageBox::No);
+    desk.roomMenu("leave");
+    ENSURE(warnings==1&&desk.room.online()&&viewer.online());
+    confirmHost(QMessageBox::Yes);
     desk.roomMenu("disconnect");
-    ENSURE(!desk.room.online());viewer.leave();
+    ENSURE(warnings==2&&!desk.room.online());viewer.leave();
     Room host;
     host.host("Host","127.0.0.1",0);ENSURE(QTest::qWaitFor([&]{return host.online();},3000));
     auto join=QJsonDocument(QJsonObject{{"t","bind"},{"rid",2},{"name","Viewer"},{"tab","125"},{"link",host.invitation()}}).toJson(QJsonDocument::Compact);

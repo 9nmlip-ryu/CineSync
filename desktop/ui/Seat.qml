@@ -8,6 +8,7 @@ Item {
     property real tilt:0
     property string nickname
     property string person:nickname
+    property var voiceMember:null
     property bool occupied:!!nickname
     readonly property bool round:Theme.shape===2
     readonly property color base:mine?Theme.brand:occupied?"#72dfb7":Theme.seat
@@ -64,13 +65,13 @@ Item {
         visible:Theme.arcHall&&tile.occupied
         readonly property real size:Math.min(tile.width*.8,tile.height*1.05)
         anchors.centerIn:parent;width:size;height:size;radius:size/2
-        color:tile.hue(tile.person)
+        color:tile.voiceMember?.uid||tile.voiceMember?.id!==undefined?Theme.avatarColor(tile.voiceMember,voice.info):tile.hue(tile.person)
         border.width:tile.talking?3:2
         border.color:tile.talking?Theme.green:tile.mine?Theme.brand:Qt.rgba(1,1,1,.18)
         Rectangle {
             visible:tile.talking;anchors.centerIn:parent;width:parent.width+10;height:width;radius:width/2
             color:"transparent";border.width:2;border.color:Theme.green;opacity:.35
         }
-        Txt {anchors.centerIn:parent;text:tile.person.slice(0,1);color:"#eef2f6";font.bold:true;font.pixelSize:Math.max(11,avatar.size*.4)}
+        Txt {anchors.centerIn:parent;text:tile.voiceMember?.uid||tile.voiceMember?.id!==undefined?Theme.avatarText(tile.voiceMember,voice.info):tile.person.slice(0,1);color:"#eef2f6";font.bold:true;font.pixelSize:Math.max(11,avatar.size*(text.length>1?.32:.4))}
     }
 }

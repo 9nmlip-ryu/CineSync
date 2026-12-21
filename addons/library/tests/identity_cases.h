@@ -118,9 +118,24 @@ static int identityCases(){
         for(const auto &v:shell.catalogue)if(v.toMap()["path"]==dir+"/Inception.2010.mkv")item=v.toMap();
         CHECK(item.contains("matchIds")&&item["matchNames"].toStringList().contains("inception"));
         CHECK(item["matchNames"].toStringList().contains("盗梦空间"));
+        CHECK(item["homeTitle"]=="盗梦空间"&&un["homeTitle"]=="保留名称");
         lib.eventFromHost("media.open",{{"id",item["ident"]}});
         CHECK(QTest::qWaitFor([&]{return !shell.played.isEmpty();},5000));
         CHECK(shell.played["matchNames"]==item["matchNames"]&&shell.played.contains("matchIds"));
+        auto old=item;
+        old["_playId"]="23";old["duration"]=1200.;old["position"]=441.;
+        lib.eventFromHost("media.opened",old);lib.eventFromHost("media.position",old);
+        const auto before="items/"+old["ident"].toString()+"/position";
+        CHECK(s.value(before).toInt()==441);
+        QFile replacementFile(dir+"/Inception.2010.mkv");
+        CHECK(replacementFile.open(QFile::WriteOnly|QFile::Truncate));
+        CHECK(replacementFile.write("a different movie")==17);
+        replacementFile.close();
+        CHECK(scan(lib));
+        auto replacement=read(lib,dir+"/Inception.2010.mkv");
+        CHECK(!replacement.isEmpty()&&replacement["ident"]!=old["ident"]&&replacement["sample"]!=old["sample"]);
+        old["position"]=609.;lib.eventFromHost("media.position",old);
+        CHECK(s.value(before).toInt()==441&&!s.contains("items/"+replacement["ident"].toString()+"/position"));
     }
     auto correct=[&](Library &desk,int mode,QString target={}){
         int checked=-1;bool saved=false;

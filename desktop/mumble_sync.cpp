@@ -13,10 +13,12 @@ void MumbleBus::update(int self,int channelId,const QString &selfName,const QMap
     emit rosterChanged();
 }
 void MumbleBus::deliver(int sender,const QByteArray &data){
+    if(unconfirmedMove)return;
     if(me<0||sender==me||!others.contains(sender)||data.isEmpty()||data.size()>mumble::pluginDataMax)return;
     emit received(sender,data);
 }
 void MumbleBus::transmit(const QList<int> &to,const QByteArray &data){
+    if(unconfirmedMove)return;
     QList<int> targets;
     for(int s:to)if(s!=me&&others.contains(s)&&!targets.contains(s))targets<<s;
     if(me<0||targets.isEmpty()||data.isEmpty()||data.size()>mumble::pluginDataMax)return;

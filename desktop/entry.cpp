@@ -136,7 +136,12 @@ int main(int argc,char **argv) {
 }
 static int runClient(QApplication &app){
     QQuickStyle::setStyle("Basic");
-    app.setApplicationName("CineSync Native"); // Keep the existing AppLocalDataLocation.
+#ifdef CINESYNC_ISOLATED
+    app.setApplicationName("CineSync UI6");
+    app.setProperty("privateEdition",true);
+#else
+    app.setApplicationName("CineSync Native");
+#endif // Keep the existing AppLocalDataLocation.
     app.setApplicationDisplayName("CineSync");
     app.setOrganizationName("CineSync");
     app.setWindowIcon(QIcon(":/icon.ico"));
@@ -147,6 +152,8 @@ static int runClient(QApplication &app){
 #endif
 
     bool smoke=app.arguments().contains("--smoke") || app.arguments().contains("--smoke-addon");
+    if(smoke&&app.arguments().contains("--verify-revision")&&
+        app.arguments().value(app.arguments().indexOf("--verify-revision")+1)!=QString::number(CINESYNC_DESKTOP_REVISION))return 12;
     std::unique_ptr<QTemporaryDir> temp;
     bool demo=!smoke&&app.arguments().contains("--demo");
     app.setProperty("offlineArtwork",smoke||demo);
@@ -166,6 +173,9 @@ static int runClient(QApplication &app){
     auto releaseTestImage=qScopeGuard([]{AddonManager::releaseTestImage();});
 #endif
     Desktop desktop(base);
+#ifdef CINESYNC_ISOLATED
+    if(smoke&&app.arguments().contains("--lab-home"))desktop.preference("homeSetupHidden",true);
+#endif
 #ifdef CINESYNC_ADDON_MANAGER
     std::unique_ptr<AddonManager> owner;
 #endif
@@ -217,6 +227,21 @@ static int runClient(QApplication &app){
                     if (desktop.betaBuild()&&app.arguments().contains("--preview")) {desktop.voice.preview();desktop.room.demo();}
                     else if (app.arguments().contains("--test-host")) desktop.room.host("本机","127.0.0.1",0);
                 }
+#ifdef CINESYNC_ISOLATED
+                if(app.arguments().contains("--lab-home")){
+                    desktop.preference("homeSetupHidden",true);
+                    desktop.voice.preview();desktop.room.demo();
+                    QTimer::singleShot(300,&app,[window]{window->setProperty("mode",4);});
+                }
+                if(app.arguments().contains("--lab-wide"))window->resize(1410,970);
+                if(app.arguments().contains("--lab-search"))QTimer::singleShot(360,&app,[window]{
+                    for(auto obj:window->findChildren<QObject*>("settingsSearch"))obj->setProperty("text","首页样式");
+                });
+                if(app.arguments().contains("--lab-simple"))desktop.preference("simpleHome",true);
+                if(app.arguments().contains("--lab-cards"))QTimer::singleShot(50,&app,[window]{
+                    QMetaObject::invokeMethod(window,"manageHomeCards");
+                });
+#endif
                 if(app.arguments().contains("--show-day"))desktop.preference("light",true);
                 if(app.arguments().contains("--show-volume"))desktop.voice.preview();
                 if(app.arguments().contains("--show-idle"))window->setProperty("mode",4);

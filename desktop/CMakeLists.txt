@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CineSyncDesktop VERSION 1.4.0 LANGUAGES C CXX)
+project(CineSyncDesktop VERSION 1.4.1 LANGUAGES C CXX)
 include(voice_deps.cmake)
 option(CINESYNC_BETA "Enable solo lab" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -40,6 +40,11 @@ configure_file("${crypto_root}/bin/libcrypto-4-x64.dll" libcrypto-4-x64.dll COPY
 target_include_directories(cinesyncObjects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../sdk")
 target_include_directories(cinesyncObjects PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/crypto")
 target_link_libraries(cinesyncObjects PUBLIC "${crypto_root}/lib/libcrypto.dll.a")
+set(CINESYNC_DESKTOP_REVISION "0" CACHE STRING "Desktop update build revision")
+if(NOT CINESYNC_DESKTOP_REVISION MATCHES "^(0|[1-9][0-9]*)$" OR CINESYNC_DESKTOP_REVISION GREATER 999999)
+  message(FATAL_ERROR "Invalid desktop revision")
+endif()
+set_source_files_properties(updates.cpp entry.cpp PROPERTIES COMPILE_DEFINITIONS "CINESYNC_DESKTOP_REVISION=${CINESYNC_DESKTOP_REVISION}")
 set_source_files_properties(updates.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_PREFIX_PATH}/include/QtCore/6.8.3;${CMAKE_PREFIX_PATH}/include/QtCore/6.8.3/QtCore")
 target_sources(cinesyncObjects PRIVATE updates.cpp voice_speech.cpp)
 target_sources(cinesyncObjects PRIVATE mumble_source.cpp mumble_import.cpp mumble_dialog.cpp)
@@ -66,7 +71,8 @@ set_source_files_properties(../assets/icon.ico PROPERTIES QT_RESOURCE_ALIAS icon
 set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS icon64.png)
 set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
-    ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
+    ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
+    ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
     ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
@@ -95,11 +101,17 @@ endif()
 add_executable(CineSyncPreferencesTests preferences_tests.cpp)
 target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test)
 add_test(NAME settings-modules COMMAND CineSyncPreferencesTests)
+add_test(NAME home-cards COMMAND CineSyncPreferencesTests --home-cards)
 add_test(NAME voice-sidebar COMMAND CineSyncPreferencesTests --sidebar)
+add_test(NAME sync-form COMMAND CineSyncPreferencesTests --sync-form)
+add_test(NAME home-ticket COMMAND CineSyncPreferencesTests --sync-form --home-ticket)
+set_tests_properties(home-ticket PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 40)
 add_test(NAME member-cards COMMAND CineSyncPreferencesTests --members)
+add_test(NAME voice-layers COMMAND CineSyncPreferencesTests --voice-layers)
+set_tests_properties(voice-layers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 35)
 add_test(NAME room-motion COMMAND CineSyncPreferencesTests --motion)
 add_test(NAME view-transitions COMMAND CineSyncPreferencesTests --views)
-set_tests_properties(settings-modules voice-sidebar member-cards room-motion view-transitions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
+set_tests_properties(settings-modules home-cards voice-sidebar sync-form member-cards room-motion view-transitions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
 if(APPLE)
   include(mac/bundle.cmake)
   return()
@@ -130,12 +142,20 @@ elseif(WIN32)
   target_sources(CineSyncNative PRIVATE addon_manager.cpp addon_manager.h)
   target_include_directories(CineSyncNative PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/crypto")
   target_compile_definitions(CineSyncNative PRIVATE CINESYNC_ADDON_MANAGER)
+  if(CINESYNC_ISOLATED_KEY AND CINESYNC_BETA)
+    string(LENGTH "${CINESYNC_ISOLATED_KEY}" key_size)
+    if(NOT key_size EQUAL 64 OR NOT CINESYNC_ISOLATED_KEY MATCHES "^[0-9a-f]+$")
+      message(FATAL_ERROR "Invalid test verification key")
+    endif()
+    target_compile_definitions(CineSyncNative PRIVATE CINESYNC_ISOLATED="${CINESYNC_ISOLATED_KEY}")
+  endif()
   # Test the same loader in a separate executable with an ephemeral verification key.
   # No test keys, fixture DLLs or test-only loading paths in the shipping executable.
   set(test_host "${CMAKE_CURRENT_BINARY_DIR}/addon-fixtures")
   configure_file(addon_manager.cpp "${test_host}/addon_manager.cpp" COPYONLY)
   file(WRITE "${test_host}/module_key.h" "extern QByteArray moduleVerificationKey;\n")
   add_library(CineSyncFixture MODULE addon_fixture.cpp)
+  qt_add_resources(CineSyncFixture "fixture_cards" PREFIX "/addons" BASE "fixtures" FILES fixtures/alpha/HomeCard.qml)
   target_link_libraries(CineSyncFixture PRIVATE Qt6::Quick Qt6::Widgets)
   add_executable(CineSyncAddonTests addon_tests.cpp addon_manager.h "${test_host}/addon_manager.cpp")
   target_include_directories(CineSyncAddonTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/crypto")

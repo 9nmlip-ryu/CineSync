@@ -40,6 +40,7 @@ void AddonManager::finishUpdates(){
             settings.setValue(key+"warning","暂存更新校验失败，已保留原版本。");
             continue;
         }
+        retirePrevious(settings,key);
         settings.setValue(key+"previous",current);
         settings.setValue(key+"current",digest);
         settings.setValue(key+"index",raw);

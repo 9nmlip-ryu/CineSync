@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact||viewTransition.resizing?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.4.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.4.1  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -110,6 +110,45 @@ ApplicationWindow {
     readonly property var openTabs:ordered(railCore.concat(hasLibrary?[0]:[],addonPages),tabOrder)
     readonly property var entryPages:ordered((hasLibrary?[0]:[]).concat(providers.filter(p=>
         !!p.plugin?.panel||(p.dormant&&!p.disabled)).map(p=>p.page)),entryOrder)
+    // Persist opt-outs by identity. Page numbers are session-local, and an
+    // absent or disabled package may return in a different slot on next launch.
+    property var homeHidden:storedList("homeHidden")
+    function homeShows(key){return !homeHidden.includes(key)}
+    readonly property var homeEntries:entryPages.map(n=>{
+        const item=n===0?null:providers.find(p=>p.page===n)
+        const provider=n===0?desk.workspace:item?.plugin
+        const id=n===0?"library":item?.id
+        const url=String(provider?.homeCard||"")
+        // Only the legacy proxy uses this compatibility view. A package's
+        // own card always takes priority, irrespective of icon or language.
+        const legacy=!url&&(id==="netch"|| (!!legacyPlugin&&provider===legacyPlugin))
+        return {key:"addon:"+id,label:pageName(n)||id,page:n,provider:provider,source:item,
+                url:url,legacy:legacy,card:!!url||legacy||n===0}
+    })
+    readonly property var homeChoices:{
+        const list=[]
+        function add(key,label){list.push({key:key,label:label,visible:homeShows(key)})}
+        if(hasVoice)add("voice","语音频道")
+        if(hasSync)add("sync","同步观影")
+        for(const e of homeEntries)if(e.card)add(e.key,e.label)
+        add("quick","快速开始 / 快速访问")
+        if(hasLibrary)add("recent","继续观看")
+        for(const e of homeEntries)if(!e.card)add(e.key,e.label+" · 模组入口")
+        return list
+    }
+    function setHomeCard(key,show){
+        if(!homeChoices.some(c=>c.key===key)||show===homeShows(key))return
+        homeHidden=show?homeHidden.filter(k=>k!==key):homeHidden.concat(key)
+        desk.navigation("homeHidden",homeHidden.join(","))
+    }
+    function resetHomeCards(){
+        homeHidden=[]
+        desk.navigation("homeHidden","")
+    }
+    function manageHomeCards(){
+        preferences(0)
+        optionsPage.showHomeCards()
+    }
     function reorder(list,from,to,rail){
         if(from===to||from<0||to<0||from>=list.length||to>=list.length)return
         const next=list.map(pageKey)
@@ -134,7 +173,7 @@ ApplicationWindow {
             mode=prev!==undefined?prev:candidates.length?candidates[0]:4
         }
     }
-    readonly property bool theaterOnly:mode===2&&theater&&!compact&&room.online
+    readonly property bool theaterOnly:mode===2&&theater&&!compact
     readonly property int navSize:compact||theaterOnly?0:78
     // The channel column can be folded from the rail; remembered across runs.
     // The channel column folds by itself in windows narrower than 1200 px.
@@ -192,6 +231,7 @@ ApplicationWindow {
         backStack=stack;goingBack=true;openPage(target);goingBack=false
     }
     onModeChanged:{
+        if(mode!==4){homeVoiceStarted=false;homeRoomStarted=false}
         if(shownMode>=0&&shownMode!==mode&&!goingBack)backStack=backStack.filter(n=>n!==shownMode).concat([shownMode]).slice(-20)
         shownMode=mode
         if(initialized&&pageKey(mode))desk.navigation("lastPage",pageKey(mode))
@@ -241,17 +281,35 @@ ApplicationWindow {
             if(slot&&(slot.plugin?.panel||(slot.dormant&&!slot.disabled)))openPage(slot.page)
         } else if((n===0&&hasLibrary)||(n===2&&hasSync)||(n===3&&hasVoice))openPage(n)
     }
+    property bool hadVoiceSession:false
+    property bool hadMovieSession:false
+    // Read layout preferences only after the bound scene key has changed.
     onSceneChanged:{
+        const left=(hadVoiceSession&&!voiceSession)||(hadMovieSession&&!movieSession)
+        hadVoiceSession=voiceSession
+        hadMovieSession=movieSession
         if(!initialized)return
+        // Disconnecting only changes the contents of the current page.
+        // In particular, don't restore the idle mini layout over the lobby.
+        if(left){
+            if(!voiceSession){voiceOpen=mode===3;homeVoiceStarted=false}
+            if(!movieSession){roomOpen=mode===2;homeRoomStarted=false}
+            return
+        }
         const preference=desk.preferenceText("layout/"+scene)
         if(room.online&&!roomOpen){roomOpen=true;mode=2}
-        if(talk.online&&!voiceOpen){voiceOpen=true;if(!room.online)mode=3}
-        if(!voiceSession){voiceOpen=false;if(mode===3)mode=room.online?2:4}
-        if(!movieSession){roomOpen=false;theater=false;if(mode===2)mode=talk.online?3:4}
+        if(talk.online&&!voiceOpen){voiceOpen=true;if(!room.online&&!homeVoiceStarted)mode=3}
+        if(mode===4&&!compact&&(homeVoiceStarted||homeRoomStarted)){
+            if(!voiceSession)voiceOpen=false
+            if(!movieSession)roomOpen=false
+            return
+        }
+        if(!voiceSession)voiceOpen=mode===3
+        if(!movieSession)roomOpen=mode===2
         if((mode===0||mode>=5)&&!compact)return
         let narrow=preference===""?scene==="view-00":preference==="1"
         if(narrow!==compact)resizeKeepingPosition(false)
-        setTheater(preference==="2"&&room.online)
+        setTheater(preference==="2"&&room.online&&mode===2)
     }
     function resizePanel(){resizeKeepingPosition(true)}
     // 0 full window, 1 side panel only, 2 theatre only (needs an online room).
@@ -375,6 +433,30 @@ ApplicationWindow {
         mode=n
         if(downloads&&lib.item)lib.item.switchPage(2)
     }
+    function homeLibrary(section){
+        openPage(0)
+        Qt.callLater(function(){if(lib.item&&typeof lib.item.openFromHome==="function")lib.item.openFromHome(section)})
+    }
+    property bool homeVoiceStarted:false
+    property bool homeRoomStarted:false
+    function homeTicket(value,method,configure,options){
+        if(!hasSync||room.online||roomStart.busy)return "请等待当前连接结束"
+        if(configure){
+            openPage(2)
+            if(!roomStart.openedSync)roomStart.fromTicket("",method,true)
+            return ""
+        }
+        if(roomStart.openedSync)return "同步页有未完成的连接，请先处理或取消"
+        homeRoomStarted=true;roomOpen=true
+        const started=roomStart.fromTicket(value,method,false,options)
+        if(!room.online&&!room.connecting){
+            roomOpen=false;homeRoomStarted=false
+            return roomStart.notice||(started?"未连接，请检查邀请或连接设置":"请核对频道或网卡")
+        }
+        return ""
+    }
+    function roomDraft(){return homeView?.roomDraft()||({})}
+    function updateDraft(d){homeView.updateDraft(d)}
     function connection(viaChannel){
         if(!hasSync)return
         if(room.online||compact||theaterOnly)connectionWindow.openRoom(viaChannel===true)
@@ -405,8 +487,43 @@ ApplicationWindow {
         }
         options.show();options.raise();options.requestActivate()
     }
+    function resetHallLayout(){
+        if(screeningView.item){screeningView.item.resetLayout();return}
+        for(let key of hallKeys)
+            desk.preference("hall"+key,false)
+        desk.layoutValue("hall-v4-width",360)
+    }
+    property var layoutBackup:null
+    readonly property var hallKeys:["NoPlayer","NoMembers","NoTimer","NoAlign","TimerFold","PlayerFold","MembersFold","MessagesFold","Align","Flip"]
+    function undoLayout(){
+        const b=layoutBackup
+        if(!b)return
+        layoutBackup=null
+        rail=b.rail;split=b.split;entryOrder=b.entries;tabOrder=b.tabs;theater=b.theater
+        homeView.undoWidths(b.widths)
+        homeHidden=b.homeHidden
+        desk.navigation("homeHidden",homeHidden.join(","))
+        for(const key of ["entries","tabs","pins"])desk.navigation(key,b.strings[key])
+        for(const key in b.layout)desk.layoutValue(key,b.layout[key])
+        for(const key in b.flags)desk.preference(key,b.flags[key])
+        voiceFold=b.flags.voiceFold;roomFold=b.flags.roomFold
+        if(screeningView.item)screeningView.item.restorePanel(b.tab,b.layout["hall-v4-width"])
+        if(lib.item&&b.list!==undefined){lib.item.savedListWidth=b.list;lib.item.listResized(b.list)}
+    }
     function resetLayout(){
+        const flags={voiceFold,roomFold},strings={},layout={rail:Math.round(rail),split:Math.round(split*100),
+            "hall-v4-width":Number(desk.preferenceText("layout/hall-v4-width"))||360}
+        for(const key of hallKeys)flags["hall"+key]=desk.setting("hall"+key)
+        for(const key of ["entries","tabs","pins"])strings[key]=desk.preferenceText("layout/"+key)
+        for(const key of ["00","01","10","11"]){
+            const pref=desk.preferenceText("layout/view-"+key)
+            layout["view-"+key]=pref===""?(key==="00"?1:0):Number(pref)
+        }
+        layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),homeHidden:homeHidden,
+            strings,layout,flags,tab:screeningView.item?.plainTab||"hall",list:lib.item?.savedListWidth}
         rail=306;split=2/3;voiceFold=false;roomFold=false
+        homeView.restoreCardWidths()
+        resetHomeCards()
         entryOrder=[];tabOrder=[]
         for(const key of ["entries","tabs","pins"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
@@ -414,7 +531,7 @@ ApplicationWindow {
         desk.layoutValue("rail",306);desk.layoutValue("split",67)
         for(const key of ["00","01","10","11"])desk.layoutValue("view-"+key,key==="00"?1:0)
         theater=false
-        if(screeningView.item)screeningView.item.resetLayout()
+        resetHallLayout()
     }
     function cycle(step){
         const options=openTabs
@@ -469,7 +586,9 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
-    Shortcut {sequence:"Escape";enabled:win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
+    readonly property bool canCancelJoin:mode===4&&!settingsShown&&!compact&&!theaterOnly&&homeView.cancelable
+    Shortcut {sequence:"Escape";enabled:win.canCancelJoin;onActivated:homeView.cancelJoin()}
+    Shortcut {sequence:"Escape";enabled:!win.canCancelJoin&&win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
     Shortcut {sequence:"Escape";enabled:win.theaterOnly;onActivated:win.setView(0)}
     Shortcut {sequence:"Ctrl+B";enabled:!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     // Mouse back button anywhere in the window.
@@ -483,7 +602,16 @@ ApplicationWindow {
             if(!win.room.demo&&!win.talk.demo)win.notifyMember(joined,name,what)
         }
         function onShowPreferences(section){win.preferences(section)}
-        function onShowRoom(){win.openPage(2)}
+        function onShowPlayback(){
+            if((win.mode===0||win.mode===4)&&!win.compact&&!win.settingsShown&&
+               !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
+            win.openPage(2)
+        }
+        function onShowRoom(){
+            if(win.mode===4&&!win.compact&&!win.settingsShown&&win.room.online&&
+               !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
+            win.openPage(2)
+        }
         function onOpenDownloads(){win.openPage(1)}
     }
     B.LogBook {id:history}
@@ -520,7 +648,12 @@ ApplicationWindow {
     }
     Connections {
         target:voice
-        function onChanged(){if(!voice.info.syncOnly&&(voice.info.pending||voice.info.passwordNeeded)&&win.mode!==3)win.openPage(3)}
+        function onViewChanged(){
+            if(!voice.info.syncOnly&&(voice.info.pending||voice.info.passwordNeeded)&&win.mode!==3){
+                if(win.homeVoiceStarted&&win.mode===4&&!win.compact&&!win.settingsShown)homeView.verifyHomeVoice()
+                else win.openPage(3)
+            }
+        }
     }
     Rectangle {
         id:header
@@ -579,7 +712,7 @@ ApplicationWindow {
                 // The room page's theatre switch: it changes the whole window, not the film.
                 B.Btn {
                     objectName:"theaterToggle"
-                    visible:win.mode===2&&!win.settingsShown&&win.room.online
+                    visible:win.mode===2&&!win.settingsShown&&(win.room.online||win.theaterOnly)
                     symbol:"theater";size:16;pixels:B.Theme.textSmall
                     text:win.shortHeader?"":win.theaterOnly?"退出影院模式":"影院模式"
                     tip:win.theaterOnly?"退出影院模式  Esc":"影院模式"
@@ -659,8 +792,8 @@ ApplicationWindow {
         required property int page
         anchors.fill:parent
         readonly property bool selected:page===win.mode
-        visible:selected
-        enabled:selected
+        visible:selected&&!win.settingsShown
+        enabled:visible
     }
     Item {
         id:pages;objectName:"pageContent"
@@ -705,7 +838,7 @@ ApplicationWindow {
         }
         Page {
             id:screeningView;page:2;source:desk.modulePage("sync")
-            visible:selected&&win.room.online;enabled:visible
+            visible:selected&&win.room.online&&!win.settingsShown;enabled:visible
             onLoaded:item.shell=win
             Connections {
                 target:screeningView.item;ignoreUnknownSignals:true
@@ -715,8 +848,9 @@ ApplicationWindow {
         }
         B.Card {
             id:roomLobby;objectName:"roomLobby";anchors.fill:parent;anchors.margins:16
-            visible:win.mode===2&&!win.room.online&&win.hasSync
-            onVisibleChanged:if(visible&&roomStart&&!roomStart.openedSync&&!roomStart.busy)roomStart.openRoom(false)
+            readonly property bool selected:win.mode===2&&!win.room.online&&win.hasSync
+            visible:selected&&!win.settingsShown
+            onSelectedChanged:if(selected&&roomStart&&!roomStart.openedSync&&!roomStart.busy)roomStart.openRoom(false)
             Flickable {
                 anchors.fill:parent
                 clip:true;boundsBehavior:Flickable.StopAtBounds;contentHeight:roomStart.implicitHeight+48
@@ -734,8 +868,8 @@ ApplicationWindow {
             readonly property var themeTokens:win.paletteTokens
         }
         B.Home {
-            id:homeView;objectName:"homeView";shell:win
-            anchors.fill:parent;visible:win.mode===4;enabled:visible
+            id:homeView;objectName:"homeView";shell:win;fullViewport:pages.parent.height-pages.y
+            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown;enabled:visible
         }
         // Covers the current page while open; any rail entry returns to a page.
         B.Preferences {
@@ -748,7 +882,7 @@ ApplicationWindow {
     // keeps the film in reach: the same information as the mini floating window.
     Rectangle {
         id:syncBar;objectName:"syncBar"
-        readonly property bool shown:!win.compact&&!win.theaterOnly&&win.room.online&&(win.mode!==2||win.settingsShown)
+        readonly property bool shown:!win.compact&&!win.theaterOnly&&win.room.online&&(win.settingsShown||win.mode!==2&&(win.mode!==4||!homeView.controlsVisible))
         readonly property var time:screening.timeline
         readonly property var hall:screeningView.item
         function stamp(v){return hall&&typeof hall.stamp==="function"?hall.stamp(v):""}
@@ -844,7 +978,7 @@ ApplicationWindow {
         Timer {id:handoverReset;interval:8000;onTriggered:alertBar.handover=""}
         readonly property var issue:
             win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"network",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
-            win.room.retrying&&!win.room.online?{tone:"bad",icon:"network",text:"和房间的连接断开，正在重连，播放不受影响",action:"",run:null}:
+            win.room.retrying&&!win.room.online?{tone:win.movieSession?"bad":"",icon:"network",text:win.movieSession?"和影厅的连接断开，正在重连":"正在联系影厅 · 第 "+(win.room.attempt||1)+" 次尝试，共 4 次",action:"",run:null}:
             win.room.online&&(webPlayer.selected||webPlayer.interrupted)&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
             win.room.online&&!webPlayer.selected&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:win.hasLibrary?"打开影视库":"选择片源",run:()=>win.hasLibrary?win.openPage(0):desk.action("manual")}:
             win.room.online&&win.room.correctionDelayed?{tone:"warn",icon:"clock",text:"进度暂未对齐，将自动重试",action:"重新同步",run:()=>screening.resync(false)}:

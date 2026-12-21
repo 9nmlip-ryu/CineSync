@@ -81,6 +81,31 @@ QString mumbleIdentityFingerprint(const QByteArray &bundle,const QByteArray &pas
 QString Voice::profileKey(QString server,int p)const{
     return QString::fromLatin1(QCryptographicHash::hash((server.toLower()+":"+QString::number(p)).toUtf8(),QCryptographicHash::Sha256).toHex());
 }
+// Resolve a persisted profile, never an address typed into the form. Only
+// return availability to QML. Password decryption still requires pinned TLS.
+QVariantMap Voice::syncPreference(QString id) const{
+    if(id.isEmpty()){
+        id=config.value("syncServer").toString();
+        if(id.isEmpty()||!config.contains("profiles/"+id+"/server"))
+            id=profileKey(config.value("server").toString(),config.value("port",64738).toInt());
+    }
+    const auto prefix="profiles/"+id+"/";
+    const auto address=config.value(prefix+"server").toString();
+    const auto p=config.value(prefix+"port",64738).toInt();
+    const auto name=config.value(prefix+"name").toString();
+    if(address.isEmpty()||id!=profileKey(address,p)||name.isEmpty())return {};
+    const auto pin=config.value("pin/"+id).toString();
+    bool saved=config.value(prefix+"mumbleNick").toString()==name&&config.contains(prefix+"mumblePassword");
+    if(!saved&&!pin.isEmpty()&&!config.allKeys().filter(prefix+"password/").isEmpty()){
+        Identity local;
+        QSslSocket probe;
+        if(local.unpack(vault(config.value("identity/"+id).toByteArray(),true))&&local.use(&probe))
+            saved=config.contains(credentialPath(id,name,pin,probe.localCertificate()));
+    }
+    return {{"id",id},{"address",address},{"port",p},{"nick",name},{"hasPassword",saved},
+            {"channel",config.value(prefix+"syncChannel").toMap()},
+            {"channels",config.value(prefix+"channels").toList()}};
+}
 bool Voice::identity(QSslSocket *s){
     auto path="identity/"+endpoint;Identity id;
     if(!config.contains(path)){
@@ -220,7 +245,7 @@ void Voice::manageIdentity(QString id,QString op){
     }
     if(op=="忘记服务器密码"||op=="忘记此服务器的频道令牌"){
         if(op!="忘记服务器密码")config.remove(prefix+"tokenNames");
-        config.remove(prefix+(op=="忘记服务器密码"?"password":"channelToken"));config.sync();return;
+        config.remove(prefix+(op=="忘记服务器密码"?"password":"channelToken"));config.sync();emit profilesChanged();return;
     }
     if(op==forget){
         if(socket||online()||retry.isActive()){
@@ -229,7 +254,7 @@ void Voice::manageIdentity(QString id,QString op){
         if(QMessageBox::question(nullptr,"管理身份","清除此入口导入的密码和令牌？个人证书和原版配置会保留。上次导入的撤销备份也会清除。",
             QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
             for(auto k:{"mumblePassword","mumbleNick","mumbleTokens"})config.remove(prefix+k);
-            config.remove("mumbleImport/undo");config.sync();
+            config.remove("mumbleImport/undo");config.sync();emit profilesChanged();
             if(config.status()!=QSettings::NoError)QMessageBox::warning(nullptr,"管理身份","无法保存更改，请检查配置目录。");
         }
         return;

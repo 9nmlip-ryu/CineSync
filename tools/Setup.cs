@@ -17,7 +17,7 @@ internal sealed class Setup : Form {
     readonly Label note = new Label();
     const string Product = Digest.Product;
     static string AvailableFolder(string parent) {
-        return Path.Combine(parent,"CineSync");
+        return Path.Combine(parent,Product.Contains("-beta.")?"CineSync Lab 141":"CineSync");
     }
     Setup() {
         Text = Product + "  ·  安装";
@@ -47,7 +47,12 @@ internal sealed class Setup : Form {
         note.Text = "已有版本和个人数据将保留。\n播放本地影片需要另外安装 PotPlayer。";
         Controls.Add(note);
         install.SetBounds(402, 194, 124, 40);
-        install.Text = "安装或修复";
+        EventHandler refresh = delegate {
+            try { install.Text = File.Exists(Path.Combine(folder.Text.Trim(),"app","CineSync.exe")) ? "安装新版" : "安装"; }
+            catch { install.Text = "安装"; }
+        };
+        folder.TextChanged += refresh;
+        refresh(null,EventArgs.Empty);
         install.Click += delegate {
             try {
                 Enabled = false;
@@ -55,13 +60,13 @@ internal sealed class Setup : Form {
                 note.Text = "正在校验和解压…";
                 note.Refresh();
                 var path = Path.GetFullPath(folder.Text.Trim());
-                if(HasContents(path)&&MessageBox.Show("仅升级或修复已有 CineSync 安装。请先退出客户端。继续？",Product,MessageBoxButtons.YesNo)!=DialogResult.Yes){
+                if(HasContents(path)&&MessageBox.Show("将升级已有 CineSync 安装。请先退出客户端。继续？",Product,MessageBoxButtons.YesNo)!=DialogResult.Yes){
                     Enabled=true;Cursor=Cursors.Default;return;
                 }
                 Extract(path);
                 if (shortcut.Checked) {
                     try {
-                        string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"CineSync.lnk");
+                        string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Product.Contains("-beta.")?"CineSync Lab 141.lnk":"CineSync.lnk");
                         InstallTree.Check(link);
                         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                         dynamic item = shell.CreateShortcut(link);
@@ -88,7 +93,15 @@ internal sealed class Setup : Form {
     }
     static void Extract(string target) {
         bool occupied=HasContents(target);
+        if(occupied && Product.Contains("-beta.") && !File.Exists(InstallTree.At(target,"docs/CineSync-Lab-141.txt")))
+            throw new IOException("测试版请选择空目录或同一测试版目录。");
         target=target.TrimEnd(Path.DirectorySeparatorChar);
+        if(occupied&&File.Exists(InstallTree.At(target,"app/CineSync.exe"))){
+            var info=FileVersionInfo.GetVersionInfo(InstallTree.At(target,"app/CineSync.exe"));
+            Version existing;
+            if(Version.TryParse(info.ProductVersion,out existing)&&existing>new Version(Digest.Version))
+                throw new IOException("当前版本较新，请使用最新版安装包。");
+        }
         bool legacy=occupied&&!File.Exists(InstallTree.At(target,InstallTree.Index))&&!Directory.Exists(InstallTree.At(target,".cinesync-rollback"));
         if(legacy&&(!File.Exists(InstallTree.At(target,"CineSync.exe"))||!File.Exists(InstallTree.At(target,"app/CineSync.exe"))))
             throw new IOException("此目录已有其他文件。请选择空目录或新的安装目录。");
@@ -117,7 +130,7 @@ internal sealed class Setup : Form {
                         throw new IOException("未找到启动器或主程序。");
                     InstallTree.Inventory(temp);
                     if(legacy)InstallTree.Adopt(target);
-                    InstallTree.Apply(target,temp,null,true,!occupied);
+                    InstallTree.Apply(target,temp,null,!occupied,!occupied);
                 } finally { if (Directory.Exists(temp)) Directory.Delete(temp,true); }
             }
         }

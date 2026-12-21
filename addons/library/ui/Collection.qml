@@ -170,6 +170,22 @@ Rectangle {
             DragBar { objectName:"downloadBar"; view:shelf; day:page.day }
             GridView {
             id: shelf
+            // Animate one viewport per entry. Progress and artwork changes never reset the clock.
+            property real arrival:1
+            property int firstShown:0
+            property bool entered:false
+            function reveal(){
+                if(!visible||entered||count===0||height<=0||width<=0)return
+                entered=true
+                firstShown=Math.max(0,indexAt(contentX+1,contentY+1))
+                if(!B.Theme.still)appear.restart()
+            }
+            onVisibleChanged:{if(!visible){entered=false;appear.stop();arrival=1}else Qt.callLater(reveal)}
+            onCountChanged:if(!entered)Qt.callLater(reveal)
+            onHeightChanged:if(!entered)Qt.callLater(reveal)
+            onWidthChanged:if(!entered)Qt.callLater(reveal)
+            onMovementStarted:{appear.stop();arrival=1}
+            NumberAnimation{id:appear;target:shelf;property:"arrival";from:0;to:1;duration:B.Theme.motion*2}
             anchors.fill:parent
             clip: true
             cellWidth: page.grid ? width / Math.max(1,Math.floor(width/156)) : width
@@ -194,6 +210,10 @@ Rectangle {
                 readonly property bool removed: history && !!row.deleted
                 width: shelf.cellWidth
                 height: shelf.cellHeight
+                readonly property int offset:index-shelf.firstShown
+                readonly property real shown:offset<0||offset>15?1:Math.max(0,Math.min(1,shelf.arrival*2-offset*.064))
+                opacity:.30+.70*shown
+                transform:Translate {y:6*(1-tile.shown)}
                 Rectangle {
                     id: card
                     anchors.fill: parent

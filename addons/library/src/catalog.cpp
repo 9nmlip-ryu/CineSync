@@ -64,7 +64,9 @@ static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=
     for (auto pos : {qint64(0),qMax<qint64>(0,size/2-32768),qMax<qint64>(0,size-65536)}) {
         if (pos==previous) continue;
         if (!fp.seek(pos)) return {};
-        hash.addData(fp.read(65536));
+        const auto block=fp.read(65536);
+        if(block.size()!=qMin<qint64>(65536,size-pos))return {};
+        hash.addData(block);
         previous=pos;
     }
     QString resolution,duration,tracks,report;
@@ -195,9 +197,10 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             lookup.bindValue(0,path);
             if (!lookup.exec()) return {{},lookup.lastError().text()};
             int id=0;
-            QVariantMap row;
+            QVariantMap row;QString previousSample;
             if (lookup.next()) {
                 id=lookup.value(0).toInt();
+                previousSample=QJsonDocument::fromJson(lookup.value(3).toByteArray()).object()["sample"].toString();
                 if (lookup.value(1).toLongLong()==fi.size() && lookup.value(2).toLongLong()==mtime)
                     row=QJsonDocument::fromJson(lookup.value(3).toByteArray()).object().toVariantMap();
             }
@@ -205,17 +208,33 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             const auto identity=fileStamp(path);
             const QString stamp=QString::number(identity.volume)+"/"+QString::number(identity.inode);
             if(row.contains("stamp")&&row["stamp"]!=stamp)row.clear();
+            const auto changed=fi.metadataChangeTime().toMSecsSinceEpoch();
+            if(changed&&row.value("changed").toLongLong()!=changed)row.clear();
             if(row.isEmpty())++result.inspected;else ++result.reused;
             if (row["labelVersion"].toInt()!=8||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
                 if(!row.contains("quality")||(!importing&&row["captionVersion"].toInt()!=1)){
                     row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;
+                    const QFileInfo after(path);
+                    if(after.size()!=fi.size()||after.lastModified().toMSecsSinceEpoch()!=mtime||
+                       after.metadataChangeTime().toMSecsSinceEpoch()!=changed||fileStamp(path)!=identity)continue;
                 }else{
                     // Refresh cached labels without reopening videos or changing media IDs.
                     const auto time=QRegularExpression(R"((\d+:\d+:\d+)$)").match(row["sub"].toString()).captured(1);
                     labelMovie(row,fi,parse,time);
                 }
+                if(id&&!previousSample.isEmpty()&&previousSample!=row["sample"].toString()){
+                    // Retain the old record and its numeric identity for history and undo.
+                    const QFileInfo after(path);
+                    if(after.size()!=fi.size()||after.lastModified().toMSecsSinceEpoch()!=mtime||fileStamp(path)!=identity)continue;
+                    q.prepare("UPDATE media SET path=? WHERE id=?");
+                    q.addBindValue("retired://"+QString::number(id));
+                    q.addBindValue(id);
+                    if(!q.exec())return {{},q.lastError().text()};
+                    id=0;
+                }
                 row["stamp"]=stamp;
+                row["changed"]=changed;
                 q.prepare("INSERT INTO media(path,bytes,modified,record) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET "
                           "bytes=excluded.bytes,modified=excluded.modified,record=excluded.record");
                 q.addBindValue(path);

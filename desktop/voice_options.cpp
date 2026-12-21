@@ -32,7 +32,7 @@ static void finish(QDialog &d,QFormLayout &l){
 void Voice::arrival(){
     if(target!=current()||(!targetName.isEmpty()&&channels.value(target)!=targetName)){
         guard=true;notice="频道已变，确认后才能发声";
-        if(target>=0&&channels.contains(target)&&(targetName.isEmpty()||targetName==channels.value(target)))changeChannel(target);
+        if(target>=0&&channels.contains(target)&&(targetName.isEmpty()||targetName==channels.value(target)))requestChannel(target);
         else restoreMic=false;
         return;
     }
@@ -45,7 +45,8 @@ void Voice::arrival(){
         }
     }
     pendingToken.clear();
-    pendingChannel=-1;guard=false;targetName=channels.value(target);
+    pendingChannel=-1;guard=false;targetName=channels.value(target);confirmedChannel=targetName;
+    confirmedId=target;confirmedPath=channelPath(target);
     if(joint.value("server").toString()==endpoint&&joint.value("channel",-1).toInt()==-1)
         config.setValue("joint",joint);
     else if(joint.value("server").toString()==endpoint&&joint.value("channel").toInt()==target&&joint.value("title")==targetName)
@@ -57,15 +58,37 @@ void Voice::arrival(){
         QTimer::singleShot(240,this,[this,now,stamp]{if(generation==now&&ticket==stamp&&!voiceTarget&&!guard&&current()==target)setMic(true);});
     }
 }
-void Voice::connectionDialog(QString address,int p,int channel,QString name){
-    QDialog box;box.setWindowTitle(address.isEmpty()?"添加语音服务器":"语音服务器");box.setMinimumWidth(448);QFormLayout l(&box);
+void Voice::editSyncServer(QString id,QString fallback,QObject *owner){
+    dialog.open(this,[this,id,fallback,who=QPointer<QObject>(owner),bound=bool(owner),stamp=generation]{
+        if((bound&&!who)||generation!=stamp||online()||socket||retry.isActive())return;
+        if(id.isEmpty()){
+            connectionDialog("",64738,-1,fallback,true,who.data());
+            return;
+        }
+        const auto prefix="profiles/"+id+"/";
+        const auto address=config.value(prefix+"server").toString();
+        const int p=config.value(prefix+"port",64738).toInt();
+        if(address.isEmpty()||id!=profileKey(address,p))return;
+        const auto user=config.value(prefix+"name").toString();
+        connectionDialog(address,p,-1,user.isEmpty()?fallback:user,true,who.data());
+    });
+}
+void Voice::connectionDialog(QString address,int p,int channel,QString name,bool sync,QObject *owner){
+    const QPointer<QObject> who(owner);
+    const auto stamp=generation;
+    auto canSync=[&]{return (!owner||who)&&generation==stamp&&!online()&&!socket&&!retry.isActive();};
+    QDialog box;
+    if(sync)box.setWindowTitle(address.isEmpty()?"添加 Mumble 服务器":"Mumble 服务器");
+    else box.setWindowTitle(address.isEmpty()?"添加语音服务器":"语音服务器");
+    box.setMinimumWidth(448);QFormLayout l(&box);
     l.setContentsMargins(20,20,20,20);l.setVerticalSpacing(12);l.setHorizontalSpacing(8);
     auto hostField=new QLineEdit(address);auto nickField=new QLineEdit(name);
     auto secret=new QLineEdit;secret->setEchoMode(QLineEdit::Password);auto portField=new QSpinBox;
     portField->setRange(1,65535);portField->setValue(p);
     secret->setPlaceholderText("可选，仅本次连接使用");
     hostField->setMaxLength(255);nickField->setMaxLength(64);secret->setMaxLength(255);
-    auto key="profiles/"+profileKey(address,p)+"/";
+    const auto oldKey=profileKey(address,p);
+    auto key="profiles/"+oldKey+"/";
     auto title=new QLineEdit(config.value(key+"title").toString());title->setMaxLength(80);
     auto privateBox=new QCheckBox("私人观影服务器");privateBox->setChecked(config.value(key+"private").toBool());
     auto tcp=new QCheckBox("强制使用 TCP 语音");tcp->setChecked(config.value(key+"tcp").toBool());
@@ -74,6 +97,23 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
     l.addRow("昵称",nickField);l.addRow("密码",secret);
     auto remember=new QCheckBox("在此设备记住密码（连接成功后）");
     l.addRow(remember);
+    bool original=sync&&!address.isEmpty();
+    auto detach=[&]{
+        original=false;
+        secret->clear();remember->setChecked(false);
+        secret->setPlaceholderText("可选，仅本次连接使用");
+    };
+    if(sync){
+        if(original&&syncPreference(oldKey).value("hasPassword").toBool()){
+            connect(remember,&QCheckBox::toggled,&box,[&](bool checked){
+                secret->setPlaceholderText(checked&&original?"密码已保存，留空使用":"可选，仅本次连接使用");
+            });
+            remember->setChecked(true);
+        }
+        connect(hostField,&QLineEdit::textEdited,&box,detach);
+        connect(nickField,&QLineEdit::textEdited,&box,detach);
+        connect(portField,&QSpinBox::valueChanged,&box,detach);
+    }
     l.addRow(privateBox);l.addRow(tcp);
     l.addRow("频道 ID",channelField);l.setRowVisible(channelField,channel>=0);
     auto identities=new QHBoxLayout;identities->setSpacing(9);
@@ -86,7 +126,9 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
             if(text=="导出身份"&&!config.contains("identity/"+id)){
                 QMessageBox::information(&box,"语音身份","请先连接该服务器或导入已有身份。");return;
             }
+            const auto before=sync?config.value("identity/"+id).toByteArray():QByteArray{};
             manageIdentity(id,text);
+            if(sync&&before!=config.value("identity/"+id).toByteArray())detach();
         });
     }
     l.addRow(identities);
@@ -108,15 +150,23 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
     bool saveOnly=false;
     auto submit=[&](bool only){
         if(hostField->text().trimmed().isEmpty()){hostField->setFocus();return;}
+        if(sync&&hostField->text().contains("://")){
+            QMessageBox::information(&box,"Mumble 服务器","请填写服务器地址。频道链接请使用临时连接。");
+            hostField->setFocus();return;
+        }
         if(nickField->text().trimmed().isEmpty()){nickField->setFocus();return;}
         saveOnly=only;box.accept();
     };
     connect(save,&QPushButton::clicked,&box,[&]{submit(true);});
     connect(join,&QPushButton::clicked,&box,[&]{submit(false);});
     if(!box.exec())return;
+    if(sync&&!canSync())return;
     if(!saveOnly&&socket&&QMessageBox::question(nullptr,"切换连接","断开当前语音并连接所选入口？")!=QMessageBox::Yes)return;
     auto newKey=profileKey(hostField->text().trimmed(),portField->value());
-    auto oldKey=profileKey(address,p);
+    // Match against the profile BEFORE saving new fields. A changed endpoint
+    // or nickname must not silently select another account's credentials.
+    const auto profile=original&&matchesProfile(oldKey,hostField->text().trimmed(),portField->value(),nickField->text().trimmed())
+        ?oldKey:QString();
     if(!address.isEmpty()&&newKey!=oldKey&&config.contains("identity/"+oldKey)&&!config.contains("identity/"+newKey)&&
         QMessageBox::question(nullptr,"服务器身份","这个地址是原服务器的另一个入口吗？确认沿用身份，选择否使用独立身份。",QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes)
         config.setValue("identity/"+newKey,config.value("identity/"+oldKey));
@@ -127,6 +177,14 @@ void Voice::connectionDialog(QString address,int p,int channel,QString name){
     config.setValue(prefix+"port",portField->value());config.setValue(prefix+"name",nickField->text().trimmed());
     emit profilesChanged();
     if(saveOnly)return;
+    if(sync){
+        if(!canSync())return;
+        const auto choice=profile.isEmpty()?QVariantMap{}:config.value(prefix+"syncChannel").toMap();
+        const auto dest=hostField->text().trimmed(),user=nickField->text().trimmed();
+        emit syncServerRequested(profile,dest,portField->value(),user,choice,who.data());
+        if(canSync())enterSync(dest,portField->value(),user,secret->text(),profile,remember->isChecked(),choice);
+        return;
+    }
     enter(hostField->text(),portField->value(),nickField->text(),secret->text());
     credentialChoice(!address.isEmpty()&&oldKey==newKey?oldKey:QString(),remember->isChecked());
     target=channelField->value();
@@ -230,7 +288,8 @@ void Voice::userConfig(int id){
     user.ignored=memberPreference("ignore",id).toBool();
     user.friendMark=memberPreference("friend",id).toBool();
     user.note=memberPreference("note",id).toString();
-    int volume=user.muted?0:memberPreference("people",id,100).toInt();
+    user.preferredVolume=memberPreference("people",id,100).toInt();
+    int volume=user.muted?0:user.preferredVolume;
     const auto me=users.value(session);
     if(user.channel!=current()&&me.listening.contains(user.channel))
         volume=qRound(volume*me.factors.value(user.channel,1));
@@ -441,15 +500,32 @@ void Voice::joinChoice(QVariantMap profile,QVariantMap choice,QString fallback,Q
     if(!profile.value("invited").toBool())credentialChoice(profile.value("id").toString(),false);
     if(channel>=0)targetName=title;
 }
+void Voice::saveSyncPreference(){
+    if(!online()||previewing||!socket||guard||pendingChannel>=0||!channels.contains(current()))return;
+    const auto prefix="profiles/"+endpoint+"/";
+    if(!config.contains(prefix+"server"))return;
+    config.setValue("syncServer",endpoint);
+    const auto path=channelPath(current());
+    if(!path.isEmpty()&&!metadata.value(current()).temporary){
+        const QVariantMap choice{{"id",current()},{"name",channels.value(current())},{"path",path}};
+        config.setValue(prefix+"syncChannel",choice);
+    }
+    config.sync();
+    if(config.status()!=QSettings::NoError)emit event("未能保存同步频道，请检查配置目录");
+    emit profilesChanged();
+}
 QVariantList Voice::profiles(){
     QVariantList list;
+    const auto syncRecent=config.value("syncServer").toString();
+    const auto recent=profileKey(config.value("server").toString(),config.value("port",64738).toInt());
     config.beginGroup("profiles");const auto ids=config.childGroups();config.endGroup();
     for(const auto &id:ids){
         const auto k="profiles/"+id+"/";
         auto address=config.value(k+"server").toString();
         auto title=config.value(k+"title").toString();
         if(!address.isEmpty())list<<QVariantMap{{"id",id},
-            {"recent",id==profileKey(config.value("server").toString(),config.value("port",64738).toInt())},
+            {"recent",id==recent},{"syncRecent",id==syncRecent},
+            {"syncLastChannel",config.value(k+"syncChannel").toMap().value("name").toString()},
             {"lastChannel",config.value(k+"lastChannel").toString()},{"title",title.isEmpty()?address:title},
             {"address",address},{"nick",config.value(k+"name").toString()},{"channels",config.value(k+"channels").toList()},{"port",config.value(k+"port",64738)}};
     }
@@ -468,6 +544,7 @@ void Voice::serverAction(QString op,QString id){
         if(op=="identity"){manageIdentity(id);return;}
         if(op=="remove"){
             if(QMessageBox::question(nullptr,"移除","移除此入口并保留身份备份？")==QMessageBox::Yes){
+                if(config.value("syncServer").toString()==id)config.remove("syncServer");
                 config.remove(k.chopped(1));emit profilesChanged();
             }
             return;

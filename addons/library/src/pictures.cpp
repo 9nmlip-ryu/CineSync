@@ -80,7 +80,7 @@ void Library::refreshPictures(){
     for(auto it=pictures.begin();it!=pictures.end();){
         if(it.key().startsWith("search/"))++it;
         else{
-            previous[it.key()]=it.value().toMap()["identityStamp"].toString();
+            previous[it.key()]=it.value().toMap()["ownerStamp"].toString();
             it=pictures.erase(it);
         }
     }
@@ -144,8 +144,12 @@ void Library::refreshPictures(){
         const auto stamp=pathKey("art-v2|"+key+"|"+r["category"].toString()+"|"+r["year"].toString()+
                                  "|"+ids.join(",")+"|"+r["work"].toString());
         entry["identityStamp"]=stamp;
-        if(previous.value(key)!=stamp){
+        const auto owner=stamp+"/"+r["ident"].toString()+"/"+r["sample"].toString();
+        entry["ownerStamp"]=owner;
+        entry["needsRegion"]=r["countries"].toStringList().isEmpty()&&prefs.value("verifiedAreas/"+stamp).toStringList().isEmpty();
+        if(previous.value(key)!=owner){
             lookedUp.remove("online/"+key);
+            lookedUp.remove("thumb/"+key);
             artQueue.remove(key);
         }
         for(QString kind:{"poster","banner","logo","thumb"}){
@@ -162,9 +166,9 @@ void Library::refreshPictures(){
         if(!entry.contains("thumb")&&!entry.contains("banner")&&r["bytes"].toLongLong()>1024&&!lookedUp.contains("thumb/"+key)&&count++<120){
             lookedUp<<"thumb/"+key;
             auto w=new QFutureWatcher<QByteArray>(this);
-            connect(w,&QFutureWatcher<QByteArray>::finished,this,[this,w,key]{
+            connect(w,&QFutureWatcher<QByteArray>::finished,this,[this,w,key,owner]{
                 auto data=w->result();w->deleteLater();
-                if(!data.isEmpty())storeImage(key,"thumb",data,false);
+                if(!quitting&&!draining&&!data.isEmpty()&&pictures.value(key).toMap()["ownerStamp"]==owner)storeImage(key,"thumb",data,false);
             });
             w->setFuture(QtConcurrent::run(&thumbs,thumbnail,r["path"].toString()));
         }
@@ -173,7 +177,7 @@ void Library::refreshPictures(){
         queueArtwork(key,name,year,anime,series,r["autoId"].toString());
         if(artQueue.contains(key)){
             auto &q=artQueue[key];
-            q["ids"]=ids;q["stamp"]=stamp;
+            q["ids"]=ids;q["stamp"]=stamp;q["owner"]=owner;
             q["aliases"]=r["aliases"].toStringList()<<r["autoOriginal"].toString()<<r["displayTitle"].toString();
             q["known"]=!r["nfoOriginal"].toString().isEmpty()||(!series&&!Titles::filmNames(name,year).isEmpty());
         }

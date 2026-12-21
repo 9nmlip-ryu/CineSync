@@ -15,6 +15,16 @@ static int queueTest(const QString &worker){
     auto budget=transferBudgets(prefs,jobs,false);
     CHECK(budget[1]["down"]==100*1024&&budget[2]["down"]==800*1024);
     CHECK(budget[1]["up"]==5*1024&&budget[2]["up"].toInt()+budget[3]["up"].toInt()==115*1024);
+    auto measured=jobs;
+    measured[1].remove("downCap");
+    measured[2]["idleSeconds"]=24;
+    measured[1]["speed"]=80000;
+    budget=transferBudgets(prefs,measured,false);
+    CHECK(budget[1]["down"].toInt()>budget[2]["down"].toInt()&&budget[2]["down"].toInt()>0);
+    CHECK(budget[1]["down"].toInt()+budget[2]["down"].toInt()==900*1024);
+    measured[1]["speed"]=0;
+    budget=transferBudgets(prefs,measured,false);
+    CHECK(budget[1]["down"]==450*1024&&budget[2]["down"]==450*1024);
     budget=transferBudgets(prefs,jobs,true);
     CHECK(budget[1]["down"]==100*1024&&budget[2]["down"]==100*1024);
     CHECK(budget[2]["up"].toInt()+budget[3]["up"].toInt()==25*1024);
@@ -30,6 +40,7 @@ static int queueTest(const QString &worker){
         CHECK(QDir().mkpath(cfg(id))&&QDir().mkpath(stage(id)));
         QJsonObject job{{"id",id},{"path",stage(id)},{"name",QString("离线任务 %1").arg(id)},
                         {"offline",true},{"testTimeout",120}};
+        if(id==41)job["verify"]=QJsonValue::Null;
         if(id==44)job["owner"]="wrong-folder";
         CHECK(writeFile(cfg(id)+"/job.json",QJsonDocument(job).toJson()));
         CHECK(writeFile(cfg(id)+"/magnet.txt","magnet:?xt=urn:btih:"+QByteArray::number(id).rightJustified(40,'0')));
@@ -62,7 +73,9 @@ static int queueTest(const QString &worker){
         CHECK(QTest::qWaitFor([&]{return status(desk)["active"]==0;},6500));
         CHECK(rank(41)==1&&rank(46)==6&&!status(desk)["paused"].toBool()&&lamp().isEmpty());
         desk.setForeground(true);
-        CHECK(QTest::qWaitFor([&]{return started(41);},6000));
+        const bool resumed=QTest::qWaitFor([&]{return started(41);},6000);
+        if(!resumed)qInfo()<<"resume state"<<row(desk,41)<<status(desk)<<desk.status();
+        CHECK(resumed);
         desk.preference("policy/backgroundTransfers",true);
         desk.setRunMode("tasks");desk.setForeground(false);
         CHECK(status(desk)["active"]==1);

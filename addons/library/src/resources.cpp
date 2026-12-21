@@ -5,6 +5,8 @@
 #include "download_source.h"
 #include <QXmlStreamReader>
 #include <QNetworkReply>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QTemporaryDir>
@@ -175,13 +177,16 @@ QNetworkReply *Library::fetch(const QUrl &url,int limit,std::function<void(QByte
 }
 void Library::cancelSearch(){
     ++generation;
+    ++torrentTicket; // invalidate first: abort() can synchronously emit finished()
+    const bool fetching=!fetchingTorrents.isEmpty();
+    fetchingTorrents.clear();
     searchRefresh.stop();
-    if(awaiting){awaiting=0;emit railActivityChanged();}
+    if(awaiting||fetching){awaiting=0;emit railActivityChanged();}
     focusedArt.clear();
     artQueue.removeIf([](auto it){return it.key().startsWith("search/");});
     const auto requests=network->findChildren<QNetworkReply*>();
     for(auto request:requests)
-        if(request->property("resourceSearch").toBool()&&request->isRunning())request->abort();
+        if((request->property("resourceSearch").toBool()||request->property("torrentAttachment").toBool())&&request->isRunning())request->abort();
 }
 struct Library::SearchBatch {
     MovieSearch::Query query;
@@ -364,42 +369,59 @@ void Library::request(const QString &op,const QString &value,int index){
     if(op!="get"||source.isEmpty()||!enabled())return;
     const auto title=row["title"].toString();
     auto urls=row.value("attachments").toStringList();
-    if(urls.isEmpty()&&source.startsWith("magnet:?")){
-        // A new provider response can replace the clicked search delegate
-        // while the initial media directory picker is open.
-        QTimer::singleShot(0,this,[this,source,title]{if(!quitting)addJob(true,source,title);});
-        return;
-    }
-    if(urls.isEmpty())urls<<source;
     auto id=download::identity(source);
     if(id.isEmpty())id=source;
     if(fetchingTorrents.contains(id)){emit toast("正在获取种子文件",false);return;}
+    const int ticket=torrentTicket;
     fetchingTorrents.insert(id);emit railActivityChanged();
+    if(ticket!=torrentTicket)return;
+    if(urls.isEmpty()&&source.startsWith("magnet:?")){
+        QTimer::singleShot(0,this,[this,id,source,title,ticket]{
+            if(ticket!=torrentTicket)return;
+            addJob(true,source,title,{},{},ticket);
+            if(ticket==torrentTicket){fetchingTorrents.remove(id);emit railActivityChanged();}
+        });
+        return;
+    }
+    if(urls.isEmpty())urls<<source;
     emit toast("正在获取种子文件",true);
-    tryTorrent(urls,source,title);
+    if(ticket==torrentTicket)tryTorrent(urls,source,title);
 }
 
 void Library::tryTorrent(QStringList urls,QString source,QString title){
-    const auto url=QUrl(urls.takeFirst());
-    auto reply=fetch(url,16*1024*1024,[this,title,source,urls](QByteArray body,QString error){
-        if(quitting)return;
-        const auto expected=download::identity(source);
-        auto actual=download::torrentId(body);
-        if(!urls.isEmpty()&&(!error.isEmpty()||actual.isEmpty()||actual!=expected)){
-            tryTorrent(urls,source,title);return;
-        }
-        fetchingTorrents.remove(expected.isEmpty()?source:expected);emit railActivityChanged();
-        if(!expected.isEmpty()&&(!error.isEmpty()||actual!=expected)){
-            emit toast("种子附件不可用或校验不符，已改用原磁力链接",false);
-            addJob(true,source,title);return;
-        }
-        QTemporaryDir tmp;QFile file(tmp.filePath("CineSync.torrent"));
-        if(!error.isEmpty()||actual.isEmpty()||!tmp.isValid()||
-           !file.open(QFile::WriteOnly|QFile::NewOnly)||file.write(body)!=body.size()){
-            QMessageBox::warning(nullptr,"下载管理","无法获取有效种子 "+error);return;
-        }
-        file.close();addJob(false,file.fileName(),title);
-    });
-    // An unresponsive mirror must not stall the fallback to the next one.
-    QTimer::singleShot(5000,reply,[reply]{if(reply->isRunning())reply->abort();});
+    const auto expected=download::identity(source);
+    urls.removeDuplicates();
+    urls=urls.mid(0,expected.isEmpty()?1:3);
+    struct Race{int pending;QList<QPointer<QNetworkReply>> requests;};
+    auto race=std::make_shared<Race>(Race{int(urls.size()),{}});
+    const int ticket=torrentTicket;
+    for(const auto &address:urls){
+        auto reply=fetch(QUrl(address),16*1024*1024,[this,title,source,expected,ticket,race](QByteArray body,QString error){
+            if(quitting||draining||ticket!=torrentTicket||!race->pending)return;
+            const auto actual=download::torrentId(body);
+            const bool valid=error.isEmpty()&&!actual.isEmpty()&&(expected.isEmpty()||actual==expected);
+            if(--race->pending&&!valid)return;
+            race->pending=0;
+            const auto cleanup=qScopeGuard([&]{
+                if(ticket!=torrentTicket)return;
+                fetchingTorrents.remove(expected.isEmpty()?source:expected);
+                emit railActivityChanged();
+            });
+            for(const auto &other:std::as_const(race->requests))
+                if(other&&other->isRunning())other->abort();
+            if(ticket!=torrentTicket)return;
+            if(!expected.isEmpty()&&!valid){
+                emit toast("种子附件不可用或校验不符，已改用原磁力链接",false);
+                addJob(true,source,title,{},{},ticket);return;
+            }
+            QTemporaryDir tmp;QFile file(tmp.filePath("CineSync.torrent"));
+            if(!valid||!tmp.isValid()||!file.open(QFile::WriteOnly|QFile::NewOnly)||file.write(body)!=body.size()){
+                QMessageBox::warning(nullptr,"下载管理","无法获取有效种子 "+error);return;
+            }
+            file.close();addJob(false,file.fileName(),title,{},source,ticket);
+        });
+        race->requests.append(reply);
+        reply->setProperty("torrentAttachment",true);
+        QTimer::singleShot(5000,reply,[reply]{if(reply->isRunning())reply->abort();});
+    }
 }

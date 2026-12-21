@@ -272,6 +272,21 @@ int main(int argc,char **argv){
         ENSURE(call(batch)["count"]==2);
         batch["total"]=1;batch["season"]=1;ENSURE(!call(batch)["ok"].toBool());
         batch["season"]=2;ENSURE(call(batch)["count"]==2);
+        auto extraOne=part(1),extraTwo=part(2);
+        extraOne["extra"]=true;extraTwo["extra"]=true;
+        batch["items"]=QJsonArray{extraOne,extraTwo};ENSURE(call(batch)["count"]==2);
+        QStringList pieces;
+        for(const auto &v:web.property("homeRows").toList())if(v.toMap()["ident"].toInt()==bid)
+            for(const auto &p:v.toMap()["parts"].toList())pieces<<p.toMap()["sourceId"].toString();
+        const auto back=yesterday.toString(Qt::ISODate);
+        ENSURE(pieces.size()==2&&!pieces[0].isEmpty()&&pieces[0]!=pieces[1]);
+        ENSURE(journal->backdate(back,bid,"",pieces[0]).isEmpty()&&journal->backdate(back,bid,"",pieces[1]).isEmpty());
+        ENSURE(!journal->backdate(back,bid,"",pieces[1]).isEmpty()&&!journal->backdate(back,bid,"","missing").isEmpty());
+        ENSURE(journal->webDone(bid,0,pieces[0])&&journal->webDone(bid,0,pieces[1]));
+        ENSURE(journal->setWatchDone(back,bid,"",false,pieces[1]));
+        ENSURE(journal->webDone(bid,0,pieces[0])&&!journal->webDone(bid,0,pieces[1]));
+        ENSURE(journal->removeWatch(back,bid,"",pieces[0])&&journal->removeWatch(back,bid,"",pieces[1]));
+        batch["items"]=QJsonArray{part(1),part(2)};ENSURE(call(batch)["count"]==2);
         QJsonObject played{{"op","viewed"},{"key",bk},{"id",bid},{"url",base+"?p=2"},{"episode","S2E1"}};
         ENSURE(!call(played)["ok"].toBool());played["episode"]="S2E2";
         ENSURE(call(played)["ok"].toBool()&&journal->webDone(bid,20002));
@@ -451,6 +466,22 @@ int main(int argc,char **argv){
     ENSURE(!desk.setKey(1,Qt::Key_F9,Qt::ControlModifier));
     ENSURE(desk.setKey(0,0,0));
     ENSURE(!win->property("libraryOpen").toBool()&&!win->findChild<QQuickItem*>("library"));
+    // The workspace card is loaded from its DLL resources, independently of
+    // the full library page. Removing it must not clear the active workspace.
+    ENSURE(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
+    ENSURE(QTest::qWaitFor([&]{return find("libraryModuleCard")&&find("libraryModuleCard")->isVisible();},1500));
+    auto setCard=[&](bool show){
+        return QMetaObject::invokeMethod(win,"setHomeCard",Q_ARG(QVariant,QVariant("addon:library")),Q_ARG(QVariant,QVariant(show)));
+    };
+    QPointer<QQuickItem> previousCard=find("libraryModuleCard");
+    ENSURE(previousCard->property("provider").value<QObject*>()==&media);
+    ENSURE(setCard(false));
+    ENSURE(QTest::qWaitFor([&]{return !previousCard&&!find("homeCell-addon:library");},1200));
+    ENSURE(desk.workspace()==&media&&item("libraryTab")->isVisible()&&!find("homeButton-addon:library"));
+    ENSURE(setCard(true));
+    ENSURE(QTest::qWaitFor([&]{return find("libraryModuleCard")&&find("libraryModuleCard")->width()>0;},1200));
+    ENSURE(!win->property("libraryOpen").toBool()&&!find("library"));
+    qInfo()<<"PASS workspace home card unmount and restore";
     // Reading the sidebar must not create a workspace view. A fresh scan
     // appears as an active task and the icon goes away once scanning ends.
     auto railLight=item("activity-@0");
@@ -786,6 +817,21 @@ int main(int argc,char **argv){
     auto options=item("optionsPage");
     ENSURE(options->isVisible()&&win->property("settingsShown").toBool()&&item("settingsButton")->property("selected").toBool());
     {
+        QTest::qWait(200);
+        auto query=item("settingsSearch");
+        ENSURE(query);
+        query->forceActiveFocus();query->setProperty("text","海报设置");
+        QTest::qWait(160);QTest::keyClick(win,Qt::Key_Return);
+        ENSURE(QTest::qWaitFor([&]{
+            auto area=item("settingsContent"),marker=item("settingsHighlight");
+            if(!area||!marker||options->property("page").toInt()!=12||marker->height()<=0)return false;
+            const auto top=marker->y()-area->property("contentY").toReal();
+            return top>=0&&top+marker->height()<=area->height()+1;
+        },1500));
+        if(app.arguments().contains("--snapshot"))win->grabWindow().save("poster-setting.png");
+        ENSURE(QMetaObject::invokeMethod(options,"go",Q_ARG(QVariant,QVariant(0))));
+    }
+    {
         QTest::qWait(180);
         win->resize(1340,1020);QTest::qWait(200);
         click(item("openPalette"));ENSURE(item("colorMode2")->isVisible());
@@ -955,7 +1001,7 @@ int main(int argc,char **argv){
     ENSURE(item("roomMethod")->isVisible());
     item("roomMethod")->setProperty("currentIndex",5);
     QTest::qWait(100);
-    ENSURE(item("syncHost")->isVisible()&&!item("joinVoice")->isVisible());
+    ENSURE(item("recentSyncServer")->isVisible()&&item("temporarySyncServer")->isVisible()&&!item("joinVoice")->isVisible());
     QMetaObject::invokeMethod(win,"resizePanel");
     QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(100);
     bool syncFields=false;
@@ -965,7 +1011,7 @@ int main(int argc,char **argv){
         ENSURE(item("roomMethod"));
         item("roomMethod")->setProperty("currentIndex",5);
         QTest::qWait(100);
-        syncFields=item("syncHost")&&item("syncHost")->isVisible()&&!item("joinVoice")->isVisible();
+        syncFields=item("recentSyncServer")->isVisible()&&item("addSyncServer")->isVisible()&&!item("joinVoice")->isVisible();
         win=previous;window->close();
     }
     ENSURE(syncFields&&!desk.voice.online()&&!desk.room.connected());

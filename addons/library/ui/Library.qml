@@ -57,7 +57,8 @@ Rectangle {
         }
     }
     LibraryCaptions {id:captionPopup;service:page.captions}
-    Tracking {id:trackingPopup;service:page.provider&&page.provider.tracking?page.provider.tracking:null}
+    Tracking {id:trackingPopup;service:page.provider&&page.provider.tracking?page.provider.tracking:null
+        onBrowseLocal:{close();page.switchPage(1);page.home=true}}
     property string chosen:""
     property int seasonId:-1
     property int fileId:0
@@ -160,6 +161,20 @@ Rectangle {
         fileId=id
         const key=chosen
         Qt.callLater(function(){if(page.chosen===key&&page.work?.files.some(f=>f.ident===id))page.request(scope,key,id)})
+    }
+    function openFromHome(section){
+        if(section==="downloads"){
+            if(downloadEnabled)switchPage(2)
+            else provider.toast("下载管理不可用，请在设置 › 影视库开启资源搜索与下载",false)
+            return
+        }
+        if(section==="track"&&!canTrack){
+            provider.toast("管理追番需要搜索与下载功能，请检查影视库设置",false);return
+        }
+        if(!diary){provider.toast("观看记录不可用，请检查影视库模组",false);return}
+        switchPage(3)
+        if(section==="history"&&calendarLoader.item)calendarLoader.item.showLog()
+        if(section==="track"&&canTrack)trackingPopup.present(0)
     }
     function play() {if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
     component Label: Text {
@@ -330,6 +345,7 @@ Rectangle {
         }
         Loader {
             // Built only while shown: the month is computed from the whole library.
+            id:calendarLoader
             Layout.fillWidth:true;Layout.fillHeight:true;visible:active
             active:page.calendar&&!page.online&&!page.downloading
             sourceComponent:Calendar {
@@ -377,6 +393,22 @@ Rectangle {
                         Layout.fillWidth:true;Layout.fillHeight:true
                         GridView {
                             id:shelf;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
+                            // Animate one viewport per entry. Progress and artwork changes never reset the clock.
+                            property real arrival:1
+                            property int firstShown:0
+                            property bool entered:false
+                            function reveal(){
+                                if(!visible||entered||count===0||height<=0||width<=0)return
+                                entered=true
+                                firstShown=Math.max(0,indexAt(contentX+1,contentY+1))
+                                if(!B.Theme.still)appear.restart()
+                            }
+                            onVisibleChanged:{if(!visible){entered=false;appear.stop();arrival=1}else Qt.callLater(reveal)}
+                            onCountChanged:if(!entered)Qt.callLater(reveal)
+                            onHeightChanged:if(!entered)Qt.callLater(reveal)
+                            onWidthChanged:if(!entered)Qt.callLater(reveal)
+                            onMovementStarted:{appear.stop();arrival=1}
+                            NumberAnimation{id:appear;target:shelf;property:"arrival";from:0;to:1;duration:B.Theme.motion*2}
                             activeFocusOnTab:true
                             Keys.onPressed:e=>{
                                 const w=page.items[currentIndex];if(!w)return
@@ -393,14 +425,21 @@ Rectangle {
                                 id:tile;required property string rowKey;required property int index
                                 readonly property var modelData:posterRows.byKey[rowKey]||{id:"",title:"",hue:0,caption:"",meta:"",favorite:false}
                                 objectName:"tile"+index;width:shelf.cellWidth;height:shelf.cellHeight
+                                readonly property int offset:index-shelf.firstShown
+                                readonly property real shown:offset<0||offset>15?1:Math.max(0,Math.min(1,shelf.arrival*2-offset*.064))
+                                opacity:.30+.70*shown
+                                transform:Translate {y:6*(1-tile.shown)}
                                 Rectangle {
                                     anchors.fill:parent;anchors.rightMargin:14;anchors.bottomMargin:page.posters?12:6;radius:10
                                     readonly property bool chosen:tile.modelData.id===page.chosen
                                     color:!page.posters&&chosen?page.active:hover.containsMouse&&!page.posters?page.line:page.posters?"transparent":page.panel
                                     Behavior on color {ColorAnimation {duration:B.Theme.fast}}
-                                    Art {id:cover;work:page.currentArt(tile.modelData);x:page.posters?0:8;y:page.posters?0:6;width:page.posters?parent.width:38;height:page.posters?parent.height-46:parent.height-12}
+                                    Art {id:cover
+                                        transform:Translate {y:page.posters&&hover.containsMouse?-2:0;Behavior on y {NumberAnimation {duration:B.Theme.fast}}}
+                                        work:page.currentArt(tile.modelData);x:page.posters?0:8;y:page.posters?0:6;width:page.posters?parent.width:38;height:page.posters?parent.height-46:parent.height-12}
                                     Rectangle {
-                                        visible:page.posters&&(parent.chosen||hover.containsMouse);width:cover.width;height:cover.height;radius:4
+                                        visible:page.posters&&(parent.chosen||hover.containsMouse);transform:Translate {y:hover.containsMouse?-2:0;Behavior on y {NumberAnimation {duration:B.Theme.fast}}}
+                                        width:cover.width;height:cover.height;radius:4
                                         color:"transparent";border.width:2;border.color:parent.chosen?page.accent:"#80ffffff"
                                     }
                                     Rectangle {
@@ -433,7 +472,9 @@ Rectangle {
                         Column {
                             anchors.centerIn:parent;visible:!page.workCount;spacing:12
                             Label {anchors.horizontalCenter:parent.horizontalCenter;text:query.text||page.filterName!=="全部影片"?"没有匹配的作品":"还没有作品";font.pixelSize:20;font.bold:true}
-                            Btn {anchors.horizontalCenter:parent.horizontalCenter;label:query.text?"清除搜索":"＋ 添加目录";onGo:query.text?query.clear():page.action("add",0)}
+                            Btn {anchors.horizontalCenter:parent.horizontalCenter
+                                label:query.text?"清除搜索":page.filterName!=="全部影片"?"清除筛选":"＋ 添加目录"
+                                onGo:if(query.text)query.clear();else if(page.filterName!=="全部影片")page.action("clearFilter",0);else page.action("add",0)}
                         }
                     }
                 Label {Layout.fillWidth:true;Layout.bottomMargin:8;font.pixelSize:12;color:page.dim;text:page.summary+(page.status?"    ·    "+page.status:"")}
@@ -501,7 +542,12 @@ Rectangle {
                     ColumnLayout {
                         id:localDetail
                         anchors.fill:parent;spacing:0
-                        NumberAnimation {id:workFade;target:localDetail;property:"opacity";from:.76;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+                        transform:Translate {id:detailMove}
+                        ParallelAnimation {
+                            id:workFade
+                            NumberAnimation {target:localDetail;property:"opacity";from:.76;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+                            NumberAnimation {target:detailMove;property:"x";from:6;to:0;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+                        }
                         Connections {target:page;function onChosenChanged(){if(page.visible&&page.chosen&&!B.Theme.still)workFade.restart()}}
                         Art {
                             Layout.fillWidth:true;Layout.preferredHeight:Math.max(98,Math.min(220,page.height*.295))

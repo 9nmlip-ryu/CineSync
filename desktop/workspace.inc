@@ -1,11 +1,68 @@
 // Included by the production manager and its isolated fixture build.
 namespace {
 QString packageKey(const QString &id){return "packages/"+id+"/";}
-bool verifiedTree(const QString &dir,const QJsonObject &doc,QList<void*> &pins){
-    QSet<QString> expected{"package.json"};
+bool verifiedTree(const QString &dir,const QJsonObject &doc,QList<void*> &pins,bool partial=false);
+// Only queue digests evicted from the signed workspace's rollback slot.
+// Never scan unrelated package folders to discover cleanup candidates.
+void retirePrevious(QSettings &settings,const QString &key){
+    if(key!=packageKey("library"))return;
+    const auto hash=settings.value(key+"previous").toString();
+    if(hashId(hash))settings.setValue("retiredLibrary/"+hash,true);
+}
+void prunePrevious(QSettings &settings,const QString &base,const QString &mounted){
+    const auto key=packageKey("library");
+    if(settings.status()!=QSettings::NoError||!local(base,true)||!hashId(mounted)||
+       settings.value(key+"current")!=mounted||settings.contains(key+"loading")||
+       settings.contains(key+"fault")||settings.contains(key+"staged"))return;
+    const auto old=settings.value(key+"previous").toString();
+    if(!hashId(old))return;
+    const auto previous=authenticate(headerAt(base+"/"+old));
+    if(!hashId(old)||old==mounted||previous["id"]!="library")return;
+    settings.beginGroup("retiredLibrary");const auto queue=settings.childKeys();settings.endGroup();
+    for(const auto &hash:queue){
+        if(!hashId(hash)||hash==old||hash==mounted||hash==settings.value(key+"skipped").toString())continue;
+        const auto original=base+"/"+hash, parked=original+".retiring";
+        const bool resuming=local(parked,true);
+        if(resuming&&QFileInfo::exists(original))continue;
+        const auto dir=resuming?parked:original;
+        if(!local(dir,true))continue;
+        // Only a queued digest can have an interrupted retirement. With
+        // the header already gone the sole safe operation is an empty rmdir.
+        if(resuming&&!QFileInfo::exists(dir+"/package.json")){
+            if(QDir().rmdir(dir))settings.remove("retiredLibrary/"+hash);
+            continue;
+        }
+        const auto header=headerAt(dir);
+        const auto doc=authenticate(header);
+        if(sha(header)!=hash||doc["id"]!="library"||doc["api"].toInt()!=2||
+           doc["serial"].toInteger()>=previous["serial"].toInteger())continue;
+        QList<void*> locks;
+        const bool ok=verifiedTree(dir,doc,locks,resuming);
+        for(auto h:locks)CloseHandle(h);
+        if(!ok)continue;
+        // Remove only known files from a verified, detached directory.
+        // Concurrently created or unrecognized entries are never traversed.
+        if(!resuming&&(QFileInfo::exists(parked)||!QDir().rename(dir,parked)))continue;
+        if(headerAt(parked)!=header)continue;
+        bool done=true;
+        for(auto item:doc["files"].toArray()){
+            const auto file=parked+"/"+item.toObject()["name"].toString();
+            if(resuming&&!QFileInfo::exists(file))continue;
+            if(!local(file,false)||!QFile::remove(file)){done=false;break;}
+        }
+        if(!done)continue;
+        QDir().rmdir(parked+"/addon/worker");QDir().rmdir(parked+"/addon");
+        if(headerAt(parked)==header&&QFile::remove(parked+"/package.json")&&QDir().rmdir(parked))
+            settings.remove("retiredLibrary/"+hash);
+    }
+}
+bool verifiedTree(const QString &dir,const QJsonObject &doc,QList<void*> &pins,bool partial){
+    QSet<QString> expected{"package.json"},folders;
     for(const auto &entry:doc["files"].toArray()){
         const auto row=entry.toObject();
         auto name=row["name"].toString(),path=dir+"/"+name;
+        for(int i=name.indexOf('/');i>=0;i=name.indexOf('/',i+1))folders.insert(name.left(i));
+        if(partial&&!QFileInfo::exists(path))continue;
         expected.insert(name);
         if(!local(path,false))return false;
         const auto wide=QDir::toNativeSeparators(path).toStdWString();
@@ -22,7 +79,8 @@ bool verifiedTree(const QString &dir,const QJsonObject &doc,QList<void*> &pins){
     QDirIterator it(dir,QDir::AllEntries|QDir::Hidden|QDir::System|QDir::NoDotAndDotDot,QDirIterator::Subdirectories);
     while(it.hasNext()){
         auto path=it.next();bool isDir=it.fileInfo().isDir();
-        if(!local(path,isDir)||(!isDir&&!expected.remove(QDir(dir).relativeFilePath(path))))return false;
+        const auto relative=QDir(dir).relativeFilePath(path);
+        if(!local(path,isDir)||(isDir?!folders.contains(relative):!expected.remove(relative)))return false;
     }
     return expected.isEmpty();
 }
@@ -100,7 +158,7 @@ void AddonManager::bootstrap(QObject *owner,QString root){
             if(installed["id"]==id&&sha(former)==settings.value(key+"current").toString()&&
                installed["serial"].toInteger()<doc["serial"].toInteger()){
                 if(unpack(file,header,doc,base)){
-                    settings.setValue(key+"previous",sha(former));settings.setValue(key+"current",sha(header));
+                    retirePrevious(settings,key);settings.setValue(key+"previous",sha(former));settings.setValue(key+"current",sha(header));
                     settings.setValue(key+"index",header);settings.remove(key+"warning");settings.remove(key+"fault");
                 }else settings.setValue(key+"warning","随附更新验证失败，已保留原版本。");
             }
@@ -146,7 +204,7 @@ void AddonManager::bootstrap(QObject *owner,QString root){
         if(service){
             settings.remove(key+"fault");
             // Keep crash marker through creation of the host's QML window.
-            QTimer::singleShot(0,this,[this,key]{settings.remove(key+"loading");settings.sync();});
+            QTimer::singleShot(0,this,[this,key]{settings.remove(key+"loading");settings.sync();if(key==packageKey("library"))prunePrevious(settings,base,mounted);});
         }
     }
     settings.sync();

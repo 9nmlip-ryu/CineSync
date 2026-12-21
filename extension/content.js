@@ -10,7 +10,8 @@
   let port,bound=false,desktop=false,vid=null,connected=false,corner,button,box,refresh,open=false;
   let lastId='',lastPage='',lastUser=0,expected={},lastEvent='',timer,calib=false;
   let base=1,tuning=0,releaseTimer,ac=null,track=null,attempt=0,bufferStart=0,ad=false,rateRefused=0;
-  function post(m){if(connected)try{port.postMessage(m);}catch{}}
+  let binding=0;
+  function post(m){if(connected)try{port.postMessage({...m,binding});}catch{}}
   function connect(){
     if(!chrome.runtime?.id)return;
     port=chrome.runtime.connect({name:'cinesync'});connected=true;
@@ -180,6 +181,10 @@
     if(m.t==='light'){light(bound && (m.online??m.state==='ok'));return;}
     if(m.t!=='cmd')return;
     if(m.op==='bound'){
+      if(binding!==m.binding){
+        stopSample();restore();clearTimeout(timer);lastUser=0;lastEvent='';expected={};bufferStart=0;
+        binding=m.binding;
+      }
       bound=true;desktop=!!m.desktop;lastId=lastPage='';scan();return;
     }
     if(m.op==='unbound'||m.op==='offline'){unbind();return;}
@@ -197,8 +202,9 @@
     const pos=sync?s.pos:m.op==='seek'?s:null;
     const play=sync?s.playing:m.op==='play'?true:m.op==='pause'?false:null;
     const diff=Number.isFinite(pos)?pos-v.currentTime:0;
-    if(sync&&s.rate){
-      if(base!==s.rate){restore();base=s.rate;setRate(base);}
+    if(sync){
+      const rate=Number.isFinite(s.rate)&&s.rate>=.1&&s.rate<=16?s.rate:1;
+      if(base!==rate){restore();base=rate;setRate(base);}
       // Catch up on small drift by speed, in proportion to the error and for as
       // long as the error should take to close; the next sync re-plans. Seeking
       // makes many streaming players rebuffer. Pages that keep resetting the
@@ -218,7 +224,13 @@
     }
     if(play!==null&&v.paused===play){
       expected.play=play;
-      if(play)v.play().catch(()=>{delete expected.play;post({t:'failed'});});
+      if(play){
+        const epoch=binding,identity=lastId;
+        v.play().catch(()=>{
+          if(!bound||epoch!==binding||identity!==lastId||vid!==v||expected.play!==true)return;
+          delete expected.play;post({t:'failed'});
+        });
+      }
       else v.pause();
     }
   }

@@ -16,7 +16,7 @@ public:
     Q_INVOKABLE void navigate(int index){setProperty("openedTab",index);}
 };
 
-class Fixture final : public QObject {
+class Fixture : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString label MEMBER label CONSTANT)
     Q_PROPERTY(QString version MEMBER version CONSTANT)
@@ -32,6 +32,8 @@ class Fixture final : public QObject {
     Q_PROPERTY(bool canRollback MEMBER busy CONSTANT)
     Q_PROPERTY(bool foreground MEMBER foreground NOTIFY foregroundChanged)
     Q_PROPERTY(QVariantMap railActivity MEMBER railActivity NOTIFY railActivityChanged)
+    Q_PROPERTY(QVariantMap colors MEMBER colors NOTIFY colorsChanged)
+    QVariantMap colors;
     QVariantMap railActivity;
     bool foreground=false;
     QSettings prefs;
@@ -51,7 +53,10 @@ public:
         if(container&&installed)setEnabled(prefs.value("enabled",true).toBool());
     }
     ~Fixture()override{delete panel;}
-    Q_INVOKABLE void palette(const QVariantMap &){}
+    Q_INVOKABLE void palette(const QVariantMap &tokens){
+        if(tokens==colors)return;
+        colors=tokens;emit colorsChanged();
+    }
     Q_INVOKABLE void popupMenu(){setProperty("quickInvoked",true);}
     Q_INVOKABLE void setForeground(bool value){foreground=value;emit foregroundChanged();}
     Q_INVOKABLE void setInstalled(bool value){
@@ -69,9 +74,25 @@ signals:
     void changed();
     void foregroundChanged();
     void railActivityChanged();
+    void colorsChanged();
     void openRequested();
 };
+
+// Keep the original provider without a homeCard property for legacy-panel tests.
+class CardFixture final : public Fixture {
+    Q_OBJECT
+    Q_PROPERTY(QUrl homeCard READ homeCard CONSTANT)
+    const QUrl source;
+public:
+    explicit CardFixture(const QString &dir)
+        :Fixture(dir),source(QDir(dir).dirName()=="lazy1"?"qrc:/addons/alpha/HomeCard.qml":
+                             "qrc:/addons/"+QDir(dir).dirName()+"/HomeCard.qml"){}
+    QUrl homeCard() const {return source;}
+};
 extern "C" Q_DECL_EXPORT QObject *cineCreateV1(const QString *dir,const QString *,QQmlApplicationEngine *,bool){
+    const auto id=QDir(*dir).dirName();
+    // Only alpha's resource is in the signed DLL. lazy0 exercises a missing URL.
+    if(id=="alpha"||id=="lazy0"||id=="lazy1")return new CardFixture(*dir);
     return new Fixture(*dir);
 }
 extern "C" Q_DECL_EXPORT void cineAttachV1(QObject *p,QWindow *w,QSystemTrayIcon *){

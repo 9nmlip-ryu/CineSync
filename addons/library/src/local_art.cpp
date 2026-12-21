@@ -60,7 +60,11 @@ QString tmdbUrl(QString path,bool wide){
 QJsonObject unique(const QVariantMap &query,QString source,QJsonArray candidates){
     const bool series=query["series"].toBool();
     const auto year=query["year"].toString();
-    const auto names=keys(query["aliases"].toStringList()<<query["name"].toString());
+    auto names=keys(query["aliases"].toStringList()<<query["name"].toString());
+    if(series && (year.isEmpty()||year=="2011") && (source=="anilist"||source=="bangumi")){
+        const auto tv=keys({"魔法少女小圆","魔法少女小圓","魔法少女まどか☆マギカ","Puella Magi Madoka Magica","Mahou Shoujo Madoka Magica"});
+        if(names.intersects(tv))names.unite(tv);
+    }
     const auto ids=query["ids"].toStringList();
     QJsonObject selected;
     for(auto value:candidates){
@@ -133,7 +137,9 @@ QVariantMap select(const QVariantMap &query,const QJsonObject &primary,const QJs
         if(!query["imdbConfirmed"].toBool()&&(query["year"].toString().isEmpty()||
             (!query["known"].toBool()&&!query["detailsMatched"].toBool())))return {};
     }
-    if(!ids.isEmpty()&&!pinnedA&&!pinnedB&&!pinnedMapping)return {};
+    const bool tvPair=anime&&series&&a=="bangumi:9717"&&b=="anilist:9756"&&
+        yearOf(primary,first,true)=="2011"&&ids.filter(QRegularExpression("^(bangumi|anilist):")).isEmpty();
+    if(!ids.isEmpty()&&!pinnedA&&!pinnedB&&!pinnedMapping&&!tvPair)return {};
     if(paired){
         auto y=yearOf(primary,first,series);
         if(y.toInt()<1888||y!=yearOf(other,second,series))return {};
@@ -179,6 +185,27 @@ QVariantMap select(const QVariantMap &query,const QJsonObject &primary,const QJs
                 append("banner",background.toString(),{"images.metahub.space","live.metahub.space"});
         }
     }
+    // Metadata remains useful when both image slots are protected, or when
+    // the verified providers have no usable artwork.
+    QStringList regions;
+    static const QHash<QString,QString> countries{
+        {"JP","日本"},{"JAPAN","日本"},{"CN","中国大陆"},{"CHINA","中国大陆"},{"TW","中国台湾"},{"HK","中国香港"},
+        {"KR","韩国"},{"SOUTH KOREA","韩国"},{"US","美国"},{"USA","美国"},{"UNITED STATES","美国"},
+        {"UNITED STATES OF AMERICA","美国"},{"GB","英国"},{"UK","英国"},{"UNITED KINGDOM","英国"},
+        {"FR","法国"},{"FRANCE","法国"},{"CA","加拿大"},{"CANADA","加拿大"},{"DE","德国"},{"GERMANY","德国"},
+        {"IT","意大利"},{"AU","澳大利亚"},{"IN","印度"},{"ES","西班牙"},{"TH","泰国"},{"RU","俄罗斯"},
+        {"NZ","新西兰"},{"BR","巴西"},{"SE","瑞典"},{"DK","丹麦"},{"MX","墨西哥"},{"BE","比利时"}};
+    auto add=[&](QString place){
+        place=place.simplified();
+        if(place.isEmpty()||place.size()>=64||place.compare("unknown",Qt::CaseInsensitive)==0)return;
+        const auto mapped=countries.value(place.toUpper(),place);
+        if(!regions.contains(mapped))regions<<mapped;
+    };
+    for(auto c:primary["origin_country"].toArray())add(c.toString());
+    for(auto c:primary["production_countries"].toArray())add(c.toObject()["iso_3166_1"].toString());
+    if(anime)add(other["countryOfOrigin"].toString());
+    else for(const auto &c:other["country"].toString().split(QRegularExpression("[,，/、]")))add(c);
+    if(!regions.isEmpty())result["regions"]=regions;
     if(!result.isEmpty()){
         if(!primary.isEmpty())result["primary"]=a;
         if(!other.isEmpty())result["other"]=b;
@@ -189,10 +216,27 @@ QVariantMap select(const QVariantMap &query,const QJsonObject &primary,const QJs
 
 void Library::localArtwork(QString key,QVariantMap query){
     const auto stamp=query["stamp"].toString();
-    auto active=[this,key,stamp]{
-        return !quitting&&!draining&&autoArtwork()&&pictures.value(key).toMap()["identityStamp"]==stamp;
+    const auto owner=query["owner"].toString();
+    auto active=[this,key,owner]{
+        return !quitting&&!draining&&autoArtwork()&&pictures.value(key).toMap()["ownerStamp"]==owner;
     };
     if(!active())return;
+    auto retry=[=,this](const QString &error){
+        const auto attempts=query.value("attempt").toInt();
+        if(attempts>=2||error.isEmpty()||error.contains("404")||error.contains("403"))return;
+        const auto token="retry/"+owner+"/"+QString::number(attempts);
+        if(lookedUp.contains(token))return;
+        lookedUp.insert(token);
+        QTimer::singleShot(attempts?90000:15000,this,[=,this]{
+            if(!active()||artQueue.contains(key))return;
+            auto item=pictures.value(key).toMap();
+            if(item.contains("poster")&&item.contains("banner")&&!item["needsRegion"].toBool())return;
+            auto again=query;
+            again["attempt"]=attempts+1;
+            artQueue.insert(key,again);
+            if(!artTimer.isActive())artTimer.start(500);
+        });
+    };
     const auto name=query["name"].toString();
     const bool anime=query["anime"].toBool(),series=query["series"].toBool();
     const auto ids=query["ids"].toStringList();
@@ -215,15 +259,16 @@ void Library::localArtwork(QString key,QVariantMap query){
         if(anime){
             url=QUrl("https://graphql.anilist.co");
             body=QJsonDocument(QJsonObject{
-                {"query","query($s:String){Page(page:1,perPage:8){media(type:ANIME,search:$s,isAdult:false){id format seasonYear title{romaji english native} synonyms coverImage{large extraLarge} bannerImage}}}"},
-                {"variables",QJsonObject{{"s",name}}}}).toJson(QJsonDocument::Compact);
+                {"query","query($s:String){Page(page:1,perPage:8){media(type:ANIME,search:$s,isAdult:false){id format seasonYear countryOfOrigin title{romaji english native} synonyms coverImage{large extraLarge} bannerImage}}}"},
+                {"variables",QJsonObject{{"s",first["name"].toString(name)}}}}).toJson(QJsonDocument::Compact);
         }else{
             const QString kind=series?"series":"movie";
             const QString catalog="https://v3-cinemeta.strem.io/";
             url=QUrl(catalog+(imdb.isEmpty()?"catalog/"+kind+"/top/search="+encoded:"meta/"+kind+"/"+imdb)+".json");
         }
-        fetch(url,2*1024*1024,[=,this](QByteArray data,QString){
+        fetch(url,2*1024*1024,[=,this](QByteArray data,QString error){
             if(!active())return;
+            retry(error);
             const auto doc=QJsonDocument::fromJson(data).object();
             const auto items=anime?doc["data"].toObject()["Page"].toObject()["media"].toArray():
                               imdb.isEmpty()?doc["metas"].toArray():QJsonArray{doc["meta"]};
@@ -231,18 +276,27 @@ void Library::localArtwork(QString key,QVariantMap query){
             auto apply=[=,this](QVariantMap verified,const QJsonObject &match){
                 if(!active())return;
                 const auto art=LocalArt::select(verified,first,match);
+                const auto regions=art["regions"].toStringList();
+                if(!regions.isEmpty()&&pictures.value(key).toMap()["needsRegion"].toBool()){
+                    auto entry=pictures.value(key).toMap();
+                    entry["needsRegion"]=false;pictures[key]=entry;
+                    prefs.setValue("verifiedAreas/"+stamp,regions);
+                    render();
+                }
                 auto sources=QStringList{art["primary"].toString(),art["other"].toString()};
                 sources.removeAll(QString());
                 if(verified["detailsMatched"].toBool())sources<<"tmdb:"+match["moviedb_id"].toVariant().toString();
                 for(QString kind:{"poster","banner","logo"})
-                    fetchLocalImage(key,stamp,kind,art[kind].toStringList(),sources);
+                    fetchLocalImage(key,owner,kind,art[kind].toStringList(),sources);
             };
             auto review=[=,this](const QJsonObject &match,bool details){
                 if(!active())return;
                 // Only send the already validated public ID. Never pass
                 // local paths, aliases or a raw filename to IMDb.
                 const QUrl address("https://v3.sg.media-imdb.com/suggestion/t/"+match["id"].toString()+".json");
-                fetch(address,256*1024,[=](QByteArray payload,QString){
+                fetch(address,256*1024,[=](QByteArray payload,QString error){
+                    if(!active())return;
+                    retry(error);
                     const auto records=QJsonDocument::fromJson(payload).object()["d"].toArray();
                     const auto check=LocalArt::imdbReview(query,match,records);
                     if(check==LocalArt::Review::Conflict)return;
@@ -255,8 +309,9 @@ void Library::localArtwork(QString key,QVariantMap query){
             if(!anime&&imdb.isEmpty()&&first.isEmpty()&&!other.isEmpty()){
                 const auto kind=QString(series?"series":"movie");
                 const QUrl address("https://v3-cinemeta.strem.io/meta/"+kind+"/"+other["id"].toString()+".json");
-                fetch(address,4*1024*1024,[=](QByteArray payload,QString){
+                fetch(address,4*1024*1024,[=](QByteArray payload,QString error){
                     if(!active())return;
+                    retry(error);
                     const auto detail=QJsonDocument::fromJson(payload).object()["meta"].toObject();
                     if(!LocalArt::sameDetails(query,other,detail)){
                         if(detail.isEmpty())review(other,false);
@@ -270,7 +325,8 @@ void Library::localArtwork(QString key,QVariantMap query){
     if(anime){
         const auto address=QString("https://api.bgm.tv/v0/")+(bgm.isEmpty()?"search/subjects?limit=10":"subjects/"+bgm);
         const auto body=bgm.isEmpty()?QJsonDocument(QJsonObject{{"keyword",name},{"filter",QJsonObject{{"type",QJsonArray{2}}}}}).toJson(QJsonDocument::Compact):QByteArray();
-        fetch(QUrl(address),2*1024*1024,[=](QByteArray data,QString){
+        fetch(QUrl(address),2*1024*1024,[=](QByteArray data,QString error){
+            retry(error);
             const auto result=QJsonDocument::fromJson(data).object();
             secondary(LocalArt::unique(query,"bangumi",bgm.isEmpty()?result["data"].toArray():QJsonArray{result}));
         },body);
@@ -279,7 +335,8 @@ void Library::localArtwork(QString key,QVariantMap query){
             if(!active())return;
             if(id.isEmpty()){secondary({});return;}
             const QUrl url(endpoint+id+"?language=zh-CN&append_to_response=external_ids,images&include_image_language=zh,ja,en,null");
-            fetch(url,4*1024*1024,[=](QByteArray data,QString){
+            fetch(url,4*1024*1024,[=](QByteArray data,QString error){
+                retry(error);
                 const auto detail=QJsonDocument::fromJson(data).object();
                 if(QString::number(detail["id"].toInt())!=id){secondary({});return;}
                 secondary(LocalArt::unique(query,"tmdb",{detail}));
@@ -287,7 +344,8 @@ void Library::localArtwork(QString key,QVariantMap query){
         };
         if(!tm.isEmpty()){details(tm);return;}
         const QUrl url(QString("https://api.themoviedb.org/3/search/")+(series?"tv":"movie")+"?language=zh-CN&query="+encoded);
-        fetch(url,2*1024*1024,[=](QByteArray data,QString){
+        fetch(url,2*1024*1024,[=](QByteArray data,QString error){
+            retry(error);
             const auto rows=QJsonDocument::fromJson(data).object()["results"].toArray();
             const auto item=LocalArt::unique(query,"tmdb",rows);
             details(item.isEmpty()?QString():QString::number(item["id"].toInt()));
@@ -295,10 +353,10 @@ void Library::localArtwork(QString key,QVariantMap query){
     }else secondary({});
 }
 
-void Library::fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources){
+void Library::fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt){
     auto wanted=[this,key,stamp,kind]{
         const auto item=pictures.value(key).toMap();
-        return !quitting&&!draining&&autoArtwork()&&item["identityStamp"]==stamp&&!item.contains(kind);
+        return !quitting&&!draining&&autoArtwork()&&item["ownerStamp"]==stamp&&!item.contains(kind);
     };
     if(urls.isEmpty()||!wanted())return;
     const QUrl url(urls.takeFirst());
@@ -313,10 +371,15 @@ void Library::fetchLocalImage(QString key,QString stamp,QString kind,QStringList
             storeImage(key,kind,bytes,false);
             if(!wanted()){
                 prefs.setValue("work/"+pathKey(key)+"/art/"+kind,QVariantMap{
-                    {"ids",sources},{"source",url.host()},{"identity",stamp}});
+                    {"ids",sources},{"source",url.host()},{"identity",pictures.value(key).toMap()["identityStamp"]}});
                 return;
             }
         }
-        fetchLocalImage(key,stamp,kind,urls,sources);
+        if(!urls.isEmpty())fetchLocalImage(key,stamp,kind,urls,sources,attempt);
+        else if(!error.isEmpty()&&attempt<2&&!error.contains("404")&&!error.contains("403")){
+            QTimer::singleShot(attempt?60000:10000,this,[=,this]{
+                if(wanted())fetchLocalImage(key,stamp,kind,{url.toString()},sources,attempt+1);
+            });
+        }
     });
 }

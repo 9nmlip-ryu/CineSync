@@ -5,6 +5,10 @@
 #include <cmath>
 
 WebPlayer::WebPlayer(Room &r):room(r){
+    frameDeadline.setSingleShot(true);
+    connect(&frameDeadline,&QTimer::timeout,this,[this]{
+        if(!frame.isEmpty()){frame.clear();room.webHold({});}
+    });
     connect(&server,&QWebSocketServer::originAuthenticationRequired,this,[](QWebSocketCorsAuthenticator *auth){
         static const QRegularExpression safe("^chrome-extension://kaefmodcghmfdebcmpjefhkbecekhgmc$");
         auth->setAllowed(safe.match(auth->origin()).hasMatch());
@@ -20,7 +24,7 @@ WebPlayer::WebPlayer(Room &r):room(r){
     // Soft commands let the extension catch up by playback speed instead of seeking.
     connect(&room,&Room::webCommand,this,[this](double pos,bool playing,bool soft){
         if(!frame.isEmpty())send({{"t","cmd"},{"tab",frame},{"op","sync"},
-            {"value",QJsonObject{{"pos",pos},{"playing",playing},{"rate",1},{"force",!soft}}}});
+            {"value",QJsonObject{{"pos",pos},{"playing",playing},{"rate",room.browserRate()},{"force",!soft}}}});
     });
 }
 WebPlayer::~WebPlayer(){
@@ -77,6 +81,8 @@ void WebPlayer::accept(){
 }
 void WebPlayer::release(){
     lostSelection=false;
+    frameDeadline.stop();
+    if(!frame.isEmpty())room.webHold({});
     waitingForTab=false;pendingTab.clear();bound.clear();frame.clear();
     if(room.webActive())room.useWeb(false);
     send({{"t","bound"},{"tab",QJsonValue::Null}});
@@ -120,7 +126,7 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
         }
         const auto status=room.info();
         send({{"t","status"},{"rid",rid},{"memberCount",int(status["members"].toList().size())},
-              {"roomLabel",room.online()?(status["channelRoom"].toBool()?"频道观影":status["cloud"].toBool()?"网页房间":"同步观影"):""},{"ok",true},{"version","1.4.0"},{"connected",room.online()},
+              {"roomLabel",room.online()?(room.overMumble()?"频道观影":status["cloud"].toBool()?"网页房间":"同步观影"):""},{"ok",true},{"version","1.4.1"},{"connected",room.online()},
               {"nickname",status["nickname"].toString()},{"error",!room.connected()?status["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
               {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});
@@ -158,14 +164,22 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
             if(note!=title){note=title;emit changed();}
             room.webPage(msg["pageId"].toString(),msg["url"].toString());return;
         }
-        if(t=="gone"&&frame==tab){frame.clear();room.webHold({});}
-        if(t=="state"&&(frame.isEmpty()||frame==tab))room.webHold(msg["ad"].toBool()?"ad":msg["buffering"].toBool()?"buffering":"");
+        if(t=="gone"&&frame==tab){frameDeadline.stop();frame.clear();room.webHold({});return;}
+        if(t=="state"&&frame.isEmpty())frame=tab;
+        if(t=="state"&&frame==tab){
+            frameDeadline.start(7500);
+            room.webHold(msg["ad"].toBool()?"ad":msg["buffering"].toBool()&&msg["playing"].toBool(true)?"buffering":"");
+        }
         if(t!="state"||msg["ad"].toBool()||msg["buffering"].toBool()||msg["seeking"].toBool())return;
         auto pos=msg["pos"].toDouble(-1),dur=msg["dur"].toDouble(-1);
         if(!(pos>=0&&pos<1e7&&dur>0&&dur<1e7)||!msg["playing"].isBool())return;
         if(!frame.isEmpty()&&frame!=tab&&!msg["user"].toBool())return;
-        frame=tab;
+        if(frame!=tab)room.webHold({});
+        frame=tab;frameDeadline.start(7500);
         const int level=msg["localVolume"].toInt(-1);
-        room.webState({true,msg["playing"].toBool(),pos,dur,level>=0&&level<=100?level:-1});
+        Transport sample{true,msg["playing"].toBool(),pos,dur,level>=0&&level<=100?level:-1};
+        const auto rate=msg["rate"].toDouble();
+        if(rate>=.1&&rate<=16)sample.rate=rate;
+        room.webState(sample);
     }
 }

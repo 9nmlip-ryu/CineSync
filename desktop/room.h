@@ -84,6 +84,7 @@ struct Transport {
     bool located=false,skipped=false;
     double beforeSeek=0;
     int correction=0;
+    double rate=1;
 };
 struct PotTarget {
     quintptr window=0;
@@ -117,6 +118,7 @@ struct Command {
     PotIntent intent=PotIntent::Position;
     PotReading observation{};
     double tolerance=.30;
+    double rate=1;
 };
 using Epoch=std::shared_ptr<std::atomic_uint64_t>;
 Transport exchangePlayer(const PotTarget &target,Command cmd,const Epoch &epoch,quint64 generation);
@@ -168,6 +170,7 @@ public:
     // Third transport: room messages ride on Mumble PluginDataTransmission in the current channel.
     void useMumble(MumbleBus *source);
     Q_INVOKABLE void mumble(const QString &name);
+    double browserRate() const {return remote.active?remote.rate:model.rate;}
     bool overMumble() const {return viaMumble;}
     int authoritySession() const {return authority;}
     void useWeb(bool on);

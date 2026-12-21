@@ -293,7 +293,7 @@ QJsonObject Library::bookmark(QJsonObject request){
 void Library::addWebRows(){
     for(auto i=links.cbegin();i!=links.cend();++i){
         auto r=*i;auto kind=r["category"].toString();
-        if((categories.contains(category)&&kind!=category)||QStringList{"重复文件","已看","想看"}.contains(category))continue;
+        const bool filtered=(categories.contains(category)&&kind!=category)||QStringList{"重复文件","已看","想看"}.contains(category);
         auto site=QUrl(r["url"].toString()).host();
         auto key="web/"+QString::number(-i.key());
         auto label=r["episode"].toString();
@@ -303,13 +303,13 @@ void Library::addWebRows(){
         auto display=prefs.value(wk+"displayName").toString();
         if(display.isEmpty())display=prefs.value(wk+"zh",localizedName(title,names)).toString();
         const auto aliases=Titles::names(title);
-        if(!Titles::matches(title+" "+site+" "+display+" "+label,query,aliases+QStringList{title,display}))continue;
+        const bool matches=Titles::matches(title+" "+site+" "+display+" "+label,query,aliases+QStringList{title,display});
         QVariantList parts;
         auto sorted=r["parts"].toArray();
         for(auto v:sorted){
             auto f=v.toObject().toVariantMap();
             int order=episodeOrder(f["episode"].toString());
-            f["sourceId"]=pathKey(f["url"].toString());f["order"]=order;f["watched"]=order>0&&journal->webDone(i.key(),order);
+            f["sourceId"]=pathKey(f["url"].toString());f["order"]=order;f["watched"]=journal->webDone(i.key(),qMax(0,order),f["sourceId"].toString());
             parts<<f;
         }
         std::stable_sort(parts.begin(),parts.end(),[](const QVariant &a,const QVariant &b){
@@ -318,9 +318,12 @@ void Library::addWebRows(){
             return x==y?a.toMap()["part"].toInt()<b.toMap()["part"].toInt():x<y;
         });
         auto meta=prefs.value(wk+"verified").toMap();
-        visible<<QVariantMap{{"countries",meta["countries"]},{"bilingualTitle",Titles::caption(display,meta["original"].toString())},{"parts",parts},{"claimed",r["claimed"].toInt()},{"recentUrl",r["recentUrl"].toString()},{"aliases",aliases},{"ident",i.key()},{"displayTitle",display.isEmpty()?title:display},{"title",title},{"seriesName",title},{"groupId",key},{"customEpisode",true},
+        QVariantMap webRow{{"url",r["url"].toString()},{"countries",meta["countries"]},{"bilingualTitle",Titles::caption(display,meta["original"].toString())},{"parts",parts},{"claimed",r["claimed"].toInt()},{"recentUrl",r["recentUrl"].toString()},{"aliases",aliases},{"ident",i.key()},{"displayTitle",display.isEmpty()?title:display},{"title",title},{"seriesName",title},{"groupId",key},{"customEpisode",true},
             {"customTitle",true},{"web",true},{"watched",journal->webDone(i.key(),qMax(0,episodeOrder(label)))},{"ep",""},{"category",kind},{"favorite",true},{"played",r["played"].toInteger()},
             {"filename",label.isEmpty()?title:label},{"folder",site},{"size","在线"},{"sub",site+" "+label},{"quality",label}};
+        webRow["homeTitle"]=webRow["displayTitle"];
+        homeCatalogue<<webRow;
+        if(!filtered&&matches)visible<<webRow;
     }
 }
 void Library::webPart(int id,QString url,QString action){

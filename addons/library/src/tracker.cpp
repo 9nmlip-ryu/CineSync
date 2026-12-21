@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocale>
+#include <QMessageBox>
 
 #include <QTemporaryDir>
 #include <QUrlQuery>
@@ -122,13 +123,17 @@ QVariantMap Tracker::state()const{
         for(int n=1;n<=last;++n)if(!have.contains(n))gaps<<QString::number(n);
         rule["count"]=int(have.size());rule["last"]=last;rule["gaps"]=gaps.join("、");
         rule["saved"]=!saved(rule["id"].toString()).isEmpty();
-        QStringList undoable;
+        QStringList undoable,resumeOffers;
         auto timeline=rule["timeline"].toMap();
         for(auto it=timeline.cbegin();it!=timeline.cend();++it){
             auto t=it->toMap();
-            if(t["switched"].toBool()&&!t["cleaning"].toBool()&&!t["recycled"].toBool())undoable<<it.key();
+            if(!t["switched"].toBool()||t["cleaning"].toBool()||t["recycled"].toBool())continue;
+            undoable<<it.key();
+            if(t["resumeOffered"].toBool()&&!lib->prefs.contains("items/"+t["newId"].toString()+"/position")&&
+               lib->prefs.value("items/"+t["oldId"].toString()+"/position").toDouble()>0)resumeOffers<<it.key();
         }
         rule["undoable"]=undoable;
+        rule["resumeOffers"]=resumeOffers;
     }
     return {{"rules",rules},{"current",rule},{"rows",offers},{"busy",working()},{"message",message}};
 }
@@ -223,12 +228,18 @@ void Tracker::save(QVariantMap opts){
     if(lib->requireMediaRoot().isEmpty()){message="请先选择媒体库目录";notify();return;}
     if(!panel||lib->quitting||lib->draining)return;
     if(opts["asDefault"].toBool())for(auto k:VersionPolicy::fields)lib->prefs.setValue("tracking/default/"+k,rule["target_"+k]);
-    rule["nextWeekly"]=0;rule.remove("checkExisting");
-    rule["enabled"]=true;rule["next"]=0;rule["status"]="等待自动检查";
+    rule.remove("checkExisting");
+    const auto previous=saved(rule["id"].toString());
+    const bool alreadyOn=previous["enabled"].toBool();
+    const bool start=alreadyOn||opts.value("startTracking").toBool();
+    rule["enabled"]=start;
+    rule["next"]=alreadyOn?previous["next"].toLongLong():qint64(0);
+    rule["nextWeekly"]=alreadyOn&&previous["weekly"]==rule["weekly"]?previous["nextWeekly"].toLongLong():qint64(0);
+    rule["status"]=alreadyOn?previous["status"].toString():QString(start?"等待自动检查":"已暂停");
     store(rule);offers.clear();
-    message="自动下载已开启，每 60 分钟检查一次。仅下载符合条件的新集。";
+    message=alreadyOn?"条件已保存，下次定时检查时生效":start?"自动下载已开启，每 60 分钟检查一次。仅下载符合条件的新集。":"已保存条件，自动下载保持暂停";
     notify();
-    if(timer.isActive())QTimer::singleShot(100,this,&Tracker::poll);
+    if(start&&!alreadyOn&&timer.isActive())QTimer::singleShot(100,this,&Tracker::poll);
 }
 void Tracker::enable(QString key,bool on){
     auto rule=saved(key);if(rule.isEmpty())return;
@@ -240,13 +251,13 @@ void Tracker::remove(QString key){
     const auto original=saved(key);
     if(original.isEmpty())return;
     if(job["id"]==key)cancel();
-    lib->offerUndo("已删除自动下载规则",[this,key,original]{
+    lib->offerUndo("已删除追番规则",[this,key,original]{
         if(lib->prefs.contains(prefix+key))return false;
         store(original);notify();return true;
     });
     lib->prefs.remove(prefix+key);lib->prefs.sync();
     if(selected["id"]==key){selected.clear();offers.clear();}
-    message="已删除自动下载规则，下载任务和文件均保留";notify();
+    message="已删除追番规则，下载任务和文件均保留";notify();
 }
 bool Tracker::allowed()const{
     if(lib->draining||lib->quitting||lib->offlineTransfers||lib->queuePaused||!lib->enabled()||
@@ -597,19 +608,71 @@ void Tracker::ignore(int index){
     ignored<<offers.takeAt(index).toMap()["identity"].toString();
     rule["ignored"]=ignored;store(rule);notify();
 }
+void Tracker::confirmResume(QString key,int n){
+    auto rule=saved(key);
+    auto timeline=rule["timeline"].toMap();
+    const auto number=QString::number(n);
+    auto t=timeline[number].toMap();
+    const auto from=t["oldId"].toString(),to=t["newId"].toString();
+    const auto old=t["oldPath"].toString(),path=t["newPath"].toString();
+    const auto source="items/"+from+"/position",target="items/"+to+"/position";
+    const auto pos=lib->prefs.value(source).toDouble();
+    auto valid=[&](bool confirmed){
+        if(!panel||selected["id"]!=key||saved(key)!=rule||working()||lib->state("busy").toBool()||
+           !t["switched"].toBool()||!t["resumeOffered"].toBool()||t["retire"].toBool()||
+           t["cleaning"].toBool()||t["recycled"].toBool()||from==to||rule["locks"].toStringList().contains(number)||
+           lib->prefs.value(source).toDouble()!=pos||lib->prefs.value("preferred/"+to)!=t["newSample"]||
+           lib->fileInUse(old)||lib->fileInUse(path))return false;
+        QVariantMap a,b;
+        for(const auto &v:std::as_const(lib->library)){
+            auto r=v.toMap();
+            if(r["path"]==old)a=lib->decorate(r);
+            if(r["path"]==path)b=lib->decorate(r);
+        }
+        return a["ident"]==t["oldId"]&&b["ident"]==t["newId"]&&a["sample"]==t["sample"]&&b["sample"]==t["newSample"]&&
+               a["modified"]==t["modified"]&&b["modified"]==t["newModified"]&&a["groupId"]==rule["group"]&&
+               a["ep"]==code(rule["season"].toInt(),n)&&QFileInfo(old).isFile()&&QFileInfo(path).isFile()&&
+               fileStamp(old).modified==a["modified"].toLongLong()&&fileStamp(path).modified==b["modified"].toLongLong()&&
+               VersionPolicy::canCopyResume(a,b,pos,lib->prefs.contains(target),confirmed);
+    };
+    auto stale=[&]{message="版本信息或进度变化、文件正使用或已锁定，未复制断点";notify();};
+    if(!valid(true)){stale();return;}
+    QMessageBox box;
+    box.setWindowTitle("核对换版断点");
+    box.setTextFormat(Qt::PlainText);
+    box.setText(QString("旧版  %1\n新版  %2\n\n请确认两版的片头、剪辑与时间轴一致。复制第 %3 集 %4 秒处的断点到新版？旧件及原进度均保留。")
+        .arg(QFileInfo(old).fileName(),QFileInfo(path).fileName(),number,QString::number(qint64(pos))));
+    box.setStandardButtons(QMessageBox::Yes|QMessageBox::No);box.setDefaultButton(QMessageBox::No);
+    if(box.exec()!=QMessageBox::Yes)return;
+    if(!valid(true)){stale();return;}
+    lib->prefs.setValue(target,pos);
+    lib->prefs.setValue("resumeTarget/"+from,QVariantMap{{"sample",t["sample"]},{"to",to},{"newSample",t["newSample"]},{"position",pos}});
+    t["resumeOffered"]=false;timeline[number]=t;rule["timeline"]=timeline;store(rule);
+    message="已复制断点，旧件和原进度均保留";lib->render();notify();
+}
 void Tracker::undoVersion(QString key,int n){
     auto rule=saved(key);auto all=rule["timeline"].toMap();
     auto t=all[QString::number(n)].toMap();
     const auto old=t["oldPath"].toString();
     if(!t["switched"].toBool()||lib->fileInUse(old)||!QFileInfo(old).isFile()||t["cleaning"].toBool())return;
+    const auto retired="retired/"+t["oldId"].toString();
+    bool original=false;
+    for(const auto &value:std::as_const(lib->library)){
+        auto r=value.toMap();
+        if(r["ident"]==t["oldId"]&&r["path"]==old&&r["sample"]==t["sample"]){original=true;break;}
+    }
     if(t["recycled"].toBool()||fileStamp(old).modified!=t["modified"].toLongLong()||
-       lib->prefs.value("retired/"+t["oldId"].toString())!=t["sample"])return;
+       lib->prefs.value("preferred/"+t["newId"].toString())!=t["newSample"]||
+       (lib->prefs.contains(retired)?lib->prefs.value(retired)!=t["sample"]:(!original||t["retire"].toBool()))){
+        message="文件或版本状态已变化，无法撤销换版";notify();return;
+    }
     for(const auto id:lib->tasks.keys()){
         if(lib->tasks[id]["episodeKey"]==key+"/"+QString::number(n)){
             lib->tasks[id].remove("replaced");lib->saveJob(id);break;
         }
     }
     lib->prefs.remove("preferred/"+t["newId"].toString());
+    lib->prefs.remove("resumeTarget/"+t["oldId"].toString());
     lib->prefs.setValue("preferred/"+t["oldId"].toString(),t["sample"]);
     lib->prefs.remove("retired/"+t["oldId"].toString());
     t["switched"]=false;t["finished"]=true;
@@ -700,7 +763,10 @@ void Tracker::reconcile(){
             if(t["pending"].toBool()){
                 t["pending"]=false;t["finished"]=true;t["switched"]=true;t["newId"]=b["ident"];
                 t["switchedAt"]=now;t["newSample"]=b["sample"];t["newModified"]=b["modified"];
-                t["retire"]=owned&&rule["trash"].toBool();
+                const auto priorPosition=lib->prefs.value("items/"+oldId+"/position").toDouble();
+                t["newPath"]=path;
+                t["resumeOffered"]=priorPosition>0&&!lib->prefs.contains("items/"+newId+"/position")&&!lib->prefs.contains("items/"+newId+"/played");
+                t["retire"]=owned&&rule["trash"].toBool()&&priorPosition<=0;
                 t["review"]=false;
                 rule["status"]=QString("第 %1 集已换版 · 旧件 %2 · ").arg(number,QLocale().formattedDataSize(stamp.bytes))+
                     (t["retire"].toBool()?"保留 7 天后送回收站":"保留原件，可撤销");
@@ -711,13 +777,14 @@ void Tracker::reconcile(){
                     if(lib->prefs.contains(from)&&!lib->prefs.contains(to))lib->prefs.setValue(to,lib->prefs.value(from));
                 }
                 lib->prefs.setValue("preferred/"+newId,b["sample"]);
-                if(owned){
+                if(owned&&priorPosition<=0){
                     lib->prefs.setValue("retired/"+oldId,a["sample"]);
                     lib->tasks[first]["replaced"]=true;lib->saveJob(first);
                 }
                 lib->prefs.sync();lib->render();emit lib->downloadsChanged();notify();
                 continue;
             }
+            if(lib->prefs.value("items/"+oldId+"/position").toDouble()>0&&a["sample"]!=b["sample"])continue;
             if(!owned||!t["retire"].toBool()||!rule["trash"].toBool()||t["cleaning"].toBool()||
                now-t["switchedAt"].toLongLong()<604800||b["sample"]!=t["newSample"]||b["modified"]!=t["newModified"]||
                lib->prefs.value("preferred/"+newId)!=b["sample"]||lib->prefs.value("retired/"+oldId)!=a["sample"])continue;

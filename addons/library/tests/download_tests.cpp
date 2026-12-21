@@ -682,7 +682,13 @@ static int migrationTest(){
     CHECK(erase(1)==2&&QFileInfo::exists(dest)&&QFileInfo::exists(sub));
     CHECK(erase(3)==2&&download::readFile(dest)=="videochanged"&&QFileInfo::exists(sub));
     scans.clear();desk.action("scan");CHECK(QTest::qWaitFor([&]{return !scans.isEmpty();},8000));
-    CHECK(erase(2)==2&&!QFileInfo::exists(dest)&&!QFileInfo::exists(sub)&&QFileInfo::exists(audio));
+    // The intervening write changed the sample. A stale selection must not
+    // authorize erasure of the replacement even after an explicit rescan.
+    CHECK(desk.movies().size()==1);
+    const auto fresh=desk.movies().first().toMap();
+    const int replacement=fresh["ident"].toInt();
+    CHECK(fresh["path"]==dest&&replacement>0&&replacement!=id&&fresh["sample"]!=row["sample"]);
+    CHECK(eraseLocal(desk,replacement,dest,2)==2&&!QFileInfo::exists(dest)&&!QFileInfo::exists(sub)&&QFileInfo::exists(audio));
     qInfo()<<"Verified isolated preview, cancel, selective migration, unchanged names, sidecars, conflict, double confirmation and changed-file refusal";
     return 0;
 }
@@ -877,6 +883,7 @@ static int residualCacheTest(bool recycle=false){
 }
 
 #include "search_cases.h"
+#include "download_safety.h"
 #include "film_art_cases.h"
 #include "public_art.h"
 #include "identity_cases.h"
@@ -907,6 +914,12 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--duplicates"))return duplicateTest();
     if(argc==3&&app.arguments().at(1)=="--magnet")return magnetLoopback(app.arguments().last());
     if(argc==3&&app.arguments().at(1)=="--queue")return queueTest(app.arguments().last());
+    if(argc==3&&app.arguments().at(1)=="--transfer-throughput")return queueHandoffTest(app.arguments().last(),true);
+    if(argc==3&&app.arguments().at(1)=="--transfer-safety"){
+        CHECK(attachmentRaceTest()==0);
+        CHECK(redistributionTest()==0);
+        return queueHandoffTest(app.arguments().last());
+    }
     if(argc==3&&app.arguments().at(1)=="--removal"){
         CHECK(residualCacheTest(true)==0);
         CHECK(verifiedDownload(app.arguments().last(),"trash")==0);

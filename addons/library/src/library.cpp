@@ -37,7 +37,7 @@ QObject *Library::captionService() const {return subs;}
 
 Library::Library(const QString &base,const QString &worker,QObject *services,std::unique_ptr<QNetworkAccessManager> transport):
     host(services),home(base),helper(worker),prefs(base+"/native.ini",QSettings::IniFormat),
-    network(transport?std::move(transport):std::make_unique<QNetworkAccessManager>()){
+    injectedNetwork(bool(transport)),network(transport?std::move(transport):std::make_unique<QNetworkAccessManager>()){
     active<<"library";
     for(auto id:{"search","organize","art"})if(!prefs.value("disabled/"+QString(id),false).toBool())active<<id;
     if(installed("search"))active<<"download";
@@ -105,6 +105,8 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
 QObject *Library::tracking()const{return tracker;}
 QObject *Library::diary()const{return journal;}
 void Library::activate(bool offline){
+    if(state("skipHistory").toBool())prefs.setValue("skipHistory",true);
+    if(setting("skipHistory"))call("history.policy",{{"skip",true}});
     if(started||quitting)return;
     started=true;
     if(!offline&&runMode()!="demand"){listenBookmarks();listening=true;}
@@ -174,24 +176,45 @@ QVariant Library::call(QString op,QVariantMap args)const{
         Q_ARG(QString,op),Q_ARG(QVariantMap,args));
     return out;
 }
+namespace {
+bool samePlayback(const QVariantMap &source,const QVariantMap &row){
+    if(source["path"]!=row["path"]||source["path"].toString().isEmpty())return false;
+    const auto id=source["ident"].toInt();
+    const auto sample=source["sample"].toString();
+    return (!id||id==row["ident"].toInt())&&(sample.isEmpty()||sample==row["sample"]);
+}
+}
 void Library::eventFromHost(QString topic,QVariantMap data){
+    if(topic=="history.policy"){
+        const bool skip=data.value("skip").toBool();
+        prefs.setValue("skipHistory",skip);
+        if(skip)recording.clear();
+        emit updated();return;
+    }
     if(quitting||draining)return;
     if(topic=="media.open"){
         for(const auto &v:library)if(v.toMap()["ident"].toInt()==data["id"].toInt()){play(v.toMap(),false,data["automatic"].toBool());break;}
     }else if(topic=="media.opening")opening=data;
     else if(topic=="media.opened"){
-        playingPath=data["path"].toString();opening.clear();
-        for(const auto &r:library)if(r.toMap()["path"]==data["path"]&&!setting("skipHistory")){
+        playingPath=data["path"].toString();opening.clear();recording.clear();
+        for(const auto &r:library)if(samePlayback(data,r.toMap())){
+            if(setting("skipHistory")||data.value("_discardHistory").toBool())break;
+            recording=r.toMap();
+            recording["_playId"]=data.value("_playId");
             prefs.setValue("items/"+r.toMap()["ident"].toString()+"/played",QDateTime::currentSecsSinceEpoch());
             journal->opened(decorate(r.toMap()));
+            break;
         }
         render();
-    }else if(topic=="media.closed"){playingPath.clear();opening.clear();render();}
+    }else if(topic=="media.closed"){playingPath.clear();opening.clear();recording.clear();render();}
     else if(topic=="media.failed"){opening.clear();notify(data["message"].toString());}
     else if(topic=="media.position"&&!setting("skipHistory")){
-        for(const auto &v:library)if(v.toMap()["path"]==data["path"]){
+        if(recording.isEmpty()||data.value("_playId")!=recording.value("_playId")||
+           !samePlayback(data,recording)||!opening.isEmpty()||data.value("_discardHistory").toBool())return;
+        for(const auto &v:library)if(samePlayback(recording,v.toMap())){
             const auto key="items/"+v.toMap()["ident"].toString()+"/";
             double pos=data["position"].toDouble(),duration=data["duration"].toDouble();
+            if(!qIsFinite(pos)||!qIsFinite(duration)||pos<0||duration<=0||pos>duration+1.)return;
             // Credits are often skipped: the last 15% (at most 10 minutes) counts as
             // watched. The resume point is kept until the very end.
             const bool end=duration>0&&pos>=duration*.96;
@@ -201,6 +224,8 @@ void Library::eventFromHost(QString topic,QVariantMap data){
             prefs.sync();break;
         }
     }else if(topic=="history.clear"){
+        recording.clear();
+        prefs.remove("resumeTarget");
         for(const auto &k:prefs.allKeys())if(k.startsWith("items/")&&k.endsWith("/position"))prefs.remove(k);
         journal->clearLog();
         render();
@@ -336,12 +361,32 @@ void Library::scanFolders(QStringList dirs) {
 }
 void Library::render() {
     classifyWorks();
+    QSet<QPair<QString,QString>> preferredEpisodes;
+    homeCatalogue.clear();
+    for(const auto &v:std::as_const(library)){
+        auto r=v.toMap();
+        if(r["sample"].toString().isEmpty()||prefs.value("preferred/"+r["ident"].toString())!=r["sample"])continue;
+        if(QFileInfo::exists(r["path"].toString()))
+        {
+            const auto target=decorate(r);
+            if(!target["omitted"].toBool()&&!prefs.value("items/"+target["ident"].toString()+"/hidden").toBool())
+                preferredEpisodes.insert({target["groupId"].toString(),target["ep"].toString()});
+        }
+    }
     visible.clear();
     for (const auto &entry:library) {
         auto row=decorate(entry.toMap());
         auto id=row["ident"].toString();
         QString key="items/"+id+"/";
         if (prefs.value(key+"hidden").toBool()||row["omitted"].toBool()) continue;
+        if(!row["sample"].toString().isEmpty()){
+            row["preferred"]=prefs.value("preferred/"+id)==row["sample"];
+            if(prefs.value("retired/"+id)==row["sample"]&&preferredEpisodes.contains({row["groupId"].toString(),row["ep"].toString()}))continue;
+        }
+        row["position"]=prefs.value(key+"position",0);
+        if(row["homeTitle"].toString().isEmpty())row["homeTitle"]=row.value("displayTitle",row["work"]);
+        homeCatalogue.append(row);
+        if(category=="最近添加"&&visible.size()>=40)continue;
         if (category=="重复文件" && !duplicates.contains(id.toInt()))continue;
         if (category=="继续观看" && prefs.value(key+"position").toDouble()<=0)continue;
         bool fav=prefs.value(key+"favorite").toBool();
@@ -364,24 +409,12 @@ void Library::render() {
         row["played"]=prefs.value(key+"played",0);
         auto seconds=prefs.value(key+"position",0).toInt();
         row["position"]=seconds;
-        if(!row["sample"].toString().isEmpty()){
-            row["preferred"]=prefs.value("preferred/"+id)==row["sample"];
-            if(prefs.value("retired/"+id)==row["sample"]){
-                bool available=false;
-                for(const auto &other:std::as_const(library)){
-                    auto f=other.toMap();
-                    if(!f["sample"].toString().isEmpty()&&prefs.value("preferred/"+f["ident"].toString())==f["sample"]&&
-                       f["ep"]==row["ep"]&&decorate(f)["groupId"]==row["groupId"]&&QFileInfo::exists(f["path"].toString())){available=true;break;}
-                }
-                if(available)continue;
-            }
-        }
         row["favorite"]=fav;
         row["seen"]=prefs.value(key+"seen").toBool();
         if (prefs.value(key+"seen").toBool()) row["badge"]="已看";
         if(seconds>0) row["badge"]=QString("%1:%2").arg(seconds/60).arg(seconds%60,2,10,QChar('0'));
         visible.append(row);
-        if (category=="最近添加" && visible.size()>=40) break;
+
     }
     addWebRows();
     publishCatalogue();
@@ -413,7 +446,10 @@ void Library::preference(const QString &key,bool value) {
     }
 
     if(QStringList{"disabled/search","disabled/art","disabled/organize","grid","downloads","autoMatch","skipHistory"}.contains(key))prefs.setValue(key,value);
-    if(key=="skipHistory")call("history.policy",{{"skip",value}});
+    if(key=="skipHistory"){
+        if(value)recording.clear();
+        call("history.policy",{{"skip",value}});
+    }
     if(key=="autoMatch")publishCatalogue();
     emit updated();
 }

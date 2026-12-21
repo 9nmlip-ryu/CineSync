@@ -49,8 +49,21 @@ Desktop::Desktop(const QString &base):
     room.configureAudio(prefs.value("sync/loopback").toBool(),prefs.value("sync/autoFile",true).toBool());
     connect(&room,&Room::speakerFrame,&voice,&Voice::speakerReference);
     room.useMumble(&voice.syncBus());
-    connect(&room,&Room::changed,this,[this,wasMumble=false]()mutable{
+    connect(&room,&Room::changed,this,[this,wasMumble=false,wasSynced=false,wasOnline=false]()mutable{
         const bool active=room.overMumble();
+        const bool synced=active&&room.online();
+        if(synced&&!wasSynced){
+            voice.saveSyncPreference();
+            navigation("roomMethod","mumble");
+        }
+        if(room.online()&&!wasOnline&&!active&&!room.info()["demo"].toBool()){
+            const auto meta=room.info();
+            const auto method=meta["cloud"].toBool()?QString("web"):room.property("requestMethod").toString();
+            navigation("roomMethod",method.isEmpty()?"auto":method);
+            if(method=="interface")navigation("roomAddress",room.property("requestAddress").toString());
+        }
+        wasOnline=room.online();
+        wasSynced=synced;
         if(wasMumble&&!active&&voice.syncOnly()){
             // A channel change can replace the old room during the same event.
             QTimer::singleShot(0,this,[this]{
@@ -69,6 +82,7 @@ Desktop::Desktop(const QString &base):
         static const QRegularExpression phone(R"(^\+?(?:[\s().-]*\d){10,15}[\s().-]*$)");
         if(phone.match(name.normalized(QString::NormalizationForm_KC)).hasMatch())
             return "房间昵称疑似手机号，请改用其他昵称";
+        room.setProperty("requestMethod","auto");
         if(!create&&link.startsWith("cinesync://"))room.join(name,link);
         else{
             const QString builtin="https://cinesync.9nmlip.workers.dev";
@@ -92,6 +106,13 @@ Desktop::Desktop(const QString &base):
     connect(&manual,&QFutureWatcher<QVariantMap>::finished,this,[this]{
         auto row=manual.result();
         if(row.isEmpty()){notify("无法打开所选视频");return;}
+        if(row.contains("_homeTicket")){
+            const auto stamp=row.take("_homeTicket").toULongLong();
+            const auto leader=row.take("_homeLeader").toString();
+            if(!room.online()||stamp!=room.mediaGeneration()||leader!=room.info()["leader"].toString()){
+                notify("影厅或主控已变化，请重新选择视频");return;
+            }
+        }
         if(provider)publish("media.manual",row);else play(row,room.leading());
     });
     connect(&player,&QFutureWatcher<LaunchResult>::finished,this,[this]{
@@ -104,11 +125,14 @@ Desktop::Desktop(const QString &base):
         if (result.window) {
             playingPath=opening["path"].toString();
             watching={result.window,playingPath};
+            playbackIdentity.clear();
+            for(const auto &key:{"_playId","ident","sample","_discardHistory"})
+                if(opening.contains(key))playbackIdentity.insert(key,opening.value(key));
             ++*playbackEpoch;
             failures=0;
             remember.start(5000);
             if(opening["resume"].toDouble()>0&&!room.online()&&!progress.isRunning()){
-                progressEpoch=playbackEpoch->load();
+                progressEpoch=playbackEpoch->load();progressHistoryEpoch=historyEpoch;
                 progress.setFuture(QtConcurrent::run(exchangePlayer,watching,Command{true,true,opening["resume"].toDouble()},playbackEpoch,playbackEpoch->load()));
             }
 
@@ -182,19 +206,23 @@ void Desktop::rememberPlayback(bool force){
 void Desktop::trackPosition(){
     connect(&remember,&QTimer::timeout,this,[this]{
         if(progress.isRunning()||!watching.window||!opening.isEmpty())return;
-        progressEpoch=playbackEpoch->load();
+        progressEpoch=playbackEpoch->load();progressHistoryEpoch=historyEpoch;
         progress.setFuture(QtConcurrent::run(exchangePlayer,watching,Command{},playbackEpoch,playbackEpoch->load()));
     });
     connect(&progress,&QFutureWatcher<Transport>::finished,this,[this]{
         auto p=progress.result();
-        if(progressEpoch!=playbackEpoch->load())return;
+        if(progressEpoch!=playbackEpoch->load()||progressHistoryEpoch!=historyEpoch)return;
         if(!p.valid){
 
-            if(++failures>=3){watching={};playingPath.clear();remember.stop();publish("media.closed");}
+            if(++failures>=3){watching={};playbackIdentity.clear();playingPath.clear();remember.stop();publish("media.closed");}
             return;
         }
         failures=0;
-        publish("media.position",{{"path",watching.path},{"position",p.position},{"duration",p.duration}});
+        auto sample=playbackIdentity;
+        sample.insert("path",watching.path);
+        sample.insert("position",p.position);
+        sample.insert("duration",p.duration);
+        publish("media.position",sample);
     });
 }
 void Desktop::preference(const QString &key,bool value) {
@@ -202,7 +230,7 @@ void Desktop::preference(const QString &key,bool value) {
         prefs.setValue(key,value);
         syncExtension();
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","homeSetupHidden"}.contains(key)) prefs.setValue(key,value);
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","homeSetupHidden","simpleHome"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){
@@ -211,7 +239,16 @@ void Desktop::preference(const QString &key,bool value) {
     }
     if(key=="sync/correct"){prefs.setValue(key,value);room.correct=value;}
     if(key=="sync/wait"){prefs.setValue(key,value);room.bufferWait=value;if(!value)room.webHold({});}
-    if(key=="skipHistory"){prefs.setValue(key,value);if(value)rememberPlayback();}
+    if(key=="skipHistory"){
+        const bool changed=setting(key)!=value;
+        prefs.setValue(key,value);
+        if(value)rememberPlayback();
+        if(changed){
+            ++historyEpoch;
+            if(!opening.isEmpty())opening["_discardHistory"]=true;
+            publish("history.policy",{{"skip",value}});
+        }
+    }
     if (key=="light") { prefs.remove("theme/personal"); emit themeChanged(); }
     emit updated();
 }
@@ -234,7 +271,21 @@ bool Desktop::dropSource(const QList<QUrl> &urls){
 void Desktop::action(const QString &key,int id) {
 
     Q_UNUSED(id)
-    if(key=="manual"){
+    if(key=="homeManual"){
+        if(manual.isRunning()||!room.online())return;
+        const auto stamp=room.mediaGeneration();
+        const auto leader=room.info()["leader"].toString();
+        auto path=QFileDialog::getOpenFileName(nullptr,"选择本地视频",{},"视频 (*.mkv *.mp4 *.avi *.ts *.m2ts *.mov *.webm *.wmv *.flv *.m4v *.mpg *.mpeg)");
+        if(path.isEmpty())return;
+        if(!room.online()||manual.isRunning()||stamp!=room.mediaGeneration()||leader!=room.info()["leader"].toString()){
+            notify("影厅或主控已变化，请重新选择视频");return;
+        }
+        manual.setFuture(QtConcurrent::run([path,stamp,leader]{
+            auto item=manualMedia(path);
+            if(!item.isEmpty()){item["_homeTicket"]=stamp;item["_homeLeader"]=leader;}
+            return item;
+        }));
+    }else if(key=="manual"){
         if(manual.isRunning())return;
         auto path=QFileDialog::getOpenFileName(nullptr,"选择本地视频",{},"视频 (*.mkv *.mp4 *.avi *.ts *.m2ts *.mov *.webm *.wmv *.flv *.m4v *.mpg *.mpeg)");
         if(!path.isEmpty())manual.setFuture(QtConcurrent::run(manualMedia,path));
@@ -246,6 +297,25 @@ void Desktop::action(const QString &key,int id) {
 }
 void Desktop::play(QVariantMap row,bool announce,bool automatic){
     if (player.isRunning() || !opening.isEmpty()) {notify("请等待上一次选片结束");return;}
+    const auto before=room.info();
+    const auto request=room.mediaGeneration();
+#ifdef Q_OS_WIN
+    if(room.online()&&room.leading()&&!automatic&&!before.value("utc").toDouble())announce=true;
+#endif
+    const auto oldPath=before.value("mediaPath").toString();
+    const auto oldName=before.value("local").toString().isEmpty()?before.value("film").toString():before.value("local").toString();
+    if(!automatic&&announce&&room.online()&&room.leading()&&before.value("members").toList().size()>1&&
+       (!oldPath.isEmpty()||!oldName.isEmpty())&&(oldPath.isEmpty()||row.value("path").toString()!=oldPath)){
+        QString title=row.value("homeTitle").toString();
+        if(title.isEmpty())title=row.value("title").toString();
+        if(title.isEmpty())title=QFileInfo(row.value("path").toString()).fileName();
+        QMessageBox question(QMessageBox::Question,"全厅换片",{},QMessageBox::Yes|QMessageBox::No);
+        question.setDefaultButton(QMessageBox::No);
+        question.setTextFormat(Qt::PlainText);
+        question.setText(QString("将《%1》换为《%2》？\n全厅将收到新片源信息，当前播放会暂停。")
+            .arg(oldName.isEmpty()?QFileInfo(oldPath).fileName():oldName,title));
+        if(question.exec()!=QMessageBox::Yes)return;
+    }
     auto exe=locatePlayer(prefs.value("player").toString());
     if (exe.isEmpty()) {
         if (automatic) return;
@@ -253,11 +323,18 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic){
         exe=locatePlayer(prefs.value("player").toString());
         if (exe.isEmpty()) return;
     }
+    if(request!=room.mediaGeneration()||!opening.isEmpty()||player.isRunning()||
+       before.value("me")!=room.info().value("me")||before.value("leading")!=room.info().value("leading")||
+       before.value("online")!=room.online()||oldPath!=room.historySource()){
+        notify("影厅或片源已变化，请重新选片");return;
+    }
     ++*playbackEpoch;
 #ifdef Q_OS_WIN
     row["_manualPause"]=room.online()&&!automatic&&!room.info()["utc"].toDouble();
     if(row["_manualPause"].toBool()&&room.leading())announce=true;
 #endif
+    row["_playId"]=QString::number(++playSerial);
+    if(setting("skipHistory"))row["_discardHistory"]=true;
     opening=row;
 
     publish("media.opening",row);
@@ -306,15 +383,14 @@ QVariant Desktop::invokeService(QString op,QVariantMap a){
         }
         return names.mid(0,8);
     }
-    if(op=="state")return QVariantMap{{"online",room.online()},{"leading",room.leading()},{"busy",room.online()||voice.online()},
+    if(op=="state")return QVariantMap{{"skipHistory",setting("skipHistory")},{"online",room.online()},{"leading",room.leading()},{"busy",room.online()||voice.online()},
         {"voice",voice.online()},{"sync",installed("sync")},{"path",target.path},{"window",qulonglong(target.window)},{"opening",!opening.isEmpty()}};
     if(op=="media.catalogue"){room.catalogue(a["rows"].toList(),a["automatic"].toBool());return true;}
     if(op=="media.generation")return QVariant::fromValue(room.mediaGeneration());
     if(op=="media.play"){
         if(a.value("generation").toULongLong()!=room.mediaGeneration()||!opening.isEmpty())return false;
         play(a["record"].toMap(),a["announce"].toBool(),a["automatic"].toBool());
-        // Played from the library while in a room: show the room, which embeds the picture when that is on.
-        if(!opening.isEmpty()&&room.online()&&!a["automatic"].toBool())emit showRoom();
+        if(!opening.isEmpty()&&room.online()&&!a["automatic"].toBool())emit showPlayback();
         return !opening.isEmpty();
     }
     if(op=="media.subtitle"){

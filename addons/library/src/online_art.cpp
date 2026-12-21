@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QBuffer>
 #include <QUrl>
+#include <QNetworkInformation>
 
 // Match the localized or original title, never simply the first search hit.
 namespace {
@@ -15,7 +16,7 @@ QString normalizedTitle(QString title){
     return Titles::key(family.value(0,title));
 }
 bool complete(const QVariantMap &entry){
-    return entry.contains("poster")&&entry.contains("banner");
+    return entry.contains("poster")&&entry.contains("banner")&&!entry["needsRegion"].toBool();
 }
 bool allowed(const QUrl &url,bool anime){
     if(!url.isValid()||url.scheme()!="https"||url.port(443)!=443||!url.userInfo().isEmpty())return false;
@@ -90,7 +91,22 @@ void Library::queueArtwork(QString key,QString title,QString year,bool animation
     }
 }
 void Library::nextArtwork(){
-    if(!autoArtwork()){artQueue.clear();return;}
+    if(!autoArtwork()||quitting||draining){artQueue.clear();return;}
+    if(!injectedNetwork){
+        if(!observingNetwork){
+            observingNetwork=true;
+            if(!QNetworkInformation::instance())QNetworkInformation::loadDefaultBackend();
+            if(auto net=QNetworkInformation::instance())
+                connect(net,&QNetworkInformation::reachabilityChanged,this,[this](QNetworkInformation::Reachability status){
+                    if(status!=QNetworkInformation::Reachability::Disconnected&&!artQueue.isEmpty()&&!quitting&&!draining)
+                        artTimer.start(500);
+                });
+        }
+        if(auto net=QNetworkInformation::instance();net&&net->reachability()==QNetworkInformation::Reachability::Disconnected){
+            if(!artQueue.isEmpty())artTimer.start(30000);
+            return;
+        }
+    }
     while(!artQueue.isEmpty()){
         // A large local library shouldn't make visible search results wait for
         // every background lookup. Keep the same rate limit for all sources.

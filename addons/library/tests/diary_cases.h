@@ -90,6 +90,28 @@ static int diaryCases(){
     QSignalSpy scans(&desk,&Library::scanned);desk.action("scan");
     CHECK(QTest::qWaitFor([&]{return !scans.isEmpty();},5000));
     auto diary=qobject_cast<Diary*>(desk.diary());CHECK(diary);
+    const auto rowForLog=desk.property("homeRows").toList().first().toMap();
+    auto record=[&](QDate day){return diary->backdate(day.toString(Qt::ISODate),
+        rowForLog["ident"].toInt(),rowForLog["ep"].toString(),{});};
+    const QDate leap(2024,2,29);
+    CHECK(record(leap).isEmpty()&&!record(leap).isEmpty());
+    CHECK(!record(QDate::currentDate().addDays(1)).isEmpty());
+    CHECK(diary->month(2024,2)["days"].toMap()["29"].toMap()["watched"].toList().size()==1);
+    CHECK(desk.property("homeRows").toList().first().toMap()["position"].toDouble()==0);
+    CHECK(diary->removeWatch(leap.toString(Qt::ISODate),rowForLog["ident"].toInt(),rowForLog["ep"].toString()));
+    CHECK(diary->month(2024,2)["days"].toMap()["29"].toMap()["watched"].toList().isEmpty());
+    auto progressEvent=QVariantMap{{"path",first},{"position",600.},{"duration",1440.},{"_playId",1}};
+    desk.eventFromHost("media.opened",progressEvent);
+    desk.eventFromHost("media.opened",{{"path",first},{"_playId",2}});
+    desk.eventFromHost("media.position",progressEvent);
+    desk.eventFromHost("media.position",{{"path",first},{"_playId",2},{"sample","obsolete"},{"position",560.},{"duration",1440.}});
+    desk.eventFromHost("history.policy",{{"skip",true}});
+    desk.eventFromHost("media.position",{{"path",first},{"_playId",2},{"position",550.},{"duration",1440.}});
+    desk.eventFromHost("history.policy",{{"skip",false}});
+    desk.eventFromHost("media.position",{{"path",first},{"_playId",2},{"position",550.},{"duration",1440.}});
+    desk.eventFromHost("media.opened",{{"path",first},{"_playId","3"},{"_discardHistory",true}});
+    desk.eventFromHost("media.position",{{"path",first},{"_playId","3"},{"position",550.},{"duration",1440.}});
+    desk.eventFromHost("media.opened",{{"path",first}});
     desk.eventFromHost("media.position",{{"path",first},{"position",30.},{"duration",1440.}});
     const auto today=QDate::currentDate();
     auto month=diary->month(today.year(),today.month());
@@ -184,6 +206,7 @@ static int diaryCases(){
     auto indexed=indexMovies(":memory:",{one},std::make_shared<std::atomic_bool>(false));
     CHECK(indexed.rows.size()==1&&indexed.rows[0].toMap()["path"]==one);
     CHECK(!desk.importDrop({QUrl("https://example.invalid/video.mp4")}));
+    desk.eventFromHost("media.opened",{{"path",media.filePath("[Bird] North Star S01E02 1080p HEVC CHS.mkv")}});
     desk.eventFromHost("media.position",{{"path",media.filePath("[Bird] North Star S01E02 1080p HEVC CHS.mkv")},{"position",600.},{"duration",1440.}});
     const auto pair=dayFor(today)["watched"].toList();
     CHECK(pair.size()==2&&pair.last().toMap()["note"]=="看到 00:10:00 / 00:24:00");
@@ -198,6 +221,7 @@ static int diaryCases(){
     CHECK(QFile::exists(first));
     // Clearing the play history also clears the diary log.
     desk.eventFromHost("history.clear",{});
+    desk.eventFromHost("media.position",{{"path",media.filePath("[Bird] North Star S01E02 1080p HEVC CHS.mkv")},{"position",600.},{"duration",1440.}});
     month=diary->month(today.year(),today.month());
     CHECK(month["days"].toMap()[QString::number(today.day())].toMap()["watched"].toList().isEmpty());
     return 0;

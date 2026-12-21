@@ -6,6 +6,11 @@ Item {
     id:page
     property var shell:null
     readonly property var stateInfo:voice.info
+    B.HomeVoice {
+        id:switcher
+        objectName:"voicePagePicker"
+        shell:page.shell||({talk:page.stateInfo,room:screening.info})
+    }
     readonly property bool readingNow:visible&&enabled&&Window.active
     onReadingNowChanged:voice.reading(readingNow)
     Component.onCompleted:voice.reading(readingNow)
@@ -57,6 +62,105 @@ Item {
         anchors.fill:parent;anchors.margins:16;anchors.leftMargin:20;anchors.rightMargin:20;anchors.bottomMargin:20
         color:page.stateInfo.online&&page.cards?B.Theme.bg:B.Theme.card
         radius:18;border.color:B.Theme.line
+        Item {
+            id:backdrop
+            anchors.fill:parent;anchors.margins:2;clip:true
+            readonly property bool awake:visible&&!page.shell?.settingsShown&&
+                                          Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden
+            // Use settled layout dimensions only. Neither speaker activity nor
+            // a scroll offset should make the background chase the foreground.
+            readonly property point framing:{
+                if(!awake||height<2||width<2)return Qt.point(.5,.5)
+                const view=voiceCards.visible?voiceCards:msgs.visible?msgs:serverCards
+                const top=view.y-1, span=view.height
+                if(span<1)return Qt.point(.5,.5)
+                let x=.5, y=top+span*.49
+                if(view===msgs){
+                    // Stay within the feed, clear of recipient tabs and the
+                    // composer. A short conversation leaves space below it.
+                    const used=Math.min(span,msgs.contentHeight)
+                    y=top+(msgs.count?span*.48+.15*Math.min(used,span-used):span*.58)
+                }else if(view===serverCards){
+                    const free=span-serverCards.contentHeight
+                    if(free>0)y=Math.min(height*.64,top+span-.55*free)
+                }else if(memberTiles.count){
+                    const columns=voiceCards.countAcross
+                    const fill=((memberTiles.count-1)%columns+1)/columns
+                    const used=cardFlow.y+cardFlow.height
+                    const end=listenersRow.visible?listenersRow.y+listenersRow.height:used
+                    const free=span-end
+                    if(free>0){
+                        // For a partial last row the space beside the cards
+                        // joins the empty band below. Follow its centre of area.
+                        const rows=Math.ceil(memberTiles.count/columns)
+                        const rowHeight=(cardFlow.height+cardFlow.spacing)/rows-cardFlow.spacing
+                        const gap=listenersRow.visible?0:Math.max(0,rowHeight)*(1-fill)
+                        const weight=gap/(gap+free)
+                        x+=Math.min(.21,.5*fill*weight)
+                        y=top+end+.45*free-weight*(rowHeight*.5+.45*free)
+                        // With a nearly full viewport use the field behind
+                        // the tiles instead of squeezing into the bottom edge.
+                        const room=Math.min(1,(gap+free)/Math.max(54,span*.12))
+                        y=top+span*.49+(y-top-span*.49)*room
+                    }
+                }
+                return Qt.point(x,Math.max(.38,Math.min(.90,y/height)))
+            }
+            // The disconnected ribbons and connection impulse need the full
+            // vertical envelope. Keep the canvas size stable during glides.
+            readonly property bool joined:pageWave.online&&!(pageWave.transitionKind===1&&pageWave.elapsed<.59)
+            property real axis:joined?framing.y:Math.min(.62,framing.y)
+            property real bias:framing.x
+            Behavior on axis {enabled:backdrop.awake&&!B.Theme.still;NumberAnimation {duration:285;easing.type:Easing.OutCubic}}
+            Behavior on bias {enabled:backdrop.awake&&!B.Theme.still;NumberAnimation {duration:285;easing.type:Easing.OutCubic}}
+            readonly property real mid:axis*height
+            // A soft radial wash needs very few texels. Move the texture with
+            // the trace and repaint it only on a colour or connection change.
+            Canvas {
+                id:mist
+                width:320;height:160;smooth:true
+                property color leftColor:linked?pageWave.tone:pageWave.warm
+                property color rightColor:pageWave.cool
+                readonly property bool linked:pageWave.online
+                x:linked?(backdrop.bias-.75)*backdrop.width:0
+                y:backdrop.mid-backdrop.height*.5
+                transform:Scale {
+                    xScale:backdrop.width*(mist.linked?1.5:1)/mist.width
+                    yScale:backdrop.height/mist.height
+                }
+                onLeftColorChanged:if(backdrop.awake)requestPaint()
+                onRightColorChanged:if(backdrop.awake)requestPaint()
+                onLinkedChanged:if(backdrop.awake)requestPaint()
+                Connections {
+                    target:backdrop
+                    function onAwakeChanged(){if(backdrop.awake)mist.requestPaint()}
+                }
+                onPaint:{
+                    const ctx=getContext("2d")
+                    ctx.reset()
+                    function wash(x,radius,depth,ink,strength){
+                        const gray=ink.r*.2126+ink.g*.7152+ink.b*.0722
+                        const tint=Qt.rgba(gray*.48+ink.r*.52,gray*.48+ink.g*.52,gray*.48+ink.b*.52,1)
+                        ctx.save();ctx.translate(x*width,height/2);ctx.scale(radius*width,depth*height)
+                        const color=ctx.createRadialGradient(0,0,0,0,0,1)
+                        color.addColorStop(0,Qt.alpha(tint,strength))
+                        color.addColorStop(1,Qt.alpha(tint,0))
+                        ctx.fillStyle=color;ctx.fillRect(-1,-1,2,2);ctx.restore()
+                    }
+                    if(linked)wash(.5,.5,.39,leftColor,.09)
+                    else{wash(.05,.73,.44,leftColor,.07);wash(.95,.73,.38,rightColor,.08)}
+                }
+            }
+            B.VoiceWave {
+                id:pageWave
+                objectName:"voicePageWave";background:true;info:page.stateInfo
+                width:parent.width;height:Math.min(parent.height*.78,Math.min(436,Math.max(242,width*.59)))
+                y:backdrop.mid-height*.5;focusX:backdrop.bias;animate:backdrop.awake
+                layoutGain:Math.min(1,.76*Math.min(backdrop.mid,parent.height-backdrop.mid)/Math.max(1,.37*height))
+                // The channel stays connected when changing between chat and members.
+                opacity:msgs.visible ? .34 : .64
+            }
+        }
         ColumnLayout {
             anchors.fill:parent;anchors.margins:1;spacing:0
             RowLayout {
@@ -139,6 +243,7 @@ Item {
                     readonly property var nearby:screening.info.channelRoom||({})
                     readonly property bool live:!!nearby.count
                     objectName:"voiceSyncHere";visible:page.stateInfo.online&&!!page.shell&&page.shell.hasSync&&!page.shell.room.online
+                    enabled:!page.stateInfo.guard&&!page.stateInfo.moving
                     implicitHeight:34;kind:live?"normal":"outline";fill:live?B.Theme.greenSoft:"transparent";ink:live?B.Theme.green:B.Theme.accent
                     symbol:"film";size:15;pixels:B.Theme.textSmall
                     text:live?"加入本频道同步 · "+nearby.count+" 人":"在当前频道同步"
@@ -163,9 +268,11 @@ Item {
                     text:page.stateInfo.demo?"本地演示":(page.stateInfo.udp?"UDP":"TLS")+" · "+Math.max(0,page.stateInfo.rtt)+" ms"
                     tip:"连接统计";onClicked:voice.options("stats")
                 }
-                B.Btn {visible:page.stateInfo.online;implicitHeight:34;kind:"normal";text:"更多";pixels:B.Theme.textSmall;onClicked:actions.popup()
+                B.Btn {objectName:"voicePageMore";visible:page.stateInfo.online;implicitHeight:34;kind:"normal";text:"更多";pixels:B.Theme.textSmall;onClicked:actions.popup()
                     B.ActionMenu {
                         id:actions
+                        MenuItem {objectName:"voicePageSwitch";text:"切换频道…";enabled:!page.stateInfo.guard&&!page.stateInfo.moving;onTriggered:switcher.open()}
+                        MenuSeparator {}
                         MenuItem {text:"说话方式";enabled:false}
                         MenuItem {text:(page.speech==="gate"?"✓  ":"     ")+"语音激活";onTriggered:{voice.option("ptt",false);voice.option("gate",true)}}
                         MenuItem {text:(page.speech==="ptt"?"✓  ":"     ")+"按键说话";onTriggered:voice.option("ptt",true)}
@@ -176,21 +283,52 @@ Item {
                         MenuItem {text:"访问令牌…";onTriggered:voice.action("token")}
                         MenuItem {text:page.stateInfo.monitoring?"关闭耳返":"本地耳返（请佩戴耳机）";enabled:!page.stateInfo.deaf&&!page.stateInfo.demo;onTriggered:voice.action("monitor")}
                         MenuItem {text:"服务器回环试音";enabled:!page.stateInfo.guard;onTriggered:voice.action("loop")}
+                        MenuSeparator {}
+                        MenuItem {
+                            objectName:"voicePageLeave"
+                            readonly property bool together:!!screening.info.mumble
+                            text:together?"关闭语音，保留同步":"退出语音"
+                            onTriggered:if(together)voice.setAudioEnabled(false);else voice.leave()
+                        }
                     }
                 }
                 B.Btn {visible:!page.stateInfo.online;text:"语音设置";onClicked:page.shell.preferences(3)}
                 B.Btn {visible:!page.stateInfo.online;text:"服务器";onClicked:voice.options("servers")}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line}
-            B.Txt {visible:page.stateInfo.connected&&!!text;Layout.fillWidth:true;Layout.margins:12;Layout.leftMargin:22;wrapMode:Text.Wrap;color:B.Theme.dim;text:page.stateInfo.notice}
+            B.Txt {
+                visible:page.stateInfo.connected&&!!text
+                Layout.fillWidth:true;Layout.margins:12;Layout.leftMargin:22
+                wrapMode:Text.Wrap;color:B.Theme.dim
+                text:page.stateInfo.guard&&!page.stateInfo.moving?
+                    page.stateInfo.notice+"\n"+(page.stateInfo.confirmedChannel?"原频道「"+page.stateInfo.confirmedChannel+"」 · ":"")+
+                    "当前「"+(page.stateInfo.room||"未知频道")+"」 · 已闭麦，频道同步暂停":
+                    page.stateInfo.notice
+            }
             RowLayout {
                 Layout.margins:10;Layout.leftMargin:22;Layout.rightMargin:16
                 visible:page.stateInfo.online&&!!page.stateInfo.focus
                 B.Txt {text:page.stateInfo.focus;Layout.fillWidth:true;color:B.Theme.edge}
                 B.Btn {text:"停止并恢复频道";kind:"outline";onClicked:voice.action("normal")}
             }
-            B.Btn {Layout.margins:10;Layout.leftMargin:22;visible:page.stateInfo.online&&page.stateInfo.guard;enabled:!page.stateInfo.moving;kind:"outline";text:"确认当前频道并保持闭麦";onClicked:voice.action("confirm")}
+            Flow {
+                Layout.margins:10;Layout.leftMargin:22;Layout.fillWidth:true;spacing:8
+                visible:page.stateInfo.online&&page.stateInfo.guard
+                B.Btn {
+                    enabled:!page.stateInfo.moving;kind:"outline";text:"确认当前频道并保持闭麦"
+                    property string selectedChannel:""
+                    onPressed:selectedChannel=page.stateInfo.channelTarget
+                    onClicked:voice.action("confirm",-1,selectedChannel||page.stateInfo.channelTarget)
+                }
+                B.Btn {
+                    visible:!!page.stateInfo.canReturnChannel;kind:"normal";text:"返回原频道"
+                    property string selectedChannel:""
+                    onPressed:selectedChannel=page.stateInfo.channelTarget
+                    onClicked:voice.action("returnChannel",-1,selectedChannel||page.stateInfo.channelTarget)
+                }
+            }
             B.VoiceStart {
+                id:serverCards
                 visible:!page.stateInfo.online
                 Layout.fillWidth:true;Layout.fillHeight:true
             }
@@ -205,12 +343,41 @@ Item {
                 contentHeight:cardFlow.height+32+(listenersRow.visible?listenersRow.height+16:0)
                 boundsBehavior:Flickable.StopAtBounds
                 ScrollBar.vertical:B.Scroll {}
+                Item {id:departures;anchors.fill:parent;z:2;enabled:false}
+                Component {
+                    id:departing
+                    Rectangle {
+                        id:echo;required property string label
+                        radius:14;color:B.Theme.card;border.color:B.Theme.line
+                        B.Txt{anchors.centerIn:parent;text:echo.label;width:echo.width-22;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight}
+                        ParallelAnimation {
+                            running:true
+                            NumberAnimation {target:echo;property:"opacity";from:1;to:0;duration:205}
+                            NumberAnimation {target:echo;property:"scale";from:1;to:.56;duration:220;easing.type:Easing.InBack}
+                            onFinished:echo.destroy()
+                        }
+                    }
+                }
                 Flow {
                     id:cardFlow;x:16;y:16;width:Math.max(0,voiceCards.width-32);spacing:voiceCards.compact?8:12
                     Repeater {
+                        id:memberTiles
+                        onItemRemoved:(index,item)=>{
+                            if(item&&departures&&voiceCards.visible&&page.stateInfo.online&&!B.Theme.still&&item.label)
+                                departing.createObject(departures,{label:item.label,x:item.x+cardFlow.x,y:item.y+cardFlow.y,width:item.width,height:item.height})
+                        }
                         model:B.StableRows {id:memberRows;entries:page.here}
                         B.MemberCard {
+                            id:memberTile
                             required property string rowKey
+                            required property int index
+                            SequentialAnimation on opacity {
+                                running:!B.Theme.still&&voiceCards.visible
+                                PropertyAction {value:0}
+                                PauseAnimation {duration:60+Math.min(7,Math.max(0,index))*50}
+                                NumberAnimation {to:1;duration:185;easing.type:Easing.OutCubic}
+                                onStopped:memberTile.opacity=1
+                            }
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
                             info:page.stateInfo;shell:page.shell;compact:voiceCards.compact
                             width:Math.floor((cardFlow.width+cardFlow.spacing)/voiceCards.countAcross)-cardFlow.spacing
@@ -233,8 +400,10 @@ Item {
                             readonly property string label:listenerRows.byKey[rowKey]?.name||""
                             height:26;spacing:8
                             Rectangle {
-                                width:26;height:26;radius:13;color:B.Theme.segment
-                                B.Txt {text:parent.parent.label.slice(0,1).toUpperCase();anchors.centerIn:parent;color:B.Theme.dim;font.bold:true}
+                                readonly property var who:page.stateInfo.all.find(p=>p.id===listenerRows.byKey[parent.rowKey]?.id)||listenerRows.byKey[parent.rowKey]
+                                width:26;height:26;radius:13;color:B.Theme.avatarColor(who,page.stateInfo)
+                                B.Txt {text:B.Theme.avatarText(parent.who,page.stateInfo);anchors.centerIn:parent;color:"white";font.pixelSize:text.length>1?10:13;font.bold:true}
+                                Image {anchors.fill:parent;visible:status===Image.Ready;source:parent.who?.avatar?"data:image/jpeg;base64,"+parent.who.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:52;sourceSize.height:52}
                             }
                             B.Txt {text:parent.label;color:B.Theme.dim;anchors.verticalCenter:parent.verticalCenter;width:Math.min(implicitWidth,180)}
                         }
@@ -254,5 +423,8 @@ Item {
             }
         }
     }
-    onVisibleChanged:if(visible&&stateInfo.online)Qt.callLater(()=>compose.input.forceActiveFocus())
+    onVisibleChanged:{
+        if(!visible&&switcher.visible)switcher.close()
+        if(visible&&stateInfo.online)Qt.callLater(()=>compose.input.forceActiveFocus())
+    }
 }

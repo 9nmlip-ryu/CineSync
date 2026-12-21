@@ -81,6 +81,7 @@ public:
     Q_INVOKABLE void resetColors();
     Q_INVOKABLE bool setThemeColor(QString hex, bool custom);
     Q_INVOKABLE void screeningConnect(QString nick,QString invite,QString address,int port,bool withVoice);
+    Q_INVOKABLE bool validInvitation(QString text) const;
     Q_INVOKABLE void roomMenu(QString op);
     Q_INVOKABLE bool picture(bool channel,bool paste,bool channelOnly=false);
     Q_INVOKABLE void viewPicture(QString image);
@@ -99,12 +100,12 @@ public:
     Q_INVOKABLE void threshold(double seconds);
     Q_INVOKABLE QStringList syncServers() const;
     Q_INVOKABLE void manageServer(QString address,bool remove);
-    Q_INVOKABLE bool switchRoom(QString nick,QString invite,QString address,int port,bool withVoice);
+    Q_INVOKABLE bool switchRoom(QString nick,QString invite,QString address,int port,bool withVoice,QString method="auto");
     Q_INVOKABLE void uiValue(const QString &key,int value);
     Q_INVOKABLE void navigation(QString key,QString value){
         if(key=="memberView" && QStringList{"auto","cards","compact"}.contains(value))
             prefs.setValue("layout/memberView",value);
-        if(QStringList{"roomMethod","roomAddress","tabs","pins","entries","lastPage"}.contains(key)&&value.size()<=16384)
+        if(QStringList{"homeWidths","homeHidden","roomMethod","roomAddress","tabs","pins","entries","lastPage"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
     Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
@@ -124,6 +125,7 @@ signals:
     void modulesChanged();
     void updated();
     void showRoom();
+    void showPlayback();
     void showPreferences(int section);
     void embeddingChanged();
 private:
@@ -182,7 +184,8 @@ private:
     QString browserStatus;
     mutable QSettings prefs;
     QFutureWatcher<LaunchResult> player;
-    QVariantMap opening;
+    QVariantMap opening, playbackIdentity;
+    quint64 playSerial=0, historyEpoch=0, progressHistoryEpoch=0;
     quint64 ticket=0;
     bool announcing=false;
 

@@ -3,6 +3,14 @@ NavRail 1.0 NavRail.qml
 RailEntry 1.0 RailEntry.qml
 GainButton 1.0 GainButton.qml
 Home 1.0 Home.qml
+HomeVoice 1.0 HomeVoice.qml
+HomeConnect 1.0 HomeConnect.qml
+HomeSource 1.0 HomeSource.qml
+VoiceWave 1.0 VoiceWave.qml
+Dashboard 1.0 Dashboard.qml
+Foyer 1.0 Foyer.qml
+HomeCardSlot 1.0 HomeCardSlot.qml
+SignalGlobe 1.0 SignalGlobe.qml
 Segmented 1.0 Segmented.qml
 MemberCard 1.0 MemberCard.qml
 MemberRow 1.0 MemberRow.qml

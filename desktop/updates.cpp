@@ -15,6 +15,7 @@
 #include <QNetworkReply>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QDateTime>
 #include <QEventLoop>
@@ -24,7 +25,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.4.0";
+constexpr auto version="1.4.1";
 constexpr auto feed="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/win-x64/";
 constexpr auto releasePublicKey="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=";
 constexpr qint64 maxBytes=400ll*1024*1024;
@@ -41,8 +42,9 @@ QList<int> versionParts(QString text){
 }
 // Both feeds carry a numeric version. Comparing an installed beta against
 // "X.Y.Z-beta.1" would offer the same beta on every check.
-bool hasUpdate(const QString &remote,bool installedBeta,const QString &channel){
-    if(remote==version)return installedBeta&&channel=="stable";
+bool hasUpdate(const QString &remote,bool installedBeta,const QString &channel,int revision=0){
+    if(remote==version)return (installedBeta&&channel=="stable")||
+        (channel==(installedBeta?"beta":"stable")&&revision>CINESYNC_DESKTOP_REVISION);
     return versionParts(remote)>versionParts(version);
 }
 bool safe(QString rel){
@@ -51,6 +53,14 @@ bool safe(QString rel){
     return true;
 }
 void require(bool valid,QString error){if(!valid)throw error;}
+constexpr auto retryableFailure="暂时无法连接更新服务，请稍后重试";
+int nextDelay(bool transient,int failures){
+    return transient&&failures>0&&failures<6?300*(1<<failures):86400;
+}
+bool updateDue(qint64 now,qint64 next,qint64 lastAttempt){
+    // A backward clock adjustment must not postpone the check for weeks.
+    return now>=next||lastAttempt>now+300||next>now+86400;
+}
 QByteArray download(const QUrl &url,qint64 limit){
     if(url.isLocalFile()){
         QFile file(url.toLocalFile());require(file.open(QFile::ReadOnly)&&file.size()<=limit,"无法读取更新文件");return file.read(limit);
@@ -73,7 +83,12 @@ QByteArray download(const QUrl &url,qint64 limit){
     if(!reply->isFinished())loop.exec();
     // Versioned raw URLs are direct. Never follow a redirect to a different update source.
     require(!reply->attribute(QNetworkRequest::RedirectionTargetAttribute).isValid(),"更新地址意外跳转");
-    require(reply->error()==QNetworkReply::NoError&&reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200&&data.size()<=limit,"更新请求失败或文件过大");
+    const int status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    require(data.size()<=limit,"更新文件过大");
+    if(status==408||status==429||status>=500||
+       (status==0&&reply->error()!=QNetworkReply::NoError&&reply->error()!=QNetworkReply::SslHandshakeFailedError))
+        throw QString::fromUtf8(retryableFailure);
+    require(reply->error()==QNetworkReply::NoError&&status==200,"更新请求失败或内容不可用");
     return data;
 }
 QJsonObject validate(QByteArray data,QByteArray signature,QString channel,QByteArray key){
@@ -89,6 +104,10 @@ QJsonObject validate(QByteArray data,QByteArray signature,QString channel,QByteA
     auto v=versionParts(manifest["version"].toString());
     require(manifest["product"]=="CineSync"&&manifest["edition"]=="desktop"&&manifest["platform"]=="win-x64"&&
         manifest["channel"]==channel&&!v.isEmpty()&&(channel=="beta"||v[3]==3),"版本或更新渠道不适用");
+    if(manifest.contains("revision")){
+        const int revision=manifest["revision"].toInt(-1);
+        require(revision>=0&&revision<=999999,"无效修订号");
+    }
     auto parts=manifest["components"].toObject();
     QSet<QString> names;static QRegularExpression sha("^[a-f0-9]{64}$");
     for(auto name:parts.keys()){
@@ -163,7 +182,9 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app)
     auto exe=stage.filePath(compact?"CineSync.exe":"CineSyncNative.exe");
     QProcess probe;auto env=QProcessEnvironment::systemEnvironment();
     env.insert("QT_QPA_PLATFORM","offscreen");env.insert("QT_QUICK_BACKEND","software");probe.setProcessEnvironment(env);
-    probe.start(exe,{"--smoke"});
+    QStringList args{"--smoke"};
+    if(manifest.contains("revision"))args<<"--verify-revision"<<QString::number(manifest["revision"].toInt());
+    probe.start(exe,args);
     require(probe.waitForFinished(25000)&&probe.exitStatus()==QProcess::NormalExit&&probe.exitCode()==0,"新版自检失败，继续使用当前版本");
     if(!base.isLocalFile()){
         require(compact&&QFileInfo::exists(stage.filePath("app/CineSync.Update.exe")),"此版本需要通过安装程序升级");
@@ -183,7 +204,8 @@ QJsonObject branchManifest(const QByteArray &envelope,const QString &channel,con
     require(doc.size()==3&&!data.isEmpty()&&data.size()<=1024*1024,"更新清单格式无效");
     const auto manifest=validate(data,envelope,channel,key);
     const auto parts=manifest["components"].toObject();
-    const auto ver=manifest["version"].toString();
+    const int revision=manifest["revision"].toInt();
+    const auto ver=manifest["version"].toString()+(revision?"-r"+QString::number(revision):QString());
     require(parts.size()==2&&parts.contains("app")&&parts.contains("runtime"),"缺少更新组件");
     for(const auto &name:parts.keys()){
         const auto part=parts[name].toObject();
@@ -225,6 +247,11 @@ bool releaseTest(QUrl base,QString old){
 bool updateTest(const QUrl &fixture){
     if(safe("../bin")||safe("sub/C:/app")||safe("x/./file")||safe("/a")||!safe("worker/app.dll"))return false;
     if(versionParts(version)>=versionParts("3.0.0"))return false;
+    if(nextDelay(true,1)!=600||nextDelay(true,5)!=9600||nextDelay(true,6)!=86400||
+       nextDelay(false,1)!=86400||updateDue(200,400,100)||!updateDue(400,400,100)||!updateDue(0,100000,5000))return false;
+    if(!hasUpdate(version,false,"stable",CINESYNC_DESKTOP_REVISION+1)||
+       hasUpdate(version,false,"stable",CINESYNC_DESKTOP_REVISION)||
+       hasUpdate(version,false,"beta",CINESYNC_DESKTOP_REVISION+1))return false;
     if(hasUpdate(version,true,"beta")||hasUpdate(version,false,"stable")||
        !hasUpdate(version,true,"stable")||hasUpdate("0.0.1",true,"stable")||
        !hasUpdate("3.0.0",true,"beta"))return false;
@@ -254,10 +281,12 @@ bool updateTest(const QUrl &fixture){
     }catch(const QString &reason){qWarning()<<reason;return false;}
 }
 void updates(Desktop *desk,QSettings &prefs,bool automatic){
-    if(desk->property("checking").toBool())return;
+    if(desk->property("checking").toBool()||desk->property("updateDialog").toBool())return;
     const QUrl base(feed);
     QString channel=prefs.value("updates/channel",desk->betaBuild()?"beta":"stable").toString()=="beta"?"beta":"stable";
     if(!automatic){
+        desk->setProperty("updateDialog",true);
+        const auto finished=qScopeGuard([desk]{desk->setProperty("updateDialog",false);});
         QDialog d;d.setWindowTitle("关于与更新");d.setMinimumWidth(460);QFormLayout l(&d);
         l.addRow(new QLabel(QString("CineSync  %1   ·   %2   ·   Qt %3").arg(version,desk->betaBuild()?"测试版":"正式版",qVersion())));
         auto folder=new QPushButton("打开当前版本目录");
@@ -279,15 +308,29 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         channel=choice->currentIndex()==0?"beta":"stable";
         prefs.remove("updates/url");prefs.setValue("updates/channel",channel);prefs.setValue("updates/auto",autoCheck->isChecked());
         if(outcome==2)return;
-    }else if(!prefs.value("updates/auto").toBool()||QDateTime::currentSecsSinceEpoch()-prefs.value("updates/last").toLongLong()<86400)return;
-    prefs.setValue("updates/last",QDateTime::currentSecsSinceEpoch());
+    }else if(!prefs.value("updates/auto").toBool()||!updateDue(QDateTime::currentSecsSinceEpoch(),prefs.value("updates/next/"+channel).toLongLong(),
+                            prefs.value("updates/attempt/"+channel).toLongLong()))return;
+    prefs.setValue("updates/attempt/"+channel,QDateTime::currentSecsSinceEpoch());
     desk->setProperty("checking",true);
     auto w=new QFutureWatcher<QJsonObject>(desk);
-    QObject::connect(w,&QFutureWatcher<QJsonObject>::finished,desk,[=]{
-        desk->setProperty("checking",false);w->deleteLater();auto m=w->result();
-        if(m.contains("error")||!hasUpdate(m["version"].toString(),desk->betaBuild(),channel)){
+    QObject::connect(w,&QFutureWatcher<QJsonObject>::finished,desk,[=,&prefs]{
+        auto complete=qScopeGuard([desk]{desk->setProperty("checking",false);});
+        w->deleteLater();auto m=w->result();
+        const auto now=QDateTime::currentSecsSinceEpoch();
+        const auto errors="updates/errors/"+channel;
+        const bool transient=m.value("error").toString()==retryableFailure;
+        const int failures=transient?qBound(1,prefs.value(errors).toInt()+1,6):0;
+        prefs.setValue(errors,failures);
+        if(!m.contains("error"))prefs.setValue("updates/last/"+channel,now);
+        prefs.setValue("updates/next/"+channel,now+nextDelay(transient,failures));
+        if(automatic&&(!prefs.value("updates/auto").toBool()||prefs.value("updates/channel",desk->betaBuild()?"beta":"stable").toString()!=channel))return;
+        if(m.contains("error")||!hasUpdate(m["version"].toString(),desk->betaBuild(),channel,m["revision"].toInt())){
             if(!automatic)QMessageBox::information(nullptr,"关于与更新",m["error"].toString("已是最新版本"));return;
         }
+        const auto identity=m.value("version").toString()+"."+QString::number(m.value("revision").toInt());
+        const auto shown="updates/notified/"+channel;
+        if(automatic&&prefs.value(shown).toString()==identity)return;
+        prefs.setValue(shown,identity);
         if(automatic){emit desk->toast("发现新版，请打开关于与更新",true);return;}
         if(qApp->property("privateEdition").toBool()){
             QMessageBox::information(nullptr,"公开版更新",QString("公开版 %1 已发布。此开发版需从相同渠道更新。").arg(m["version"].toString()));
@@ -297,7 +340,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
             QMessageBox::information(nullptr,"更新","当前目录没有安装记录。请使用安装器安装到固定目录，保留此副本。");return;
         }
         if(QMessageBox::question(nullptr,"发现新版",QString("下载并校验 %1 的变更组件？").arg(m["version"].toString()))!=QMessageBox::Yes)return;
-        desk->setProperty("checking",true);
+        complete.dismiss();
         auto job=new QFutureWatcher<QStringList>(desk);
         QObject::connect(job,&QFutureWatcher<QStringList>::finished,desk,[=]{
             desk->setProperty("checking",false);job->deleteLater();auto result=job->result();

@@ -58,4 +58,8 @@ inline bool comparable(const QVariantMap &before,const QVariantMap &after,QStrin
     if(sub=="中文")return !fresh.filter("zh").isEmpty();
     return false;
 }
+inline bool canCopyResume(const QVariantMap &before,const QVariantMap &after,double position,bool exists,bool confirmed){
+    return confirmed&&!exists&&position>0&&comparable(before,after,{})&&
+           position*1000<qMin(before["durationMs"].toLongLong(),after["durationMs"].toLongLong());
+}
 }

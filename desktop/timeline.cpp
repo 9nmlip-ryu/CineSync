@@ -330,7 +330,7 @@ void Room::offset(double seconds) {
 }
 void Room::push(double pos,bool playing,const QString &reason) {
     if (manualHold || !ready || !online() || (!leading() && locked)) return;
-    QJsonObject packet{{"t","state"},{"op",++op},{"reason",reason},{"pos",pos-adjust},{"playing",playing},{"rtt",rtt}};
+    QJsonObject packet{{"t","state"},{"op",++op},{"reason",reason},{"rate",browser?model.rate:1.},{"pos",pos-adjust},{"playing",playing},{"rtt",rtt}};
     auto id=leading()?ownId:remoteId;
     if (!id.isEmpty()) packet["clip"]=id;
     emit event(QString("发送%1 · %2 秒").arg(reason=="seek"?"跳转":playing?"播放":"暂停").arg(pos,0,'f',2));
@@ -348,7 +348,7 @@ void Room::push(double pos,bool playing,const QString &reason) {
 double Room::currentPosition()const{
     auto position=pending.active?pending.position:state.position;
     if(pending.active?pending.playing:state.playing)
-        position+=qMax<qint64>(0,clock.elapsed()-(pending.active?queuedAt:lastSample))/1000.;
+        position+=qMax<qint64>(0,clock.elapsed()-(pending.active?queuedAt:lastSample))*state.rate/1000.;
     return qBound(0.,position,state.duration>0?state.duration:1e7);
 }
 void Room::enqueue(bool playing,double position,bool soft,PotIntent intent){
@@ -407,7 +407,7 @@ void Room::follow(bool exact,bool toggle) {
     if(native&&!exact&&(pending.active||(pollTicket&&applying)||pot.busy(clock.elapsed())))return;
 #endif
     double position=remote.position+adjust;
-    if (remote.playing) position+=remoteTransit+(clock.elapsed()-remoteTime)/1000.;
+    if (remote.playing&&!waiting) position+=remote.rate*(remoteTransit+(clock.elapsed()-remoteTime)/1000.);
     position=qBound(0.,position,state.duration>0?state.duration:1e7);
     const auto error=position-currentPosition();
     auto limit=tolerance();
@@ -444,7 +444,7 @@ void Room::follow(bool exact,bool toggle) {
     if(qAbs(error)>threshold)++deviations;
     // Commands, pause/play transitions and large errors are always immediate.
     // Permit at most two noisy heartbeats before correcting a persistent drift.
-    if (exact || !state.valid || state.playing!=remote.playing || qAbs(error)>limit || deviations>=3){
+    if (exact || (browser&&qAbs(state.rate-remote.rate)>.001) || !state.valid || state.playing!=remote.playing || qAbs(error)>limit || deviations>=3){
 #ifdef Q_OS_WIN
         if(native&&!exact&&state.valid&&qAbs(error)>threshold&&alignAtKeyframe(position,error))return;
 #endif
@@ -500,7 +500,7 @@ void Room::dispatch(){
     if (cmd.active) commandAt=now;
     if(browser){
         if(now-webAt>3800){ready=false;state={};notice="网页视频暂不可用";emit changed();emit timeChanged();return;}
-        auto current=model;if(current.playing)current.position+=(now-webAt)/1000.;
+        auto current=model;if(current.playing&&!waiting)current.position+=current.rate*(now-webAt)/1000.;
         if(cmd.active){
             emit webCommand(cmd.position,cmd.playing,cmd.soft);
             // A speed correction does not move the video; keep the reported position.
@@ -556,8 +556,8 @@ void Room::ingest(Transport st,bool applied) {
     // PotPlayer reads carry the moment the position was taken on the worker
     // thread, before the remaining queries and the hop back to this thread.
     const qint64 at=st.sampled>0?qBound(now-1000,st.sampled-clock.msecsSinceReference(),now):now;
-    const double expected=state.position+(state.playing?(at-lastSample)/1000.:0);
-    const bool change=state.playing!=st.playing,seeked=qAbs(st.position-expected)>.55;
+    const double expected=state.position+(state.playing?state.rate*(at-lastSample)/1000.:0);
+    const bool change=state.playing!=st.playing||qAbs(st.rate-state.rate)>.001,seeked=qAbs(st.position-expected)>.55;
     bool publish=now-commandAt>550&&(change||seeked);
     bool heartbeat=true;
 #ifdef Q_OS_WIN
@@ -610,7 +610,7 @@ void Room::ingest(Transport st,bool applied) {
 #endif
     // Mumble plugin data is limited to about 4 messages per second per user.
     if (heartbeat&&!pending.active&&now-lastBeat>=(viaMumble?(leading()?1500:3000):850)) {
-        QJsonObject frame{{"t","hb"},{"playing",st.playing},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
+        QJsonObject frame{{"t","hb"},{"playing",st.playing},{"rate",st.rate},{"pos",st.position-adjust},{"dur",st.duration},{"rtt",rtt}};
         auto clip=leading()?ownId:remoteId;
         if(viaMumble&&leading()&&playClock>0)frame["order"]=playClock;
         frame["check"]=SyncHealth::source(local,leader,browser);

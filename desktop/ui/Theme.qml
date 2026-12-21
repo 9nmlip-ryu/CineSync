@@ -1,6 +1,41 @@
 pragma Singleton
 import QtQuick
 QtObject {
+    // Use the transport's identity only in a verified shared Mumble channel.
+    function roomIdentity(member,room,talk){
+        if(!member?.uid)return member
+        if(room?.mumble&&talk?.connected&&!talk.guard&&!talk.moving&&
+           room.mumbleChannel===talk.channel&&/^s\d+$/.test(member.uid)){
+            const found=talk.members?.find(p=>p.id===Number(member.uid.slice(1)))
+            if(found)return found
+        }
+        // Direct rooms have a different roster. Never borrow voice identity by nickname.
+        const name=Array.from((member.name||"").trim())
+        const shared=room?.members?.some(p=>p.uid!==member.uid&&Array.from((p.name||"").trim())[0]===name[0])
+        return Object.assign({},member,{avatarText:name.slice(0,shared?2:1).join("").toUpperCase(),mine:member.uid===room?.me})
+    }
+    function avatarText(person,talk){
+        if(person?.avatarText)return person.avatarText
+        const chars=Array.from((person?.note||person?.name||"").trim())
+        return (chars[0]||"?").toUpperCase()
+    }
+    function avatarColor(person,talk){
+        if(person?.id===undefined)return person?.mine||person?.host?deep:"#155c5d"
+        return person.id===talk?.session?deep:
+            ["#396a68","#466089","#695386","#466089","#396a68","#665986","#795838","#396988"][Math.abs(Number(person.id))%8]||deep
+    }
+    // The ring and its trace use the same session colour, including for photo avatars.
+    // Keep the local accent and the resting avatar colours independent of speech.
+    readonly property var speakerInks:day
+        ? ["#138277","#147aa4","#7053bc","#008476","#a96915","#935499","#aa6813","#4772a5"]
+        : ["#69d2b4","#60c6eb","#bc9dff","#51dfc3","#ffc066","#de9fe0","#eda16c","#95abea"]
+    function speakerInk(id,self){
+        if(id===self)return day?deep:accent
+        const index=Math.abs(Number(id))
+        const base=Qt.color(speakerInks[index%speakerInks.length])
+        const cycle=Math.floor(index/speakerInks.length)
+        return cycle?Qt.hsla((base.hslHue+cycle*.382)%1,base.hslSaturation,base.hslLightness,1):base
+    }
     readonly property int fast:still?0:105
     readonly property int motion:still?0:165
     readonly property int layoutMotion:still?0:205
@@ -148,6 +183,7 @@ QtObject {
     "speakerOff": "M3 9h4l5-4v14l-5-4H3z M16 9l6 6 M22 9l-6 6",
     "image": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2 M3 17l6-6 6 6 M13 15l3-3 5 5 M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
     "send": "M2 10l20-8-8 20-4-8z M10 14L22 2",
+    "calendar":"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 14h.1 M12 14h.1 M16 14h.1 M8 17h.1 M12 17h.1 M16 17h.1",
     "clock": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2",
     "align": "M3 10v4 M7 6v12 M12 2v20 M17 7v10 M21 10v4",
     "back": "M6 2L2 6l4 4 M2 6h11a8 8 0 1 1-8 10",

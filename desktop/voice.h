@@ -60,13 +60,14 @@ private:
 namespace mumble {struct Packet;}
 class Voice final:public QObject {
     Q_OBJECT
-    Q_PROPERTY(QVariantMap info READ info NOTIFY changed)
+    Q_PROPERTY(QVariantMap info READ viewInfo NOTIFY viewChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY textChanged)
     Q_PROPERTY(QVariantList channelMessages READ channelMessages NOTIFY textChanged)
 public:
     explicit Voice(const QString &path,bool simulation=false);
     ~Voice() override;
     QVariantMap info() const;
+    QVariantMap viewInfo() const;
     QVariantList messages() const;
     QVariantList channelMessages() const;
     QString channelTarget() const;
@@ -78,6 +79,7 @@ public:
     // False when no microphone exists or the chosen one is unplugged.
     Q_INVOKABLE bool hasInput();
     Q_INVOKABLE void server(QString op,QString id);
+    Q_INVOKABLE void editSyncServer(QString id,QString fallback,QObject *owner=nullptr);
     QVariantList profiles();
     void preview();
     Q_PROPERTY(int inputLevel READ inputLevel NOTIFY meter)
@@ -103,7 +105,7 @@ public:
     Q_INVOKABLE void privateChat(int id);
     Q_INVOKABLE void volume(bool input,int percent);
     int importProfiles(const QJsonArray &profiles,const QString &folder,bool identities,int &certs,int &skipped);
-    void connectionDialog(QString address,int port,int channel,QString name);
+    void connectionDialog(QString address,int port,int channel,QString name,bool sync=false,QObject *owner=nullptr);
     void seats(QVariantList members,QString self,bool sharedMumble=false);
     QString destination()const;
     int imageLimit()const{return html?imageBytes:0;}
@@ -124,7 +126,10 @@ public:
     Q_INVOKABLE void clearJoint(){config.remove("joint");}
     Q_INVOKABLE void joinChoice(QVariantMap profile,QVariantMap channel,QString fallback,QString password);
     Q_INVOKABLE void enter(const QString &server,int port,const QString &name,const QString &password);
-    Q_INVOKABLE void enterSync(const QString &server,int port,const QString &name,const QString &password);
+    Q_INVOKABLE QVariantMap syncPreference(QString id) const;
+    void saveSyncPreference();
+    Q_INVOKABLE void enterSync(const QString &server,int port,const QString &name,const QString &password,
+                               QString profile={},bool remember=false,QVariantMap channel={});
     Q_INVOKABLE void setAudioEnabled(bool enabled);
     bool syncOnly() const {return dataOnly;}
     Q_INVOKABLE void trust(const QString &fingerprint);
@@ -139,10 +144,12 @@ public:
     MumbleBus &syncBus(){return pluginBus;}
 signals:
     void changed();
+    void viewChanged();
     void administrativeReply(int type,QByteArray data);
     void textChanged();
     void audioChanged();
     void profilesChanged();
+    void syncServerRequested(QString profile,QString address,int port,QString nick,QVariantMap channel,QObject *owner);
     void event(QString message);
     void meter();
     void speakerLevel(int session,int strength);
@@ -154,6 +161,7 @@ private:
     void showMemberVolume(int id);
     void showDetail(QString op,int id);
     void serverAction(QString op,QString id);
+    void dialAddress(const QString &server,int port,const QString &name,const QString &password);
     QVariant memberPreference(const QString &key,int id,QVariant fallback={}) const;
     struct User {
         quint64 serial=0;
@@ -164,7 +172,7 @@ private:
         bool hasAvatar=false,hasComment=false;
         QString avatar,comment,note,stats;
         qint64 directed=-3000;
-        int percent=100,amplitude=0;
+        int percent=100,amplitude=0,preferredVolume=100;
         QString name,hash;
         int channel=0;
         bool mute=false,deaf=false,selfMute=false,selfDeaf=false,suppressed=false;
@@ -189,6 +197,9 @@ private:
     QString channelPath(int id)const;
     void cacheChannels();
     void changeChannelWithToken(int id,QString token);
+    void requestChannel(int id);
+    bool canReturnChannel() const;
+    mutable QVariantMap viewSnapshot;
     void channelUpdate(int id,const mumble::Packet &p);
     void userUpdate(int id,const mumble::Packet &p);
     void receiveText(int id,const mumble::Packet &p);
@@ -216,6 +227,7 @@ private:
     void sampleNetwork();
     void userConfig(int id);
     QMap<int,QString> channels;
+    mutable QList<int> sortedChannels;
     QHash<int,int> parents;
     QHash<int,qint64> activity;
     QSet<int> speaking;
@@ -225,6 +237,8 @@ private:
     QSet<int> stoppedListening;
     void stopMonitor();
     void startAudio();
+    void rememberVoiceChannel();
+    bool audioSession=false;
     QPointer<QSslSocket> socket;
     QThread audioThread;
     VoiceAudio sound;
@@ -238,6 +252,10 @@ private:
     int jitterMs(const LinkStats &net)const{return net.active?net.jitter:tunnelPing.jitter();}
     int target=-1,peerId=-1,imageBytes=131072,messageBytes=5000,failures=0;
     quint64 generation=0;
+    quint64 channelEpoch=0,moveRequest=0;
+    bool retryGuard=false;
+    QString confirmedChannel,confirmedPath;
+    int confirmedId=-1;
     bool guard=false,restoreMic=false,html=false,fromRetry=false;
     bool passwordNeeded=false,identityRejected=false;
     void changeIdentity(QString id,QString user,bool rollback);
@@ -265,7 +283,11 @@ private:
     bool mic=false,deaf=false,authenticated=false,simulated;
     QVariantList chat;
     int current() const;
+    bool matchesProfile(const QString &id,const QString &address,int p,const QString &name) const;
+    static QString credentialPath(QString endpoint,QString nick,QString pin,const QSslCertificate &identity,
+                                  int channel=-1,QString path={});
     QString credentialKey(int channel=-1);
+    QString pendingPath;
     QByteArray pendingToken;
     void authorize();
     void stop(const QString &reason);

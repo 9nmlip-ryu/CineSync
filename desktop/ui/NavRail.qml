@@ -109,7 +109,7 @@ Rectangle {
                 waveform:chat&&live&&bar.talking&&bar.shell.channelsFolded
                 pulse:chat?bar.talking&&!waveform:live&&!!screening.timeline.playing
                 Connections {
-                    target:destination.waveform?voice:null
+                    target:destination.waveform&&destination.visible&&destination.Window.visibility!==Window.Minimized&&destination.Window.visibility!==Window.Hidden?voice:null
                     function onSpeakerLevel(session,strength){
                         if(bar.people.some(u=>u.id===session&&!u.mute&&!u.muted&&!u.deaf))destination.sample(strength)
                     }
@@ -184,7 +184,7 @@ Rectangle {
                     (stage==="error"?"运行异常":stage==="busy"?"处理中":stage==="running"?"运行中":"")
                 tip:detail?title+" · "+detail:title
                 glyph:page===0?"library":Theme.bundledGlyph(provider?.glyph)
-                logo:String(provider?.logo||service?.railIcon||service?.panel?.moduleIcon||"")
+                logo:glyph?"":String(provider?.logo||service?.railIcon||service?.panel?.moduleIcon||"")
                 tint:sleeping?Theme.dim:selected?Theme.accent:Theme.dim
                 opacity:sleeping?.6:1
                 selected:bar.shell.mode===page&&!bar.shell.settingsShown
@@ -299,7 +299,9 @@ Rectangle {
         Btn {
             objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
             width:36;height:36;rounding:18;kind:"normal";anchors.horizontalCenter:parent.horizontalCenter
-            text:Array.from(bar.self?.name||bar.shell.talk.nick||bar.shell.nickname||"我")[0]
+            text:Theme.avatarText(bar.self||{name:bar.shell.talk.nick||bar.shell.nickname||"我"},bar.shell.talk)
+            pixels:text.length>1?11:14
+            Image {anchors.fill:parent;visible:status===Image.Ready;source:bar.self?.avatar?"data:image/jpeg;base64,"+bar.self.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:72;sourceSize.height:72}
             tip:"语音与身份";Accessible.name:tip
             onClicked:bar.shell.preferences(3)
             Rectangle {anchors.fill:parent;radius:18;color:"transparent";border.width:2;border.color:Theme.green;visible:!!bar.self?.talking}
@@ -380,7 +382,7 @@ Rectangle {
                 id:leaveButton;objectName:"cardLeave";width:parent.width;implicitHeight:Theme.controlRegular
                 kind:"danger";symbol:"leave";size:15;pixels:Theme.textSmall
                 ink:down?Theme.ink:hovered?"white":Theme.red
-                text:card.movie?"退出观影房间":card.viaChannel?"关闭语音，保留同步":"退出语音"
+                text:card.movie?(bar.shell.room.host&&bar.shell.room.members.length>1?"结束影厅":"退出观影房间"):card.viaChannel?"关闭语音，保留同步":"退出语音"
                 onClicked:{
                     card.close()
                     if(card.movie)desk.roomMenu("leave")

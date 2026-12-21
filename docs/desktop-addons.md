@@ -49,3 +49,59 @@ int cineCheckV1(QObject *provider, QApplication *app);
 已启用的面板可选实现无参数的 `panel.openSettings()`。宿主会在「模组管理」的对应行显示「设置」按钮，点击时打开该模组并调用此方法。旧面板可通过 `panel.names` 中的「设置」标签和 `panel.navigate(index)` 跳转。停用、卸载或没有设置页时隐藏此按钮，安装与订阅操作仍在模组管理中。
 
 普通脚本、未签名 DLL 和不同 ABI 的模组无法直接加载。Windows 的 module-coexistence 测试会现场生成临时密钥和两个签名包，通过内存模拟服务验证订阅、面板切换、停用、重装、订阅身份校验、更新失败回退和重试。测试密钥和测试提供程序不进入安装器。
+
+## 首页卡片
+
+Windows v1.4.1 起，每个已加载的 ABI 1 面板或 ABI 2 工作区可提供一张首页卡片。将下列成员放入工厂返回的 QObject 类中，保留原来的 `Q_OBJECT` 和其他接口。使用模组自己的资源前缀，将示例中的 `example` 换成实际 ID。
+
+```cpp
+Q_PROPERTY(QUrl homeCard READ homeCard CONSTANT)
+public:
+    QUrl homeCard() const {
+        return QUrl(QStringLiteral("qrc:/addons/example/HomeCard.qml"));
+    }
+```
+
+如果模组的 Qt 目标名为 `provider`，在创建目标后将卡片编入 DLL。
+
+```cmake
+qt_add_resources(provider example_home
+    PREFIX "/addons/example" BASE "ui" FILES ui/HomeCard.qml)
+```
+
+资源路径须位于 `qrc:/addons/<模组 ID>/` 下，文件名以 `.qml` 结尾。宿主决定尺寸并提供外框、排序和缩放控件。下面的示例可保存为 `ui/HomeCard.qml`。
+
+```qml
+import QtQuick
+import "qrc:/ui" as B
+
+Item {
+    id: card
+    required property var provider
+    required property bool simple
+    required property bool awake
+    signal open()
+
+    Column {
+        anchors.centerIn: parent
+        spacing: 12
+        B.Txt {
+            text: card.provider.label
+            color: B.Theme.ink
+            width: Math.max(0, card.width - 40)
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
+        }
+        B.Btn {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "打开"
+            onClicked: card.open()
+        }
+    }
+}
+```
+
+- `provider` 是本模组适配器或工作区对象。通过其公开接口读取状态、调用操作。发出 `open()` 可请求宿主打开本模组，无需知道页码。
+- `simple` 跟随首页全局简约模式。仅在 `awake && !simple` 时运行装饰动画与相关计时器。卡片移出视口、最小化或隐藏时停止绘制，业务任务由模组管理。卡片可能销毁并重建，持久状态保存在模组中。
+- 用「首页偏好」移除或加回卡片，不改变左侧导航和模组启用状态。宿主不会为了展示卡片唤醒按需加载的模组。休眠、未声明卡片或组件加载失败时保留可打开模组的入口。旧版网络代理继续使用宿主兼容卡片。
+- 旧宿主忽略 `homeCard`，保留原有入口。新宿主只需加载更新后的签名包即可使用包内新卡片。沿用原 ABI、包格式和验签流程，原生模组升级仍需重启。

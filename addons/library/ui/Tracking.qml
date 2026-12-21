@@ -7,6 +7,14 @@ Popup {
     id: panel
     objectName: "trackingPanel"
     required property var service
+    signal browseLocal()
+    readonly property bool validEdit:startAt.acceptableInput&&!!term.text.trim()&&(!endAt.text||(endAt.acceptableInput&&Number(endAt.text)>=Number(startAt.text)))
+    function saveRule(run){
+        picks=[]
+        const opts=options()
+        opts.startTracking=run
+        service.save(opts)
+    }
     readonly property var s: service ? service.state : ({})
     readonly property var rule: s.current || ({})
     readonly property var rows: s.rows || []
@@ -64,7 +72,7 @@ Popup {
             spacing:10
             RowLayout {
                 Btn {visible:panel.editing; text:"全部规则";enabled:!panel.s.busy;onClicked:panel.present(0)}
-                Line {font.pixelSize:19;font.bold:true;text:panel.editing?(panel.rule.title+"   ·   第 "+panel.rule.season+" 季"):"自动下载规则"}
+                Line {font.pixelSize:19;font.bold:true;text:panel.editing?(panel.rule.title+"   ·   第 "+panel.rule.season+" 季"):"管理追番"}
                 Btn {visible:!panel.editing;text:"批量检查";enabled:!panel.s.busy;onClicked:panel.service.batchCheck()}
                 Btn {text:"关闭";onClicked:panel.close()}
             }
@@ -126,6 +134,12 @@ Popup {
                         onClicked:panel.service.undoVersion(panel.rule.id,Number(changes[0]))
                     }
                 }
+                Btn {
+                    readonly property var pendingCopies:panel.rule.resumeOffers||[]
+                    visible:pendingCopies.length>0
+                    text:"核对第 "+(pendingCopies[0]||"")+" 集换版断点…"
+                    onClicked:panel.service.confirmResume(panel.rule.id,Number(pendingCopies[0]))
+                }
             }
             Hint {
                 visible:panel.editing
@@ -134,16 +148,19 @@ Popup {
             }
             RowLayout {
                 visible:panel.editing;enabled:!panel.s.busy
-                Btn {objectName:"saveTracking";text:panel.rule.enabled?"保存条件":"开启自动下载";kind:"normal";ink:Theme.accent;enabled:startAt.acceptableInput&&!!term.text.trim()&&(!endAt.text||endAt.acceptableInput)
-                    onClicked:{panel.picks=[];panel.service.save(panel.options())}}
+                Btn {objectName:"saveTracking";text:"保存条件";kind:"normal";ink:Theme.accent;enabled:panel.validEdit
+                    onClicked:panel.saveRule(false)}
+                Btn {visible:!panel.rule.enabled;text:panel.rule.saved?"保存并恢复":"保存并开启自动下载";enabled:panel.validEdit
+                    onClicked:panel.saveRule(true)}
                 Btn {visible:!!panel.rule.enabled;text:"暂停下载";onClicked:panel.service.enable(panel.rule.id,false)}
                 Item {Layout.fillWidth:true}
-                Btn {text:"全选";visible:panel.rows.length>0&&!panel.stale;onClicked:panel.picks=panel.rows.slice(0,24).map((_,i)=>i)}
+                Btn {text:panel.rows.length>24?"选前 24 集":"全选";visible:panel.rows.length>0&&!panel.stale;onClicked:panel.picks=panel.rows.slice(0,24).map((_,i)=>i)}
                 Btn {text:(policy.currentIndex===2?"现在就下 (":"下载所选 (")+panel.picks.length+")";kind:"primary";enabled:panel.picks.length>0&&!panel.stale
                     onClicked:{panel.service.queue(panel.picks);panel.picks=[]}}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.stroke}
-            Hint {visible:!!text;text:panel.rows.length&&panel.stale?"条件已修改，请重新查找缺集":panel.s.message||""}
+            Hint {visible:!!text;text:panel.rows.length&&panel.stale?"条件已修改，请重新查找缺集":
+                panel.rows.length>24?"已选 "+panel.picks.length+" / "+panel.rows.length+" 集，每次最多下载 24 集":panel.s.message||""}
             ListView {
                 id: list;objectName:"trackingList"
                 Layout.fillHeight:true;Layout.fillWidth:true;clip:true;spacing:6
@@ -182,8 +199,11 @@ Popup {
                     }
                 }
                 ScrollBar.vertical: ScrollBar {}
-                Txt {anchors.centerIn:parent;color:Theme.dim;visible:list.count===0&&!panel.s.busy
-                    text:panel.editing?"查找缺集后可逐集选择推荐版本":"在本地剧集的季列表旁点击「补集 / 自动下载」"}
+                Column {
+                    anchors.centerIn:parent;visible:list.count===0&&!panel.s.busy;spacing:12
+                    Txt {color:Theme.dim;text:panel.editing?"查找缺集后可逐集选择推荐版本":"在本地剧集的季列表旁点击「补集 / 自动下载」"}
+                    Btn {visible:!panel.editing;anchors.horizontalCenter:parent.horizontalCenter;text:"去本地资源";onClicked:panel.browseLocal()}
+                }
             }
         }
     }

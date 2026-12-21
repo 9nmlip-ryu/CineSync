@@ -31,8 +31,8 @@ Sheet {
         objectName:"switchRoom";text:"切换房间";visible:dialog.connected;kind:"normal";Layout.fillWidth:true
         onClicked:{dialog.switching=true;form.switchToJoin()}
     }
-    Btn {symbol:"leave";text:"退出房间";kind:"danger";visible:dialog.connected;Layout.fillWidth:true;onClicked:dialog.leave(false)}
-    Btn {symbol:"leave";text:"断开全部连接";kind:"danger";visible:dialog.connected&&voice.info.online;Layout.fillWidth:true;onClicked:dialog.leave(true)}
+    Btn {symbol:"leave";text:dialog.state.host&&dialog.state.members.length>1?"结束影厅":"退出影厅";kind:"danger";visible:dialog.connected;Layout.fillWidth:true;onClicked:dialog.leave(false)}
+    Btn {symbol:"leave";text:"同时退出语音和影厅";kind:"danger";visible:dialog.connected&&voice.info.online&&!voice.info.syncOnly;Layout.fillWidth:true;onClicked:dialog.leave(true)}
     Flickable {
         Layout.fillWidth:true;visible:!dialog.connected;clip:true
         implicitHeight:Math.min(contentHeight,Math.max(300,dialog.shell.screen.height-145))

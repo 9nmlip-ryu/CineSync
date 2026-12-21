@@ -91,6 +91,7 @@ QString Room::unsupportedOverMumble(const QJsonObject &o)const{
 }
 void Room::mumble(const QString &name){
     if(connected())return;
+    if(bus&&bus->unconfirmedMove){notice="请先确认当前频道，确认后再开始同步";emit changed();return;}
     if(!bus||!bus->online()){notice="请先连接 Mumble 语音并进入频道";emit changed();return;}
     viaMumble=true;
     uid=token=RoomHost::sessionId(bus->self());
@@ -128,7 +129,7 @@ void Room::sayHello(){
     QList<int> to;
     if(authority>=0&&authority!=bus->self())to<<authority;
     else to=bus->peers().keys();
-    queueMumble(to,{{"t","hello"},{"proto",5},{"version","1.4.0"},{"name",nickname},{"src","PotPlayer"},
+    queueMumble(to,{{"t","hello"},{"proto",5},{"version","1.4.1"},{"name",nickname},{"src","PotPlayer"},
                      {"tz",QDateTime::currentDateTime().offsetFromUtc()/60}});
 }
 void Room::queueMumble(const QList<int> &to,const QJsonObject &o){
@@ -164,7 +165,7 @@ void Room::flushMumble(){
     if(!limiter.ready(now,1))return;
     auto batch=outbox.take(now,presentSessions(),[](QJsonObject &body,const PluginItem &item,qint64 at){
         if((body["t"]=="state"||body["t"]=="hb")&&body["playing"].toBool()){
-            body["pos"]=body["pos"].toDouble()+(at-item.queued)/1000.;
+            body["pos"]=body["pos"].toDouble()+body["rate"].toDouble(1)*(at-item.queued)/1000.;
         }
         if(body["t"]=="pong"){
             body["held"]=(at-item.queued)/1000.;
@@ -388,6 +389,10 @@ void Room::mumbleRoster(){
     }
     if(!bus||!bus->online()){stop("Mumble 已断开，同步已结束");return;}
     if(RoomHost::sessionId(bus->self())!=uid||bus->channel()!=joinedChannel){
+        if(bus->unconfirmedMove||RoomHost::sessionId(bus->self())!=uid){
+            stop("频道已变化，同步已停止。请确认新频道后重新进入同步观影");
+            return;
+        }
         const auto name=nickname;
         stop("Mumble 频道已变化，正在重新寻找房间");
         mumble(name);

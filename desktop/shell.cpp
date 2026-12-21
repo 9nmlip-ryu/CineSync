@@ -204,7 +204,12 @@ void Desktop::shell(QWindow *window){
     };
     refresh();connect(this,&Desktop::themeChanged,this,refresh);
     if(!qApp->property("offlineArtwork").toBool())
-        QTimer::singleShot(4500,this,[this]{updates(this,prefs,true);});
+        {
+            auto check=new QTimer(this);
+            connect(check,&QTimer::timeout,this,[this]{updates(this,prefs,true);});
+            check->start(300000);
+            QTimer::singleShot(4500,this,[this]{updates(this,prefs,true);});
+        }
     primary=window;hotkeys=new Keys(*this);
 #ifdef Q_OS_WIN
     // The QML placement timer itself waits on embedding.available. Observe

@@ -3,6 +3,23 @@ let joiningNow=false;
 const ports=new Map(), requests=new Map();
 let mode=null,bound=null,desktop=null,ds={},active=null,ws=null,room=null,me=null,lastError='',rtt=0,delta=0;
 let serial=0,page=null,local=null,lastSend=0,lastNav='',lastNavAt=0,lastHold='',pending=0,lastMsg=0;
+// Content ports outlive SPA navigation. Never stamp an old child sample with
+// the current watch page's identity. A new binding requires a fresh report.
+let mainEpoch=1,childEpoch=1;
+const retiredFrames=new WeakSet();
+function frameEpoch(key){return key===bound+':0'?mainEpoch:childEpoch;}
+function announce(key,p){
+  if(!key.startsWith(bound+':')||retiredFrames.has(p))return;
+  try{p.postMessage({t:'cmd',op:'bound',desktop:mode==='desktop',binding:frameEpoch(key)});}catch{}
+}
+function invalidatePage(replaced=false){
+  clearFrame(local?.tab);
+  if(replaced)for(const [key,p] of ports){
+    if(key.startsWith(bound+':')&&key!==bound+':0')retiredFrames.add(p);
+  }
+  ++mainEpoch;++childEpoch;
+  page=null;lastHold='';lastSend=pending=0;
+}
 // Recent [round trip, server clock offset] pairs. The fastest one gives the offset.
 let clock=[];
 // Half the leader's round trip: its positions reach the server this much late.
@@ -68,6 +85,7 @@ function paint(){
   }
 }
 function bind(id){
+  invalidatePage();
   if(bound!==id){
     if(bound!=null){
       tabPost(bound,{t:'cmd',op:'unbound'});
@@ -76,7 +94,7 @@ function bind(id){
     bound=id; local=page=null;lastHold='';lastNav='';lastSend=manualRequested=0;
     session.set({bound:id});
   }
-  if(id!=null)tabPost(id,{t:'cmd',op:'bound',desktop:mode==='desktop'});
+  if(id!=null)for(const [key,p] of ports)announce(key,p);
   paint();
 }
 function navigate(url,force=false){
@@ -87,8 +105,14 @@ function navigate(url,force=false){
   url=watch.url;
   if(bound==null)return;
   if(!force && lastNav===url&&Date.now()-lastNavAt<5500)return;
-  lastNav=url;lastNavAt=Date.now();local=null;
-  chrome.tabs.update(bound,{url}).catch(()=>{lastError='无法跳转，请重新绑定网页';paint();});
+  lastNav=url;lastNavAt=Date.now();invalidatePage();
+  const epoch=mainEpoch;
+  chrome.tabs.update(bound,{url}).catch(()=>{
+    if(epoch!==mainEpoch)return;
+    lastError='无法跳转，请重新绑定网页';
+    for(const [key,p] of ports)announce(key,p);
+    paint();
+  });
 }
 function statusDesktop(r){
   ds=r;
@@ -178,6 +202,7 @@ function pushPage(){
     }
   }else if(room.page&&page.id!==room.page.id)navigate(room.page.url);
 }
+function safeRate(rate){return Number.isFinite(rate)&&rate>=.1&&rate<=16?rate:1;}
 function apply(force=false){
   if(!room||!me||me===room.leader&&!force&&!room.waiting)return;
   const s=room.state;
@@ -185,9 +210,12 @@ function apply(force=false){
     if(me!==room.leader)navigate(room.page.url);
     return;
   }
-  if(!s||!local||(room.page.id!=='local'&&local.pageId!==room.page.id)||local.ad||local.buffering||local.seeking||pending>Date.now())return;
-  const pos=s.pos+(s.playing?(Math.max(0,Date.now()+delta-s.at)/1000+leadLag)*s.rate:0);
-  ports.get(local.tab)?.postMessage({t:'cmd',op:'sync',value:{...s,pos,force}});
+  if(!s||!room.page||!Number.isFinite(s.pos)||!local||(room.page.id!=='local'&&local.pageId!==room.page.id)||local.ad||local.buffering||local.seeking||pending>Date.now())return;
+  const playing=!!s.playing&&!room.waiting,rate=safeRate(s.rate);
+  const elapsed=playing&&Number.isFinite(s.at)?Math.max(0,Date.now()+delta-s.at)/1000+leadLag:0;
+  const pos=s.pos+elapsed*rate;
+  if(!Number.isFinite(pos))return;
+  ports.get(local.tab)?.postMessage({t:'cmd',op:'sync',value:{...s,pos,playing,rate,force}});
 }
 function roomMessage(m){
   lastMsg=Date.now();
@@ -292,7 +320,18 @@ async function beginCloud(msg,id){
   active={link,token,name,tab:id};await session.set({cloud:active});
   bind(id);connectCloud();
 }
+function clearFrame(key){
+  if(!local||local.tab!==key)return;
+  local=null;
+  if(mode==='cloud'&&lastHold){
+    lastHold='';send(ws,{t:'hold',reason:'',rev:room?.revision});
+  }
+  if(mode==='desktop')send(desktop,{t:'gone',tab:key});
+  paint();
+}
+setInterval(()=>{if(local&&Date.now()-local.rx>6000)clearFrame(local.tab)},1000);
 function fromPage(p,msg,tab,key){
+  if(retiredFrames.has(p))return;
   if((msg.t==='watchPulse'||msg.t==='frameVideo')&&key!==tab+':0'){
     if(msg.t==='watchPulse'&&p.sender.tab.incognito)return;
     const pulse={t:msg.t};
@@ -300,10 +339,16 @@ function fromPage(p,msg,tab,key){
     ports.get(tab+':0')?.postMessage(pulse);
     return;
   }
-  if(tab!==bound)return;
-  if(msg.t==='page'&&key===bound+':0'){
+  if(tab!==bound||msg.binding!==frameEpoch(key))return;
+  if(msg.t==='audio'&&local?.tab!==key)return;
+  if(msg.t==='page'){
+    if(key!==bound+':0')return;
     const next=movie(msg.url)||{id:'local',url:''};
-    if(next?.id!==page?.id){local=null;lastHold='';lastSend=0;lastNav='';}
+    if(next.id!==page?.id){
+      clearFrame(local?.tab);lastHold='';lastSend=pending=0;lastNav='';
+      ++childEpoch;
+      for(const [k,child] of ports)if(k!==key)announce(k,child);
+    }
     page=next;
     if(mode==='cloud'){
       if(page)pushPage();
@@ -311,7 +356,8 @@ function fromPage(p,msg,tab,key){
     }
   }
   if(msg.t==='state'){
-    if(!page)return;
+    if(!page||!Number.isFinite(msg.pos))return;
+    msg={...msg,rate:safeRate(msg.rate)};
     // Embedded players use their parent watch page for room identity.
     if(key!==tab+':0')msg={...msg,pageId:page.id,url:page.url};
     if(msg.pageId!==page.id)return;
@@ -342,7 +388,7 @@ function fromPage(p,msg,tab,key){
     paint();
   }
   if(msg.t==='failed'){lastError='浏览器阻止播放，请点击视频一次';paint();}
-  if(msg.t==='gone'&&local?.tab===key){local=null;paint();}
+  if(msg.t==='gone'){clearFrame(key);return;}
   if(mode==='desktop'&&['state','page','gone','audio'].includes(msg.t))send(desktop,{...msg,tab:key});
 }
 const init=(async()=>{
@@ -370,22 +416,24 @@ setInterval(()=>init.then(checkLocalUpdate),30000);
 chrome.runtime.onConnect.addListener(p=>{
   if(p.name!=='cinesync'||!p.sender?.tab)return;
   const tab=p.sender.tab.id,key=tab+':'+(p.sender.frameId||0);
+  if(ports.has(key)&&bound===tab){
+    if(key===bound+':0')invalidatePage(true);
+    else clearFrame(key);
+  }
   ports.set(key,p);
   init.then(()=>{
     if(ports.get(key)===p&&tab===bound){
-      p.postMessage({t:'cmd',op:'bound',desktop:mode==='desktop'});
+      announce(key,p);
       badgeKey='';paint();
     }
   });
-  p.onMessage.addListener(m=>fromPage(p,m,tab,key));
+  p.onMessage.addListener(m=>{if(ports.get(key)===p)fromPage(p,m,tab,key)});
   p.onDisconnect.addListener(()=>{
     if(ports.get(key)!==p)return;
     ports.delete(key);
     if(bound!==tab)return;
-    fromPage(p,{t:'gone'},tab,key);
-    if(key===bound+':0'&&mode==='cloud'&&lastHold){
-      lastHold='';send(ws,{t:'hold',reason:'',rev:room?.revision});
-    }
+    if(key===bound+':0')invalidatePage(true);
+    else clearFrame(key);
   });
 });
 chrome.tabs.onRemoved.addListener(id=>{

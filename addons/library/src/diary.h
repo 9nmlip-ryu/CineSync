@@ -26,16 +26,17 @@ public:
     // Opening episode N marks N-1 as watched when 70% of it was seen (skipped credits).
     void opened(const QVariantMap &row);
     // Web events record a viewing, never automatic completion.
-    bool webDone(int id,int order)const;
+    bool webDone(int id,int order,QString source={})const;
     void recordWeb(int id,int season,int episode,bool manual=true,QString source={});
     // Episode length from online metadata in seconds, 0 when unknown.
     int runtime(const QString &key,int episode)const;
     // Watched rule shared by local files and, mirrored in extension/watch.js, web pages.
     static bool finished(double position,double duration,double runtime,bool web);
     Q_INVOKABLE QVariantMap month(int year,int month)const;
-    Q_INVOKABLE bool setWatchDone(QString date,int id,QString episode,bool done);
-    Q_INVOKABLE bool removeWatch(QString date,int id,QString episode);
-    Q_INVOKABLE void deferRemoval(QString date,int id,QString episode);
+    Q_INVOKABLE QString backdate(QString date,int id,QString episode,QString source={});
+    Q_INVOKABLE bool setWatchDone(QString date,int id,QString episode,bool done,QString source={});
+    Q_INVOKABLE bool removeWatch(QString date,int id,QString episode,QString source={});
+    Q_INVOKABLE void deferRemoval(QString date,int id,QString episode,QString source={});
     Q_INVOKABLE void undoWatch(int ticket);
     Q_INVOKABLE QVariantMap progress()const;
     // Empty result means success. The plan snapshot is checked again before writing.
@@ -63,7 +64,7 @@ private:
     mutable QVariantMap progressCache;
     mutable bool progressReady=false;
     int ticketId=0;
-    bool changeWatch(QString date,int id,QString episode,bool done,bool remove);
+    bool changeWatch(QString date,int id,QString episode,bool done,bool remove,QString source);
     int serial=0,running=0;
     qint64 lastBump=0;
     bool online=false;

@@ -30,6 +30,7 @@ public:
     void poll();
     void reconcile();
     Q_INVOKABLE void undoVersion(QString rule,int episode);
+    Q_INVOKABLE void confirmResume(QString rule,int episode);
     Q_INVOKABLE void batchCheck();
     Q_INVOKABLE void ignore(int index);
     QVariantMap currentFile(const QVariantMap &rule,int episode)const;

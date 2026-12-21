@@ -37,7 +37,7 @@ Window {
     Connections {
         target:voice
         function onEvent(message){book.add("语音 · "+message)}
-        function onChanged(){
+        function onViewChanged(){
             let s=voice.info.notice
             if(s&&s!==book.lastVoice)book.add(s)
             book.lastVoice=s

@@ -56,6 +56,8 @@ class Library final : public QObject {
     Q_PROPERTY(QObject *diary READ diary CONSTANT)
     Q_PROPERTY(bool hasDirectories READ hasDirectories NOTIFY updated)
     bool hasDirectories()const{return !prefs.value("roots").toStringList().isEmpty();}
+    Q_PROPERTY(QVariantList homeRows READ homeRows NOTIFY updated)
+    QVariantList homeRows()const{return homeCatalogue;}
     Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
     Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
     Q_PROPERTY(int titleRevision READ titleRevision NOTIFY titlesChanged)
@@ -89,12 +91,14 @@ public:
     Q_INVOKABLE void setForeground(bool visible);
     Q_INVOKABLE void eventFromHost(QString topic,QVariantMap data);
     Q_PROPERTY(QUrl page READ page CONSTANT)
+    Q_PROPERTY(QUrl homeCard READ homeCard CONSTANT)
     Q_PROPERTY(QUrl settingsPage READ settingsPage CONSTANT)
     Q_PROPERTY(QString diagnostics READ diagnostics CONSTANT)
     QString diagnostics()const{return !enabled()?"未启用":QFileInfo(helper+platform::worker).isFile()?"下载组件可用":"未找到下载组件";}
     Q_PROPERTY(QString label READ label CONSTANT)
     Q_PROPERTY(QString version READ version CONSTANT)
     QUrl page()const{return QUrl("qrc:/Panel.qml");}
+    QUrl homeCard()const{return QUrl("qrc:/addons/library/home/LibraryCard.qml");}
     QUrl settingsPage()const{return QUrl("qrc:/LibrarySettings.qml");}
     QString label()const{return QStringLiteral("影视库");}
     QString version()const{return QStringLiteral(LIBRARY_VERSION);}
@@ -200,7 +204,7 @@ private:
     void queueArtwork(QString key,QString title,QString year,bool animation,bool series,QString providerId={});
     void nextArtwork();
     void localArtwork(QString key,QVariantMap query);
-    void fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources);
+    void fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt=0);
     void retrieveArtwork(const QString &key,QVariantMap query,bool anime);
     void artMenu(const QString &key,int id);
     void imageSettings();
@@ -251,9 +255,12 @@ private:
     const QString home, helper;
     mutable QSettings prefs;
     QString note, category="全部影片", query, taskQuery;
-    QVariantList library,visible;
+    QVariantList library,visible,homeCatalogue;
     QFutureWatcher<ScanResult> watcher;
     QVariantMap opening;
+    // Bind positions to the row selected at open time, never to a later
+    // occupant of the same filesystem path.
+    QVariantMap recording;
     std::shared_ptr<std::atomic_bool> stop=std::make_shared<std::atomic_bool>(false);
     bool refresh=false, quitting=false;
     QMap<int,QJsonObject> tasks,retainedDownloads;
@@ -264,6 +271,8 @@ private:
     QMap<int,QProcess*> workers;
     // Requested order includes running downloads and seeds. A user pause removes the id.
     QList<int> transferOrder;
+    QHash<int,qint64> probeAfter;
+    QHash<int,QPair<int,int>> deferredCounters;
     bool queuePaused=false,dispatching=false,offlineTransfers=false;
     QVariantMap transferStatus() const;
     int activeLimit() const;
@@ -287,10 +296,12 @@ private:
     void play(QVariantMap item,bool announce=false,bool automatic=false);
     void publishCatalogue();
     void loadJobs();
-    void addJob(bool magnet,QString source={},QString title={},QString episodeKey={});
+    void addJob(bool magnet,QString source={},QString title={},QString episodeKey={},QString fallbackMagnet={},int searchTicket=-1);
     bool setMediaRoot(const QString &path, const QString &watch);
     QString requireMediaRoot();
     static class QLineEdit *folderField(class QFormLayout &form,QString label,QString value);
+    const bool injectedNetwork;
+    bool observingNetwork=false;
     std::unique_ptr<QNetworkAccessManager> network;
     int generation=0, awaiting=0;
     struct SearchBatch;
@@ -305,6 +316,7 @@ private:
     void searchArtwork(const QString &value);
     QHash<QString,int> sourceRows;
     QSet<QString> fetchingTorrents;
+    int torrentTicket=0;
     void tryTorrent(QStringList urls,QString source,QString title);
     QVariantList sources;
     QStringList notices;

@@ -160,6 +160,8 @@ static int election(){
     auto *busA=hub.join("Alpha"),*busB=hub.join("Beta");
     Room a,b;
     a.useMumble(busA);b.useMumble(busB);
+    busA->unconfirmedMove=true;a.mumble("ignored");CHECK(!a.online()&&!a.info()["connecting"].toBool());
+    busA->unconfirmedMove=false;
     a.mumble("ignored");b.mumble("ignored");
     CHECK(until([&]{return a.online()&&b.online();},6000));
     CHECK(a.leading()&&!b.leading()&&a.authoritySession()==1&&b.authoritySession()==1);

@@ -1,11 +1,14 @@
 /* One task per child. UTF-8 JSON on inherited pipes, no shell or listening RPC port. */
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_stats.hpp>
+#include <libtorrent/ip_filter.hpp>
 #include "discovery.h"
 #include "dht_cache.h"
 #include <libtorrent/posix_disk_io.hpp>
 #include <libtorrent/pread_disk_io.hpp>
 #include "policy.h"
+#include "public_tracker.h"
+#include <deque>
 #include <string_view>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/load_torrent.hpp>
@@ -154,6 +157,39 @@ static void reportPolicy(const lt::settings_pack &cfg){
             {"upnp",cfg.get_bool(S::enable_upnp)},{"natpmp",cfg.get_bool(S::enable_natpmp)},
             {"down",cfg.get_int(S::download_rate_limit)},{"up",cfg.get_int(S::upload_rate_limit)}});
 }
+// Keep the primary source authoritative, including a private torrent's own
+// tracker. Neither a saved tracker list nor a magnet may override it.
+static void mergeTrackers(lt::add_torrent_params &base,const lt::add_torrent_params &extra){
+    if((base.ti&&base.ti->priv())||(extra.ti&&extra.ti->priv()))return;
+    const auto &lhs=base.info_hashes,&rhs=extra.info_hashes;
+    if(!(lhs.has_v1()&&rhs.has_v1()&&lhs.v1==rhs.v1)&&!(lhs.has_v2()&&rhs.has_v2()&&lhs.v2==rhs.v2))return;
+    if((lhs.has_v1()&&rhs.has_v1()&&lhs.v1!=rhs.v1)||(lhs.has_v2()&&rhs.has_v2()&&lhs.v2!=rhs.v2))return;
+    std::set<std::string> seen;
+    for(auto &item:base.trackers)seen.insert(transfer_policy::publicTracker(item));
+    for(const auto &item:extra.trackers){
+        if(base.trackers.size()>=32)break;
+        const auto url=transfer_policy::publicTracker(item);
+        if(url.empty()||!seen.insert(url).second)continue;
+        base.trackers.push_back(url);
+        base.tracker_tiers.resize(base.trackers.size(),0);
+    }
+}
+
+struct Activity {
+    struct Sample {Clock::time_point when;std::int64_t down,up;};
+    std::deque<Sample> history;
+    void sample(Clock::time_point now,const lt::torrent_status &st,json &message,bool held){
+        if(held){history.clear();return;}
+        history.push_back({now,st.total_payload_download,st.total_payload_upload});
+        while(history.size()>1&&history[1].when<=now-12s)history.pop_front();
+        const auto &first=history.front();
+        const auto span=now-first.when;
+        if(span<12s)return;
+        const double seconds=std::chrono::duration<double>(span).count();
+        message["windowDown"]=std::max(0.,(history.back().down-first.down)/seconds);
+        message["windowUp"]=std::max(0.,(history.back().up-first.up)/seconds);
+    }
+};
 static bool run(json job) {
     const auto config=utf8Path(job.at("config").get<std::string>());
     const auto path=job.at("path").get<std::string>();
@@ -165,6 +201,11 @@ static bool run(json job) {
     if (fs::exists(config/"meta.torrent")) {
         auto raw=read(config/"meta.torrent");
         params=lt::load_torrent_buffer(lt::span<const char>(raw.data(),raw.size()));
+        if(params.ti&&!params.ti->priv()&&fs::exists(config/"magnet.txt")){
+            lt::error_code ec;
+            const auto extra=lt::parse_magnet_uri(read(config/"magnet.txt"),ec);
+            if(!ec)mergeTrackers(params,extra);
+        }
     } else params=lt::parse_magnet_uri(read(config/"magnet.txt"));
     if (!job.value("verify",false) && fs::exists(resume)) {
         auto raw=read(resume);
@@ -174,8 +215,9 @@ static bool run(json job) {
         // Never replace a newly supplied .torrent or its trackers with that state.
         if (!ec && old.info_hashes==params.info_hashes && (!params.ti||old.ti)) {
             if(params.ti)old.ti=params.ti;
-            for(const auto &tracker:params.trackers)
-                if(std::find(old.trackers.begin(),old.trackers.end(),tracker)==old.trackers.end())old.trackers.push_back(tracker);
+            mergeTrackers(params,old);
+            old.trackers=std::move(params.trackers);
+            old.tracker_tiers=std::move(params.tracker_tiers);
             params=std::move(old);
         }
     }
@@ -221,6 +263,14 @@ static bool run(json job) {
         }
     }
     lt::session session(std::move(setup));
+    if(offline&&job.value("limit_loopback",false)){
+        // Loopback is normally exempt from speed limits. The fixture can opt
+        // into real throttling without modifying any online connection policy.
+        auto filter=session.get_peer_class_filter();
+        auto local=lt::make_address("127.0.0.1");
+        filter.add_rule(local,local,1u<<static_cast<std::uint32_t>(lt::session::global_peer_class_id));
+        session.set_peer_class_filter(filter);
+    }
     if(offline&&job.value("report_policy",false))reportPolicy(session.get_settings());
     bool held=job.value("hold",false);
     if(held)session.pause();
@@ -229,7 +279,11 @@ static bool run(json job) {
         handle.connect_peer({lt::make_address("127.0.0.1"),job.at("loopback_port").get<unsigned short>()});
     auto update=Clock::now(),checkpoint=update+30s,last=update;
     auto metadataWait=Clock::duration::zero(),idle=metadataWait;
+    checkpoint-=std::chrono::seconds(std::hash<std::string>{}(path)%12);
+    metadataWait=std::chrono::seconds(job.value("resumeWait",0));
     Discovery discovery;
+    discovery.attempts=job.value("resumeRetries",0);
+    if(discovery.attempts)discovery.next=std::chrono::duration_cast<std::chrono::seconds>(metadataWait)+45s;
     int routes=0,trackerReplies=0,trackerErrors=0,metadataErrors=0;
     int mapping=0;
     auto statsDue=update,cacheDue=update+15s;
@@ -249,8 +303,16 @@ static bool run(json job) {
         return std::chrono::seconds(60*std::clamp(settings.value("metadataMinutes",30),0,1440));
     };
     auto timeout=offline?std::chrono::seconds(std::clamp(job.value("testTimeout",120),1,120)):deadline(job);
-    int pendingSaves=0;
-    bool lastSaveOK=false;
+    bool pendingSave=false,lastSaveOK=false,retrySave=false;
+    auto requested=update,dirtySince=update;
+    Activity activity;
+    auto acknowledge=[&](bool success){
+        pendingSave=false;
+        lastSaveOK=success;
+        if(!success&&!retrySave)dirtySince=requested;
+        retrySave=!success;
+        if(!success)checkpoint=Clock::now()+4s;
+    };
     auto drain=[&]{
         std::vector<lt::alert*> alerts;
         session.pop_alerts(&alerts);
@@ -265,27 +327,36 @@ static bool run(json job) {
             if(lt::alert_cast<lt::tracker_error_alert>(a))++trackerErrors;
             if(lt::alert_cast<lt::metadata_failed_alert>(a))++metadataErrors;
             if (lt::alert_cast<lt::save_resume_data_failed_alert>(a)) {
-                --pendingSaves;
-                lastSaveOK=false;
+                acknowledge(false);
             }
             if (auto data=lt::alert_cast<lt::save_resume_data_alert>(a)) {
-                auto buf=lt::write_resume_data_buf(data->params);
-                store(resume,buf.data(),buf.size());
-                --pendingSaves;
-                lastSaveOK=true;
+                try{
+                    auto buf=lt::write_resume_data_buf(data->params);
+                    if(buf.empty()||buf.size()>32*1024*1024)throw std::runtime_error("断点大小异常");
+                    store(resume,buf.data(),buf.size());
+                    acknowledge(true);
+                }catch(const std::exception &){acknowledge(false);}
             }
         }
     };
     auto save=[&]{
         handle.save_resume_data(lt::torrent_handle::save_info_dict | lt::torrent_handle::flush_disk_cache);
-        ++pendingSaves;
+        pendingSave=true;
+        requested=Clock::now();
     };
     bool finished=false;
     bool announcePort=offline&&job.value("report_port",false);
     while (true) {
         drain();
         auto now=Clock::now();
-        if (now>=checkpoint&&!pendingSaves) { save(); checkpoint=now+30s; }
+        // Dirty state is inspected at least every 30 s. Do not run another
+        // 30 s without a durable checkpoint, or pile up duplicate requests.
+        if((retrySave&&now-dirtySince>=30s)||(pendingSave&&now-requested>=30s))
+            throw std::runtime_error("断点连续写入失败或超时，已停止下载，请检查磁盘空间后重试");
+        if(now>=checkpoint&&!pendingSave){
+            if(retrySave||handle.need_save_resume_data())save();
+            checkpoint=now+30s;
+        }
         if (now>=update) {
             update=now+500ms;
             if(announcePort&&session.listen_port()){
@@ -317,22 +388,24 @@ static bool run(json job) {
             }
             bool done=!waiting && st.is_finished && st.total_wanted>0 && st.total_wanted_done>=st.total_wanted;
             const bool checking=st.state==lt::torrent_status::checking_files || st.state==lt::torrent_status::checking_resume_data;
-            if(!held&&!waiting&&!checking&&!done&&previous==st.total_wanted_done&&
+            if(!held&&(!st.has_metadata||(!waiting&&!checking&&!done))&&previous==st.total_wanted_done&&
                payload==st.total_payload_download)idle+=delta;
             else {
                 idle=Clock::duration::zero();
                 if(st.has_metadata)discovery={};
             }
-            if(idle>=5s)lookup(idle);
+            if(st.has_metadata&&idle>=5s)lookup(idle);
             payload=st.total_payload_download;
             previous=st.total_wanted_done;
             auto state=held?"联机暂停":!st.has_metadata?"获取元数据":waiting?"等待选择":checking?"校验中":done?"做种中":idle>=60s?"等待可用分块":"下载中";
-            report({{"name",st.name},{"state",state},{"size",st.total_wanted},{"received",st.total_wanted_done},
+            json message={{"name",st.name},{"state",state},{"size",st.total_wanted},{"received",st.total_wanted_done},
                     {"speed",st.download_rate},{"upload",st.upload_rate},{"peers",st.num_peers},{"seeds",st.num_seeds},{"trackers",trackers},
                     {"idleSeconds",std::chrono::duration_cast<std::chrono::seconds>(idle).count()},
                     {"routes",routes},{"candidates",st.list_peers},{"trackerReplies",trackerReplies},{"mapping",mapping},
                     {"trackerErrors",trackerErrors},{"metadataErrors",metadataErrors},
-                    {"metadataWait",std::chrono::duration_cast<std::chrono::seconds>(metadataWait).count()},{"retries",discovery.attempts}});
+                    {"metadataWait",std::chrono::duration_cast<std::chrono::seconds>(metadataWait).count()},{"retries",discovery.attempts}};
+            activity.sample(now,st,message,held);
+            report(message);
             if (done && !checking && !finished && !held) {
                 json skip=json::array();
                 auto list=fileList(*handle.torrent_file());
@@ -364,7 +437,7 @@ static bool run(json job) {
             }
             if (cmd->contains("hold") && held!=cmd->value("hold",false)) {
                 held=cmd->value("hold",false);
-                if(held)session.pause();else session.resume();
+                if(held){session.pause();checkpoint=now;}else session.resume();
                 update=now;
             }
             if (cmd->contains("selected") && waiting && asked) {
@@ -384,15 +457,20 @@ static bool run(json job) {
     // An outstanding periodic snapshot cannot acknowledge the final flush.
     auto end=Clock::now()+3s;
     auto waitForSave=[&]{
-        while(pendingSaves>0){
+        while(pendingSave){
             if(Clock::now()>=end)throw std::runtime_error("断点写入超时");
             session.wait_for_alert(80ms);
             drain();
         }
     };
     waitForSave();
-    save();
-    waitForSave();
+    for(int attempt=0;attempt<3;++attempt){
+        save();
+        waitForSave();
+        if(lastSaveOK)break;
+        if(Clock::now()>=end)break;
+        std::this_thread::sleep_for(120ms);
+    }
     if(!lastSaveOK)throw std::runtime_error("未能写入断点");
     // A worker owns one torrent. The session destructor joins the disk and
     // network threads. Publish the final state only after that barrier.

@@ -33,12 +33,14 @@ void Voice::cacheChannels(){
     if(!online()||previewing||endpoint.isEmpty())return;
     QVariantList list;
     for(auto i=channels.cbegin();i!=channels.cend()&&list.size()<512;++i)
-        list<<QVariantMap{{"id",i.key()},{"name",i.value()}};
+        list<<QVariantMap{{"id",i.key()},{"name",i.value()},{"path",channelPath(i.key())},
+                           {"temporary",metadata.value(i.key()).temporary}};
     config.setValue("profiles/"+endpoint+"/channels",list);
     emit profilesChanged();
 }
 void Voice::channelUpdate(int id,const Packet &p){
     if(id<0||!p.n.contains(1))return;
+    sortedChannels.clear();
     if(p.t.contains(3)&&(channels.size()<4096||channels.contains(id)))channels[id]=p.text(3).left(100);
     if(!channels.contains(id))return;
     if(p.n.contains(2))parents[id]=int(p.n[2]);
@@ -167,20 +169,26 @@ void Voice::targetVoice(int peer,int room,QString group){
     notice="已切换目标，确认后手动开麦";emit changed();
 }
 void Voice::action(QString op,int id,QString value){
-    if(!online()||dataOnly)return;
+    if(!online()||(dataOnly&&op!="confirm"))return;
     const bool room=channels.contains(id),member=users.contains(id);
     auto &self=users[session];
     if(op=="monitor"&&!deaf&&voiceTarget!=31&&!previewing){
         monitoring=!monitoring;
         QMetaObject::invokeMethod(&sound,[this,on=monitoring]{sound.sidetone(on);},Qt::QueuedConnection);
-    }else if(op=="confirm"&&guard&&pendingChannel<0){
-        target=current();targetName=channels.value(target);guard=restoreMic=false;joint.clear();
+    }else if(op=="confirm"&&guard&&pendingChannel<0&&channels.contains(current())&&
+             (value.isEmpty()||value==channelTarget())){
+        ++ticket;
+        target=current();targetName=channels.value(target);confirmedChannel=targetName;
+        confirmedId=target;confirmedPath=channelPath(target);
+        guard=restoreMic=retryGuard=false;joint.clear();pendingToken.clear();publishSync();
         notice="已确认当前频道，保持闭麦";
+    }else if(op=="returnChannel"&&value==channelTarget()&&canReturnChannel()){
+        restoreMic=false;requestChannel(confirmedId);return;
     }else if(op=="permissions"&&room){
         if(!permissions.contains(id))send(20,num(1,id));
         return;
     }else if(op=="pin"&&room){
-        auto &c=metadata[id];c.pinned=!c.pinned;
+        auto &c=metadata[id];c.pinned=!c.pinned;sortedChannels.clear();
         auto key="pinned/"+endpoint+"/"+QString::number(id);
         if(c.pinned)config.setValue(key,channels[id]);else config.remove(key);
     }else if(op=="link"&&room){
@@ -218,10 +226,10 @@ void Voice::action(QString op,int id,QString value){
     }else if(op=="channel"&&room)detail(op,id);
     else if(op=="person"&&member)detail(op,id);
     else if(op=="server")detail(op,session);
-    else if(op=="token"||op=="temporary"){
-        bool ok=false;auto g=generation;
+    else if((op=="token"||op=="temporary")&&!guard){
+        bool ok=false;auto g=generation;const auto origin=channelTarget();
         auto token=QInputDialog::getText(nullptr,"频道访问",op=="token"?"本次连接的访问令牌（留空清除）":"进入此频道的访问令牌",QLineEdit::Password,{},&ok);
-        if(!ok||g!=generation||!online()||dataOnly)return;
+        if(!ok||g!=generation||!online()||dataOnly||guard||origin!=channelTarget())return;
         if(op=="token")send(2,token.isEmpty()?QByteArray():str(3,token.left(256)));
         else if(room&&channels.contains(id)&&id!=current()&&pendingChannel<0){
             bool remember=false;
@@ -229,7 +237,7 @@ void Voice::action(QString op,int id,QString value){
                 QMessageBox choice(QMessageBox::Question,"频道访问","仅为此频道记住令牌？一次性令牌请选择否。",QMessageBox::Yes|QMessageBox::No);
                 choice.setDefaultButton(QMessageBox::No);remember=choice.exec()==QMessageBox::Yes;
             }
-            if(g!=generation||pendingChannel>=0||!online())return;
+            if(g!=generation||pendingChannel>=0||!online()||guard||origin!=channelTarget())return;
             changeChannelWithToken(id,token.left(256));
             if(remember&&pendingChannel==id)pendingToken=vault(token.left(256).toUtf8());
         }

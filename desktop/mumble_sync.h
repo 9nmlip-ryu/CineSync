@@ -15,6 +15,7 @@ class MumbleBus final: public QObject {
     Q_OBJECT
 public:
     static QByteArray dataId(){return QByteArrayLiteral("cinesync/1");}
+    bool unconfirmedMove=false;
     int self()const{return me;}
     int channel()const{return room;}
     bool online()const{return me>=0;}

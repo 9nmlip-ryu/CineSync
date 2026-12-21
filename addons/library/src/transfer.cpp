@@ -164,7 +164,8 @@ QVariantList Library::jobs() const {
         }
         const int rank=position.value(id);
         if(rank){
-            const QString state=queuePaused?"队列已暂停":transfersHeld()?"等待打开影视库":held?"联机暂停":"排队中";
+            const QString state=queuePaused?"队列已暂停":transfersHeld()?"等待打开影视库":held?"联机暂停":
+                probeAfter.value(id)>QDateTime::currentMSecsSinceEpoch()?"暂无进度，稍后重试":"排队中";
             sub=QString("%1 · 第 %2 位").arg(state).arg(rank)+(size?QString("    %1 / %2").arg(formatted(received),formatted(size)):"");
             rates=j["seed"].toBool()?"等待做种":j["verify"].toBool()?"等待校验":"等待下载";
         }else if(workers.contains(id)&&!complete&&!metadata&&j["speed"].toInteger()>0&&size>received){
@@ -210,11 +211,11 @@ bool Library::attachTorrent(int id,const QByteArray &data){
     else startJob(id);
     return true;
 }
-void Library::addJob(bool magnet,QString source,QString title,QString episodeKey) {
+void Library::addJob(bool magnet,QString source,QString title,QString episodeKey,QString fallbackMagnet,int searchTicket) {
     const bool tracked=!episodeKey.isEmpty();
     if(tracked&&source.isEmpty())return;
-    if(draining)return;
-    if (!enabled()) return;
+    auto cancelled=[&]{return quitting||draining||!enabled()||(searchTicket!=-1&&searchTicket!=torrentTicket);};
+    if(cancelled())return;
     QByteArray meta;
     QString key;
     if (magnet) {
@@ -267,10 +268,10 @@ void Library::addJob(bool magnet,QString source,QString title,QString episodeKey
     if(duplicate())return;
     if(title.isEmpty())title=magnet?QUrlQuery(QUrl(source)).queryItemValue("dn",QUrl::FullyDecoded):QFileInfo(source).completeBaseName();
     if(title.trimmed().isEmpty())title="磁力任务";
-    else if((!tracked&&!confirmVersion(title))||quitting||draining)return;
+    else if((!tracked&&!confirmVersion(title))||cancelled())return;
     const auto root=tracked?prefs.value("sort/default").toString():requireMediaRoot();
     if(tracked&&(!QFileInfo(root).isDir()||!QFileInfo(root).isWritable()||QFileInfo(root).isSymLink()))return;
-    if(root.isEmpty()||quitting||draining||duplicate())return;
+    if(root.isEmpty()||cancelled()||duplicate())return;
     const bool staged=installed("organize")&&prefs.value("sort/auto",true).toBool()&&prefs.value("sort/mode")!="index";
     const auto parent=QDir(root).filePath(staged?".CineSync-Downloads":"待整理");
     const bool create=!QFileInfo::exists(parent);
@@ -303,6 +304,7 @@ void Library::addJob(bool magnet,QString source,QString title,QString episodeKey
     }
     auto owner=QUuid::createUuid().toString(QUuid::WithoutBraces);
     if(!storeBytes(target+"/.cinesync-owner",owner.toUtf8())||
+       (!magnet&&!fallbackMagnet.isEmpty()&&download::identity(fallbackMagnet)==key&&!storeBytes(config+"/magnet.txt",download::magnet(fallbackMagnet).toUtf8()))||
        !storeBytes(config+(magnet?"/magnet.txt":"/meta.torrent"),magnet?source.toUtf8():meta)){
         // Roll back only the marker files created in our brand-new folder.
         QFile::remove(target+"/.cinesync-incomplete");QFile::remove(target+"/.cinesync-owner");
@@ -343,6 +345,25 @@ QMap<int,QJsonObject> transferBudgets(QSettings &prefs,const QMap<int,QJsonObjec
         if(!remaining)continue;
         auto ids=active.keys();
         if(key=="down")ids.removeIf([&](int id){return active.value(id)["complete"].toBool();});
+        const auto measure=key=="down"?"windowDown":"windowUp";
+        const auto recovery=key=="down"?"recoverDown":"recoverUp";
+        const int fair=remaining/qMax(1,int(ids.size()));
+        const int probe=qMax(1,fair/12);
+        if(ids.size()>1&&std::any_of(ids.cbegin(),ids.cend(),[&](int id){
+            const auto job=active.value(id);
+            return job[measure].toDouble(job[key=="down"?"speed":"upload"].toDouble())>=probe/2.;
+        })){
+            for(int id:ids){
+                const auto job=active.value(id);
+                const int cap=limits[id][key].toInt();
+                const bool dormant=job.contains(measure)?job[measure].toDouble()<qMin(probe,cap)/4.:
+                    key=="down"&&job["idleSeconds"].toInt()>=12&&job["speed"].toDouble()<probe/4.;
+                // Let a returning peer ramp up over three budget ticks. A
+                // new transfer gets a full observation window before probing.
+                const int level=dormant?0:job[recovery].toInt(3);
+                if(level<3)limits[id][key]=qMin(cap,qMax(probe,level*fair/3));
+            }
+        }
         std::sort(ids.begin(),ids.end(),[&](int a,int b){return limits.value(a)[key].toInt()<limits.value(b)[key].toInt();});
         int count=ids.size();
         for(int id:ids){
@@ -354,8 +375,14 @@ QMap<int,QJsonObject> transferBudgets(QSettings &prefs,const QMap<int,QJsonObjec
 }
 void Library::applyLimits(){
     QMap<int,QJsonObject> active;
-    for(auto it=workers.cbegin();it!=workers.cend();++it)
-        if(!it.value()->property("stopping").toBool())active.insert(it.key(),tasks.value(it.key()));
+    for(auto it=workers.cbegin();it!=workers.cend();++it){
+        const auto p=it.value();
+        if(p->property("stopping").toBool())continue;
+        auto job=tasks.value(it.key());
+        for(const auto key:{"windowDown","windowUp","recoverDown","recoverUp"})
+            if(p->property(key).isValid())job[key]=QJsonValue::fromVariant(p->property(key));
+        active.insert(it.key(),job);
+    }
     const auto limits=transferBudgets(prefs,active,state("busy").toBool());
     for(auto it=limits.cbegin();it!=limits.cend();++it){
         auto p=workers.value(it.key());
@@ -572,10 +599,62 @@ void Library::readJob(int id) {
         else for (QString key:{"state","speed","upload","received","size","name","peers","seeds","trackers","metadataWait","retries",
                                "idleSeconds","routes","candidates","trackerErrors","trackerReplies","metadataErrors","mapping"})
             if (m.contains(key) && (QLatin1String("name")!=key || !m[key].toString().trimmed().isEmpty())) j[key]=m[key];
+        if(m.contains("speed")&&!p->property("stopping").toBool()&&!quitting&&!draining&&!queuePaused&&!transfersHeld()){
+            const auto now=QDateTime::currentMSecsSinceEpoch();
+            if(now-p->property("budgetAt").toLongLong()>=4000){
+                p->setProperty("budgetAt",now);
+                const auto rates=transferLimits(prefs,j,workers.size(),state("busy").toBool());
+                for(const auto k:{"down","up"}){
+                    const auto measure=QLatin1String(k)=="down"?"windowDown":"windowUp";
+                    const auto recovery=QLatin1String(k)=="down"?"recoverDown":"recoverUp";
+                    p->setProperty(measure,m.value(measure).toVariant());
+                    const int fair=rates[k].toInt();
+                    if(!fair||!m.contains(measure))p->setProperty(recovery,{});
+                    else if(m[measure].toDouble()<fair/48.)p->setProperty(recovery,0);
+                    else if(p->property(recovery).isValid())p->setProperty(recovery,qMin(3,p->property(recovery).toInt()+1));
+                }
+                applyLimits();
+            }
+            const auto status=j["state"].toString();
+            const int delay=status=="获取元数据"?150:90;
+            if((status=="等待可用分块"||status=="获取元数据")&&!j.value("verify").toBool()&&!j.value("complete").toBool()
+               &&qMax(m["idleSeconds"].toInt(),status=="获取元数据"?m["metadataWait"].toInt()-p->property("priorWait").toInt():0)>=delay
+               &&!(state("busy").toBool()&&prefs.value("bt/policy").toInt()==2)){
+                // A slot already being released (or already free) accounts
+                // for one candidate. Do not evict three workers for one job.
+                int active=0;
+                for(auto worker:std::as_const(workers))if(!worker->property("stopping").toBool())++active;
+                if(active<activeLimit())continue;
+                bool available=false;
+                for(int next:std::as_const(transferOrder)){
+                    if(!tasks.contains(next)||workers.contains(next)||removals.contains(next)||probeAfter.value(next)>now)continue;
+                    const auto candidate=tasks.value(next);
+                    if(offlineTransfers&&!candidate["offline"].toBool())continue;
+                    const auto path=candidate["path"].toString();
+                    const auto owner=candidate["owner"].toString();
+                    const QFileInfo dir(path);
+                    if(!dir.isDir()||!dir.isWritable()||dir.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0||
+                       (!owner.isEmpty()&&download::readFile(path+"/.cinesync-owner",128)!=owner.toUtf8()))continue;
+                    available=true;
+                    break;
+                }
+                if(!available)continue;
+                const qint64 until=now+120000;
+                probeAfter[id]=until;
+                QTimer::singleShot(120000,Qt::PreciseTimer,this,[this,id,until]{
+                    if(probeAfter.value(id)!=until)return;
+                    probeAfter.remove(id);
+                    if(transferOrder.contains(id))dispatchTransfers();
+                });
+                deferredCounters[id]={j["metadataWait"].toInt(),j["retries"].toInt()};
+                stopWorker(id,true);
+                j["state"]="暂无进度，稍后重试";
+            }
+        }
     }
     emit downloadsChanged();
 }
-void Library::stopJob(int id){stopWorker(id);}
+void Library::stopJob(int id){probeAfter.remove(id);deferredCounters.remove(id);stopWorker(id);}
 void Library::stopWorker(int id,bool restart,bool retain){
     auto p=workers.value(id);
     if(!p||!tasks.contains(id))return;
@@ -659,10 +738,11 @@ void Library::dispatchTransfers(){
     const bool busy=state("busy").toBool();
     setProperty("bandwidthBusy",busy);
     const bool held=busy&&prefs.value("bt/policy").toInt()==2;
-    const auto order=transferOrder;
+    auto order=transferOrder;
+    const auto now=QDateTime::currentMSecsSinceEpoch();
     for(int id:order){
         if(queuePaused||held||transfersHeld()||draining||quitting||workers.size()>=ceiling)break;
-        if(workers.contains(id)||!transferOrder.contains(id))continue;
+        if(workers.contains(id)||!transferOrder.contains(id)||probeAfter.value(id)>now)continue;
         if(tasks.contains(id)&&!removals.contains(id)&&(!offlineTransfers||tasks.value(id)["offline"].toBool()))
             launchJob(id);
         // Invalid/moved directories and failed starts must not block later jobs.
@@ -745,6 +825,14 @@ void Library::launchJob(int id){
         if (err==QProcess::FailedToStart) finish(1);
     });
     auto config=j;
+    // Older queues may have serialized missing optional fields as JSON null.
+    // Let the worker use its own defaults for these fields on resume.
+    for(const auto &key:config.keys())if(config.value(key).isNull())config.remove(key);
+    probeAfter.remove(id);
+    auto counters=deferredCounters.take(id);
+    config["resumeWait"]=counters.first;
+    config["resumeRetries"]=counters.second;
+    p->setProperty("priorWait",counters.first);
     config["diskThreads"]=transfer_policy::disk(prefs.value("bt/diskThreads",transfer_policy::defaultDiskThreads).toInt());
     config["config"]=taskPath(home,id);
     const auto rates=transferLimits(prefs,j,workers.size(),state("busy").toBool());
@@ -790,6 +878,8 @@ void Library::jobMenu(int id) {
     if(moves.contains(item)){moveQueued(id,moves.value(item));return;}
     if(item==resume&&queued){
         if(!workers.contains(id)&&transferOrder.removeOne(id)){
+            probeAfter.remove(id);
+            deferredCounters.remove(id);
             tasks[id]["verify"]=false;
             tasks[id]["state"]=tasks[id]["complete"].toBool()?"已完成":"已暂停";
             saveJob(id);dispatchTransfers();

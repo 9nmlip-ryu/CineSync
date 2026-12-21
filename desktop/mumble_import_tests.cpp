@@ -45,21 +45,26 @@ public:
     QSslSocket seed;
     QPointer<QSslSocket> peer;
     QByteArray buffer;
-    mumble::Packet login;
+    mumble::Packet login,move;
     bool received=false;
     void incomingConnection(qintptr descriptor)override{
         peer=new QSslSocket(this);
         peer->setSocketDescriptor(descriptor);
         peer->setPrivateKey(seed.privateKey());peer->setLocalCertificate(seed.localCertificate());
         peer->setPeerVerifyMode(QSslSocket::QueryPeer);
-        buffer.clear();received=false;
+        buffer.clear();received=false;move={};
         connect(peer,&QSslSocket::readyRead,this,[this,s=peer]{
             if(s!=peer)return;
             buffer+=peer->readAll();
             while(buffer.size()>=6){
                 int size=qFromBigEndian<quint32>(buffer.constData()+2);
                 if(size<0||buffer.size()<6+size)return;
-                if(qFromBigEndian<quint16>(buffer.constData())==2)received=login.parse(buffer.mid(6,size));
+                auto type=qFromBigEndian<quint16>(buffer.constData());
+                if(type==2)received=login.parse(buffer.mid(6,size));
+                if(type==9){
+                    mumble::Packet p;
+                    if(p.parse(buffer.mid(6,size))&&p.n.contains(5))move=p;
+                }
                 buffer.remove(0,6+size);
             }
         });
@@ -321,19 +326,31 @@ struct VoiceChecks {
         CHECK(!m.preview({json,{},{}})&&!m.preview({}));
         // New credentials are separate from the imported Mumble fields.
         server.received=false;
-        v.enterSync("127.0.0.1",port,"Existing","test-only-pass");v.credentialChoice(id,true);
+        v.enterSync("127.0.0.1",port,"Existing","test-only-pass",id,true);
         CHECK(QTest::qWaitFor([&]{return server.received;},3500));
         const auto protectedKey=v.credentialKey();
         CHECK(!protectedKey.isEmpty()&&!v.config.contains(protectedKey));
         CHECK(server.login.text(2)=="test-only-pass");
-        server.peer->write(QByteArray::fromHex("0005000000020801"));
+        using namespace mumble;
+        auto roster=[](QString parent){
+            return frame(7,num(1,0)+str(3,"Lobby"))+frame(7,num(1,3)+num(2,0)+str(3,parent))+
+                   frame(7,num(1,8)+num(2,3)+str(3,"Room"))+frame(9,num(1,1)+str(3,"Existing")+num(5,0))+frame(5,num(1,1));
+        };
+        server.peer->write(roster("Cinema"));
         CHECK(QTest::qWaitFor([&]{return v.online()&&v.config.contains(protectedKey);},2500));
         CHECK(v.dataOnly&&!v.mic);
-        v.channels[8]="Room";v.users[v.session].channel=8;v.pendingChannel=v.target=8;v.targetName="Room";
         const auto tokenKey=v.credentialKey(8);
-        v.pendingToken=vault("test-only-token");CHECK(!v.config.contains(tokenKey));v.arrival();
-        CHECK(!tokenKey.isEmpty()&&v.config.contains(tokenKey)&&v.credentialKey(9)!=tokenKey);
+        v.changeChannelWithToken(8,"test-only-token");
+        v.pendingToken=vault("test-only-token");
+        CHECK(QTest::qWaitFor([&]{return server.move.n.value(5)==8;},2000));
+        CHECK(!v.config.contains(tokenKey)&&v.current()==0);
+        server.peer->write(frame(9,num(1,1)+num(5,8)));
+        CHECK(QTest::qWaitFor([&]{return v.current()==8&&v.config.contains(tokenKey);},2000));
+        CHECK(!tokenKey.isEmpty()&&v.credentialKey(9)!=tokenKey);
+        v.saveSyncPreference();
+        CHECK(v.syncPreference({})["channel"].toMap()["path"]=="/Cinema/Room");
         v.channels[8]="New";CHECK(v.credentialKey(8)!=tokenKey);
+        v.channels[8]="Room";
         CHECK(!readFile(dest).contains("test-only-pass")&&!readFile(dest).contains("test-only-token"));
         v.leave();server.received=false;
         v.server("join",id);
@@ -342,7 +359,52 @@ struct VoiceChecks {
         v.leave();server.received=false;
         qInfo()<<"PASS local TLS: explicit saved card reuses password in same session";
         {
-            Voice reload(dest,true);
+            // Read a separate on-disk copy to exclude QSettings' in-process cache.
+            const auto snapshot=root.filePath("restart.ini");
+            v.config.sync();CHECK(QFile::copy(dest,snapshot));
+            Voice reload(snapshot,true);
+            auto preference=reload.syncPreference({});
+            CHECK(preference["id"]==id&&preference["hasPassword"].toBool()&&!preference.contains("password"));
+            const auto channel=preference["channel"].toMap();
+            CHECK(channel["id"]==8&&channel["name"]=="Room"&&channel["path"]=="/Cinema/Room");
+            auto login=[&](QString profile,bool remember,QString nick="Existing",QString pw={}){
+                reload.leave();server.received=false;
+                reload.enterSync("127.0.0.1",port,nick,pw,profile,remember,channel);
+                return QTest::qWaitFor([&]{return server.received;},3500);
+            };
+            CHECK(login(id,true)&&server.login.text(2)=="test-only-pass");
+            server.peer->write(roster("Cinema"));
+            CHECK(QTest::qWaitFor([&]{return server.move.n.value(5)==8;},2000));
+            CHECK(server.move.text(20)=="test-only-token"&&reload.pendingChannel==8);
+            server.peer->write(frame(12,num(2,8)+num(5,1)));
+            CHECK(QTest::qWaitFor([&]{return reload.guard&&reload.pendingChannel<0;},2000));
+            reload.saveSyncPreference();
+            CHECK(reload.syncPreference({})["channel"].toMap()==channel);
+            CHECK(login(id,true));server.peer->write(roster("NewParent"));
+            CHECK(QTest::qWaitFor([&]{return reload.online();},2000));
+            CHECK(reload.guard&&reload.pendingChannel<0&&reload.current()==0);
+            CHECK(login(id,false)&&!server.login.t.contains(2));
+            reload.leave();server.received=false;
+            reload.enterSync("127.0.0.1",port,"Existing",{},"other",true,channel);
+            CHECK(!reload.socket&&!server.received);
+            reload.enterSync("127.0.0.1",port,"Other",{},id,true,channel);
+            CHECK(!reload.socket&&!server.received);
+            CHECK(login(id,true,"Existing","incorrect")&&server.login.text(2)=="incorrect");
+            server.peer->write(frame(4,num(1,4)));
+            CHECK(QTest::qWaitFor([&]{return reload.passwordNeeded;},2000));
+            CHECK(login(id,true)&&server.login.text(2)=="test-only-pass");
+            reload.leave();server.received=false;
+            reload.config.setValue("identity/"+id,seed.config.value("identity/client"));
+            CHECK(!reload.syncPreference(id)["hasPassword"].toBool());
+            CHECK(login(id,true)&&!server.login.t.contains(2));
+            reload.leave();server.received=false;
+            reload.config.setValue("identity/"+id,v.config.value("identity/"+id));
+            reload.config.setValue("pin/"+id,"changed-pin");
+            CHECK(!reload.syncPreference(id)["hasPassword"].toBool());
+            reload.enterSync("127.0.0.1",port,"Existing",{},id,true,channel);
+            CHECK(QTest::qWaitFor([&]{return !reload.socket;},2500));
+            CHECK(!server.received&&reload.notice.contains("证书"));
+            reload.config.setValue("pin/"+id,v.config.value("pin/"+id));
             reload.server("join",id);
             CHECK(QTest::qWaitFor([&]{return server.received;},3500));
             CHECK(server.login.text(2)=="test-only-pass");
@@ -352,6 +414,8 @@ struct VoiceChecks {
             CHECK(!server.login.t.contains(2));reload.leave();
             reload.manageIdentity(id,"忘记服务器密码");
             CHECK(!reload.config.contains(protectedKey)&&reload.config.contains(tokenKey));
+            CHECK(!reload.syncPreference({})["hasPassword"].toBool());
+            CHECK(login(id,true)&&!server.login.t.contains(2));reload.leave();
             reload.manageIdentity(id,"忘记此服务器的频道令牌");CHECK(!reload.config.contains(tokenKey));
         }
         qInfo()<<"PASS local TLS: delayed credential save, scoped token, restart, manual isolation, selective forget";

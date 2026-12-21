@@ -71,7 +71,7 @@ Room::Room(QObject *parent):QObject(parent),uid(roomId()),token(roomId()) {
     });
     connect(this,&Room::timeChanged,this,[this]{
         const bool active=ready&&!browser&&!simulated&&state.valid&&target.window&&online();
-        const int interval=state.playing?12:24;
+        const int interval=state.playing?12:(!pending.active&&!applying&&clock.elapsed()-commandAt>5000?60:24);
         if(active&&(!controlProbe.isActive()||interval!=controlProbe.interval()))controlProbe.start(interval);
         if(!active)controlProbe.stop();
     });
@@ -85,20 +85,29 @@ Room::~Room() {
     poller.waitForFinished();
 }
 QVariantMap Room::info() const {
-    QVariantList seats;
-    for (auto row:QString("ABCD")) for (int col=1;col<=6;++col) {
-        auto seat=QString(row)+QString::number(col);
-        QVariantMap who{{"uid",""},{"name",""},{"seat",seat},{"requesting",false}};
-        for (auto &m:members) if (m.toMap()["seat"]==seat) who=m.toMap();
-        seats.append(who);
+    // The empty layout is immutable. Share it across reads and only replace
+    // occupied positions, preserving the original last-occupant ordering.
+    static const QVariantList emptySeats=[]{
+        QVariantList seats;
+        seats.reserve(24);
+        for(auto row:QString("ABCD"))for(int col=1;col<=6;++col)
+            seats.append(QVariantMap{{"uid",""},{"name",""},{"seat",QString(row)+QString::number(col)},{"requesting",false}});
+        return seats;
+    }();
+    auto seats=emptySeats;
+    for(const auto &member:members){
+        const auto seat=member.toMap().value("seat").toString();
+        if(seat.size()!=2)continue;
+        const int row=seat.at(0).unicode()-'A',col=seat.at(1).unicode()-'1';
+        if(row>=0&&row<4&&col>=0&&col<6)seats[6*row+col]=member;
     }
     auto roster=members;
     QVariantMap details;diagnostics(roster,details);
     return {{"health",details},{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
         {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
-        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},
+        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},{"attempt",qBound(1,attempts+1,4)},
         {"manualHold",manualHold},{"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
-        {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
+        {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumbleChannel",viaMumble?joinedChannel:-1},{"mediaPath",historySource()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
         {"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
         {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()},{"channelRoom",nearbyRoom()},{"correctionDelayed",correct&&pot.delayed()}};
@@ -246,7 +255,7 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
     connect(s,&QTcpSocket::disconnected,this,&Room::lost);
     if(!handshake)return;
-    write({{"t","hello"},{"proto",5},{"version","1.4.0"},{"uid",uid},{"token",token},
+    write({{"t","hello"},{"proto",5},{"version","1.4.1"},{"uid",uid},{"token",token},
                    {"key",key},{"name",nickname},{"src","PotPlayer"},{"tz",QDateTime::currentDateTime().offsetFromUtc()/60},
                    {"caps",QJsonArray{"media","text"}}});
     emit changed();
@@ -473,6 +482,8 @@ void Room::process(const QJsonObject &o) {
         if(!peer&&prior!=peerState.cend()&&remoteTime-prior->stamp<10000)peer=prior->lag;
         remoteTransit=SyncHealth::transit(peer,rtt,viaMumble);
         remote={true,o["playing"].toBool(),o["pos"].toDouble()};
+        const auto rate=o["rate"].toDouble();
+        if(browser&&rate>=.1&&rate<=16)remote.rate=rate;
         const auto reason=o["reason"].toString(o["action"].toString());
         follow(type=="state"||recover,reason=="play"||reason=="pause"||
                (reason=="schedule"&&!state.playing&&qAbs(state.position-remote.position-adjust)<.60)||

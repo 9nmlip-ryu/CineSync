@@ -17,7 +17,8 @@ Item {
     signal dismiss()
     property var info: screening.info
     property var time: screening.timeline
-    readonly property bool chatMode:embedded?(panel==="chat"||preview.visible&&preview.key==="chat"):!(stage.narrow&&stage.open)
+    // Hover previews don't acknowledge messages. Only an open, foreground chat does.
+    readonly property bool chatMode:embedded?panel==="chat":stage.mainWidth>0
     // Right strip: 影厅 / 定时对齐 (and 聊天 when the picture is embedded). Clicking the open entry closes it.
     property string plainTab:"hall"
     property bool details:false
@@ -25,15 +26,17 @@ Item {
     function pick(key){
         preview.dismiss()
         if(embedded){panel=panel===key?"":key}
+        else if(key==="chat"){desk.preference("hallMembersFold",true);return}
         else if(current===key)desk.preference("hallMembersFold",true)
         else{plainTab=key;desk.preference("hallMembersFold",false)}
-        if(key==="chat"&&panel==="chat")unread=0
     }
     // A data-only Mumble transport carries no voice text messages.
     readonly property bool viaChannel:!!info.mumble && !!voice.info.online && !voice.info.syncOnly
     readonly property string chatLabel:viaChannel?"频道聊天":"房间聊天"
     readonly property string chatKey:viaChannel?voice.info.channelTarget:"room/"+(info.me||"")
-    readonly property bool readingChannel:viaChannel && visible && enabled && Window.active && chatMode
+    readonly property bool readingChat:visible&&enabled&&Window.active&&info.online&&!shell?.settingsShown&&!shell?.compact&&chatMode
+    onReadingChatChanged:if(readingChat)unread=0
+    readonly property bool readingChannel:viaChannel&&readingChat
     onReadingChannelChanged:voice.readingChannel(readingChannel)
 
     readonly property var feed:viaChannel?voice.channelMessages:screening.messages
@@ -45,8 +48,8 @@ Item {
             const rows=screening.messages
             if(!rows.length){roomPage.bubbles={};return}
             let msg=rows[rows.length-1]
-            if(chatMode)unread=0
-            else if(!msg.mine)unread++
+            if(roomPage.readingChat)roomPage.unread=0
+            else if(!msg.mine)roomPage.unread++
             if(!msg.sender||desk.setting("noBubbles"))return
             const text=msg.text || "［图片］"
             const min=Number(desk.preferenceText("bubbleMin"))||4,max=Number(desk.preferenceText("bubbleMax"))||12
@@ -93,10 +96,10 @@ Item {
     }
     function setChat(show){
         if(!show)return
-        unread=0
         if(embedded)panel="chat"
         else if(stage.narrow)desk.preference("hallMembersFold",true)
     }
+    function restorePanel(tab,width){plainTab=tab;stage.desired=width}
     function resetLayout(){
         for(let key of ["NoPlayer","NoMembers","NoTimer","NoAlign","TimerFold","PlayerFold","MembersFold","MessagesFold","Align","Flip"])
             desk.preference("hall"+key,false)
@@ -104,13 +107,9 @@ Item {
         stage.desired=360;desk.layoutValue("hall-v4-width",360)
     }
     function layoutMenu(){layoutPopup.popup(roomPage,Math.max(0,width-246),3)}
-    // A seated member who is speaking in the joined voice channel. Mumble rooms
-    // name members "s<session>"; other rooms match the voice nickname.
     function seatTalking(m){
-        if(!m||!m.uid)return false
-        const people=(voice.info&&voice.info.all)||[]
-        const session=/^s\d+$/.test(m.uid)?Number(m.uid.slice(1)):-1
-        return people.some(u=>u.talking&&!u.mute&&!u.deaf&&(session>=0?u.id===session:u.name===m.name))
+        const person=B.Theme.roomIdentity(m,info,voice.info)
+        return !!(person&&person.id!==undefined&&person.talking&&!person.mute&&!person.deaf)
     }
     function takeSeat(who){
         if(!who.uid)screening.chooseSeat(who.seat)
@@ -202,6 +201,7 @@ Item {
                     x:grid.width/2+(index%6-2.5)*grid.stepX-width/2;y:(Math.floor(index/6)+.5)*grid.stepY-height/2-grid.lift(index%6)
                     tilt:B.Theme.arcHall?-(index%6-2.5)/2.5*12:0
                     person:modelData.name||""
+                    voiceMember:B.Theme.roomIdentity(modelData,roomPage.info,voice.info)
                     talking:roomPage.seatTalking(modelData)
                     width:grid.stepX*.85;height:Math.min(width*.6,grid.stepY*.72);z:bubble?5:0
                     hovered:hit.containsMouse
@@ -257,8 +257,11 @@ Item {
                 readonly property bool lead:modelData.uid===roomPage.info.leader
                 width:people.width;height:36;spacing:7
                 Rectangle {
-                    implicitWidth:28;implicitHeight:28;radius:14;color:parent.mine?B.Theme.deep:"#155c5d"
-                    B.Txt {anchors.centerIn:parent;text:parent.parent.modelData.name.slice(0,1);color:"white"}
+                    readonly property var who:B.Theme.roomIdentity(parent.modelData,roomPage.info,voice.info)
+                    implicitWidth:28;implicitHeight:28;radius:14
+                    color:who?.id!==undefined?B.Theme.avatarColor(who,voice.info):parent.mine?B.Theme.deep:"#155c5d"
+                    B.Txt {anchors.centerIn:parent;text:B.Theme.avatarText(parent.who,voice.info);font.pixelSize:text.length>1?10:13;color:"white"}
+                    Image {anchors.fill:parent;visible:status===Image.Ready;source:parent.who?.avatar?"data:image/jpeg;base64,"+parent.who.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:56;sourceSize.height:56}
                 }
                 B.Txt {text:parent.modelData.name;Layout.fillWidth:true
                     HoverHandler {id:memberHover}
@@ -638,7 +641,7 @@ Item {
                         delegate:B.RailEntry {
                             id:stripEntry
                             required property var modelData
-                            visible:modelData.key!=="chat"||roomPage.embedded
+                            visible:modelData.key!=="chat"||roomPage.embedded||stage.narrow
                             objectName:modelData.name
                             width:strip.width;height:visible?58:0
                             title:modelData.label;glyph:modelData.icon
@@ -673,19 +676,20 @@ Item {
                 id:preview;objectName:"roomPreview"
                 property string key:""
                 property var anchorEntry:null
-                readonly property bool allowed:roomPage.visible&&roomPage.info.online&&!stage.open&&
+                readonly property bool allowed:roomPage.visible&&roomPage.enabled&&!roomPage.shell?.compact&&roomPage.info.online&&!stage.open&&
                     !roomPage.shell?.settingsShown&&!roomPage.embedState.fullscreen
                 onAllowedChanged:if(!allowed)dismiss()
+                function duplicate(entry){return entry?.modelData?.key==="chat"&&!roomPage.embedded&&stage.mainWidth>0}
                 function dismiss(){offer.stop();linger.stop();anchorEntry=null;close()}
                 function hover(entry){
-                    if(!allowed)return
+                    if(!allowed||duplicate(entry)){dismiss();return}
                     anchorEntry=entry
                     linger.stop()
                     if(visible)present()
                     else offer.restart()
                 }
                 function present(){
-                    if(!allowed||!anchorEntry?.hovered)return
+                    if(!allowed||!anchorEntry?.hovered||duplicate(anchorEntry)){dismiss();return}
                     key=anchorEntry.modelData.key
                     open()
                     linger.restart()
@@ -739,23 +743,44 @@ Item {
                     target:placement.tracking?picture.Window.window:null
                     function onAfterAnimating(){placement.syncArea()}
                 }
+                // A layout pass may briefly collapse the viewport while the
+                // same page is still selected. Give polish one frame before
+                // concealing it. Navigation always hides it immediately.
+                Timer {
+                    id:zeroGrace;interval:32
+                    onTriggered:if(placement.tracking&&(!picture.visible||picture.width<8||picture.height<8))
+                        desk.embedPlayer(0,0,0,0)
+                }
+                property rect lastFrame:Qt.rect(0,0,0,0)
+                Timer {id:settle;interval:64;onTriggered:if(placement.tracking)placement.syncArea()}
                 function syncArea(){
                     if(!tracking)return
-                    if(!selected||!picture.visible||picture.width<8||picture.height<8){
+                    if(!selected){
+                        zeroGrace.stop();settle.stop();lastFrame=Qt.rect(0,0,0,0)
                         desk.embedPlayer(0,0,0,0)
                         return
                     }
+                    if(!picture.visible||picture.width<8||picture.height<8){
+                        if(!zeroGrace.running)zeroGrace.start()
+                        return
+                    }
+                    zeroGrace.stop()
                     const at=picture.mapToItem(null,0,0)
                     const shell=roomPage.shell
                     const drag=split.pressed||!!shell.channelDragging
                     const sliding=!!shell.channelSliding
+                    const next=Qt.rect(at.x,at.y,picture.width,picture.height)
                     if(!sliding&&!drag){
+                        if(lastFrame.width>0&&(lastFrame.width>next.width||lastFrame.height>next.height))settle.restart()
+                        lastFrame=next
+                        if(settle.running){desk.embedViewport(next,next,true);return}
                         desk.embedPlayer(at.x,at.y,picture.width,picture.height)
                         return
                     }
                     // Reveal the larger picture by clipping it, not by
                     // continuously renegotiating the decoder's surface size.
                     const view=Qt.rect(at.x,at.y,picture.width,picture.height)
+                    settle.stop();lastFrame=view
                     if(drag){desk.embedViewport(view,view,true);return}
                     const delta=shell.channelWidth-(shell.channelsShown?shell.leftSize:0)
                     const w=stage.width+delta

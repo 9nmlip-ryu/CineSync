@@ -1,5 +1,6 @@
 #pragma once
 #include "room.h"
+#include <QTimer>
 #include <QtWebSockets/QWebSocketServer>
 #include <QtWebSockets/QWebSocket>
 
@@ -33,6 +34,7 @@ signals:
     void changed();
 private:
     Room &room;
+    QTimer frameDeadline;
     QWebSocketServer server{"CineSync",QWebSocketServer::NonSecureMode};
     QPointer<QWebSocket> peer;
     QString browserVersion,browserName;

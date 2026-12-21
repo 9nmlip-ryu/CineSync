@@ -2,7 +2,9 @@
 import argparse
 from contextlib import contextmanager
 from hashlib import sha1, sha256
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+from urllib.parse import quote
 from pathlib import Path
 from queue import Queue
 import statistics
@@ -117,6 +119,125 @@ def checkpoints(candidate, cycles):
         print(cycles, "restart cycles and failed-write recovery OK", flush=True)
 
 
+def recovery(candidate):
+    with tempfile.TemporaryDirectory(prefix="bt-resume-") as tmp:
+        root = Path(tmp)
+        cfg = root / "cfg"
+        cfg.mkdir()
+        (root / ".cinesync-incomplete").touch()
+        (cfg / "magnet.txt").write_text("magnet:?xt=urn:btih:" + "42".zfill(40), encoding="ascii")
+        resume = cfg / "resume.bin"
+        resume.write_bytes(b"damaged")
+        block = cfg / "resume.bin.tmp"
+        block.mkdir()
+        with start(candidate, root) as (proc, q):
+            first = receive(q, "windowDown", 17)
+            require(first["idleSeconds"] >= 11 and first["windowDown"] == first["windowUp"] == 0, first)
+            while receive(q, "idleSeconds")["idleSeconds"] < 32:
+                pass
+            require(resume.read_bytes() == b"damaged", "non-atomic overwrite")
+            block.rmdir()
+            for _ in range(15):
+                receive(q, "state")
+                if resume.stat().st_size > 100:
+                    break
+            require(resume.stat().st_size > 100, "periodic save did not recover")
+            proc.kill()
+            proc.wait(timeout=5)
+        with start(candidate, root) as (proc, q):
+            receive(q, "state")
+            send(proc, stop=True)
+            require(receive(q, "stopped")["complete"] is False, "restarted partial considered complete")
+        print("Metadata idle window, blocked staging, periodic retry and abrupt restart OK", flush=True)
+        saved = resume.read_bytes()
+        block.mkdir()
+        begin = time.monotonic()
+        with start(candidate, root) as (proc, q):
+            receive(q, "state")
+            while True:
+                msg = q.get(timeout=5)
+                if "error" in msg:
+                    break
+        elapsed = time.monotonic() - begin
+        require(45 <= elapsed < 64 and resume.read_bytes() == saved, "failed checkpoint deadline")
+        print(f"Blocked save stopped safely after {elapsed:.2f}s, previous checkpoint intact", flush=True)
+
+
+def tracker_sources(candidate):
+    # No public hostnames or ports. A known same-hash resume must not restore
+    # non-public URLs after the source is replaced by a verified attachment.
+    with tempfile.TemporaryDirectory(prefix="bt-sources-") as tmp:
+        root = Path(tmp)
+        cfg = root / "cfg"
+        cfg.mkdir()
+        (root / ".cinesync-incomplete").touch()
+        info = b"d6:lengthi8e4:name8:test.mkv12:piece lengthi16384e6:pieces20:" + sha1(b"CineSync").digest() + b"e"
+        magnet = "magnet:?xt=urn:btih:" + sha1(info).hexdigest()
+        public = "http://127.0.0.1:1/announce"
+        unshared = "http://127.0.0.1:1/private-copy/announce"
+        src = cfg / "magnet.txt"
+        src.write_text(magnet + "&tr=" + quote(unshared, safe="") + "&tr=" + quote(public, safe=""), encoding="ascii")
+        with start(candidate, root) as (proc, q):
+            receive(q, "state")
+            send(proc, stop=True)
+            receive(q, "stopped")
+        (cfg / "meta.torrent").write_bytes(b"d4:info" + info + b"e")
+        src.write_text(magnet + "&tr=" + quote(public, safe="") + "&tr=" + quote(unshared, safe=""), encoding="ascii")
+        with start(candidate, root) as (proc, q):
+            require(receive(q, "trackers")["trackers"] == 1, "unexpected source list")
+            send(proc, stop=True)
+            receive(q, "stopped")
+        resumed = (cfg / "resume.bin").read_bytes()
+        require(unshared.encode() not in resumed and public.encode() in resumed, "tracker isolation")
+        src.write_text(magnet.replace(sha1(info).hexdigest(), "23".zfill(40)) + "&tr=" + quote(public, safe=""))
+        with start(candidate, root, verify=True) as (proc, q):
+            require(receive(q, "trackers")["trackers"] == 0, "merged an unrelated torrent")
+        info = info[:-1] + b"7:privatei1ee"
+        (cfg / "meta.torrent").write_bytes(b"d4:info" + info + b"e")
+        src.write_text("magnet:?xt=urn:btih:" + sha1(info).hexdigest() + "&tr=" + quote(public, safe=""))
+        with start(candidate, root, verify=True) as (proc, q):
+            require(receive(q, "trackers")["trackers"] == 0, "merged a private torrent")
+        print("Public, duplicate, unshared, unrelated and private tracker sources OK", flush=True)
+
+    paths = set()
+
+    class Tracker(BaseHTTPRequestHandler):
+        def do_GET(self):
+            paths.add(self.path.split("?")[0])
+            payload = b"d8:intervali120e5:peers0:e"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Tracker) as server, tempfile.TemporaryDirectory(prefix="bt-tracker-") as tmp:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            root = Path(tmp)
+            info = b"d6:lengthi8e4:name8:test.mkv12:piece lengthi16384e6:pieces20:" + sha1(b"CineSync").digest() + b"e"
+            prepare(root, b"d4:info" + info + b"e")
+            magnet = "magnet:?xt=urn:btih:" + sha1(info).hexdigest()
+            endpoint = "http://127.0.0.1:" + str(server.server_port)
+            for path in ["/mock/announce", "/announce", "/announce", "/other"]:
+                magnet += "&tr=" + quote(endpoint + path, safe="")
+            (root / "cfg/magnet.txt").write_text(magnet)
+            with start(candidate, root) as (proc, q):
+                for _ in range(8):
+                    msg = receive(q, "state")
+                    require(msg["trackers"] == 1, "not deduplicated")
+                    if msg["trackerReplies"]:
+                        break
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+        require(paths == {"/announce"} and msg["trackerReplies"], "unexpected tracker requests")
+        print("Local tracker received only /announce", flush=True)
+
+
 def benchmark(baseline, candidate, mib, rounds, parallel_only):
     verify_policy(candidate)
     # Unique synthetic chunks, identical in all runs, no network addresses in the torrent.
@@ -198,9 +319,15 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=4)
     parser.add_argument("--parallel-only", action="store_true")
     parser.add_argument("--cycles", type=int, default=0, help="test checkpoint restarts only")
+    parser.add_argument("--recovery", action="store_true")
+    parser.add_argument("--sources", action="store_true")
     args = parser.parse_args()
     require(1 <= args.mib <= 512 and 1 <= args.rounds <= 30, "benchmark size")
-    if args.cycles:
+    if args.recovery:
+        recovery(args.candidate.resolve(strict=True))
+    elif args.sources:
+        tracker_sources(args.candidate.resolve(strict=True))
+    elif args.cycles:
         require(1 <= args.cycles <= 1000, "cycle count")
         checkpoints(args.candidate.resolve(strict=True), args.cycles)
     else:

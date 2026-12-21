@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QRegularExpression>
 #include <QUrlQuery>
+#include "../transfer/public_tracker.h"
 
 // Compare binary info hashes, not display names or the spelling of a magnet.
 namespace download {
@@ -39,12 +40,12 @@ inline QString magnet(QString hint,QString alternate={}){
         if(!link.startsWith("magnet:?",Qt::CaseInsensitive)||identity(link)!=id)continue;
         const auto trackers=QUrlQuery(QUrl(link)).allQueryItemValues("tr",QUrl::FullyDecoded);
         for(const auto &item:trackers){
-            QUrl url(item,QUrl::StrictMode);
-            if(!url.isValid()||!QStringList{"udp","http","https"}.contains(url.scheme())||
-                url.host().isEmpty()||!url.userInfo().isEmpty()||url.hasFragment()||seen.contains(item))continue;
-            const auto suffix="&tr="+QUrl::toPercentEncoding(item);
+            const auto tracker=QString::fromStdString(transfer_policy::publicTracker(item.toStdString()));
+            QUrl url(tracker,QUrl::StrictMode);
+            if(!url.isValid()||url.host().isEmpty()||seen.contains(tracker))continue;
+            const auto suffix="&tr="+QUrl::toPercentEncoding(tracker);
             if(result.size()+suffix.size()>8192||seen.size()>=32)break;
-            result+=suffix;seen<<item;
+            result+=suffix;seen<<tracker;
         }
     }
     return result;

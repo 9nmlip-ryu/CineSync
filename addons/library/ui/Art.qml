@@ -1,4 +1,5 @@
 import QtQuick
+import "qrc:/ui" as B
 
 Rectangle {
     id: art
@@ -111,6 +112,8 @@ Rectangle {
     }
     Image {
         id:photo;anchors.fill:parent
+        opacity:!art.wide||status===Image.Ready?1:0
+        Behavior on opacity {enabled:art.wide&&photo.status===Image.Ready;NumberAnimation {duration:B.Theme.motion}}
         source:art.work?(art.wide?art.work.banner:art.work.cover):""
         asynchronous:true;fillMode:Image.PreserveAspectCrop
         sourceSize.width:art.wide?1600:420

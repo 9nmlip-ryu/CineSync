@@ -5,6 +5,10 @@ import QtQuick.Controls.Basic
 // Keep identity, focus, the menu and the level envelope alive across density changes.
 Rectangle {
     id:card
+    SequentialAnimation on scale {
+        running:!Theme.still
+        NumberAnimation {from:.74;to:1;duration:430;easing.type:Easing.OutBack}
+    }
     required property var person
     required property var info
     required property bool compact
@@ -12,12 +16,10 @@ Rectangle {
     signal chatRequested()
     readonly property bool me:person.id===info.session
     readonly property string label:person.note||person.name||""
-    readonly property string initial:{
-        const n=label.trim()
-        return /[\u3400-\u9fff]$/.test(n)?n.slice(-1):n.slice(0,1).toUpperCase()
-    }
+    readonly property string initial:Theme.avatarText(person,info)
     readonly property bool talking:(!!person.talking||(!!person.muted&&silent.running))&&!person.mute&&!person.deaf
-    readonly property color glowColor:person.muted?Theme.dim:person.directed?Theme.whisper:Theme.green
+    readonly property color glowColor:person.muted?Theme.dim:person.directed?Theme.whisper:
+        talking&&person.id!==undefined?Theme.speakerInk(person.id,info.session):avatar.color
     readonly property int volume:me?(info.gain??100):(person.volume??100)
     readonly property string firstAction:me?(info.mic?"闭麦":"开麦"):"私信"
     readonly property string secondAction:me?(info.deaf?"开声音":"关声音"):(person.muted?"取消静音":"静音")
@@ -73,8 +75,11 @@ Rectangle {
     }
 
     property real level:0
+    // The voice page stays loaded on other tabs. Only visible cards need levels.
+    readonly property bool meterVisible:visible&&(!Window.window||Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden)
+    onMeterVisibleChanged:if(!meterVisible){fade.stop();level=0}
     Connections {
-        target:card.talking&&!card.person.muted?voice:null
+        target:card.meterVisible&&card.talking&&!card.person.muted?voice:null
         function onSpeakerLevel(session,strength){if(card.person.id===session){card.level=Math.min(100,strength);fade.restart()}}
         function onMeter(){if(card.me){card.level=Math.min(100,Math.sqrt(voice.inputLevel)*10);fade.restart()}}
     }
@@ -84,8 +89,8 @@ Rectangle {
     }
     Timer {id:silent;interval:380}
     Timer {id:fade;interval:220;onTriggered:card.level=0}
-    property real glow:card.talking&&!Theme.still&&!person.muted?level/100:0
-    Behavior on glow {enabled:!Theme.still&&!card.person.muted;NumberAnimation {duration:card.glow>0?120:420;easing.type:Easing.OutCubic}}
+    property real glow:card.meterVisible&&card.talking&&!Theme.still&&!person.muted?level/100:0
+    Behavior on glow {enabled:card.meterVisible&&!Theme.still&&!card.person.muted;NumberAnimation {duration:card.glow>0?65:300;easing.type:Easing.OutCubic}}
     Rectangle {
         objectName:"memberGlow";anchors.fill:parent;anchors.margins:card.border.width;radius:card.radius-card.border.width
         opacity:Math.min(1,.15+card.glow*.85)*(card.glow>0.01?1:0)
@@ -101,10 +106,10 @@ Rectangle {
         width:card.compact?30:64;height:width;radius:width/2
         x:card.compact?12:Math.round((parent.width-width)/2);y:card.compact?8:16
         opacity:card.person.deaf?.42:1
-        color:card.me?Theme.deep:["#396a68","#466089","#695386","#466089","#396a68","#665986","#795838","#396988"][Number(card.person.id||0)%8]||Theme.deep
-        Txt {anchors.centerIn:parent;text:card.initial;color:"#eef2f6";font.pixelSize:card.compact?14:24;font.bold:true}
+        color:Theme.avatarColor(card.person,card.info)
+        Txt {anchors.centerIn:parent;text:card.initial;color:"#eef2f6";font.pixelSize:card.compact?(text.length>1?11:14):24;font.bold:true}
         Image {
-            anchors.fill:parent;visible:!!card.person.avatar;fillMode:Image.PreserveAspectCrop
+            anchors.fill:parent;visible:status===Image.Ready;fillMode:Image.PreserveAspectCrop
             source:card.person.avatar?"data:image/jpeg;base64,"+card.person.avatar:"";sourceSize.width:128;sourceSize.height:128
         }
     }

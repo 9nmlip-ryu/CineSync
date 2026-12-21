@@ -14,6 +14,49 @@ Item {
     // Kept off in the shipped UI. Integration tests explicitly opt in.
     property bool planEditing:false
     signal manageTracking()
+    property bool readingLog:false
+    function showLog(){readingLog=true;detailScroll.contentY=0}
+    C.Popup {
+        enter:Transition {
+            NumberAnimation {property:"opacity";from:0;to:1;duration:B.Theme.fast}
+            NumberAnimation {property:"scale";from:.96;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+        }
+        exit:Transition {
+            NumberAnimation {property:"opacity";to:0;duration:B.Theme.fast}
+            NumberAnimation {property:"scale";to:.97;duration:B.Theme.fast}
+        }
+        id:history;modal:true;focus:true;anchors.centerIn:parent
+        width:Math.min(cal.width-22,430);height:244;padding:18
+        background:Rectangle{color:cal.panel;radius:15;border.color:cal.line}
+        property string date
+        property var choices:[]
+        function show(){
+            date=Qt.formatDate(new Date(cal.year,cal.month-1,cal.picked),"yyyy-MM-dd")
+            let out=[]
+            for(let row of (cal.library.provider?.homeRows||[])){
+                const parts=row.web&&row.parts?.length?row.parts:[{}]
+                for(let p of parts)out.push({id:row.ident,ep:row.ep||"",source:p.sourceId||"",label:(row.homeTitle||row.displayTitle||row.title)+"  "+(p.episode||row.ep||(parts.length>1?"分段 "+p.part:""))})
+            }
+            choices=out;choice.currentIndex=0;result.text="";open()
+        }
+        contentItem:ColumnLayout {
+            Label {text:"补记观看   "+history.date;font.pixelSize:18;font.bold:true}
+            C.ComboBox {id:choice;Layout.fillWidth:true;model:history.choices;textRole:"label";enabled:count>0}
+            Label {text:!choice.count?"还没有可选作品。添加媒体目录后，回到这一天补记。":"仅添加这一条记录，保持自动记录开关和续播进度不变。";Layout.fillWidth:true;wrapMode:Text.Wrap}
+            Label {id:result;color:cal.accent}
+            RowLayout {
+                Item{Layout.fillWidth:true}
+                Btn{label:"取消";onGo:history.close()}
+                Btn{label:"添加目录";visible:!choice.count;foreground:cal.accent;onGo:{history.close();cal.library.action("add",0)}}
+                Btn{label:"保存";visible:choice.count>0;enabled:choice.currentIndex>=0;onGo:{
+                    const e=history.choices[choice.currentIndex]
+                    if(!e)return
+                    result.text=cal.service.backdate(history.date,e.id,e.ep,e.source)
+                    if(!result.text)history.close()
+                }}
+            }
+        }
+    }
     readonly property bool day:library?library.day:false
     readonly property color ink:day?"#1c2534":"#eef1f6"
     readonly property color dim:day?"#536073":"#9aa3b2"
@@ -74,6 +117,7 @@ Item {
         property color outline:cal.line
         signal go()
         implicitWidth:txt.implicitWidth+20;implicitHeight:30;radius:9
+        opacity:enabled?1:.44
         color:hot.containsMouse?Qt.tint(fill,cal.alpha(foreground,.10)):fill;border.color:activeFocus?cal.accent:outline
         activeFocusOnTab:true
         Accessible.name:label;Accessible.role:Accessible.Button
@@ -190,11 +234,11 @@ Item {
                 size:12;label:record.dataRow.web?(record.dataRow.done?"撤销已看过":"标为已看过"):record.dataRow.done?"标为未看完":"✓ 标为已看完"
                 fill:record.dataRow.done?cal.warnBg:cal.seenBg;foreground:record.dataRow.done?cal.warnInk:cal.seenInk
                 outline:cal.alpha(foreground,.28)
-                onGo:{const w=record.dataRow;cal.service.setWatchDone(w.date,w.id,w.episode,!w.done)}
+                onGo:{const w=record.dataRow;cal.service.setWatchDone(w.date,w.id,w.episode,!w.done,w.sourceId||"")}
             }
             RemoveBtn {
                 objectName:record.following?"":"deleteWatch";visible:!record.following&&record.actions
-                label:"删除";onGo:{const w=record.dataRow;cal.service.deferRemoval(w.date,w.id,w.episode)}
+                label:"删除";onGo:{const w=record.dataRow;cal.service.deferRemoval(w.date,w.id,w.episode,w.sourceId||"")}
             }
             Btn {objectName:record.following?"editFollow":"";visible:record.following&&cal.planEditing;label:"编辑";size:12;onGo:editor.show(record.dataRow.edit)}
             Btn {visible:record.following&&record.actions&&!!record.dataRow.unmatched;label:"重新匹配";size:12;onGo:cal.service.rematch(record.dataRow.key)}
@@ -243,6 +287,14 @@ Item {
         }
     }
     C.Popup {
+        enter:Transition {
+            NumberAnimation {property:"opacity";from:0;to:1;duration:B.Theme.fast}
+            NumberAnimation {property:"scale";from:.96;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+        }
+        exit:Transition {
+            NumberAnimation {property:"opacity";to:0;duration:B.Theme.fast}
+            NumberAnimation {property:"scale";to:.97;duration:B.Theme.fast}
+        }
         id:editor
         objectName:"diaryEditor"
         property var sourceRow:({})
@@ -446,11 +498,20 @@ Item {
             Layout.preferredHeight:cal.stacked?Math.min(320,side.implicitHeight+32):-1
             radius:14;color:cal.panel;border.color:cal.line
             Flickable {
+                id:detailScroll
                 anchors.fill:parent;anchors.margins:16
                 contentHeight:side.implicitHeight;clip:true
                 boundsBehavior:Flickable.StopAtBounds
                 ColumnLayout {
                     id:side
+                    RowLayout {
+                        visible:cal.readingLog;Layout.fillWidth:true
+                        Label {text:"观看记录";color:cal.accent;font.bold:true;Layout.fillWidth:true}
+                        Btn {label:"显示更新";onGo:cal.readingLog=false}
+                    }
+                    Label {visible:cal.readingLog&&!cal.watched.length;Layout.fillWidth:true;color:cal.dim;wrapMode:Text.Wrap
+                        text:"这天没有观看记录。选择以前的日期可以补记。"}
+                    Btn {objectName:"backdateWatch";label:"补记观看";visible:!!cal.service&&new Date(cal.year,cal.month-1,cal.picked)<new Date(cal.now.getFullYear(),cal.now.getMonth(),cal.now.getDate());onGo:history.show()}
                     width:parent.width;spacing:14
                     ColumnLayout {
                         spacing:2
@@ -460,7 +521,7 @@ Item {
                             text:[cal.updates.length?cal.updates.length+" 个更新":"",cal.watched.length?cal.watched.length+" 条观看记录":""].filter(Boolean).join(" · ")}
                     }
                     ColumnLayout {
-                        visible:cal.updates.length>0;spacing:8;Layout.fillWidth:true
+                        visible:!cal.readingLog&&cal.updates.length>0;spacing:8;Layout.fillWidth:true
                         Label {text:"更新";color:cal.dim;font.pixelSize:12}
                         Repeater {
                             model:cal.updates
@@ -472,13 +533,13 @@ Item {
                     }
                     ColumnLayout {
                         visible:cal.watched.length>0;spacing:8;Layout.fillWidth:true
-                        Label {text:"观看记录";color:cal.dim;font.pixelSize:12}
+                        Label {visible:!cal.readingLog;text:"观看记录";color:cal.dim;font.pixelSize:12}
                         Repeater {
                             model:cal.watched
                             DiaryRow {objectName:"watchRow"}
                         }
                     }
-                    Label {visible:!cal.updates.length&&!cal.watched.length;text:"这天没有更新，也没有观看记录";color:cal.dim}
+                    Label {visible:!cal.readingLog&&!cal.updates.length&&!cal.watched.length;text:"这天没有更新，也没有观看记录";color:cal.dim}
                     Rectangle {Layout.fillWidth:true;implicitHeight:1;color:cal.line}
                     ColumnLayout {
                         objectName:"calendarFollows"
@@ -490,7 +551,7 @@ Item {
                         }
                         Label {visible:!(cal.view.follows||[]).length;text:"还没有追番";color:cal.dim}
                     }
-                    Btn {objectName:"calendarTracking";visible:cal.canTrack;Layout.fillWidth:true;label:"自动下载规则…";onGo:cal.manageTracking()}
+                    Btn {objectName:"calendarTracking";visible:cal.canTrack;Layout.fillWidth:true;label:"管理追番";onGo:cal.manageTracking()}
                 }
             }
         }

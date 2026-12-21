@@ -60,7 +60,7 @@ Rectangle {
             }
         }
         MenuItem {text:"切换到频道喊话";enabled:!rail.talk.guard;onTriggered:{rail.roomAction("shout");rail.shell.openPage(3)}}
-        MenuItem {text:"加入频道";onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
+        MenuItem {text:"加入频道";enabled:!rail.talk.guard;onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
     }
     Popup {
         id:levelPopup
@@ -142,15 +142,15 @@ Rectangle {
         }
     }
     function tree(){
-        let list=[],seen={},people={},children={}
-        for(let u of talk.all){if(!people[u.channel])people[u.channel]=[];people[u.channel].push(u)}
+        let list=[],seen={},people={},children={},bySession=new Map()
+        for(let u of talk.all){if(!people[u.channel])people[u.channel]=[];people[u.channel].push(u);bySession.set(u.id,u)}
         const channels=talk.channels
         const query=search.text.trim().toLowerCase()
-        const matched=new Set()
+        const matched=new Set(),byId=new Map(channels.map(c=>[c.id,c]))
         if(query)for(let c of channels){
             if(!c.name.toLowerCase().includes(query)&&!(people[c.id]||[]).some(u=>(u.name+u.note).toLowerCase().includes(query)))continue
             let node=c
-            while(node&&!matched.has(node.id)){matched.add(node.id);node=channels.find(p=>p.id===node.parent)}
+            while(node&&!matched.has(node.id)){matched.add(node.id);node=byId.get(node.parent)}
         }
         const ids=new Set(channels.map(c=>c.id))
         for(let c of channels){
@@ -167,7 +167,11 @@ Rectangle {
             list.push({channel:true,id:c.id,listening:c.listening,name:(c.pinned?"★ ":"")+(c.listening?"监听中 · ":"")+c.name+(c.temporary?" · 临时":"")+(c.linked?" · 关联":"")+(c.allowed?"":" · 受限")+(c.max?"  "+c.count+"/"+c.max:""),level:level,badge:c.id===talk.channel?talk.channelBadge:0})
             if(!query&&hiddenChannels[c.id])return
             for(let u of people[c.id]||[])list.push(Object.assign({},u,{level:level+1,person:true,channel:false}))
-            for(let l of c.listeners)list.push({level:level+1,listener:true,roomId:c.id,person:true,id:l.id,name:"旁听 · "+l.name})
+            for(let l of c.listeners){
+                const p=bySession.get(l.id)
+                list.push({level:level+1,listener:true,roomId:c.id,person:true,id:l.id,name:"旁听 · "+l.name,
+                           avatar:p?.avatar||"",avatarText:Theme.avatarText(p||l,talk)})
+            }
             for(let sub of children[c.id]||[])branch(sub,level+1)
         }
         if(talk.online){
@@ -230,6 +234,14 @@ Rectangle {
                 ScrollBar.vertical:Scroll {interactive:true}
                 delegate:Rectangle {
                     required property string rowKey
+                    required property int index
+                    SequentialAnimation on opacity {
+                        running:!Theme.still
+                        PropertyAction {value:0}
+                        PauseAnimation {duration:Math.max(0,Math.min(9,index))*45}
+                        NumberAnimation {from:0;to:1;duration:230}
+                    }
+                    NumberAnimation on scale {from:row.person?.65:1;to:1;duration:Theme.still?0:430;easing.type:Easing.OutBack}
                     readonly property var row:treeKeys.byKey[rowKey]||{level:0,name:""}
                     objectName:row.channel?"voiceChannelRow"+row.id:row.person?"voiceMemberRow"+row.id:""
                     readonly property bool current:!!row.channel&&row.id===rail.talk.channel
@@ -247,9 +259,9 @@ Rectangle {
                         Item {visible:!!row.person;implicitWidth:15}
                         Rectangle {
                             visible:!!row.person;implicitWidth:22;implicitHeight:22;radius:11
-                            color:row.id===rail.talk.session?Theme.deep:["#396a68","#695386","#466089","#665986"][Number(row.id||0)%4]
-                            Txt {anchors.centerIn:parent;text:row.name.slice(0,1);color:"#eef2f6";font.pixelSize:Theme.textCaption}
-                            Image {anchors.fill:parent;visible:!!row.avatar;source:row.avatar?"data:image/jpeg;base64,"+row.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:44;sourceSize.height:44}
+                            color:Theme.avatarColor(row,rail.talk)
+                            Txt {anchors.centerIn:parent;text:Theme.avatarText(row,rail.talk);color:"#eef2f6";font.pixelSize:text.length>1?9:Theme.textCaption}
+                            Image {anchors.fill:parent;visible:status===Image.Ready;source:row.avatar?"data:image/jpeg;base64,"+row.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:44;sourceSize.height:44}
                         }
                         Txt {text:(row.recording?"录音 · ":"")+(row.directed?"定向 · ":"")+(row.priority?"优先 · ":"")+(row.friendMark?"★ ":"")+(row.muted?"静音 · ":"")+(row.note||row.name)+(row.badge?"  ("+row.badge+")":"");Layout.fillWidth:true;elide:Text.ElideRight
                             font.pixelSize:row.person||row.active?Theme.textSmall:Theme.textBody;font.bold:!!row.active
@@ -278,7 +290,7 @@ Rectangle {
                             }
                             Timer {id:fade;interval:155;onTriggered:wave.levels=[0,0,0,0,0]}
                             Connections {
-                                target:wave.visible?voice:null
+                                target:wave.visible&&wave.Window.visibility!==Window.Minimized&&wave.Window.visibility!==Window.Hidden?voice:null
                                 function onSpeakerLevel(session,strength){if(row.id===session)wave.sample(strength)}
                                 function onMeter(){if(row.id===rail.talk.session)wave.sample(Math.sqrt(voice.inputLevel)*10)}
                             }
@@ -401,9 +413,10 @@ Rectangle {
         }
         Btn {
             objectName:link.movie?"leaveRoom":"leaveVoice"
-            text:link.viaChannel?"关闭语音":"退出";pixels:Theme.textCaption;ink:Theme.red
-            implicitHeight:28;implicitWidth:link.viaChannel?72:48;rounding:8
-            tip:link.movie?"退出观影房间":link.viaChannel?"关闭语音，保留同步":"退出语音"
+            readonly property bool ending:link.movie&&!!rail.room.host&&rail.room.members.length>1
+            text:ending?"结束影厅":link.viaChannel?"关闭语音":"退出";pixels:Theme.textCaption;ink:Theme.red
+            implicitHeight:28;implicitWidth:link.viaChannel||ending?72:48;rounding:8
+            tip:ending?"结束所有成员的同步":link.movie?"退出观影房间":link.viaChannel?"关闭语音，保留同步":"退出语音"
             onClicked:{
                 if(link.movie)desk.roomMenu("leave")
                 else if(link.viaChannel)voice.setAudioEnabled(false)

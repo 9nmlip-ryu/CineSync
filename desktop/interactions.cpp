@@ -71,17 +71,20 @@ void Desktop::manageServer(QString address,bool remove){
     }
     emit updated();
 }
-bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bool withVoice){
+bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bool withVoice,QString method){
     if(nick.simplified().isEmpty()||!installed("sync"))return false;
     const auto original=room.invitation();
     invite=invite.trimmed();
     if(!original.isEmpty()&&invite.section("~voice1.",0,0)==original)return true;
+    if(!invite.isEmpty()||!QStringList{"tailscale","lan","interface"}.contains(method))method="auto";
     Room candidate;
     Room &destination=original.isEmpty()?room:candidate;
     auto ready=[&]{
         if(!original.isEmpty()&&!confirm("切换房间",room.info()["host"].toBool()?"切换会结束当前直连房间，其他成员将断开。确定切换？":"确定离开当前房间并连接新房间？"))return false;
         if(original!=room.invitation()||!installed("sync"))return false;
 
+        room.setProperty("requestMethod",method);
+        room.setProperty("requestAddress",address);
         return true;
     };
     const auto offer=voice.offer(invite);
@@ -93,8 +96,11 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
     if(invite.isEmpty()&&address=="Mumble 频道"){
         // Sync over Mumble plugin data: members in the same voice channel form the room.
         if(!voice.syncBus().online()){QMessageBox::warning(nullptr,"Mumble 同步","请先连接 Mumble 服务器并选择频道");return false;}
+        const auto channel=voice.info()["channelTarget"];
+        if(voice.syncBus().unconfirmedMove){notify("请先确认当前语音频道，再进入同步观影");return false;}
         if(!original.isEmpty()){
             if(!ready())return false;
+            if(voice.syncBus().unconfirmedMove||!voice.syncBus().online()||channel!=voice.info()["channelTarget"])return false;
             room.leave();
         }
         room.mumble(nick);
@@ -202,6 +208,17 @@ void Desktop::diagnosePlayer(){
             .arg(qRound(1000*error/(count-1))).arg(qRound(1000*peak));
     }));
 }
+bool Desktop::validInvitation(QString text) const {
+    text=text.trimmed();
+    const int mark=text.indexOf("~voice1.");
+    if(mark>=0){
+        if(!voice.offer(text).value("invited").toBool())return false;
+        text.truncate(mark);
+    }
+    if(text.startsWith("cinesync://"))
+        return !invitationAddresses(QUrl::fromEncoded(text.toUtf8(),QUrl::StrictMode)).isEmpty();
+    return text.contains('#')&&!Room::origin(text).isEmpty();
+}
 void Desktop::roomMenu(QString op){
     if(op=="tools"){
         dialog.open(this,[this,op,context=room.invitation(),online=room.online()]{
@@ -221,6 +238,8 @@ void Desktop::openRoomMenu(QString op){
     }
     if(op=="clearHistory"){
         if(!confirm("清空续播记录","清空已保存的续播位置和偏移？影片、收藏和已看标记都会保留。"))return;
+        ++historyEpoch;
+        if(!opening.isEmpty())opening["_discardHistory"]=true;
         prefs.remove("playback");prefs.remove("legacyPlayback");publish("history.clear");
 
         lastPosition=lastOffset=0;savedAt=QDateTime::currentMSecsSinceEpoch();emit playbackChanged();return;
@@ -231,16 +250,29 @@ void Desktop::openRoomMenu(QString op){
         return;
     }
     if(op=="leave"||op=="leaveBoth"){
-        room.leave();if(op=="leaveBoth")voice.leave();return;
+        const auto state=room.info();
+        const auto others=state.value("members").toList().size()-1;
+        const bool both=op=="leaveBoth";
+        if(state.value("host").toBool()&&others>0){
+            const auto context=room.invitation();
+            const auto session=voice.info().value("session");
+            const QString extra=both?"同时退出语音。":voice.info().value("online").toBool()?"语音会保留。":"";
+            if(!confirm("结束影厅",QString("另外 %1 人的同步观影也将结束。\n%2确定结束影厅？").arg(others).arg(extra)))return;
+            const auto current=room.info();
+            if(!room.online()||!current.value("host").toBool()||current.value("me")!=state.value("me")||
+               room.invitation()!=context||(both&&session!=voice.info().value("session")))return;
+            if(current.value("members").toList().size()>others+1){notify("影厅人数已变化，请重新确认");return;}
+        }
+        room.leave();if(both)voice.leave();return;
     }
     if(op=="disconnect"){
         const bool audio=voice.online()&&!voice.syncOnly();
         if(!room.online()){if(voice.online())voice.leave();return;}
-        if(!audio){room.leave();return;}
+        if(!audio){roomMenu("leave");return;}
         QMenu menu;
         auto mic=menu.addAction("退出语音");
-        auto film=menu.addAction("退出观影");
-        auto both=menu.addAction("全部断开");
+        auto film=menu.addAction(room.info()["host"].toBool()&&room.info()["members"].toList().size()>1?"结束影厅":"退出影厅");
+        auto both=menu.addAction("同时退出语音和影厅");
         auto choice=menu.exec(QCursor::pos());if(!choice)return;
         if(choice==film||choice==both){roomMenu(choice==both?"leaveBoth":"leave");return;}
         if(choice==mic&&room.overMumble())voice.setAudioEnabled(false);
@@ -255,7 +287,7 @@ void Desktop::openRoomMenu(QString op){
         auto n=room.info()["nickname"].toString();
         if(n.isEmpty())n=prefs.value("nickname").toString().simplified();
         if(n.isEmpty()){QMessageBox::information(nullptr,"Tailscale","请先填写昵称");return;}
-        if(!switchRoom(n,{},ip,52520,false))return;
+        if(!switchRoom(n,{},ip,52520,false,"tailscale"))return;
         if(room.online()){room.copyInvite();emit toast("已重建 Tailscale 房间并复制邀请",true);return;}
         auto connection=std::make_shared<QMetaObject::Connection>();
         auto link=room.invitation();

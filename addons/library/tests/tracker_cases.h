@@ -35,8 +35,14 @@ static int trackingCases(){
     QVariantMap prior{{"ep","S01E09"},{"groupId","test"},{"durationMs",1200000},{"subtitleProbed",true},{"sample","old"},{"audioTracks",QStringList{"ja/stereo"}}};
     auto improved=prior;improved["sample"]="new";
     CHECK(comparable(prior,improved,"")&&!comparable(prior,improved,"简中"));
+    CHECK(!canCopyResume(prior,improved,30,false,false)&&canCopyResume(prior,improved,30,false,true));
+    CHECK(!canCopyResume(prior,improved,30,true,true)&&!canCopyResume(prior,improved,1200,false,true));
+    improved["episodeOrigin"]="organized";CHECK(comparable(prior,improved,""));
+    improved["customEpisode"]=true;CHECK(!comparable(prior,improved,""));
+    improved.remove("customEpisode");
     improved["ep"]="S02E09";CHECK(!comparable(prior,improved,""));
     improved["ep"]="S01E09";improved["durationMs"]=1250000;CHECK(!comparable(prior,improved,""));
+    CHECK(!canCopyResume(prior,improved,30,false,true));
     QVariantList files{QVariantList{0,"Episode.S01E02.mkv",500},QVariantList{1,"Episode.S01E02.zh.srt",23},
         QVariantList{2,"not-media.exe",33},QVariantList{3,"Other.zh.srt",50}};
     auto selection=Tracker::safeSelection(files,2);
@@ -133,7 +139,9 @@ static int trackingCases(){
     current["team"]="Bird";current["codec"]="HEVC";current["sub"]="简中";current["quality"]="1080p";
     tracker->lookup(current);CHECK(done()&&tracker->state()["rows"].toList().size()==2);
     tracker->queue({0,0,5});CHECK(done()&&desk.jobs().size()==1);
-    tracker->save(current);CHECK(tracker->state()["current"].toMap()["enabled"].toBool());
+    tracker->save(current);CHECK(!tracker->state()["current"].toMap()["enabled"].toBool());
+    auto activate=current;activate["startTracking"]=true;
+    tracker->save(activate);CHECK(tracker->state()["current"].toMap()["enabled"].toBool());
     CHECK(QMetaObject::invokeMethod(popup,"close"));
     QTest::qWait(350);
     tracker->poll();CHECK(done()&&desk.jobs().size()==2);
@@ -146,6 +154,9 @@ static int trackingCases(){
     prefs.setValue("roots",QStringList{media.path()});prefs.sync();
     tracker->enable(key,false);tracker->poll();CHECK(count==network->hits);
     CHECK(tracker->select(key)&&!tracker->state()["current"].toMap()["enabled"].toBool());
+    tracker->save(current);
+    CHECK(!tracker->state()["current"].toMap()["enabled"].toBool());
+    tracker->poll();CHECK(count==network->hits);
     tracker->enable(key,true);tracker->close();tracker->poll();CHECK(done()&&desk.jobs().size()==2);
     // After sleep the persisted first-seen time, not the most recent poll, drives the wait.
     CHECK(tracker->select(key));
@@ -153,7 +164,9 @@ static int trackingCases(){
     wait["from"]=8;wait["until"]=8;wait["strategy"]=2;wait["hours"]=12;
     for(auto field:VersionPolicy::fields)wait[field]="";
     wait["target_team"]="Bird";wait["only"]=false;
-    tracker->save(wait);tracker->close();tracker->poll();
+    const auto due=wait["next"];
+    tracker->save(wait);CHECK(tracker->state()["current"].toMap()["next"]==due);
+    tracker->enable(key,true);tracker->close();tracker->poll();
     CHECK(done()&&desk.jobs().size()==2);
     auto path="tracking/rules/"+key;prefs.sync();
     auto waiting=prefs.value(path).toMap();auto times=waiting["timeline"].toMap();

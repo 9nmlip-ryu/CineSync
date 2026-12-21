@@ -4,6 +4,10 @@
 
 适用 Windows x64、Qt 6.8.3、MinGW 13.1。接口使用同版本 Qt 的对象、值类型和元对象系统。宿主与模组共用 Qt 运行库。下载引擎单独运行，工具链可不同。
 
+## 可选首页卡片
+
+Windows v1.4.1 支持工作区对象提供 `Q_PROPERTY(QUrl homeCard READ homeCard CONSTANT)`。影视库将卡片 QML 与资源编入自己的 `provider.dll`，随 `library.csaddon` 独立更新。卡片通过 `provider` 使用工作区对象，即使影视库主页面尚未创建也应能显示。将卡片从首页移除只改变可见性，工作区继续运行。此属性独立于 `page` 和 `settingsPage`，旧包无需补齐。参见[首页卡片示例及生命周期](../docs/desktop-addons.md#首页卡片)。
+
 ## 前台列表与后台刷新
 
 [`StableRows.qml`](StableRows.qml) 可作为构建资源随模组打包。传入 `entries` 和唯一的 `keyField`（默认 `id`），委托通过 `required property string rowKey` 和 `模型.byKey[rowKey]` 读取最新数据。键转为字符串后必须唯一且稳定。列表有移除动画或延迟销毁时，委托应处理记录已移除的情况。下拉框可开启 `labels`，用 `label` 和 `rowKey` 作为显示及取值角色。

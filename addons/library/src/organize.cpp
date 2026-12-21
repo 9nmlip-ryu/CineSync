@@ -153,7 +153,8 @@ QVariantMap Library::decorate(QVariantMap row) const{
     }
     bool manual=!series.isEmpty()||prefs.contains(k+"name");
     auto episode=prefs.value(k+"episode",row["ep"]).toString();
-    row["ep"]=episode;row["customEpisode"]=prefs.contains(k+"episode");
+    row["ep"]=episode;row["customEpisode"]=prefs.contains(k+"episode")&&prefs.value(k+"autoEpisode").toString()!=episode;
+    row["episodeOrigin"]=row["customEpisode"].toBool()?"manual":prefs.contains(k+"episode")?"organized":"scan";
     bool show=!episode.isEmpty();
     if(!show&&!manual&&!row["autoYear"].toString().isEmpty())row["year"]=row["autoYear"];
     if(!show&&!manual)row["edition"]=row["autoEdition"];
@@ -190,9 +191,14 @@ QVariantMap Library::decorate(QVariantMap row) const{
     }
     row["manualGroup"]=manual;
     row["work"]=series;row["groupId"]=id;
+    if(row["countries"].toStringList().isEmpty()){
+        const auto stamp=pictures.value(id).toMap()["identityStamp"].toString();
+        if(!stamp.isEmpty())row["countries"]=prefs.value("verifiedAreas/"+stamp).toStringList();
+    }
     const auto wk="work/"+pathKey(id)+"/",prior="work/"+pathKey(row["legacyGroup"].toString())+"/";
     // Keep group keys stable across language changes and online matches.
     auto display=prefs.value(wk+"displayName",prefs.value(prior+"displayName")).toString();
+    const auto explicitName=display;
     if(display.isEmpty()&&!match.isEmpty())display=match["displayTitle"].toString();
     if(display.isEmpty()&&manual)display=prefs.value(k+"seriesName").toString().isEmpty()?title:series;
     if(display.isEmpty())display=row["nfoName"].toString();
@@ -200,6 +206,17 @@ QVariantMap Library::decorate(QVariantMap row) const{
     if(display.isEmpty())display=row["autoDisplay"].toString();
     if(display.isEmpty())display=localizedName(title,Titles::aliases());
     row["displayTitle"]=display.isEmpty()?series:display;
+    // The shelf can localize a label without changing the work, its alias
+    // index, the original filename or a user-selected spelling.
+    auto homeTitle=row["displayTitle"].toString();
+    if(!manual&&explicitName.isEmpty()){
+        static const QRegularExpression han(QStringLiteral("[\\p{Han}]"));
+        static const QRegularExpression kana(QStringLiteral("[\\p{Hiragana}\\p{Katakana}]"));
+        for(auto candidate:{prefs.value(wk+"zh",prefs.value(prior+"zh")).toString(),
+                            homeTitle,row["autoDisplay"].toString(),series})
+            if(han.match(candidate).hasMatch()&&!kana.match(candidate).hasMatch()){homeTitle=candidate;break;}
+    }
+    row["homeTitle"]=homeTitle;
     row["bilingualTitle"]=Titles::caption(row["displayTitle"].toString(),manual&&match.isEmpty()?QString():row["autoOriginal"].toString());
     QString kind=show?"电视剧":"电影",why=show?"季集编号":"单片";
     int rank=1;
@@ -337,7 +354,7 @@ void Library::fileMenu(const QVariantMap &row){
     if(!d.exec())return;
     auto code=ep->text().trimmed().toUpper();
     if(!code.isEmpty()&&!QRegularExpression("^S[0-9]{2}E[0-9]{2,4}$").match(code).hasMatch()){notify("季集格式应为 S01E01");return;}
-    if(code!=row["ep"].toString())prefs.setValue("items/"+row["ident"].toString()+"/episode",code);
+    if(code!=row["ep"].toString()){auto base="items/"+row["ident"].toString()+"/";prefs.remove(base+"autoEpisode");prefs.setValue(base+"episode",code);}
     if(automaticType->isChecked())prefs.remove(key+"category");
     else prefs.setValue(key+"category",cat->currentText());
     if(root)prefs.setValue(key+"target",QDir::fromNativeSeparators(root->text().trimmed()));
@@ -425,6 +442,7 @@ void Library::rememberFiling(const Filing &j,const QVariantMap &r){
     prefs.setValue(dest+"work",r["work"]);
     if(r.contains("extraKind"))prefs.remove(dest+"episode");
     else prefs.setValue(dest+"episode",r["ep"]);
+    prefs.setValue(dest+"autoEpisode",!r["customEpisode"].toBool()&&!r["manualGroup"].toBool());
     if(r["corrected"].toBool())prefs.setValue(dest+"category",r["category"]);
     else prefs.remove(dest+"category");
     if(j.mode!="move"){
@@ -500,7 +518,11 @@ void Library::automaticFiling(){
                 prefs.setValue(k+"seriesName",prefs.value(target+"work"));
                 prefs.setValue(k+"groupPinned",true);
             }
-            if(prefs.contains(target+"episode"))prefs.setValue(k+"episode",prefs.value(target+"episode"));
+            if(prefs.contains(target+"episode")){
+                prefs.setValue(k+"episode",prefs.value(target+"episode"));
+                if(prefs.value(target+"autoEpisode").toBool())prefs.setValue(k+"autoEpisode",prefs.value(target+"episode"));
+                else prefs.remove(k+"autoEpisode");
+            }
             if(prefs.contains(target+"category")){
                 const auto work=decorate(v.toMap())["groupId"].toString();
                 prefs.setValue("work/"+pathKey(work)+"/category",prefs.value(target+"category"));

@@ -51,10 +51,23 @@ static QImage northStarFixture(bool wide){
 class ArtFixture final: public QNetworkAccessManager {
 public:
     QStringList paths;
+    bool regionOnly=false;
     QNetworkReply *createRequest(Operation,const QNetworkRequest &request,QIODevice *)override{
         auto url=request.url();paths<<url.host()+url.path();
         QByteArray data="{}";
-        if(url.host()=="api.bgm.tv")
+        const auto dir=qEnvironmentVariable("CINESYNC_PUBLIC_ART");
+        if(!dir.isEmpty()){
+            auto read=[&](QString file){QFile f(dir+"/"+file);return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray();};
+            if(url.host()=="api.bgm.tv")data="{\"data\":["+read("bgm.json")+"]}";
+            if(url.host()=="graphql.anilist.co"){
+                auto media=QJsonDocument::fromJson(read("ani.json")).object()["data"].toObject()["Media"].toObject();
+                data="{\"data\":{\"Page\":{\"media\":["+QJsonDocument(media).toJson()+"]}}}";
+            }
+            if(url.host()=="lain.bgm.tv")data=read("poster.jpg");
+            if(url.host()=="s4.anilist.co"&&url.path().contains("/banner/"))data=read("banner.jpg");
+        }else if(regionOnly&&url.host()=="graphql.anilist.co")
+            data=R"({"data":{"Page":{"media":[{"id":83,"format":"TV","seasonYear":2022,"countryOfOrigin":"JP","title":{"english":"North Star"}}]}}})";
+        else if(url.host()=="api.bgm.tv")
             data=R"({"data":[{"id":42,"name":"North Star","name_cn":"北极星","type":2,"date":"2022-07-11","platform":"TV","images":{"large":"https://lain.bgm.tv/pic/cover/l/north.jpg"}}]})";
         else if(url.host()=="graphql.anilist.co")
             data=R"({"data":{"Page":{"media":[{"id":83,"format":"TV","seasonYear":2022,"title":{"english":"North Star"},"coverImage":{"large":"https://s4.anilist.co/portrait"},"bannerImage":"https://s4.anilist.co/banner"}]}}})";
@@ -118,11 +131,15 @@ static int artworkCases(){
     QJsonObject bg{{"id",42},{"name","North Star"},{"type",2},{"platform","TV"},{"date","2022-05-06"}};
     QJsonObject ani{{"id",83},{"title",QJsonObject{{"english","North Star"}}},{"format","TV"},{"seasonYear",2021}};
     CHECK(LocalArt::select(q,bg,ani).isEmpty());
+    ani["seasonYear"]=2022;ani["countryOfOrigin"]="JP";
+    auto regionsOnly=LocalArt::select(q,bg,ani);
+    CHECK(regionsOnly["regions"].toStringList()==QStringList{"日本"}&&!regionsOnly.contains("banner")&&!regionsOnly.contains("poster"));
     bg["platform"]="剧场版";CHECK(LocalArt::unique(q,"bangumi",{bg}).isEmpty());
     QTemporaryDir tmp;CHECK(tmp.isValid());
     const auto folder=tmp.filePath("anime");CHECK(QDir().mkpath(folder));
-    CHECK(writeFile(folder+"/North.Star.S01E01.mkv","fixture"));
-    CHECK(writeFile(folder+"/tvshow.nfo",R"(<tvshow><title>北极星</title><originaltitle>North Star</originaltitle></tvshow>)"));
+    const bool real=qEnvironmentVariableIsSet("CINESYNC_PUBLIC_ART");
+    CHECK(writeFile(folder+(real?"/魔法少女小圆.S01E01.mkv":"/North.Star.S01E01.mkv"),"fixture"));
+    if(!real)CHECK(writeFile(folder+"/tvshow.nfo",R"(<tvshow><title>北极星</title><originaltitle>North Star</originaltitle></tvshow>)"));
     QSettings cfg(tmp.filePath("native.ini"),QSettings::IniFormat);
     cfg.setValue("roots",QStringList{folder});cfg.sync();
     auto mock=std::make_unique<ArtFixture>();auto net=mock.get();
@@ -139,6 +156,19 @@ static int artworkCases(){
     const auto prefix="work/"+pathKey(key)+"/art/";
     CHECK(cfg.value(prefix+"poster").toMap()["source"]=="lain.bgm.tv");
     CHECK(cfg.value(prefix+"banner").toMap()["source"]=="s4.anilist.co");
+    if(!real){
+        auto injected=std::make_unique<ArtFixture>();auto transport=injected.get();
+        transport->regionOnly=true;
+        Library reopened(tmp.path(),tmp.filePath("no-worker"),nullptr,std::move(injected));
+        QSignalSpy ready(&reopened,&Library::scanned);reopened.scan();CHECK(ready.wait(5000));
+        CHECK(QTest::qWaitFor([&]{
+            return !reopened.movies().isEmpty()&&reopened.movies().first().toMap()["countries"].toStringList().contains("日本");
+        },3500));
+        const auto cached=reopened.artwork()[key].toMap();
+        CHECK(cached.contains("poster")&&cached.contains("banner")&&!cached["needsRegion"].toBool());
+        CHECK(transport->paths.filter("lain.bgm.tv").isEmpty()&&transport->paths.filter("s4.anilist.co").isEmpty());
+    }
+    if(real){CHECK(lib.movies().first().toMap()["countries"].toStringList().contains("日本"));qInfo()<<"PASS captured public responses 9717 / 9756, JP"; }
     if(qEnvironmentVariableIsSet("CINESYNC_FILM_SHOT")){
         TestShell shell(&lib);
         QQmlApplicationEngine engine;
