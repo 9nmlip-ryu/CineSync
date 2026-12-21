@@ -127,7 +127,7 @@ Popup {
         onTriggered:{
             if(!dialog.working){stop();return}
             const v=dialog.info
-            if(dialog.shell.mode!==4||screening.info.online||screening.info.connecting){dialog.stopLink("");return}
+            if(!dialog.shell.sessionCardsVisible||screening.info.online||screening.info.connecting){dialog.stopLink("");return}
             if(!v.connected&&!v.busy){
                 if(v.passwordNeeded){stop();secret.forceActiveFocus();return}
                 dialog.stopLink(v.notice||"无法连接服务器，请重试");return

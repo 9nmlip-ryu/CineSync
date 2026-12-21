@@ -27,7 +27,7 @@ public:
     void renderSystem(QByteArray pcm);
     static QStringList devices(bool capture);
     void configure(QVariantMap settings);
-    void seating(Seats angles,Positions positions={});
+    void seating(bool cinema,Seats angles,Positions positions);
     void userVolume(int user,int percent,int reduction=-1,bool priority=false);
     void forgetUser(int id);
     static bool noiseAvailable();
@@ -51,6 +51,9 @@ signals:
     void encoded(const QByteArray &frame,quint64 ticket);
     void warning(const QString &message);
 private:
+    friend struct VoiceChecks;
+    enum class Effects { Dry, Spatial, Hall };
+    Effects effects() const;
     struct Data;
     std::unique_ptr<Data> data;
     QTimer timer;
@@ -91,6 +94,7 @@ public:
     Q_INVOKABLE void importMumble();
 #endif
     Q_INVOKABLE void action(QString op,int id=-1,QString value={});
+    Q_INVOKABLE bool copyChannelInvite(int id);
     Q_INVOKABLE void memberVolume(int id);
     // Same setting as the member dialog's volume slider, 0-200 %.
     Q_INVOKABLE void setMemberVolume(int id,int percent);
@@ -271,7 +275,7 @@ private:
     QProcess attenuation;
     qint64 talking=-3000,hearing=-3000;
     bool inRoom=false;
-    QMap<QString,int> voiceSlots;
+    bool assignedCinema=false;
     Seats assignedSeats;
     Positions assignedPositions;
     QElapsedTimer elapsed;

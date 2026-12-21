@@ -413,6 +413,10 @@ int main(int argc,char **argv){
     win->resize(1100,700);win->requestActivate();QTest::qWait(120);
     const auto area=content->width();
     QTest::keyClick(win,Qt::Key_B,Qt::ControlModifier);
+    ENSURE(!sidebar->isVisible()&&content->width()==area);
+    ENSURE(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
+    QTest::qWait(260);
+    QTest::keyClick(win,Qt::Key_B,Qt::ControlModifier);
     auto aligned=[&]{return sidebar->mapToScene({sidebar->width(),0}).x()==content->x()
         &&content->x()+content->width()==win->width();};
     ENSURE(QTest::qWaitFor([&]{return !win->property("channelsFolded").toBool()&&sidebar->x()==0&&aligned();},1500));
@@ -655,6 +659,9 @@ int main(int argc,char **argv){
     ENSURE(warnings.isEmpty());
     // Drive the same delegates used by the frameless desktop in a disposable session.
     ENSURE(win->flags().testFlag(Qt::FramelessWindowHint));
+    ENSURE(item("channelCards")->isVisible());
+    click(item("channelDirectory"));QTest::qWait(120);
+    ENSURE(item("voiceSection")->isVisible());
     auto wasFolded=win->property("voiceFold").toBool();
     click(item("voiceSection"));ENSURE(win->property("voiceFold").toBool()!=wasFolded);
     click(item("voiceSection"));QTest::qWait(260);ENSURE(win->property("voiceFold").toBool()==wasFolded);

@@ -19,18 +19,26 @@ Item {
     property string ticketName: hasInvite ? "受邀影厅" : "我的影厅"
     property string ticketDetail: ""
     property real baseWidth: width
+    // The full-height channel card can place the same artwork in its middle
+    // band. Leave these unset to keep the home row's fixed right-hand anchor.
+    property real posterWidth: 0
+    property real rightInset: -1
+    property real posterCenterY: -1
+    property real headerClearance: 0
     signal joinRequested()
     function focusAction(){stub.forceActiveFocus()}
 
     // Measure against the unresized row. The ticket, poster and door jambs
     // share one fixed right-hand anchor, so dragging crops the left leaf.
-    readonly property real pw: Math.round(Math.max(86, Math.min(132, (height-69)/1.5,
+    readonly property real pw: Math.round(posterWidth>0 ? posterWidth : Math.max(86, Math.min(132, (height-69)/1.5,
                                                  Math.max(baseWidth<370?86:105,baseWidth*.245))))
     readonly property real paperH: Math.round(pw*1.5)
     readonly property real stubH: 40
-    readonly property real margin: Math.round(Math.max(13, Math.min(38,baseWidth*.061)))
+    readonly property real margin: Math.round(rightInset>=0 ? rightInset : Math.max(13, Math.min(38,baseWidth*.061)))
     readonly property real occupied: pw+margin
-    readonly property real ticketMidY: Math.min(height-42, Math.round((height+paperH)*.5)+12)
+    readonly property real centerY: Math.max(headerClearance+paperH*.5,posterCenterY>=0 ? posterCenterY : height*.5)
+    readonly property real ticketMidY: Math.max(headerClearance+paperH+stubH/2,
+        Math.min(height-42, Math.round((height+paperH)*.5)+12))
     readonly property color ivory: Theme.mix(Theme.card,Theme.brand,.065)
     readonly property color passLine: Theme.mix(Theme.card,Theme.brand,.32)
     readonly property color metalLight: Theme.day?"#fffdf7":"#c2e8ff"
@@ -40,6 +48,8 @@ Item {
     property real stage: 0
     property real replacement: -1
     property real departureDoor: 0
+    property real departureLight: 0
+    property real departureVeil: 0
     property bool initialized: false
     readonly property bool motion: active && visible && !Theme.still
     readonly property bool replacing: replacement>=0
@@ -48,9 +58,15 @@ Item {
     // Both pieces of paper drift off the same right-hand hinge under gravity.
     function drift(t) {return (-26*t+6*t*t)*pw/132}
     function tumble(t) {return -21*t+6*Math.sin(Math.PI*t)}
-    readonly property real ticketOffset: retiring ? ((height+paperH)*.5+12)*replacement*replacement :
+    function drop(top,t) {return Math.max(0,height+12-top)*t*t}
+    readonly property real stubTop: ticketMidY-stubH/2
+    readonly property real passTop: (stubTop-paperH)*(1-shift)+(centerY-paperH/2)*shift
+        -1.3*Math.sin(Math.PI*peel)-2.8*Math.sin(Math.PI*flip)
+    // Measure the fall from the actual sheet, including an interrupted tear.
+    // Only once its top edge is below the clip can a new, intact pass enter.
+    readonly property real ticketOffset: retiring ? drop(passTop,replacement) :
         issuing ? -(ticketMidY+stubH/2+10)*Math.pow(2-replacement,3) : 0
-    readonly property real ticketOpacity: retiring ? 1-ramp(.47,.99,replacement) :
+    readonly property real ticketOpacity: retiring ? 1-ramp(.59,1,replacement) :
         issuing ? ramp(1,1.34,replacement) : 1
     function settle() {
         admit.stop()
@@ -67,6 +83,8 @@ Item {
         admit.stop()
         if(!inside){
             departureDoor=door
+            departureLight=backdrop
+            departureVeil=veil
             replacement=0
             exchange.start()
             return
@@ -99,39 +117,48 @@ Item {
     }
     // The room and the catalog can notify in either order during teardown.
     // Commit a complete print only after both bindings settle. Keep that
-    // print on the outgoing pass until it is entirely out of sight.
+    // banner alive across both halves of the exchange. Releasing it at
+    // the paper hand-off would cut the crossfade halfway through.
     readonly property var nextPrint:({
         poster:art?.poster||"", banner:art?.banner||"",
         label:/bilibili|b23\.tv/i.test(sourceName)?"bilibili":/youtu/i.test(sourceName)?"YouTube":webSource?"网页视频":"本地影片"
     })
     property var printed:({})
     function refreshPrint(){
-        if(retiring)return
+        if(replacing)return
         if(inside&&showing)printed=nextPrint
         else if(flip<.5)printed=({})
     }
     onNextPrintChanged:Qt.callLater(refreshPrint)
-    onRetiringChanged:Qt.callLater(refreshPrint)
+    onReplacingChanged:Qt.callLater(refreshPrint)
     onFlipChanged:if(flip===0)Qt.callLater(refreshPrint)
     readonly property real door: replacing ? departureDoor*(1-ramp(0,2,replacement)) : ramp(.04,.92,stage)
     readonly property real peel: ramp(.045,.305,stage)
     readonly property real fall: Math.max(0,Math.min(1,(stage-.287)/.415))
     readonly property real shift: ramp(.28,.694,stage)
     readonly property real fold: ramp(.43,.64,stage)
-    readonly property real flip: ramp(1.025,1.975,stage)
-    readonly property real light: ramp(1.085,1.89,stage)*(retiring?ticketOpacity:1)
+    // If the user leaves mid-flip, ease the visible face flat as it drops.
+    // Freezing an edge-on sheet for the entire fall would hide the throw.
+    readonly property real turn: ramp(1.025,1.975,stage)
+    readonly property real flip: retiring ? turn+(Math.round(turn)-turn)*ramp(0,.42,replacement) : turn
+    // The lighting follows the doors, not the last few frames of the fall.
+    // Hold the edge mask until the picture itself has nearly disappeared.
+    readonly property real light: replacing ? departureLight*(1-ramp(.04,1.68,replacement)) : ramp(1.085,1.89,stage)
     readonly property real backdrop: banner.status===Image.Ready?light:0
     // Cover the outer image bounds before the artwork starts fading in.
-    readonly property real veil: banner.status===Image.Ready?ramp(1.025,1.085,stage):0
+    readonly property real veil: replacing ? departureVeil*(1-ramp(.62,1.94,replacement)) :
+        banner.status===Image.Ready?ramp(1.025,1.085,stage):0
 
     // Clip the hall in its own coordinate system. A single horizon is used
     // for both the corridor and the two foreshortened door pulls.
     Canvas {
         id: hall
-        x: Math.round(foyer.width-foyer.margin+foyer.pw*.365-width)
+        x: Math.round(foyer.width-Math.max(10,foyer.margin-foyer.pw*.365)-width)
         y: (foyer.height-height)/2
         width: Math.ceil(564*1.16*foyer.pw/130)
-        height: Math.min(foyer.height-2,293)
+        height: Math.min(foyer.height-4,293)
+        // Leave the rounded corner and the card border untouched.
+        clip: true
         opacity: 1-foyer.backdrop
         visible: opacity>0
         property real phase: foyer.door
@@ -332,8 +359,7 @@ Item {
         x: foyer.width-foyer.occupied+(foyer.retiring?foyer.drift(foyer.replacement):0)
         transformOrigin: Item.TopRight
         rotation: foyer.retiring?foyer.tumble(foyer.replacement)-12*foyer.ramp(0,.48,foyer.replacement):0
-        y: (foyer.ticketMidY-foyer.stubH/2-height)*(1-foyer.shift)+(foyer.height-height)/2*foyer.shift
-            -1.3*Math.sin(Math.PI*foyer.peel)-2.8*Math.sin(Math.PI*foyer.flip)+foyer.ticketOffset
+        y: foyer.passTop+foyer.ticketOffset
         opacity: foyer.ticketOpacity
         width: foyer.pw; height: foyer.paperH
         // Keep the flip inside the throw. The reverse side must not mirror
@@ -516,9 +542,10 @@ Item {
                         id: seatRow
                         required property int index
                         property real reveal: foyer.ramp(.66+index*.064,.804+index*.064,foyer.stage)
-                        property real stride: [14.8,15.6,18.3,21.5][index]*foyer.pw/132
+                        // Inset the outer seats even at the start of the reveal.
+                        property real stride: [13.2,14,16,19][index]*foyer.pw/132
                         anchors.horizontalCenter: parent.horizontalCenter
-                        y: (148+index*14+11*(1-reveal))*foyer.pw/132
+                        y: (140+index*12.25+5*(1-reveal))*foyer.pw/132
                         opacity: [.17,.25,.39,.55][index]*reveal
                         spacing: stride*.2
                         Repeater {
@@ -537,14 +564,18 @@ Item {
             visible: foyer.flip>=.5
             clip: true
             transform: Scale {origin.x: pass.width/2;xScale:-1}
-            Rectangle {anchors.fill:parent;color:foyer.ivory;radius:10}
-            Image {
-                id: pic
-                anchors.fill:parent;anchors.margins:3
-                fillMode:Image.PreserveAspectCrop;asynchronous:true
-                sourceSize.width: 360
-                objectName:"homePrintedPoster"
-                source:foyer.printed.poster||""
+            Rectangle {anchors.fill:parent;color:foyer.ivory;radius:7}
+            Item {
+                // Crop under the rim, without scaling the print down to fit it.
+                anchors.fill:parent;anchors.margins:2;clip:true
+                Image {
+                    id: pic
+                    anchors.fill:parent;anchors.margins:-2
+                    fillMode:Image.PreserveAspectCrop;asynchronous:true
+                    sourceSize.width: 360
+                    objectName:"homePrintedPoster"
+                    source:foyer.printed.poster||""
+                }
             }
             Column {
                 visible: pic.status!==Image.Ready
@@ -569,11 +600,11 @@ Item {
             // A rounded mat covers all four image corners on the software
             // renderer as well as the GPU, without a shader or image readback.
             Rectangle {
-                anchors.fill:parent;radius:10;color:"transparent";antialiasing:true
-                border.width:4;border.color:foyer.ivory
+                anchors.fill:parent;radius:7;color:"transparent";antialiasing:true
+                border.width:2;border.color:foyer.ivory
             }
             Rectangle {
-                anchors.fill:parent;radius:10;color:"transparent";antialiasing:true
+                anchors.fill:parent;radius:7;color:"transparent";antialiasing:true
                 border.color:foyer.passLine
             }
         }
@@ -584,8 +615,9 @@ Item {
         objectName: "homeTicketJoin"
         implicitWidth: foyer.pw
         x: pass.x+foyer.drift(foyer.fall)
-        y: foyer.ticketMidY-height/2+3.2*Math.sin(Math.PI*foyer.peel)
-             +foyer.fall*foyer.fall*122*width/132+foyer.ticketOffset
+        y: foyer.stubTop+3.2*Math.sin(Math.PI*foyer.peel)
+             +Math.max(foyer.drop(foyer.stubTop,foyer.fall),foyer.fall*foyer.fall*122*width/132)
+             +foyer.ticketOffset
         width: foyer.pw; height: foyer.stubH
         transformOrigin: Item.TopRight
         rotation: -12*foyer.peel+foyer.tumble(foyer.fall)

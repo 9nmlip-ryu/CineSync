@@ -1,8 +1,14 @@
-# CineSync v1.4.1 · Windows x64
+# CineSync v1.4.2 · Windows x64
 
 打开「设置 → 关于与更新」可检查新版。Windows 客户端会核验更新清单的签名和组件的 SHA-256。
 
-使用 CineSync-v1.4.1-Setup.exe 安装到新目录或已有空目录，或完整解压便携包后打开根目录的 CineSync.exe。请保留 app、docs 和 extension 子目录。安装程序使用 Windows 自带的 .NET Framework。正式版和测试版安装目录分开，共用当前 Windows 用户的 CineSync 设置，请先从托盘退出正在运行的客户端。
+使用 CineSync-v1.4.2-Setup.exe 安装到新目录或已有空目录，或完整解压便携包后打开根目录的 CineSync.exe。请保留 app、docs 和 extension 子目录。安装程序使用 Windows 自带的 .NET Framework。正式版和测试版安装目录分开，共用当前 Windows 用户的 CineSync 设置，请先从托盘退出正在运行的客户端。
+
+## 频道栏和观影卡
+
+首页直接显示语音和观影卡。在其他页面按 Ctrl+B 可展开或收起频道栏。在频道名上悬停可查看频道和成员，点击目标频道才会切换。语音和同步观影使用同一 Mumble 频道时，卡片会合并。仅连接语音时，影厅空间音效和混响不会生效。
+
+在同步观影页打开「连接」即可创建或加入房间。普通房间可以从观影卡复制完整邀请。使用 Mumble 同步时，请先让朋友加入同一频道，再选择频道同步。
 
 ## 同步与语音诊断
 

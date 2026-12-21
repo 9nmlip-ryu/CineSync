@@ -126,7 +126,7 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
         }
         const auto status=room.info();
         send({{"t","status"},{"rid",rid},{"memberCount",int(status["members"].toList().size())},
-              {"roomLabel",room.online()?(room.overMumble()?"频道观影":status["cloud"].toBool()?"网页房间":"同步观影"):""},{"ok",true},{"version","1.4.1"},{"connected",room.online()},
+              {"roomLabel",room.online()?(room.overMumble()?"频道观影":status["cloud"].toBool()?"网页房间":"同步观影"):""},{"ok",true},{"version","1.4.2"},{"connected",room.online()},
               {"nickname",status["nickname"].toString()},{"error",!room.connected()?status["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
               {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});

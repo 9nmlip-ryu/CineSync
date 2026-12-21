@@ -204,35 +204,9 @@ void Voice::volume(bool input,int percent){
 }
 void Voice::seats(QVariantList members,QString self,bool sharedMumble){
     inRoom=!members.isEmpty();
-    if(!online()||previewing||dataOnly){assignedSeats.clear();assignedPositions.clear();voiceSlots.clear();return;}
+    const bool cinema=inRoom&&online()&&!previewing&&!dataOnly;
     Seats angles;Positions positions;
-    if(!inRoom){
-        // Assign only newcomers, in stable key order. Equal nicknames can still
-        // have different sessions. Never rotate existing speakers on a roster change.
-        QMap<QString,int> present;
-        for(auto it=users.cbegin();it!=users.cend();++it){
-            if(it.key()==session)continue;
-            if(it->channel!=current()&&!users.value(session).listening.contains(it->channel)
-                &&!metadata.value(current()).links.contains(it->channel))continue;
-            auto key=userKey(it.key());
-            if(present.contains(key))key+="/"+QString::number(it.key());
-            present[key]=it.key();
-        }
-        voiceSlots.removeIf([&](auto i){return !present.contains(i.key());});
-        QSet<int> taken;
-        for(int slot:voiceSlots)taken.insert(slot);
-        for(auto it=present.cbegin();it!=present.cend();++it){
-            int slot=voiceSlots.value(it.key(),-1);
-            if(slot<0){
-                slot=int(qHash(it.key(),0)%121);
-                for(int i=0;i<121&&taken.contains(slot);++i)slot=(slot+47)%121;
-                taken.insert(slot);voiceSlots.insert(it.key(),slot);
-            }
-            const double angle=(slot-60)*3.141592653589793/180.;
-            angles[it.value()]={angle,1};
-            positions[it.value()]={{4,5},{4-.7*std::sin(angle),5+.7*std::cos(angle)}};
-        }
-    }else{
+    if(cinema){
         auto coords=[](QString seat){return QPointF(4.+(seat.mid(1).toDouble()-3.5)*.55,6.5-QString("ABCD").indexOf(seat.left(1)));};
         QPointF center(4,5);
         for(auto &v:members)if(v.toMap()["uid"]==self)center=coords(v.toMap()["seat"].toString());
@@ -250,9 +224,10 @@ void Voice::seats(QVariantList members,QString self,bool sharedMumble){
             }
         }
     }
-    if(angles==assignedSeats&&positions==assignedPositions)return;
-    assignedSeats=angles;assignedPositions=positions;
-    QMetaObject::invokeMethod(&sound,[this,angles,positions]{sound.seating(angles,positions);},Qt::QueuedConnection);
+    // A room can have no matching voice users. Send the room state with its seat map.
+    if(cinema==assignedCinema&&angles==assignedSeats&&positions==assignedPositions)return;
+    assignedCinema=cinema;assignedSeats=angles;assignedPositions=positions;
+    QMetaObject::invokeMethod(&sound,[this,cinema,angles,positions]{sound.seating(cinema,angles,positions);},Qt::QueuedConnection);
 }
 QString Voice::userKey(int id)const{
     const auto u=users.value(id);

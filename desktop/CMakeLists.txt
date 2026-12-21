@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CineSyncDesktop VERSION 1.4.1 LANGUAGES C CXX)
+project(CineSyncDesktop VERSION 1.4.2 LANGUAGES C CXX)
 include(voice_deps.cmake)
 option(CINESYNC_BETA "Enable solo lab" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -72,7 +72,7 @@ set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS ic
 set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
     ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
-    ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
+    ui/ChannelPicker.qml ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
     ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
@@ -105,7 +105,8 @@ add_test(NAME home-cards COMMAND CineSyncPreferencesTests --home-cards)
 add_test(NAME voice-sidebar COMMAND CineSyncPreferencesTests --sidebar)
 add_test(NAME sync-form COMMAND CineSyncPreferencesTests --sync-form)
 add_test(NAME home-ticket COMMAND CineSyncPreferencesTests --sync-form --home-ticket)
-set_tests_properties(home-ticket PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 40)
+add_test(NAME docked-ticket COMMAND CineSyncPreferencesTests --sync-form --home-ticket --docked)
+set_tests_properties(home-ticket docked-ticket PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 40)
 add_test(NAME member-cards COMMAND CineSyncPreferencesTests --members)
 add_test(NAME voice-layers COMMAND CineSyncPreferencesTests --voice-layers)
 set_tests_properties(voice-layers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 35)

@@ -7,7 +7,7 @@ import QtQuick.Controls.Basic
 Flickable {
     id:home
     required property var shell
-    readonly property bool waveActive:cards.waveActive
+    readonly property bool waveActive:visible&&cards.waveActive
     readonly property var talk:shell.talk
     readonly property int columns:width>=1040?3:width>=660?2:1
     // 继续观看 comes from the library module's diary when it is installed.

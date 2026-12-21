@@ -5,9 +5,11 @@ ColumnLayout {
     id:dialog
     required property var shell
     property bool inlineView:false
+    property real viewportHeight:0
+    readonly property bool horizontalCards:inlineView&&width>=552&&viewportHeight>0&&viewportHeight<350&&!showSyncCards
     signal finished()
     signal back()
-    spacing:inlineView?18:10
+    spacing:10
     readonly property var nearby:state.channelRoom||({})
     readonly property bool busy:state.connecting||waiting
     property bool installedPlayer:false
@@ -209,12 +211,26 @@ ColumnLayout {
             else if(dialog.waiting&&!screening.info.connecting){dialog.notice=screening.info.status;dialog.waiting=false;dialog.pendingVoice=null}
         }
     }
+    ColumnLayout {
+        id:methodHeader
+        Layout.fillWidth:true;visible:!dialog.inlineView||dialog.showSyncCards
+    }
+    // The method selector stays the same control as the popup and ticket use.
+    // With a Mumble server list it moves above the list instead of hiding
+    // inside the (then unavailable) direct hosting form.
     RowLayout {
-        Layout.fillWidth:true
-        Txt {visible:dialog.showSyncCards;text:"Mumble 服务器";font.pixelSize:18;font.bold:true}
-        Txt {Layout.fillWidth:true;text:dialog.showSyncCards&&dialog.width<455?"":"连接方式";horizontalAlignment:Text.AlignRight}
+        parent:dialog.inlineView&&!dialog.showSyncCards?methodSlot:methodHeader
+        Layout.fillWidth:true;spacing:8
+        Txt {visible:dialog.showSyncCards;text:"Mumble 服务器";font.pixelSize:dialog.inlineView?15:18;font.bold:true}
+        Txt {
+            visible:!dialog.showSyncCards||dialog.width>=455
+            Layout.fillWidth:!dialog.inlineView;text:"连接方式"
+            horizontalAlignment:dialog.inlineView?Text.AlignLeft:Text.AlignRight
+            color:dialog.inlineView?Theme.dim:Theme.ink
+        }
         Combo {
             id:method;objectName:"roomMethod";visible:dialog.inlineView||!dialog.join
+            Layout.fillWidth:dialog.inlineView;Layout.minimumWidth:dialog.inlineView?100:210
             model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]
             enabled:!dialog.busy
             onActivated:dialog.shareDraft()
@@ -225,13 +241,6 @@ ColumnLayout {
                 }
             }
         }
-    }
-    Txt {
-        Layout.fillWidth:true;visible:dialog.inlineView&&!dialog.showSyncCards&&!(dialog.nearby.count&&(method.currentIndex===0||method.currentIndex===5))
-        color:Theme.dim;wrapMode:Text.Wrap
-        text:dialog.busy||dialog.continueSync?"正在查询房间…":method.currentIndex===5?
-             (voice.info.connected?"当前频道未发现房间":"尚未连接 Mumble，连接后可查看频道房间"):
-             method.currentIndex===0?"未发现可验证的在线房间，可通过邀请加入":"此方式暂不提供在线列表，请使用邀请"
     }
     Card {
         Layout.fillWidth:true;implicitHeight:Math.max(86,banner.implicitHeight+30)
@@ -285,23 +294,29 @@ ColumnLayout {
             Btn {
                 objectName:joining?"joinRoomNow":"createRoomNow"
                 Layout.fillWidth:true;implicitHeight:40;visible:!cancelable||channel&&!!voice.info.pending
-                text:channel?(voice.info.connected?"在当前频道同步":voice.info.pending?"已核对指纹，信任并连接":"创建或加入并进入"):(joining?"加入":"创建")
-                kind:joining&&dialog.inlineView?"normal":"primary"
+                text:channel?(voice.info.connected?"在当前频道同步":voice.info.pending?"已核对指纹，信任并连接":"创建或加入并进入"):
+                    dialog.inlineView?(joining?"加入房间":"创建房间"):(joining?"加入":"创建")
+                symbol:dialog.inlineView&&!joining&&!channel?"plus":""
+                kind:joining&&dialog.inlineView?"outline":"primary"
                 enabled:!dialog.busy&&(!channel||!voice.info.busy||voice.info.connected||!!voice.info.pending)
                 onClicked:dialog.start(joining)
             }
             Btn {visible:cancelable;text:"取消";onClicked:if(dialog.busy)screening.leave();else dialog.cancelSync()}
         }
     }
-    component Outline:Canvas {
-        anchors.fill:parent;visible:dialog.inlineView;enabled:false
-        property color line:Theme.stroke
-        onLineChanged:requestPaint()
-        onWidthChanged:requestPaint()
-        onHeightChanged:requestPaint()
-        onPaint:{
-            const c=getContext("2d");c.reset();c.strokeStyle=line;c.lineWidth=1.5
-            c.setLineDash([5,4]);c.beginPath();c.roundedRect(1,1,width-2,height-2,12,12);c.stroke()
+    component Header:RowLayout {
+        required property bool hosting
+        visible:dialog.inlineView;Layout.fillWidth:true;spacing:8
+        Rectangle {
+            implicitWidth:28;implicitHeight:28;radius:9;color:Theme.selected
+            Icon {anchors.centerIn:parent;name:hosting?"film":"route";tint:Theme.accent}
+        }
+        Txt {text:hosting?"创建房间":"加入房间";Layout.fillWidth:true;font.pixelSize:16;font.bold:true}
+        Btn {
+            visible:hosting;objectName:hosting?"roomAdvanced":""
+            tip:"高级设置";symbol:"settings";ink:Theme.dim;checked:dialog.advanced
+            enabled:!dialog.busy
+            onClicked:{dialog.join=false;dialog.advanced=!dialog.advanced}
         }
     }
     Loader {
@@ -312,27 +327,50 @@ ColumnLayout {
         text:dialog.notice;color:Theme.red;wrapMode:Text.Wrap}
     GridLayout {
         visible:dialog.inlineView||!dialog.showSyncCards
-        Layout.fillWidth:true;columns:dialog.inlineView&&!dialog.showSyncCards&&width>=600?2:1
-        columnSpacing:14;rowSpacing:14;uniformCellWidths:true
+        columns:dialog.horizontalCards?2:1
+        uniformCellWidths:dialog.horizontalCards
+        columnSpacing:10;rowSpacing:10;Layout.fillWidth:true
         Card {
-            Layout.fillWidth:true;Layout.fillHeight:true
-            visible:!dialog.showSyncCards&&(dialog.inlineView||!dialog.join)
-            implicitHeight:createBox.implicitHeight+(dialog.inlineView?42:0)
-            border.width:0
-            Outline {}
+            Layout.alignment:Qt.AlignTop;Layout.minimumWidth:0
+            Layout.fillWidth:true;visible:dialog.inlineView||dialog.join
+            implicitHeight:joinBox.implicitHeight+(dialog.inlineView?24:0)
+            border.width:dialog.inlineView?1:0
             color:dialog.inlineView?Theme.card:"transparent"
             ColumnLayout {
-                id:createBox;anchors.fill:parent;anchors.margins:dialog.inlineView?21:0;spacing:12
-                Txt {visible:dialog.inlineView;text:"创建房间";font.pixelSize:18;font.bold:true}
-                Txt {visible:nickname.visible;text:"昵称";color:Theme.dim;font.pixelSize:Theme.textSmall}
-                Field {id:nickname;objectName:"roomNickname";onTextEdited:dialog.shareDraft();visible:dialog.inlineView||!dialog.viaMumble
-                    Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称";enabled:!dialog.busy}
-                Btn {
-                    objectName:"roomAdvanced";visible:dialog.inlineView;Layout.fillWidth:true;alignLeft:true
-                    text:"高级设置"+(dialog.advanced?"":"    "+method.currentText+(method.currentIndex<4?"  ·  端口 "+port.text:""))
-                    ink:Theme.dim;symbol:dialog.advanced?"down":"right"
-                    onClicked:{dialog.join=false;dialog.advanced=!dialog.advanced}
+                id:joinBox;anchors.fill:parent;anchors.margins:dialog.inlineView?12:0;spacing:dialog.inlineView?8:12
+                Header {hosting:false}
+                Field {visible:dialog.inlineView&&dialog.showSyncCards&&dialog.join;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
+                    text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
+                Field {visible:!dialog.inlineView;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
+                    text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
+                Field {id:invitation;objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:"粘贴房间邀请链接"
+                    maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
+                    enabled:!dialog.busy;onAccepted:dialog.start(true);onTextChanged:if(dialog.inlineView)dialog.join=!!text}
+                Item {
+                    id:joinVoiceSlot;Layout.fillWidth:true;implicitHeight:joint.implicitHeight+18
+                    visible:dialog.join&&!!dialog.shell?.hasVoice
                 }
+                Action {joining:true}
+            }
+        }
+        Card {
+            Layout.fillWidth:true
+            Layout.alignment:Qt.AlignTop;Layout.minimumWidth:0
+            visible:!dialog.showSyncCards&&(dialog.inlineView||!dialog.join)
+            implicitHeight:createBox.implicitHeight+(dialog.inlineView?24:0)
+            border.width:dialog.inlineView?1:0
+            color:dialog.inlineView?Theme.card:"transparent"
+            ColumnLayout {
+                id:createBox;anchors.fill:parent;anchors.margins:dialog.inlineView?12:0;spacing:dialog.inlineView?8:12
+                Header {hosting:true}
+                Txt {visible:!dialog.inlineView&&!dialog.viaMumble;text:"昵称";color:Theme.dim;font.pixelSize:Theme.textSmall}
+                RowLayout {
+                    Layout.fillWidth:true;visible:dialog.inlineView||!dialog.viaMumble;spacing:8
+                    Txt {visible:dialog.inlineView;text:"昵称";color:Theme.dim;Layout.preferredWidth:4*Theme.textBody}
+                    Field {id:nickname;objectName:"roomNickname";onTextEdited:dialog.shareDraft()
+                        Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称";enabled:!dialog.busy}
+                }
+                ColumnLayout {id:methodSlot;visible:dialog.inlineView;Layout.fillWidth:true}
                 ColumnLayout {
                     visible:!dialog.inlineView||dialog.advanced
                     Layout.fillWidth:true;enabled:!dialog.busy;spacing:8
@@ -354,36 +392,11 @@ ColumnLayout {
                         Field {id:port;objectName:"roomPort";onTextEdited:dialog.shareDraft();text:"52520";Layout.preferredWidth:100;validator:IntValidator{bottom:1;top:65535}}
                     }
                 }
-                Item {Layout.fillHeight:true}
                 Item {
                     id:createVoice;Layout.fillWidth:true;implicitHeight:joint.implicitHeight+18
-                    visible:!dialog.join&&dialog.shell.hasVoice&&!dialog.viaMumble&&(!dialog.inlineView||dialog.advanced||together.checked)
+                    visible:!dialog.join&&!!dialog.shell?.hasVoice&&!dialog.viaMumble&&(!dialog.inlineView||dialog.advanced||together.checked)
                 }
                 Action {joining:false}
-            }
-        }
-        Card {
-            Layout.fillWidth:true;Layout.fillHeight:true;visible:dialog.inlineView||dialog.join
-            implicitHeight:joinBox.implicitHeight+(dialog.inlineView?42:0)
-            border.width:0
-            Outline {}
-            color:dialog.inlineView?Theme.card:"transparent"
-            ColumnLayout {
-                id:joinBox;anchors.fill:parent;anchors.margins:dialog.inlineView?21:0;spacing:12
-                Txt {visible:dialog.inlineView;text:"手动加入";font.pixelSize:18;font.bold:true}
-                Field {visible:dialog.inlineView&&dialog.showSyncCards&&dialog.join;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
-                    text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
-                Field {visible:!dialog.inlineView;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
-                    text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
-                Field {id:invitation;objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:"粘贴房间邀请链接"
-                    maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
-                    enabled:!dialog.busy;onAccepted:dialog.start(true);onTextChanged:if(dialog.inlineView)dialog.join=!!text}
-                Item {Layout.fillHeight:true}
-                Item {
-                    id:joinVoiceSlot;Layout.fillWidth:true;implicitHeight:joint.implicitHeight+18
-                    visible:dialog.join&&dialog.shell.hasVoice
-                }
-                Action {joining:true}
             }
         }
     }
@@ -427,7 +440,7 @@ ColumnLayout {
         Source {ready:dialog.installedPlayer;text:ready?"PotPlayer":"PotPlayer 未找到"
             onClicked:{desk.action("player");dialog.installedPlayer=desk.playerInstalled()}}
         Source {ready:webPlayer.linked;text:"浏览器扩展 "+(ready?"已连接":"未连接");onClicked:dialog.shell.preferences(13)}
-        Source {ready:dialog.shell.hasLibrary;text:ready?"影视库 · "+(desk.workspace?.movies?.length||0)+" 部":"影视库 未启用"
+        Source {ready:!!dialog.shell?.hasLibrary;text:ready?"影视库 · "+(desk.workspace?.movies?.length||0)+" 部":"影视库 未启用"
             onClicked:if(ready)dialog.shell.openPage(0);else dialog.shell.preferences(11)}
     }
 }

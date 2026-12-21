@@ -1,6 +1,7 @@
 #include "desktop.h"
 #include "mumble_wire.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QMenu>
@@ -155,10 +156,12 @@ struct VoiceChecks {
         v.config.setValue("profiles/"+id+"/lastChannel","Voice only");
         restoring=true;
         if(qApp->arguments().contains("--home-ticket")){
+            const int originPage=qApp->arguments().contains("--docked")?3:4;
             // Reuse the saved fixture only. The live server withholds the channel
             // acknowledgement so an accidental join of Lobby is observable.
-            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
-            QTest::qWait(400);
+            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(originPage))));
+            QTest::qWait(520);
+            CHECK(bool(get("channelCards"))==(originPage==3));
             CHECK(get("homeVoicePage")&&get("homeScreenPage")&&get("homeTicketJoin"));
             QPointer<QQuickItem> stub=get("homeTicketJoin");
             auto foyer=get("homeFoyer"),paper=get("homeTicketBody");
@@ -175,6 +178,8 @@ struct VoiceChecks {
             CHECK(get("homeTicketName")&&get("homeTicketName")->property("text")==v.syncPreference(id)["channel"].toMap()["name"]);
             CHECK(!v.online()&&server.logins==1);
             if(snapshots)CHECK(win->grabWindow().save("home-ticket.png"));
+            const auto ticketSize=paper->size();
+            CHECK(!ticketSize.isEmpty());
             CHECK(click("homeTicketJoin"));
             CHECK(QTest::qWaitFor([&]{return server.logins==2&&server.requested==8;},3600));
             QTest::qWait(320);
@@ -182,21 +187,29 @@ struct VoiceChecks {
             server.acknowledge();
             CHECK(QTest::qWaitFor([&]{return v.current()==8&&desk.room.online();},4000));
             CHECK(!wrongChannel&&desk.room.overMumble()&&!v.mic&&v.syncOnly());
-            CHECK(win->property("mode")==4);
+            CHECK(win->property("mode")==originPage);
             QTest::qWait(900);
+            CHECK(paper->size()==ticketSize);
             if(snapshots)CHECK(win->grabWindow().save("home-admitted.png"));
+            if(qApp->platformName()=="offscreen"){
+                CHECK(click("homeInvite"));
+                const QUrl channel(QApplication::clipboard()->text());
+                CHECK(channel.scheme()=="mumble"&&channel.host()=="127.0.0.1"&&channel.userInfo().isEmpty());
+                CHECK(!channel.hasQuery()&&!channel.hasFragment()&&!channel.path().isEmpty());
+                CHECK(!v.copyChannelInvite(0)&&v.syncOnly()&&!v.mic);
+            }
             CHECK(click("homeChooseSource"));QTest::qWait(320);
             CHECK(get("homeSourceFile")&&get("homeSourceClose"));
             if(snapshots)CHECK(win->grabWindow().save("home-source.png"));
             CHECK(click("homeSourceClose"));QTest::qWait(200);
-            CHECK(win->property("mode")==4&&desk.room.online()&&v.syncOnly()&&!v.mic);
+            CHECK(win->property("mode")==originPage&&desk.room.online()&&v.syncOnly()&&!v.mic);
             desk.preference("embedPlayer",false);
-            emit desk.showPlayback();CHECK(win->property("mode")==4);
+            emit desk.showPlayback();CHECK(win->property("mode")==originPage);
 #ifdef Q_OS_WIN
             desk.preference("embedPlayer",true);
             emit desk.showPlayback();CHECK(win->property("mode")==2);
-            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
-            QTest::qWait(280);
+            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(originPage))));
+            QTest::qWait(510);
 #endif
             const bool animated=foyer->property("active").toBool();
             desk.layoutValue("view-00",1);
@@ -220,9 +233,10 @@ struct VoiceChecks {
                     }
                 }else if(!v.online()&&!desk.room.online()&&stub->isEnabled()&&stub->isVisible())break;
             }while(timer.elapsed()<2600);
-            CHECK(!v.online()&&win->property("mode")==4&&!win->property("compact").toBool());
+            CHECK(!v.online()&&win->property("mode")==originPage&&!win->property("compact").toBool());
             CHECK(desk.preferenceText("layout/view-00")=="1");
             CHECK(!animated||(discarded&&tilted&&issued));
+            CHECK(paper->size()==ticketSize);
             CHECK(stub->isEnabled()&&stub->isVisible()&&paper->opacity()>.99);
             CHECK(click("homeScreenPage"));CHECK(win->property("mode")==2);
             for(const auto &w:warnings)qWarning().noquote()<<w;
@@ -864,7 +878,13 @@ struct VoiceChecks {
         CHECK(card->property("visible").toBool());
         CHECK(QMetaObject::invokeMethod(card,"close"));
         QTest::mouseMove(win,QPoint(18,24));QTest::qWait(100);
+        // The home deck owns this space. Opening the column there would duplicate it.
         CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(230);
+        CHECK(!win->property("channelsShown").toBool()&&!get("railHandle"));
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+        QTest::qWait(460);
+        CHECK(get("channelCards")&&get("homeVoiceCard")&&get("homeRoomCard"));
+        CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(300);
         QTest::mouseMove(win,center);QTest::qWait(520);
         CHECK(card->property("visible").toBool());
         if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(qEnvironmentVariable("CINESYNC_VOICE_SHOT"));
@@ -884,6 +904,8 @@ struct VoiceChecks {
         QTest::qWait(240);
         CHECK(win->property("mode")==3&&tab->property("count")==0&&!tab->property("pulse").toBool());
         QTest::mouseMove(win,QPoint(18,24));
+        auto directory=get("channelDirectory");CHECK(directory);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,itemCenter(directory));QTest::qWait(100);
         auto tree=get("voiceTree");
         CHECK(tree&&tree->property("count").toInt()>48);
         CHECK(QMetaObject::invokeMethod(tree,"positionViewAtEnd"));
@@ -954,6 +976,9 @@ struct VoiceChecks {
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(350);
         CHECK(get("roomLobby")&&!get("channelRoomBanner")&&get("createRoomNow")&&get("joinRoomNow"));
+        CHECK(get("roomStrip")&&get("connectTab")&&get("connectTab")->isEnabled());
+        CHECK(get("seatsTab")&&!get("seatsTab")->isEnabled()&&get("timeTab")&&!get("timeTab")->isEnabled());
+        CHECK(get("playbackCard")&&!get("playbackCard")->isEnabled());
         CHECK(!get("syncHost")&&get("roomMethod"));
         snapshot("room-offline");
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
@@ -1079,6 +1104,14 @@ struct VoiceChecks {
         reserve.close();
         CHECK(press("createRoomNow")&&QTest::qWaitFor([&]{return desk.room.online();},2500));
         CHECK(desk.room.invitation().startsWith("cinesync://127.0.0.1:"));
+        CHECK(desk.room.info()["inviteMark"].toString()==desk.room.invitation().right(4));
+        if(qApp->platformName()=="offscreen"){
+            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
+            QTest::qWait(520);
+            CHECK(press("homeInvite")&&QApplication::clipboard()->text()==desk.room.invitation());
+            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+            QTest::qWait(520);
+        }
         Room applicant;
         applicant.join("小林",desk.room.invitation());
         CHECK(QTest::qWaitFor([&]{return applicant.online()&&desk.room.info()["members"].toList().size()==2;},2500));
@@ -1394,12 +1427,23 @@ Window {
     desk.room.demo(3);
     CHECK(QTest::qWaitFor([&]{return desk.room.online();},3000));
     CHECK(page(2));
-    QTest::qWait(410);
-    CHECK(!home->property("waveActive").toBool());
+    QTest::qWait(460);
+    // A visible sidebar owns the original canvas. Folding it must pause
+    // the clock, and returning to Home must reuse the same instance.
+    CHECK(find("channelCards")&&find("homeVoiceWave")==wave);
+    if(!still)CHECK(wave->property("live").toBool());
+    CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));
+    CHECK(QTest::qWaitFor([&]{return !find("channelCards")&&!wave->property("live").toBool();},1000));
     auto seats=find("seatsTab"),timer=find("timeTab");
     auto panel=win->findChild<QQuickItem*>("roomPanel");
     auto preview=win->findChild<QObject*>("roomPreview");
     CHECK(seats&&timer&&panel&&preview&&!panel->isVisible());
+    auto connectionTab=find("connectTab");
+    CHECK(connectionTab&&connectionTab->isEnabled());
+    click(connectionTab);
+    CHECK(QTest::qWaitFor([&]{return find("roomConnection")&&panel->opacity()==1;},1300));
+    click(connectionTab);
+    CHECK(QTest::qWaitFor([&]{return !panel->isVisible()&&!find("roomConnection");},1300));
     const auto pausedPhase=wave->property("phase");
     QTest::mouseMove(win,center(seats));
     CHECK(QTest::qWaitFor([&]{return preview->property("visible").toBool()&&preview->property("opacity").toDouble()==1;},2000));
@@ -1424,7 +1468,7 @@ Window {
     if(!still)CHECK(QTest::qWaitFor([&]{return wave->property("phase")!=pausedPhase;},1300));
     if(!warnings.isEmpty())qWarning()<<warnings;
     CHECK(warnings.isEmpty());
-    qInfo()<<"PASS home clock, settings cover, off-page pause, room hover, pin, reversal and resume; reduced motion"<<still;
+    qInfo()<<"PASS home clock, dock transfer, folded pause, room hover, pin, reversal and resume; reduced motion"<<still;
     return true;
 }
 

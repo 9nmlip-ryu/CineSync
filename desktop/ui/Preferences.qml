@@ -923,7 +923,7 @@ Item {
                 }
             }
             Group {
-                searchPage:10;visible:prefs.page===10;title:"CineSync v1.4.1  ·  "+(desk.betaBuild?"测试版":"正式版")
+                searchPage:10;visible:prefs.page===10;title:"CineSync v1.4.2  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {

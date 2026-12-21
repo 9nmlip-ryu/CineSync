@@ -168,6 +168,17 @@ void Voice::targetVoice(int peer,int room,QString group){
     }
     notice="已切换目标，确认后手动开麦";emit changed();
 }
+// A Mumble screening may own only a data connection. Sharing the current
+// channel must work there without turning on voice or exposing credentials.
+bool Voice::copyChannelInvite(int id){
+    if(!online()||!channels.contains(id)||host.isEmpty()||
+       (dataOnly&&(guard||pendingChannel>=0||current()!=id)))return false;
+    QUrl url;url.setScheme("mumble");url.setHost(host);url.setPort(port);
+    const auto path=channelPath(id);
+    if(path.isEmpty()||!url.isValid()||url.host().isEmpty())return false;
+    QApplication::clipboard()->setText(url.toString(QUrl::FullyEncoded)+path);
+    return true;
+}
 void Voice::action(QString op,int id,QString value){
     if(!online()||(dataOnly&&op!="confirm"))return;
     const bool room=channels.contains(id),member=users.contains(id);
@@ -192,10 +203,8 @@ void Voice::action(QString op,int id,QString value){
         auto key="pinned/"+endpoint+"/"+QString::number(id);
         if(c.pinned)config.setValue(key,channels[id]);else config.remove(key);
     }else if(op=="link"&&room){
-        QUrl url;url.setScheme("mumble");url.setHost(host);url.setPort(port);
-        auto path=channelPath(id);
-        if(path.isEmpty()||!url.isValid())return;
-        QApplication::clipboard()->setText(url.toString(QUrl::FullyEncoded)+path);notice="已复制频道链接";
+        if(!copyChannelInvite(id))return;
+        notice="已复制频道链接";
     }else if(op=="listen"&&room){
         bool remove=self.listening.contains(id);
         if(!remove&&id==current())return;

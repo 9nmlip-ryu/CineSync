@@ -3,7 +3,19 @@ import QtQuick.Layouts
 import QtQuick.Controls.Basic
 Rectangle {
     id: rail
+    property bool directory:false
+    readonly property bool useCards:!shell.compact&&!directory&&!!(shell.hasVoice||shell.hasSync)
+    readonly property bool cardsVisible:useCards&&visible&&shell.channelsShown
+    readonly property alias cardSlot:slot
+    Flickable {
+        id:stack;objectName:"channelCards";anchors.fill:parent;anchors.margins:rail.width<260?7:11
+        clip:true;visible:rail.useCards;boundsBehavior:Flickable.StopAtBounds
+        contentHeight:Math.max(height,slot.childrenRect.height)
+        ScrollBar.vertical:Scroll {}
+        Item {id:slot;width:stack.width;height:stack.height;readonly property real scroll:stack.contentY}
+    }
     function focusSearch(){
+        directory=true
         if(search.visible){search.forceActiveFocus();search.selectAll()}
         else focusDelay.restart()
     }
@@ -198,7 +210,7 @@ Rectangle {
         MenuItem {text:"移除";onTriggered:voice.server("remove",rail.profile)}
     }
     Item {
-        id:sections
+        id:sections;visible:!rail.useCards
         anchors {top:parent.top;topMargin:10;left:parent.left;right:parent.right;margins:12;bottom:foot.top;bottomMargin:3}
         Item {
             id:voices
@@ -206,7 +218,7 @@ Rectangle {
             height:sectionSize.value
             FoldMotion {
                 id:sectionSize
-                goal:!voices.visible?0:rail.shell.voiceFold?36:!rail.both?rail.available:rail.shell.roomFold?rail.available-36:
+                goal:!rail.shell.hasVoice?0:rail.shell.voiceFold?36:!rail.both?rail.available:rail.shell.roomFold?rail.available-36:
                      Math.max(84,Math.min(rail.available-(rail.room.online?96:88),rail.available*rail.shell.split))
                 immediate:divider.pressed
                 duration:Theme.layoutMotion
@@ -425,7 +437,7 @@ Rectangle {
         }
     }
     Item {
-        id:foot
+        id:foot;visible:!rail.useCards
         readonly property int links:(rail.talk.online?1:0)+(rail.room.online?1:0)
         readonly property bool tools:!rail.shell.navSize
         height:(links?10+links*46:0)+(tools?46:0)+(links||tools?6:0)

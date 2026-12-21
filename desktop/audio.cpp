@@ -187,6 +187,7 @@ struct VoiceAudio::Data {
         else if(!systemEngine)systemEngine.open(false,stereo,true);
 #endif
     }
+    bool cinema=false;
     Seats angles;
     Positions positions;
     OutputStyle style=OutputStyle::Unknown;
@@ -231,6 +232,10 @@ struct VoiceAudio::Data {
     WAVEFORMATEX format={WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
 #endif
     std::map<quint32,Speaker> streams;
+    void clearCinema(){
+        hall.clear();
+        for(auto &[id,speaker]:streams){speaker.space={};speaker.echoes={};speaker.flush=0;}
+    }
     OpusEncoder *encoder=nullptr;
     QElapsedTimer playClock;
     qint64 report=-1000;
@@ -321,7 +326,7 @@ void VoiceAudio::configure(QVariantMap s){
     d.wet=qBound(0,s.value("wet",25).toInt(),100)/25.;
     d.gate=s.value("gate",true).toBool();d.ptt=s["ptt"].toBool();
     if((d.spatial&&!s["spatial"].toBool())||(d.reverb&&!s["reverb"].toBool())||!d.wet){
-        d.hall.clear();for(auto &[id,speaker]:d.streams){speaker.space={};speaker.echoes={};speaker.flush=0;}
+        d.clearCinema();
     }
     d.hrtf=s.value("hrtf",true).toBool();d.agc=s["agc"].toBool();d.spatial=s["spatial"].toBool();d.reverb=s["reverb"].toBool();
     if(old!=std::make_tuple(d.denoise,d.echo,d.agc))d.processSettings();
@@ -338,7 +343,13 @@ void VoiceAudio::userVolume(int id,int percent,int reduction,bool priority){
 void VoiceAudio::forgetUser(int id){
     data->priority.remove(id);data->levels.remove(id);data->reduce.remove(id);data->streams.erase(quint32(id));
 }
-void VoiceAudio::seating(Seats angles,Positions positions){
+VoiceAudio::Effects VoiceAudio::effects() const{
+    if(!data->cinema||!data->spatial)return Effects::Dry;
+    return data->reverb&&data->wet>0?Effects::Hall:Effects::Spatial;
+}
+void VoiceAudio::seating(bool cinema,Seats angles,Positions positions){
+    if(data->cinema&&!cinema)data->clearCinema();
+    data->cinema=cinema;
     data->angles=std::move(angles);data->positions=std::move(positions);
 }
 bool VoiceAudio::noiseAvailable(){RNNoise n;return n.ready();}
@@ -678,7 +689,8 @@ void VoiceAudio::poll(){
         std::array<double,samples> left{},right{};
         int sources=0;
         StereoBlock diffuse{};
-        const bool hallOn=d.spatial&&d.reverb&&d.wet>0;
+        const auto mode=effects();
+        const bool spatialOn=mode!=Effects::Dry,hallOn=mode==Effects::Hall;
         const double amount=d.wet*(d.style==OutputStyle::Speaker?.55:1.);
         bool any=!d.returnAudio.empty();
         if(any){
@@ -697,13 +709,13 @@ void VoiceAudio::poll(){
             speaker.attenuation+=(target-speaker.attenuation)*(target<speaker.attenuation?.6:.12);
             float gain=d.levels.value(id,100)*speaker.attenuation/100.f;
             for(int i=0;i<samples&&!q.empty();i++){pcm[i]=q.front()*gain;q.pop_front();}
-            if(active)speaker.flush=hallOn?2:d.spatial?1:0;else --speaker.flush;
+            if(active)speaker.flush=hallOn?2:spatialOn?1:0;else --speaker.flush;
             if(hallOn){
                 speaker.echoes.locate(d.positions.value(id));
                 speaker.echoes.render(pcm,left,right,amount);
                 for(int i=0;i<samples;++i)diffuse[i]+=pcm[i];
             }
-            if(d.spatial&&d.angles.contains(id))
+            if(spatialOn&&d.angles.contains(id))
                 speaker.space.render(d.angles[id],d.hrtf&&d.style!=OutputStyle::Speaker,pcm,left,right);
             else for(int i=0;i<samples;++i){left[i]+=pcm[i];right[i]+=pcm[i];}
         }

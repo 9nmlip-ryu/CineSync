@@ -7,6 +7,7 @@ HomeVoice 1.0 HomeVoice.qml
 HomeConnect 1.0 HomeConnect.qml
 HomeSource 1.0 HomeSource.qml
 VoiceWave 1.0 VoiceWave.qml
+ChannelPicker 1.0 ChannelPicker.qml
 Dashboard 1.0 Dashboard.qml
 Foyer 1.0 Foyer.qml
 HomeCardSlot 1.0 HomeCardSlot.qml

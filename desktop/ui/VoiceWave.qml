@@ -184,7 +184,14 @@ Canvas {
     onPaint:{
         const g=getContext("2d")
         g.reset()
-        if(width<2||height<2)return
+        // At fractional scale a resize can leave a partly cleared last
+        // column of the previous frame. Clear past the rounded backing size
+        // and keep round stroke caps inside the card's one-pixel border.
+        g.clearRect(-1,-1,Math.ceil(width)+2,Math.ceil(height)+2)
+        if(width<4||height<2)return
+        g.beginPath()
+        g.rect(1,0,Math.floor(width)-2,Math.ceil(height))
+        g.clip()
         const sin=Math.sin,cos=Math.cos,exp=Math.exp,PI=Math.PI,abs=Math.abs,max=Math.max,min=Math.min,tau=PI*2
         const sat=x=>max(0,min(1,x)),ease=x=>{x=sat(x);return x*x*(3-2*x)}
         const ramp=(a,b,t)=>ease((t-a)/(b-a)),mix=(a,b,f)=>a+(b-a)*f,bell=t=>exp(-t*t)

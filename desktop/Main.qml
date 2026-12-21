@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact||viewTransition.resizing?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.4.1  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.4.2  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -185,12 +185,19 @@ ApplicationWindow {
     property int narrowChoice:-1
     onNarrowWindowChanged:narrowChoice=-1
     readonly property bool channelsFolded:narrowWindow?narrowChoice!==0:foldedByUser
-    readonly property bool channelsShown:compact||(!theaterOnly&&!channelsFolded)
+    readonly property bool homeActive:mode===4&&!compact&&!settingsShown
+    readonly property bool channelsShown:compact||(!homeActive&&!theaterOnly&&!channelsFolded)
+    readonly property bool sessionCardsVisible:homeActive||side.cardsVisible
+    readonly property Item channelDock:side.cardSlot
+    readonly property Item flightLayer:cardFlight
+    readonly property real homeScroll:homeView.contentY
+    readonly property var roomStart:screeningView.item?.roomStart || null
     // Only explicit toggles should animate the column over a native
     // picture. Crossing the auto-fold threshold on maximize/restore must
     // lay out the whole page at the destination in the same frame.
     property bool channelCommand:false
     function toggleChannels(){
+        if(homeActive)return
         channelCommand=true
         Qt.callLater(()=>channelCommand=false)
         if(narrowWindow){narrowChoice=channelsFolded?0:1;return}
@@ -246,7 +253,7 @@ ApplicationWindow {
     property int fullWidth:1180
     property int sideWidth:315
     property int mode:4
-    property int rail:Math.min(520,Math.max(205,Number(desk.preferenceText("layout/rail"))||306))
+    property int rail:Math.min(520,Math.max(205,Number(desk.preferenceText("layout/rail"))||330))
     property real split:(Number(desk.preferenceText("layout/split"))||66.67)/100
     property bool voiceFold:desk.setting("voiceFold")
     property bool roomFold:desk.setting("roomFold")
@@ -299,7 +306,7 @@ ApplicationWindow {
         const preference=desk.preferenceText("layout/"+scene)
         if(room.online&&!roomOpen){roomOpen=true;mode=2}
         if(talk.online&&!voiceOpen){voiceOpen=true;if(!room.online&&!homeVoiceStarted)mode=3}
-        if(mode===4&&!compact&&(homeVoiceStarted||homeRoomStarted)){
+        if(sessionCardsVisible&&!compact&&(homeVoiceStarted||homeRoomStarted)){
             if(!voiceSession)voiceOpen=false
             if(!movieSession)roomOpen=false
             return
@@ -353,7 +360,7 @@ ApplicationWindow {
             const folded=win.autoFoldChannels&&w<1200
                 ?(win.narrowWindow?win.narrowChoice!==0:true):win.foldedByUser
             const sidebar=win.compact?w:win.theaterOnly?0:Math.min(win.rail,Math.max(200,w-554-nav))
-            const columnSize=win.compact||!folded?sidebar:0
+            const columnSize=win.compact||(!win.homeActive&&!folded)?sidebar:0
             // Slide the whole navigation rail away. Keep the channel contents
             // at their normal size even when only a sliver is exposed.
             if(!from.side)from.side=sidebar
@@ -440,9 +447,10 @@ ApplicationWindow {
     property bool homeVoiceStarted:false
     property bool homeRoomStarted:false
     function homeTicket(value,method,configure,options){
-        if(!hasSync||room.online||roomStart.busy)return "请等待当前连接结束"
+        if(!hasSync||room.online||!roomStart||roomStart.busy)return "请等待当前连接结束"
         if(configure){
             openPage(2)
+            screeningView.item?.showConnection()
             if(!roomStart.openedSync)roomStart.fromTicket("",method,true)
             return ""
         }
@@ -462,7 +470,8 @@ ApplicationWindow {
         if(room.online||compact||theaterOnly)connectionWindow.openRoom(viaChannel===true)
         else{
             openPage(2)
-            if(viaChannel===true)roomStart.openRoom(true)
+            screeningView.item?.showConnection()
+            if(viaChannel===true)roomStart?.openRoom(true)
         }
     }
     function schedule(){if(room.online)scheduleWindow.setup()}
@@ -586,11 +595,11 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+Tab";onActivated:win.cycle(1)}
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
-    readonly property bool canCancelJoin:mode===4&&!settingsShown&&!compact&&!theaterOnly&&homeView.cancelable
+    readonly property bool canCancelJoin:sessionCardsVisible&&!settingsShown&&!compact&&!theaterOnly&&homeView.cancelable
     Shortcut {sequence:"Escape";enabled:win.canCancelJoin;onActivated:homeView.cancelJoin()}
-    Shortcut {sequence:"Escape";enabled:!win.canCancelJoin&&win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
+    Shortcut {sequence:"Escape";enabled:!win.homeActive&&!win.canCancelJoin&&win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
     Shortcut {sequence:"Escape";enabled:win.theaterOnly;onActivated:win.setView(0)}
-    Shortcut {sequence:"Ctrl+B";enabled:!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
+    Shortcut {sequence:"Ctrl+B";enabled:!win.homeActive&&!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     // Mouse back button anywhere in the window.
     TapHandler {acceptedButtons:Qt.BackButton;gesturePolicy:TapHandler.WithinBounds;onTapped:if(win.canGoBack&&!win.compact)win.goBack()}
     Connections {
@@ -603,12 +612,12 @@ ApplicationWindow {
         }
         function onShowPreferences(section){win.preferences(section)}
         function onShowPlayback(){
-            if((win.mode===0||win.mode===4)&&!win.compact&&!win.settingsShown&&
+            if((win.mode===0||win.mode===4||side.cardsVisible&&win.homeRoomStarted)&&!win.compact&&!win.settingsShown&&
                !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
             win.openPage(2)
         }
         function onShowRoom(){
-            if(win.mode===4&&!win.compact&&!win.settingsShown&&win.room.online&&
+            if((win.mode===4||side.cardsVisible&&win.homeRoomStarted)&&!win.compact&&!win.settingsShown&&win.room.online&&
                !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
             win.openPage(2)
         }
@@ -650,7 +659,7 @@ ApplicationWindow {
         target:voice
         function onViewChanged(){
             if(!voice.info.syncOnly&&(voice.info.pending||voice.info.passwordNeeded)&&win.mode!==3){
-                if(win.homeVoiceStarted&&win.mode===4&&!win.compact&&!win.settingsShown)homeView.verifyHomeVoice()
+                if(win.homeVoiceStarted&&win.sessionCardsVisible)homeView.verifyHomeVoice()
                 else win.openPage(3)
             }
         }
@@ -680,7 +689,17 @@ ApplicationWindow {
             anchors.rightMargin:6*header.fullFraction+header.panelInset*(1-header.fullFraction);spacing:5
             Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
             B.Txt {text:"CineSync";font.pixelSize:B.Theme.textHeading;visible:!header.miniTools&&!win.shortHeader;Layout.leftMargin:3}
-            Item {visible:!header.miniTools&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(viewTransition.pageEdge-191,win.width-985));Layout.minimumWidth:0}
+            B.Btn {
+                objectName:"toggleCardDock";visible:!header.miniTools&&!win.homeActive&&!win.theaterOnly
+                symbol:"sidebar";checked:win.channelsShown;tip:win.channelsShown?"收起频道栏  Ctrl+B":"展开频道栏  Ctrl+B"
+                onClicked:win.toggleChannels()
+            }
+            B.Btn {
+                objectName:"channelDirectory";visible:!header.miniTools&&win.channelsShown&&!win.compact&&!win.theaterOnly
+                symbol:side.directory?"layout":"users";checked:side.directory;tip:side.directory?"返回频道卡片":"频道列表与成员管理"
+                onClicked:side.directory=!side.directory
+            }
+            Item {visible:!header.miniTools&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(viewTransition.pageEdge-261,win.width-1055));Layout.minimumWidth:0}
             RowLayout {
                 visible:!header.miniTools;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:B.Theme.textTitle}
@@ -695,7 +714,7 @@ ApplicationWindow {
                     elide:Text.ElideRight;Layout.maximumWidth:260
                 }
                 B.Btn {
-                    visible:win.room.online&&header.freeSpace>=115&&win.mode!==0
+                    visible:win.room.online&&!side.cardsVisible&&header.freeSpace>=115&&win.mode!==0
                     text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
                     rounding:19;implicitHeight:38;implicitWidth:101;tip:"房间与连接";onClicked:win.connection()
                 }
@@ -760,11 +779,12 @@ ApplicationWindow {
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
         }
     }
+    Item {id:cardFlight;anchors.fill:parent;z:11}
     // One handle on the channel column's edge: drag to resize, drag past the minimum
     // to fold, drag out from the rail's edge to unfold, click to toggle, double-click to reset.
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
-        visible:!win.compact&&!win.theaterOnly&&!win.viewChanging
+        visible:!win.homeActive&&!win.compact&&!win.theaterOnly&&!win.viewChanging
         x:win.navSize+win.channelWidth-6;y:61;height:win.height-61;width:12
         property real pull:0
         property bool folding:false
@@ -781,7 +801,7 @@ ApplicationWindow {
             desk.layoutValue("rail",win.rail)
         }
         onTapped:win.toggleChannels()
-        onReset:{if(win.channelsFolded)win.toggleChannels();win.rail=306;desk.layoutValue("rail",306)}
+        onReset:{if(win.channelsFolded)win.toggleChannels();win.rail=330;desk.layoutValue("rail",330)}
         opacity:folding?.4:1
         ToolTip.visible:containsMouse&&!pressed
         ToolTip.delay:700
@@ -838,27 +858,11 @@ ApplicationWindow {
         }
         Page {
             id:screeningView;page:2;source:desk.modulePage("sync")
-            visible:selected&&win.room.online&&!win.settingsShown;enabled:visible
             onLoaded:item.shell=win
             Connections {
                 target:screeningView.item;ignoreUnknownSignals:true
                 function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
                 function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
-            }
-        }
-        B.Card {
-            id:roomLobby;objectName:"roomLobby";anchors.fill:parent;anchors.margins:16
-            readonly property bool selected:win.mode===2&&!win.room.online&&win.hasSync
-            visible:selected&&!win.settingsShown
-            onSelectedChanged:if(selected&&roomStart&&!roomStart.openedSync&&!roomStart.busy)roomStart.openRoom(false)
-            Flickable {
-                anchors.fill:parent
-                clip:true;boundsBehavior:Flickable.StopAtBounds;contentHeight:roomStart.implicitHeight+48
-                ScrollBar.vertical:B.Scroll {}
-                B.RoomStart {
-                    id:roomStart;objectName:"roomStart";shell:win;inlineView:true
-                    x:parent.width<500?14:28;y:24;width:Math.max(1,parent.width-2*x)
-                }
             }
         }
         Page {page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
@@ -882,7 +886,7 @@ ApplicationWindow {
     // keeps the film in reach: the same information as the mini floating window.
     Rectangle {
         id:syncBar;objectName:"syncBar"
-        readonly property bool shown:!win.compact&&!win.theaterOnly&&win.room.online&&(win.settingsShown||win.mode!==2&&(win.mode!==4||!homeView.controlsVisible))
+        readonly property bool shown:!win.compact&&!win.theaterOnly&&win.room.online&&!side.cardsVisible&&(win.settingsShown||win.mode!==2&&(win.mode!==4||!homeView.controlsVisible))
         readonly property var time:screening.timeline
         readonly property var hall:screeningView.item
         function stamp(v){return hall&&typeof hall.stamp==="function"?hall.stamp(v):""}

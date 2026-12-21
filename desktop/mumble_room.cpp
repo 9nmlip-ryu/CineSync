@@ -129,7 +129,7 @@ void Room::sayHello(){
     QList<int> to;
     if(authority>=0&&authority!=bus->self())to<<authority;
     else to=bus->peers().keys();
-    queueMumble(to,{{"t","hello"},{"proto",5},{"version","1.4.1"},{"name",nickname},{"src","PotPlayer"},
+    queueMumble(to,{{"t","hello"},{"proto",5},{"version","1.4.2"},{"name",nickname},{"src","PotPlayer"},
                      {"tz",QDateTime::currentDateTime().offsetFromUtc()/60}});
 }
 void Room::queueMumble(const QList<int> &to,const QJsonObject &o){
