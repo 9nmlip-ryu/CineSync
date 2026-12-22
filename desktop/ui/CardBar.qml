@@ -38,7 +38,7 @@ Rectangle {
             source:bar.movie?bar.art?.poster||"":"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.height:144}
         Row {
             id:buttons;anchors.right:parent.right;anchors.rightMargin:8;y:16;spacing:8
-            Btn {visible:bar.playable&&!!bar.room.canControl;width:32;height:32;kind:"primary";size:15
+            Btn {visible:bar.playable&&!bar.timeless&&!!bar.room.canControl;width:32;height:32;kind:"primary";size:15
                 symbol:bar.time.playing?"pause":"play";tip:bar.time.playing?"暂停":"播放";onClicked:screening.toggle()}
             Btn {visible:(!bar.movie||bar.both)&&!!bar.talk.online;width:32;height:32;kind:bar.talk.mic?"normal":"danger"
                 symbol:bar.talk.mic?"mic":"mute";tip:bar.talk.mic?"关闭麦克风":"打开麦克风"

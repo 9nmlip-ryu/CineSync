@@ -1255,6 +1255,37 @@ struct VoiceChecks {
         snapshot("rail-request");
         applicant.requestLead(false);
         CHECK(QTest::qWaitFor([&]{return lamp->property("color").value<QColor>()==normal;},2000));
+        // The word 主控 in the card opens the rights, only for whoever leads.
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));QTest::qWait(700);
+        auto inside=[&](const char *name){
+            auto item=get(name),card=get("homeRoomCard");
+            return item&&card&&card->mapRectToScene(card->boundingRect()).contains(item->mapRectToScene(item->boundingRect()));
+        };
+        const bool locked=desk.room.info()["locked"].toBool();
+        CHECK(press("cardHostKey")&&inside("hostEverybody")&&inside("hostHandOver")&&press("hostEverybody"));
+        CHECK(QTest::qWaitFor([&]{return desk.room.info()["locked"].toBool()!=locked;},1500)&&get("hostEverybody"));
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(250);
+        CHECK(!get("hostEverybody")&&press("cardHostKey")&&press("cardHostKey")&&!get("hostEverybody"));
+        CHECK(press("cardHostKey")&&press("hostHandOver"));QTest::qWait(250);
+        CHECK(inside("hostHeir")&&press("hostHeir"));QTest::qWait(250);
+        // The safe answer has the focus.
+        CHECK(inside("hostGive")&&get("hostKeep")&&get("hostKeep")->hasActiveFocus());
+        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(250);
+        CHECK(!get("hostGive")&&desk.room.leading());
+        CHECK(press("cardHostKey"));QTest::keyClick(win,Qt::Key_Down);
+        CHECK(get("hostHandOver")&&get("hostHandOver")->hasActiveFocus());
+        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(250);
+        CHECK(press("hostHeir"));QTest::qWait(250);
+        CHECK(press("hostGive")&&QTest::qWaitFor([&]{return applicant.leading();},2000));
+        CHECK(QTest::qWaitFor([&]{return !get("cardHostKey")&&!get("hostGive");},1500));
+        applicant.give(desk.room.info()["me"].toString());
+        CHECK(QTest::qWaitFor([&]{return desk.room.leading()&&get("cardHostKey");},2000));
+        // Losing the lead closes the open menu. The watch page has its own key.
+        CHECK(press("cardHostKey")&&get("hostEverybody"));
+        desk.room.give(applicant.info()["me"].toString());
+        CHECK(QTest::qWaitFor([&]{return !get("hostEverybody")&&!get("cardHostKey");},2000));
+        applicant.give(desk.room.info()["me"].toString());
+        CHECK(QTest::qWaitFor([&]{return desk.room.leading();},2000));
         applicant.leave();
         desk.room.leave();
         Room guestHost;
@@ -1796,6 +1827,18 @@ Window {
     }
     CHECK(at(1)&&is("merged")&&desk.setting("cardJoined"));
     CHECK(!find("homeVoiceCard")&&!find("cardOutline")&&find("mergedChannelPicker")&&find("cardRings"));
+    // The fold key waits for the pointer or the keyboard, and takes no press before.
+    {
+        auto fold=[&]{QQuickItem *out=nullptr;for(auto item:board->findChildren<QQuickItem*>("foldRoomCard"))out=item;return out;};
+        QTest::mouseMove(view,QPoint(4,4));
+        CHECK(fold()&&QTest::qWaitFor([&]{return fold()->opacity()==0;},1500));
+        fold()->forceActiveFocus(Qt::TabFocusReason);
+        CHECK(QTest::qWaitFor([&]{return fold()->opacity()==1;},1500));
+        fold()->setFocus(false);
+        CHECK(QTest::qWaitFor([&]{return fold()->opacity()==0;},1500)&&!is("foldJoint"));
+        QTest::mouseMove(view,center(find("homeRoomCard")));
+        CHECK(QTest::qWaitFor([&]{return fold()->opacity()==1;},1500));
+    }
     // Folded there is no ring key. Open the card first.
     CHECK(press("foldRoomCard")&&QTest::qWaitFor([&]{return find("roomCardBar")&&!find("cardRings");},1200)&&desk.setting("cardFoldJoint"));
     CHECK(QTest::qWaitFor([&]{return board->property("fj").toDouble()==1;},1200));

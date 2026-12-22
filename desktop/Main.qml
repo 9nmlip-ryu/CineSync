@@ -203,6 +203,8 @@ ApplicationWindow {
     }
     // What the voice page shows right now. The card beside it shows the rest.
     readonly property bool voiceShowsMembers:voiceView.item?.cards??true
+    // The same for the watch page and the people of the room.
+    readonly property bool filmShowsMembers:screeningView.item?.current==="hall"
     function syncDetails(){
         const view=screeningView.item
         if(!view)return
