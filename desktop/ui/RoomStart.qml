@@ -6,7 +6,43 @@ ColumnLayout {
     required property var shell
     property bool inlineView:false
     property real viewportHeight:0
-    readonly property bool horizontalCards:inlineView&&width>=552&&viewportHeight>0&&viewportHeight<350&&!showSyncCards
+    // Beside a heading (the page's main card) or alone (its side panel). There
+    // titleWidth is the free width of the heading row, for the sources.
+    property real titleWidth:0
+    // The arrangement belongs to the width the card is about to have, so it
+    // changes once instead of on the way.
+    property real goalWidth:width
+    property bool moving:false
+    readonly property real cardSpace:viewportHeight-(banner.visible?banner.height+spacing:0)
+    readonly property bool wantPair:inlineView&&!showSyncCards&&(goalWidth>=(titleWidth>0?640:552)
+        ||titleWidth>0&&goalWidth>=370&&cardSpace>=138&&cardSpace<340)
+    property bool horizontalCards:wantPair
+    // Controls side by side where the space is low; nothing has to be scrolled.
+    readonly property bool flat:inlineView&&viewportHeight>0&&!showSyncCards&&!advanced&&cardSpace<(horizontalCards?188:340)
+    readonly property int tidy:flat&&!horizontalCards&&cardSpace<242?8:12
+    readonly property real cardsHeight:horizontalCards?(flat?138:188):flat?242:340
+    readonly property real fittedWidth:titleWidth>0&&!showSyncCards?(horizontalCards?800:460):100000
+    readonly property bool sourcesBelow:titleWidth<=0||showSyncCards||
+        cardsHeight+10+sources.wrapped<=cardSpace
+    // One form, so the arrangement steps out and comes back in sideways.
+    property real shift:0
+    property real shown:1
+    onWantPairChanged:{
+        if(!moving){regroup.stop();shift=0;shown=1;horizontalCards=wantPair}
+        else regroup.restart()
+    }
+    SequentialAnimation {
+        id:regroup
+        ParallelAnimation {
+            NumberAnimation {target:dialog;property:"shown";to:0;duration:75;easing.type:Easing.InOutSine}
+            NumberAnimation {target:dialog;property:"shift";to:dialog.wantPair?-12:12;duration:75}
+        }
+        ScriptAction {script:{dialog.horizontalCards=dialog.wantPair;dialog.shift=dialog.wantPair?18:-18}}
+        ParallelAnimation {
+            NumberAnimation {target:dialog;property:"shown";to:1;duration:155;easing.type:Easing.OutCubic}
+            NumberAnimation {target:dialog;property:"shift";to:0;duration:155;easing.type:Easing.OutCubic}
+        }
+    }
     signal finished()
     signal back()
     spacing:10
@@ -223,14 +259,14 @@ ColumnLayout {
         Layout.fillWidth:true;spacing:8
         Txt {visible:dialog.showSyncCards;text:"Mumble 服务器";font.pixelSize:dialog.inlineView?15:18;font.bold:true}
         Txt {
-            visible:!dialog.showSyncCards||dialog.width>=455
+            visible:!dialog.flat&&(!dialog.showSyncCards||dialog.width>=455)
             Layout.fillWidth:!dialog.inlineView;text:"连接方式"
             horizontalAlignment:dialog.inlineView?Text.AlignLeft:Text.AlignRight
             color:dialog.inlineView?Theme.dim:Theme.ink
         }
         Combo {
             id:method;objectName:"roomMethod";visible:dialog.inlineView||!dialog.join
-            Layout.fillWidth:dialog.inlineView;Layout.minimumWidth:dialog.inlineView?100:210
+            Layout.fillWidth:dialog.inlineView;Layout.minimumWidth:dialog.flat?0:dialog.inlineView?100:210
             model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]
             enabled:!dialog.busy
             onActivated:dialog.shareDraft()
@@ -243,7 +279,8 @@ ColumnLayout {
         }
     }
     Card {
-        Layout.fillWidth:true;implicitHeight:Math.max(86,banner.implicitHeight+30)
+        id:banner
+        Layout.fillWidth:true;implicitHeight:Math.max(86,bannerRow.implicitHeight+30)
         visible:dialog.inlineView&&voice.info.connected&&!!dialog.nearby.count&&(method.currentIndex===0||method.currentIndex===5)
         objectName:"channelRoomBanner"
         border.color:Qt.rgba(Theme.green.r,Theme.green.g,Theme.green.b,.42)
@@ -253,7 +290,7 @@ ColumnLayout {
             GradientStop {position:1;color:Theme.card}
         }
         RowLayout {
-            id:banner;anchors.fill:parent;anchors.margins:18;spacing:12
+            id:bannerRow;anchors.fill:parent;anchors.margins:18;spacing:12
             Rectangle {implicitWidth:10;implicitHeight:10;radius:5;color:Theme.green}
             ColumnLayout {
                 Layout.fillWidth:true
@@ -280,33 +317,34 @@ ColumnLayout {
         }
     }
     Btn {visible:dialog.switching;text:"返回当前房间";onClicked:{dialog.reset();dialog.back()}}
-    component Action:ColumnLayout {
+    component Notice:Txt {
+        required property bool joining
+        visible:dialog.join===joining&&!!text;Layout.fillWidth:true;color:Theme.red;wrapMode:Text.Wrap;text:dialog.notice
+    }
+    component Action:RowLayout {
         id:actionBox
         required property bool joining
         readonly property bool selected:dialog.join===joining
         readonly property bool channel:!joining&&method.currentIndex===5
         readonly property bool cancelable:selected&&dialog.busy||channel&&dialog.openedSync&&voice.info.busy&&!voice.info.connected
         Layout.fillWidth:true
-        Txt {visible:actionBox.selected&&!!text;Layout.fillWidth:true;color:Theme.red;wrapMode:Text.Wrap;text:dialog.notice}
-        RowLayout {
-            Layout.fillWidth:true
-            BusyIndicator {visible:cancelable&&!voice.info.pending;running:visible;implicitWidth:32;implicitHeight:32}
-            Btn {
-                objectName:joining?"joinRoomNow":"createRoomNow"
-                Layout.fillWidth:true;implicitHeight:40;visible:!cancelable||channel&&!!voice.info.pending
-                text:channel?(voice.info.connected?"在当前频道同步":voice.info.pending?"已核对指纹，信任并连接":"创建或加入并进入"):
-                    dialog.inlineView?(joining?"加入房间":"创建房间"):(joining?"加入":"创建")
-                symbol:dialog.inlineView&&!joining&&!channel?"plus":""
-                kind:joining&&dialog.inlineView?"outline":"primary"
-                enabled:!dialog.busy&&(!channel||!voice.info.busy||voice.info.connected||!!voice.info.pending)
-                onClicked:dialog.start(joining)
-            }
-            Btn {visible:cancelable;text:"取消";onClicked:if(dialog.busy)screening.leave();else dialog.cancelSync()}
+        BusyIndicator {visible:actionBox.cancelable&&!voice.info.pending;running:visible;implicitWidth:32;implicitHeight:32}
+        Btn {
+            objectName:actionBox.joining?"joinRoomNow":"createRoomNow"
+            Layout.fillWidth:true;implicitHeight:dialog.flat?(actionBox.joining?34:36):40;visible:!actionBox.cancelable||actionBox.channel&&!!voice.info.pending
+            text:actionBox.channel?(voice.info.connected?"在当前频道同步":voice.info.pending?"已核对指纹，信任并连接":"创建或加入并进入"):
+                dialog.inlineView&&!(dialog.flat&&actionBox.joining)?(actionBox.joining?"加入房间":"创建房间"):(actionBox.joining?"加入":"创建")
+            symbol:dialog.inlineView&&!actionBox.joining&&!actionBox.channel?"plus":""
+            kind:actionBox.joining&&dialog.inlineView?"outline":"primary"
+            enabled:!dialog.busy&&(!actionBox.channel||!voice.info.busy||voice.info.connected||!!voice.info.pending)
+            onClicked:dialog.start(actionBox.joining)
         }
+        Btn {visible:actionBox.cancelable;text:"取消";onClicked:if(dialog.busy)screening.leave();else dialog.cancelSync()}
     }
     component Header:RowLayout {
         required property bool hosting
         visible:dialog.inlineView;Layout.fillWidth:true;spacing:8
+        Layout.preferredHeight:dialog.flat||!hosting?28:32
         Rectangle {
             implicitWidth:28;implicitHeight:28;radius:9;color:Theme.selected
             Icon {anchors.centerIn:parent;name:hosting?"film":"route";tint:Theme.accent}
@@ -327,51 +365,73 @@ ColumnLayout {
         text:dialog.notice;color:Theme.red;wrapMode:Text.Wrap}
     GridLayout {
         visible:dialog.inlineView||!dialog.showSyncCards
+        id:cards
         columns:dialog.horizontalCards?2:1
         uniformCellWidths:dialog.horizontalCards
+        opacity:dialog.shown;transform:Translate {x:dialog.shift}
         columnSpacing:10;rowSpacing:10;Layout.fillWidth:true
         Card {
-            Layout.alignment:Qt.AlignTop;Layout.minimumWidth:0
+            // Side by side both cards are equally high and their buttons line up.
+            Layout.alignment:Qt.AlignTop;Layout.minimumWidth:0;Layout.fillHeight:dialog.horizontalCards
             Layout.fillWidth:true;visible:dialog.inlineView||dialog.join
-            implicitHeight:joinBox.implicitHeight+(dialog.inlineView?24:0)
+            implicitHeight:joinBox.implicitHeight+(dialog.inlineView?2*dialog.tidy:0)
             border.width:dialog.inlineView?1:0
             color:dialog.inlineView?Theme.card:"transparent"
-            ColumnLayout {
-                id:joinBox;anchors.fill:parent;anchors.margins:dialog.inlineView?12:0;spacing:dialog.inlineView?8:12
-                Header {hosting:false}
-                Field {visible:dialog.inlineView&&dialog.showSyncCards&&dialog.join;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
+            GridLayout {
+                id:joinBox;anchors.fill:parent;anchors.margins:dialog.inlineView?dialog.tidy:0;columns:2
+                columnSpacing:8;rowSpacing:dialog.inlineView?8:12
+                Header {hosting:false;Layout.row:0;Layout.columnSpan:2}
+                Field {Layout.row:1;Layout.columnSpan:2
+                    visible:dialog.inlineView&&dialog.showSyncCards&&dialog.join;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
                     text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
-                Field {visible:!dialog.inlineView;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
+                Field {Layout.row:2;Layout.columnSpan:2
+                    visible:!dialog.inlineView;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
                     text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
-                Field {id:invitation;objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:"粘贴房间邀请链接"
+                Field {id:invitation;Layout.row:3;Layout.columnSpan:dialog.flat?1:2
+                    objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:"粘贴房间邀请链接"
                     maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
                     enabled:!dialog.busy;onAccepted:dialog.start(true);onTextChanged:if(dialog.inlineView)dialog.join=!!text}
                 Item {
-                    id:joinVoiceSlot;Layout.fillWidth:true;implicitHeight:joint.implicitHeight+18
+                    id:joinVoiceSlot;Layout.row:4;Layout.columnSpan:2;Layout.fillWidth:true;implicitHeight:joint.implicitHeight+18
                     visible:dialog.join&&!!dialog.shell?.hasVoice
                 }
-                Action {joining:true}
+                Notice {joining:true;Layout.row:5;Layout.columnSpan:2}
+                Item {visible:dialog.horizontalCards&&!joinVoiceSlot.visible;Layout.row:dialog.flat?7:6;Layout.columnSpan:2;Layout.fillHeight:true}
+                Action {
+                    joining:true;Layout.row:dialog.flat?3:7;Layout.column:dialog.flat?1:0;Layout.columnSpan:dialog.flat?1:2
+                    Layout.fillWidth:!dialog.flat;Layout.preferredWidth:dialog.flat&&!cancelable?72:-1
+                }
             }
         }
         Card {
             Layout.fillWidth:true
             Layout.alignment:Qt.AlignTop;Layout.minimumWidth:0
             visible:!dialog.showSyncCards&&(dialog.inlineView||!dialog.join)
-            implicitHeight:createBox.implicitHeight+(dialog.inlineView?24:0)
+            implicitHeight:createBox.implicitHeight+(dialog.inlineView?2*dialog.tidy:0)
             border.width:dialog.inlineView?1:0
             color:dialog.inlineView?Theme.card:"transparent"
-            ColumnLayout {
-                id:createBox;anchors.fill:parent;anchors.margins:dialog.inlineView?12:0;spacing:dialog.inlineView?8:12
-                Header {hosting:true}
-                Txt {visible:!dialog.inlineView&&!dialog.viaMumble;text:"昵称";color:Theme.dim;font.pixelSize:Theme.textSmall}
+            GridLayout {
+                id:createBox;anchors.fill:parent;anchors.margins:dialog.inlineView?dialog.tidy:0;columns:2
+                columnSpacing:8;rowSpacing:dialog.inlineView?8:12
+                // Flat: 昵称 and its field take 42 % beside the method.
+                readonly property real part:Math.floor((width-44)*.42)
+                Header {hosting:true;Layout.row:0;Layout.columnSpan:2}
+                Txt {Layout.row:1;Layout.columnSpan:2;visible:!dialog.inlineView&&!dialog.viaMumble;text:"昵称";color:Theme.dim;font.pixelSize:Theme.textSmall}
                 RowLayout {
+                    Layout.row:2;Layout.columnSpan:dialog.flat?1:2;Layout.minimumWidth:0
+                    Layout.preferredWidth:dialog.flat?36+createBox.part:-1
                     Layout.fillWidth:true;visible:dialog.inlineView||!dialog.viaMumble;spacing:8
-                    Txt {visible:dialog.inlineView;text:"昵称";color:Theme.dim;Layout.preferredWidth:4*Theme.textBody}
+                    Txt {visible:dialog.inlineView;text:"昵称";color:Theme.dim;Layout.preferredWidth:(dialog.flat?2:4)*Theme.textBody}
                     Field {id:nickname;objectName:"roomNickname";onTextEdited:dialog.shareDraft()
                         Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称";enabled:!dialog.busy}
                 }
-                ColumnLayout {id:methodSlot;visible:dialog.inlineView;Layout.fillWidth:true}
                 ColumnLayout {
+                    id:methodSlot;visible:dialog.inlineView;Layout.fillWidth:true;Layout.minimumWidth:0
+                    Layout.row:dialog.flat?2:3;Layout.column:dialog.flat?1:0;Layout.columnSpan:dialog.flat?1:2
+                    Layout.preferredWidth:dialog.flat?createBox.width-44-createBox.part:-1
+                }
+                ColumnLayout {
+                    Layout.row:4;Layout.columnSpan:2
                     visible:!dialog.inlineView||dialog.advanced
                     Layout.fillWidth:true;enabled:!dialog.busy;spacing:8
                     ColumnLayout {
@@ -393,10 +453,11 @@ ColumnLayout {
                     }
                 }
                 Item {
-                    id:createVoice;Layout.fillWidth:true;implicitHeight:joint.implicitHeight+18
+                    id:createVoice;Layout.row:5;Layout.columnSpan:2;Layout.fillWidth:true;implicitHeight:joint.implicitHeight+18
                     visible:!dialog.join&&!!dialog.shell?.hasVoice&&!dialog.viaMumble&&(!dialog.inlineView||dialog.advanced||together.checked)
                 }
-                Action {joining:false}
+                Notice {joining:false;Layout.row:6;Layout.columnSpan:2}
+                Action {joining:false;Layout.row:7;Layout.columnSpan:2;Layout.fillWidth:true}
             }
         }
     }
@@ -423,24 +484,11 @@ ColumnLayout {
             Field {id:secret;visible:channel.visible;Layout.fillWidth:true;echoMode:TextInput.Password;placeholderText:"密码（可选，仅本次连接使用）"}
         }
     }
-    component Source:Btn {
-        property bool ready:false
-        implicitWidth:labelSize.implicitWidth+38
-        implicitHeight:36;rounding:10
-        background:Rectangle {radius:10;color:parent.hovered?Theme.hover:Theme.card;border.color:Theme.stroke;Behavior on color {ColorAnimation {duration:Theme.fast}}}
-        contentItem:Row {
-            leftPadding:12;rightPadding:12;spacing:7
-            Rectangle {width:8;height:8;radius:4;anchors.verticalCenter:parent.verticalCenter;color:ready?Theme.green:"#dca344"}
-            Txt {id:labelSize;anchors.verticalCenter:parent.verticalCenter;text:parent.parent.text}
-        }
-    }
-    Flow {
-        Layout.fillWidth:true;visible:dialog.inlineView;spacing:9
-        Txt {height:36;text:"片源";color:Theme.dim}
-        Source {ready:dialog.installedPlayer;text:ready?"PotPlayer":"PotPlayer 未找到"
-            onClicked:{desk.action("player");dialog.installedPlayer=desk.playerInstalled()}}
-        Source {ready:webPlayer.linked;text:"浏览器扩展 "+(ready?"已连接":"未连接");onClicked:dialog.shell.preferences(13)}
-        Source {ready:!!dialog.shell?.hasLibrary;text:ready?"影视库 · "+(desk.workspace?.movies?.length||0)+" 部":"影视库 未启用"
-            onClicked:if(ready)dialog.shell.openPage(0);else dialog.shell.preferences(11)}
+    SourceChips {
+        id:sources;Layout.fillWidth:true;visible:dialog.inlineView&&dialog.sourcesBelow
+        opacity:dialog.shown;transform:Translate {x:dialog.shift}
+        leading:true;compact:dialog.titleWidth<=0&&!dialog.showSyncCards&&dialog.viewportHeight>0&&dialog.cardsHeight+10+wrapped>dialog.cardSpace
+        shell:dialog.shell;playerFound:dialog.installedPlayer
+        onCheckPlayer:dialog.installedPlayer=desk.playerInstalled()
     }
 }

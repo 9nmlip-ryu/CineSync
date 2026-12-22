@@ -4,6 +4,8 @@ import QtQuick.Controls.Basic
 Menu {
     id:menu
     padding:5
+    palette.mid:Theme.line
+    palette.disabled.windowText:Theme.dim
     // Basic's default background supplies the menu width. The ListView alone
     // only measures height, so a custom background must size the rows too.
     FontMetrics {id:metrics;font:menu.font}

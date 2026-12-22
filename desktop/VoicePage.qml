@@ -185,7 +185,6 @@ Item {
             RowLayout {
                 Layout.fillWidth:true;Layout.fillHeight:false;Layout.leftMargin:12;Layout.rightMargin:12
                 Layout.topMargin:page.stateInfo.online?0:10;Layout.bottomMargin:8;spacing:8
-                Item {Layout.fillWidth:true;visible:page.stateInfo.online&&page.cards}
                 B.Btn {
                     id:memberLayout;objectName:"memberLayout"
                     visible:page.stateInfo.online&&page.cards
@@ -203,10 +202,21 @@ Item {
                         MenuItem {text:"紧凑";checkable:true;checked:page.memberView==="compact";onTriggered:memberLayout.selectMode("compact")}
                     }
                 }
+                Item {Layout.fillWidth:true;visible:page.stateInfo.online&&page.cards}
                 Flow {
                     id:target;objectName:"chatTarget";visible:page.stateInfo.online&&!page.cards
                     Layout.fillWidth:true;Layout.minimumWidth:110;spacing:4
-                    property B.StableRows model:B.StableRows {id:conversations;entries:page.audience;labels:true}
+                    property B.StableRows model:B.StableRows {id:conversations;entries:target.shown;labels:true}
+                    FontMetrics {id:tabMetrics;font.pixelSize:B.Theme.textSmall}
+                    readonly property var ordered:page.audience.slice(0,1).concat(page.audience.slice(1).sort((a,b)=>Number(b.id===page.stateInfo.peer)-Number(a.id===page.stateInfo.peer)||Number(!!b.badge)-Number(!!a.badge)))
+                    readonly property var shown:{
+                        let used=0,list=[]
+                        const wide=r=>tabMetrics.advanceWidth(r.name+(r.badge?"      ":""))+52
+                        const all=ordered.reduce((n,r)=>n+wide(r)+4,0)
+                        for(const r of ordered){used+=wide(r)+4;if(list.length&&used>width-(all>width?112:0))break;list.push(r)}
+                        return list
+                    }
+                    readonly property int rest:page.audience.length-shown.length
                     readonly property int currentValue:page.audience.some(m=>m.id===page.stateInfo.peer)?page.stateInfo.peer:-1
                     Accessible.role:Accessible.PageTabList;Accessible.name:"聊天对象"
                     Repeater {
@@ -227,7 +237,29 @@ Item {
                             }
                         }
                     }
+                    B.Btn {
+                        id:others;objectName:"chatOthers"
+                        visible:target.rest>0;menu:true;implicitHeight:34;pixels:B.Theme.textSmall;ink:B.Theme.dim;text:"其他 "+target.rest+" 人"
+                        // Frozen while the menu is open, so rows do not change under the pointer.
+                        onClicked:{othersMenu.rows=target.ordered.slice(target.shown.length);othersMenu.popup(others,0,height+4)}
+                        B.ActionMenu {
+                            id:othersMenu
+                            property var rows:[]
+                            Instantiator {
+                                model:othersMenu.rows
+                                delegate:MenuItem {
+                                    required property var modelData
+                                    text:modelData.name+(modelData.badge?"   "+modelData.badge:"")
+                                    onTriggered:voice.privateChat(modelData.id)
+                                }
+                                onObjectAdded:(index,item)=>othersMenu.insertItem(index,item)
+                                onObjectRemoved:(index,item)=>othersMenu.removeItem(item)
+                            }
+                        }
+                    }
                 }
+                B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:12;text:"语音服务器";font.pixelSize:B.Theme.textTitle;font.bold:true}
+                B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:4;color:B.Theme.dim;text:"已保存 "+voice.profiles.length+" 个"}
                 Item {visible:!page.stateInfo.online;Layout.fillWidth:true}
                 B.Btn {
                     objectName:"listenChip"
@@ -292,8 +324,8 @@ Item {
                         }
                     }
                 }
-                B.Btn {visible:!page.stateInfo.online;text:"语音设置";onClicked:page.shell.preferences(3)}
-                B.Btn {visible:!page.stateInfo.online;text:"服务器";onClicked:voice.options("servers")}
+                B.Btn {visible:!page.stateInfo.online;text:"语音设置";kind:"normal";implicitHeight:34;pixels:B.Theme.textSmall;onClicked:page.shell.preferences(3)}
+                B.Btn {visible:!page.stateInfo.online;text:"管理服务器";kind:"normal";implicitHeight:34;pixels:B.Theme.textSmall;onClicked:voice.options("servers")}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line}
             B.Txt {

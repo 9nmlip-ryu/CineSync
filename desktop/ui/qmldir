@@ -2,6 +2,8 @@ singleton Theme 1.0 Theme.qml
 NavRail 1.0 NavRail.qml
 RailWave 1.0 RailWave.qml
 CardTuck 1.0 CardTuck.qml
+SideStep 1.0 SideStep.qml
+SourceChips 1.0 SourceChips.qml
 RailEntry 1.0 RailEntry.qml
 GainButton 1.0 GainButton.qml
 Home 1.0 Home.qml

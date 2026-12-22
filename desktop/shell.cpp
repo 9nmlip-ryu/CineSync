@@ -175,6 +175,7 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="hall/screen"&&value==-1)prefs.remove(key);
     else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
+    else if(key=="ui/scale"){if(value!=100&&value!=110&&value!=125)return;prefs.setValue(key,value);}
     else if(key=="notify/volume")prefs.setValue(key,qBound(0,value,100));
     else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,3));
     else return;
@@ -215,7 +216,7 @@ void Desktop::shell(QWindow *window){
     // The QML placement timer itself waits on embedding.available. Observe
     // player changes before the first embed request, including late binding.
     auto syncTarget=[this] {
-        const auto handle=room.activePlayer().window;
+        const auto handle=embedTarget().window;
         if(handle==lastEmbedTarget)return;
         lastEmbedTarget=handle;
         if(snap.held)placePlayer();
@@ -223,6 +224,8 @@ void Desktop::shell(QWindow *window){
     };
     connect(&room,&Room::changed,this,syncTarget);
     connect(&room,&Room::timeChanged,this,syncTarget);
+    // Without a room: this app opened or lost its own player window.
+    connect(this,&Desktop::serviceEvent,this,syncTarget);
     syncTarget();
 #endif
 #ifdef Q_OS_WIN
@@ -243,6 +246,14 @@ void Desktop::shell(QWindow *window){
         int full=qBound(790,prefs.value("layout/full",1180).toInt(),8192);
         int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
         auto saved=prefs.value("layout/normal").toRect();
+        // Another interface scale keeps the window as large as it was on the
+        // screen; its content gets more or less room instead.
+        const int scale=qMax(100,qApp->property("uiScale").toInt());
+        const double resized=double(qMax(100,prefs.value("layout/scale",100).toInt()))/scale;
+        if(resized!=1){
+            full=qBound(790,qRound(full*resized),8192);side=qBound(260,qRound(side*resized),1920);
+            if(saved.isValid())saved=QRect((QPointF(saved.topLeft())*resized).toPoint(),(QSizeF(saved.size())*resized).toSize());
+        }
         bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
         if(expand)full=1180;
         auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):window->screen();
@@ -264,11 +275,17 @@ void Desktop::shell(QWindow *window){
             rect.moveTopLeft(QPoint(left,top));
         }
         window->setGeometry(rect);
-        auto save=[this]{
+        window->setProperty("startMaximized",!narrow&&prefs.value("layout/maximized").toBool());
+        auto save=[this,scale]{
+            if(primary&&!primary->property("compact").toBool()&&!primary->property("viewChanging").toBool()){
+                if(primary->visibility()==QWindow::Maximized)prefs.setValue("layout/maximized",true);
+                else if(primary->visibility()==QWindow::Windowed)prefs.setValue("layout/maximized",false);
+            }
             if(!primary||primary->visibility()!=QWindow::Windowed||primary->height()<520||
                primary->property("viewChanging").toBool())return;
             bool compact=primary->property("compact").toBool();
             prefs.setValue("layout/sizeV2",true);
+            prefs.setValue("layout/scale",scale);
             prefs.setValue("layout/normal",primary->geometry());
             prefs.setValue("layout/full",compact?primary->property("fullWidth").toInt():primary->width());
             prefs.setValue("layout/side",compact?primary->width():primary->property("sideWidth").toInt());
@@ -277,6 +294,7 @@ void Desktop::shell(QWindow *window){
         auto saveSoon=[debounce]{debounce->start();};
         connect(window,&QWindow::xChanged,this,saveSoon);connect(window,&QWindow::yChanged,this,saveSoon);
         connect(window,&QWindow::heightChanged,this,saveSoon);connect(window,&QWindow::widthChanged,this,saveSoon);
+        connect(window,&QWindow::visibilityChanged,this,saveSoon);
         connect(debounce,&QTimer::timeout,this,save);
         connect(qApp,&QCoreApplication::aboutToQuit,this,save);
     }

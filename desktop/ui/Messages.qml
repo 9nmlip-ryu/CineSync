@@ -30,15 +30,20 @@ ListView {
         required property string rowKey
         readonly property var modelData:lines.byKey[rowKey]||{}
         readonly property bool mine:!!modelData.mine
-        width:feed.width-10;height:body.height
+        required property int index
+        readonly property var person:voice.info.all?.find(u=>u.name===modelData.name)||modelData
+        readonly property var before:index>0?feed.entries[index-1]:null
+        readonly property bool joined:!!before&&before.name===modelData.name&&!!before.mine===mine&&before.stamp===modelData.stamp
+        width:feed.width-10;height:body.height-(joined?8:0)
         Rectangle {
-            x:msg.mine?parent.width-32:2;width:32;height:32;radius:Theme.cornerCard;color:msg.mine?Theme.deep:"#205e60"
-            Txt {anchors.centerIn:parent;color:"white";text:(msg.modelData.name||"影").slice(0,1)}
+            visible:!msg.joined
+            x:msg.mine?parent.width-32:2;width:32;height:32;radius:Theme.cornerCard;color:msg.mine?Theme.deep:Theme.avatarColor(msg.person,voice.info)
+            Txt {anchors.centerIn:parent;color:"white";font.pixelSize:text.length>1?12:14;text:Theme.avatarText(msg.person,voice.info)}
         }
         Column {
             id:body
-            x:msg.mine?6:42;width:parent.width-48;spacing:4
-            Txt {text:(msg.modelData.name||"房间")+"   "+(msg.modelData.stamp||"");color:Theme.dim;font.pixelSize:Theme.textCaption;width:parent.width;horizontalAlignment:msg.mine?Text.AlignRight:Text.AlignLeft}
+            x:msg.mine?6:42;y:msg.joined?-8:0;width:parent.width-48;spacing:4
+            Txt {visible:!msg.joined;text:(msg.modelData.name||"房间")+"   "+(msg.modelData.stamp||"");color:Theme.dim;font.pixelSize:Theme.textCaption;width:parent.width;horizontalAlignment:msg.mine?Text.AlignRight:Text.AlignLeft}
             Rectangle {
                 visible:!!content.text;radius:Theme.cornerControl;color:msg.mine?Theme.selected:Theme.bubble
                 x:msg.mine?parent.width-width:0;width:Math.min(parent.width,content.implicitWidth+28);height:content.height+16

@@ -87,13 +87,36 @@ static bool prepareLegacy(QApplication &app,const QString &root){
 }
 #endif
 static int runClient(QApplication &app);
+// The scale of the whole interface has to be known before Qt starts, so this
+// reads the same profile runClient opens. Test runs keep 100 %.
+static int interfaceScale(int argc,char **argv){
+    if(qEnvironmentVariableIsSet("QT_SCALE_FACTOR"))return 100;
+    for(int i=1;i<argc;++i)if(QByteArray(argv[i]).startsWith("--smoke")||QByteArray(argv[i])=="--demo")return 100;
+    QCoreApplication::setOrganizationName("CineSync");
+#ifdef CINESYNC_ISOLATED
+    QCoreApplication::setApplicationName("CineSync UI6");
+#else
+    QCoreApplication::setApplicationName("CineSync Native");
+#endif
+    const QSettings saved(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/native.ini",QSettings::IniFormat);
+    // runClient names the application itself, after the update steps.
+    QCoreApplication::setOrganizationName({});
+    QCoreApplication::setApplicationName({});
+    const int scale=saved.value("ui/scale",100).toInt();
+    return scale==110||scale==125?scale:100;
+}
 int main(int argc,char **argv) {
 #ifdef Q_OS_WIN
     extern int duckWorker();
     if(argc==2&&QByteArray(argv[1])=="--duck-worker")return duckWorker();
 #endif
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const int scale=interfaceScale(argc,argv);
+    if(scale!=100)qputenv("QT_SCALE_FACTOR",QByteArray::number(scale/100.));
     QApplication app(argc,argv);
+    // Qt has read it. A restarted copy must choose its own scale again.
+    if(scale!=100)qunsetenv("QT_SCALE_FACTOR");
+    app.setProperty("uiScale",scale);
     extern void setupDialogs(QApplication &);
     setupDialogs(app);
 #ifdef Q_OS_MACOS
@@ -200,7 +223,8 @@ static int runClient(QApplication &app){
     if (qml.rootObjects().isEmpty()) return 3;
     auto mainWindow=qobject_cast<QWindow*>(qml.rootObjects().first());
     if(!mainWindow)return 3;
-    desktop.shell(mainWindow);mainWindow->show();
+    desktop.shell(mainWindow);
+    if(mainWindow->property("startMaximized").toBool())mainWindow->showMaximized();else mainWindow->show();
 #ifdef CINESYNC_LOCAL_ADDON
     if(!temp || (smoke && app.arguments().contains("--smoke-addon"))){
         addon.attach(mainWindow,desktop.findChild<QSystemTrayIcon*>());

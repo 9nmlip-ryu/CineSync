@@ -35,6 +35,8 @@ class Desktop final : public QObject {
     Q_PROPERTY(QVariantList modules READ modules NOTIFY modulesChanged)
     Q_PROPERTY(bool betaBuild READ betaBuild CONSTANT)
     Q_PROPERTY(QString extensionStatus READ extensionStatus NOTIFY extensionChanged)
+    // Without a room: the player this app opened, for the watch page only.
+    Q_PROPERTY(QVariantMap solo READ solo NOTIFY soloChanged)
     Q_PROPERTY(QVariantMap embedding READ embedding NOTIFY embeddingChanged)
 public:
     explicit Desktop(const QString &directory);
@@ -70,6 +72,11 @@ public:
     Q_INVOKABLE void releasePlayer();
     // Ask the bound PotPlayer to toggle its own fullscreen.
     Q_INVOKABLE void playerFullscreen();
+    QVariantMap solo() const;
+    Q_INVOKABLE void soloWatch(bool on);
+    Q_INVOKABLE void soloToggle();
+    Q_INVOKABLE void soloSeek(double seconds);
+    Q_INVOKABLE void soloVolume(int percent);
     Q_INVOKABLE void closeEmbeddedPlayer();
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
@@ -105,7 +112,7 @@ public:
     Q_INVOKABLE void navigation(QString key,QString value){
         if(key=="memberView" && QStringList{"auto","cards","compact"}.contains(value))
             prefs.setValue("layout/memberView",value);
-        if(QStringList{"homeWidths","homeHidden","roomMethod","roomAddress","tabs","pins","entries","lastPage"}.contains(key)&&value.size()<=16384)
+        if(QStringList{"homeWidths","homeHidden","roomMethod","roomAddress","tabs","pins","entries","lastPage","hallTab","embedPanel"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
     Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
@@ -128,6 +135,7 @@ signals:
     void showPlayback();
     void showPreferences(int section);
     void embeddingChanged();
+    void soloChanged();
 private:
     DeferredDialog dialog;
     void openRoomMenu(QString op);
@@ -146,6 +154,8 @@ private:
         bool held=false,full=false,shown=false;
     } snap;
     quintptr lastEmbedTarget=0;
+    // Without a room the picture is the player this app opened itself.
+    PotTarget embedTarget()const{return room.online()?room.activePlayer():watching;}
     QTimer *snapTimer=nullptr;
     void placePlayer();
     void freePlayer();
@@ -174,6 +184,21 @@ private:
     std::shared_ptr<std::atomic_bool> stop=std::make_shared<std::atomic_bool>(false);
     QFutureWatcher<QString> sampling;
     PotTarget watching;
+    struct {
+        bool on=false;
+        QTimer *timer=nullptr;
+        QFutureWatcher<Transport> poll;
+        quint64 reading=0;
+        Transport state;
+        Command next;
+        int volume=-1,failures=0;
+        QString path;
+    } alone;
+    double soloPosition() const;
+    void soloClear();
+    void soloRun();
+    void soloRead();
+    void soloSend(bool playing,double position,bool toggle);
     quint64 progressEpoch=0;
     Epoch playbackEpoch=std::make_shared<std::atomic_uint64_t>(0);
     int failures=0;

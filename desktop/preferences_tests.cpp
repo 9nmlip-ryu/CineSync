@@ -981,9 +981,16 @@ struct VoiceChecks {
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(350);
         CHECK(get("roomLobby")&&!get("channelRoomBanner")&&get("createRoomNow")&&get("joinRoomNow"));
-        CHECK(get("roomStrip")&&get("connectTab")&&get("connectTab")->isEnabled());
-        CHECK(get("seatsTab")&&!get("seatsTab")->isEnabled()&&get("timeTab")&&!get("timeTab")->isEnabled());
-        CHECK(get("playbackCard")&&!get("playbackCard")->isEnabled());
+        // Without a room the form has the main card, so the strip has no 连接.
+        CHECK(get("roomStrip")&&!get("connectTab")&&!get("chatTab"));
+        CHECK(get("seatsTab")&&get("seatsTab")->isEnabled()&&get("timeTab")&&!get("timeTab")->isEnabled());
+        CHECK(!get("roomPanel")&&!get("emptySeats"));
+        CHECK(get("playbackCard")&&get("togglePlay")&&!get("togglePlay")->isEnabled()&&!get("movieProgress")->isEnabled());
+        // The panel is folded at first; opening it is remembered.
+        QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("seatsTab")));QTest::qWait(320);
+        CHECK(get("emptySeats")&&get("roomLobby")&&desk.setting("hallIdleOpen"));
+        QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("seatsTab")));QTest::qWait(320);
+        CHECK(!get("emptySeats")&&!get("roomPanel")&&!desk.setting("hallIdleOpen"));
         CHECK(!get("syncHost")&&get("roomMethod"));
         snapshot("room-offline");
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));

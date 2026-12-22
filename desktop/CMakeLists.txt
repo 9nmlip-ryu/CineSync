@@ -50,7 +50,7 @@ target_sources(cinesyncObjects PRIVATE updates.cpp voice_speech.cpp)
 target_sources(cinesyncObjects PRIVATE mumble_source.cpp mumble_import.cpp mumble_dialog.cpp)
 target_link_libraries(cinesyncObjects PUBLIC crypt32 bcrypt winmm sapi shell32 ole32 gdi32 uuid mfuuid)
 endif()
-target_sources(cinesyncObjects PRIVATE spatial.cpp embed.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp chat.cpp webplayer.cpp webplayer.h)
+target_sources(cinesyncObjects PRIVATE spatial.cpp embed.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp solo.cpp chat.cpp webplayer.cpp webplayer.h)
 target_link_libraries(cinesyncObjects PUBLIC Qt6::WebSockets)
 target_sources(cinesyncObjects PRIVATE theme.cpp extension.cpp)
 include(extension.cmake)
@@ -71,7 +71,7 @@ set_source_files_properties(../assets/icon.ico PROPERTIES QT_RESOURCE_ALIAS icon
 set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS icon64.png)
 set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
-    ui/NavRail.qml ui/RailEntry.qml ui/RailWave.qml ui/CardTuck.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Portrait.qml ui/CrewList.qml ui/VoiceBars.qml ui/CardKeys.qml ui/CardBar.qml ui/CardChat.qml ui/SyncBrief.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
+    ui/NavRail.qml ui/RailEntry.qml ui/RailWave.qml ui/CardTuck.qml ui/SideStep.qml ui/SourceChips.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Portrait.qml ui/CrewList.qml ui/VoiceBars.qml ui/CardKeys.qml ui/CardBar.qml ui/CardChat.qml ui/SyncBrief.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
     ui/ChannelPicker.qml ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/Spring.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml

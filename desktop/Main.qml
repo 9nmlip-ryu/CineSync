@@ -495,6 +495,8 @@ ApplicationWindow {
             if(viaChannel===true)roomStart?.openRoom(true)
         }
     }
+    // Playback belongs on the watch page once its picture is embedded there.
+    function pictureEmbeds(){return Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting(room.online?"embedPlayer":"embedIdle")}
     function schedule(){if(room.online)scheduleWindow.setup()}
     // Settings: a page in the full window, its own window in the compact modes.
     property bool settingsShown:false
@@ -524,7 +526,7 @@ ApplicationWindow {
         desk.layoutValue("hall-v4-width",360)
     }
     property var layoutBackup:null
-    readonly property var hallKeys:["NoPlayer","NoMembers","NoTimer","NoAlign","TimerFold","PlayerFold","MembersFold","MessagesFold","Align","Flip"]
+    readonly property var hallKeys:["NoPlayer","NoMembers","NoTimer","NoAlign","TimerFold","PlayerFold","MembersFold","IdleOpen","MessagesFold","Align","Flip"]
     function undoLayout(){
         const b=layoutBackup
         if(!b)return
@@ -533,18 +535,18 @@ ApplicationWindow {
         homeView.undoWidths(b.widths)
         homeHidden=b.homeHidden
         desk.navigation("homeHidden",homeHidden.join(","))
-        for(const key of ["entries","tabs","pins"])desk.navigation(key,b.strings[key])
+        for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,b.strings[key])
         for(const key in b.layout)desk.layoutValue(key,b.layout[key])
         for(const key in b.flags)desk.preference(key,b.flags[key])
         voiceFold=b.flags.voiceFold;roomFold=b.flags.roomFold
-        if(screeningView.item)screeningView.item.restorePanel(b.tab,b.layout["hall-v4-width"])
+        if(screeningView.item)screeningView.item.restorePanel(b.tab,b.layout["hall-v4-width"],b.strings.embedPanel)
         if(lib.item&&b.list!==undefined){lib.item.savedListWidth=b.list;lib.item.listResized(b.list)}
     }
     function resetLayout(){
         const flags={voiceFold,roomFold},strings={},layout={rail:Math.round(rail),split:Math.round(split*100),
             "hall-v4-width":Number(desk.preferenceText("layout/hall-v4-width"))||360}
         for(const key of hallKeys)flags["hall"+key]=desk.setting("hall"+key)
-        for(const key of ["entries","tabs","pins"])strings[key]=desk.preferenceText("layout/"+key)
+        for(const key of ["entries","tabs","pins","hallTab","embedPanel"])strings[key]=desk.preferenceText("layout/"+key)
         for(const key of ["00","01","10","11"]){
             const pref=desk.preferenceText("layout/view-"+key)
             layout["view-"+key]=pref===""?(key==="00"?1:0):Number(pref)
@@ -555,7 +557,7 @@ ApplicationWindow {
         homeView.restoreCardWidths()
         resetHomeCards()
         entryOrder=[];tabOrder=[]
-        for(const key of ["entries","tabs","pins"])desk.navigation(key,"")
+        for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
         if(lib.item)lib.item.resetListWidth()
         desk.layoutValue("rail",306);desk.layoutValue("split",67)
@@ -576,10 +578,10 @@ ApplicationWindow {
         }
         return !item
     }
-    readonly property bool movieKeys:!settingsShown&&!compact&&mode===2&&room.online&&!!screeningView.item&&actionKeysAvailable(activeFocusItem)
+    readonly property bool movieKeys:!settingsShown&&!compact&&mode===2&&(room.online||!!screeningView.item?.allow)&&!!screeningView.item&&actionKeysAvailable(activeFocusItem)
     function volumeStep(delta){
-        const v=screening.timeline.volume
-        if(v>=0)screening.setLocalVolume(Math.max(0,Math.min(100,v+delta)))
+        const v=screeningView.item.time.volume
+        if(v>=0)screeningView.item.setVolume(Math.max(0,Math.min(100,v+delta)))
     }
     function focusSearch(){
         if((mode===3||compact)&&talk.online&&hasVoice){
@@ -596,9 +598,9 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+2";enabled:win.hasVoice;onActivated:win.openPage(3)}
     Shortcut {sequence:"Ctrl+3";enabled:win.hasSync;onActivated:win.openPage(2)}
     Shortcut {sequence:"Ctrl+4";enabled:win.hasLibrary;onActivated:win.openPage(0)}
-    Shortcut {sequence:"Space";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.toggle()}
-    Shortcut {sequence:"Left";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.seek(Math.max(0,screening.timeline.position-10))}
-    Shortcut {sequence:"Right";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.seek(screening.timeline.position+10)}
+    Shortcut {sequence:"Space";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screeningView.item.playPause()}
+    Shortcut {sequence:"Left";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screeningView.item.seek(Math.max(0,screeningView.item.time.position-10))}
+    Shortcut {sequence:"Right";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screeningView.item.seek(screeningView.item.time.position+10)}
     Shortcut {sequence:"Up";enabled:win.movieKeys;onActivated:win.volumeStep(5)}
     Shortcut {sequence:"Down";enabled:win.movieKeys;onActivated:win.volumeStep(-5)}
     Shortcut {sequence:"F";enabled:win.movieKeys;onActivated:{
@@ -634,12 +636,12 @@ ApplicationWindow {
         function onShowPreferences(section){win.preferences(section)}
         function onShowPlayback(){
             if((win.mode===0||win.mode===4||side.cardsVisible&&win.homeRoomStarted)&&!win.compact&&!win.settingsShown&&
-               !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
+               !pictureEmbeds())return
             win.openPage(2)
         }
         function onShowRoom(){
             if((win.mode===4||side.cardsVisible&&win.homeRoomStarted)&&!win.compact&&!win.settingsShown&&win.room.online&&
-               !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
+               !pictureEmbeds())return
             win.openPage(2)
         }
         function onOpenDownloads(){win.openPage(1)}
@@ -736,10 +738,10 @@ ApplicationWindow {
                 }
                 B.Btn {
                     visible:win.room.online&&!side.cardsVisible&&header.freeSpace>=115&&win.mode!==0
-                    text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
-                    rounding:19;implicitHeight:38;implicitWidth:101;tip:"房间与连接";onClicked:win.connection()
+                    text:"●  影厅 "+win.room.members.length+" / 8";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
+                    rounding:19;implicitHeight:38;implicitWidth:112;tip:"房间与连接";onClicked:win.connection()
                 }
-                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:B.Theme.textSmall;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
+                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0&&win.mode!==2;text:webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:B.Theme.textSmall;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
                 B.Btn {
                     objectName:"scheduleBadge";visible:win.showSchedule
                     symbol:"clock";size:17;rounding:19;implicitHeight:38

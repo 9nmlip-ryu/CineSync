@@ -116,7 +116,7 @@ static QRect physicalRect(QWindow *window,const QRectF &area){
 
 bool Desktop::snapAvailable() const {
 #ifdef Q_OS_WIN
-    return primary&&qApp->platformName()=="windows"&&potProcess(reinterpret_cast<HWND>(room.activePlayer().window));
+    return primary&&qApp->platformName()=="windows"&&potProcess(reinterpret_cast<HWND>(embedTarget().window));
 #else
     return false;
 #endif
@@ -259,7 +259,7 @@ void Desktop::placePlayer() {
 #ifdef Q_OS_WIN
     const auto before=embedding();
     auto finish=[&]{if(before!=embedding())emit embeddingChanged();};
-    const auto target=snapAvailable()?room.activePlayer().window:0;
+    const auto target=snapAvailable()?embedTarget().window:0;
     if(!target&&snap.window&&room.changingMedia()){
         auto old=reinterpret_cast<HWND>(snap.window);
         if(potProcess(old)==snap.pid&&!IsHungAppWindow(old)&&IsWindowVisible(old))ShowWindow(old,SW_HIDE);
@@ -438,7 +438,7 @@ void Desktop::closeEmbeddedPlayer(){
     const auto handle=snap.window;
     auto pot=reinterpret_cast<HWND>(handle);
     const auto pid=snap.pid;
-    if(!snap.held||!pid||handle!=room.activePlayer().window||potProcess(pot)!=pid)return;
+    if(!snap.held||!pid||handle!=embedTarget().window||potProcess(pot)!=pid)return;
     releasePlayer();
     if(potProcess(pot)==pid)PostMessageW(pot,WM_CLOSE,0,0);
 #endif
@@ -446,7 +446,7 @@ void Desktop::closeEmbeddedPlayer(){
 
 void Desktop::playerFullscreen() {
 #ifdef Q_OS_WIN
-    auto pot=reinterpret_cast<HWND>(room.activePlayer().window);
+    auto pot=reinterpret_cast<HWND>(embedTarget().window);
     const auto pid=potProcess(pot);if(!pid)return;
     // PotPlayer's own fullscreen keeps its OSD, subtitles, hotkeys and way out.
     // 10013 is its 全屏 menu command; the key below is the fallback for builds that ignore it.
@@ -455,7 +455,7 @@ void Desktop::playerFullscreen() {
     SetForegroundWindow(pot);
     PostMessageW(pot,WM_COMMAND,fullscreenCommand,0);
     QTimer::singleShot(700,this,[this,pot,pid,was]{
-        if(potProcess(pot)!=pid||room.activePlayer().window!=quintptr(pot))return;
+        if(potProcess(pot)!=pid||embedTarget().window!=quintptr(pot))return;
         placePlayer();
         RECT now{};GetWindowRect(pot,&now);
         MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
