@@ -265,7 +265,6 @@ Item {
                     }
                 }
                 B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:12;text:"语音服务器";font.pixelSize:B.Theme.textTitle;font.bold:true}
-                B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:4;color:B.Theme.dim;text:"已保存 "+voice.profiles.length+" 个"}
                 Item {visible:!page.stateInfo.online;Layout.fillWidth:true}
                 B.Btn {
                     objectName:"listenChip"

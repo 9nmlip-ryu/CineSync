@@ -1,4 +1,5 @@
 singleton Theme 1.0 Theme.qml
+singleton Servers 1.0 Servers.qml
 ChatSearch 1.0 ChatSearch.qml
 ReactionStrip 1.0 ReactionStrip.qml
 VideoChat 1.0 VideoChat.qml
@@ -56,6 +57,7 @@ Sheet 1.0 Sheet.qml
 Schedule 1.0 Schedule.qml
 VoiceStart 1.0 VoiceStart.qml
 RoomStart 1.0 RoomStart.qml
+SyncServer 1.0 SyncServer.qml
 RoomConnect 1.0 RoomConnect.qml
 ResizeFrame 1.0 Frame.qml
 Sidebar 1.0 Sidebar.qml

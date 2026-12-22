@@ -256,7 +256,8 @@ Item {
     readonly property bool sheetTalk:shell.mode===3&&!shell.compact&&online&&showVoice&&!foldVoice&&shell.voiceShowsMembers!==false
     readonly property bool freeTalk:column&&pageChat===""&&!sheetTalk
     readonly property bool canTalkV:freeTalk&&online&&!talk.guard&&levelV===2&&!foldVoice
-    readonly property bool canTalkR:freeTalk&&!!room.online&&levelR===2&&!foldRoom
+    // The chat waits until the stub is torn off.
+    readonly property bool canTalkR:freeTalk&&!!room.online&&foyer.stage>=1&&levelR===2&&!foldRoom
     readonly property bool canTalkJ:column&&merged&&levelJ>0&&!foldJoint&&pageChat!=="room"
     readonly property bool chatV:canTalkV&&!talkOffVoice&&!(canTalkR&&lastTalk==="Room")
     readonly property bool chatR:canTalkR&&!talkOffRoom&&!(canTalkV&&lastTalk==="Voice")
@@ -320,14 +321,27 @@ Item {
     property real tv:chatV?1:0
     property real tr:chatR?1:0
     property real tj:chatJ?1:0
-    // The room card in the middle form: poster in the middle, names below.
-    property real lr:column&&!!room.online&&levelR>0&&!chatR?1:0
+    // The room card in the middle form: poster or ticket in the middle, names below.
+    property real lr:column&&levelR>0&&!chatR?1:0
     property real lj:column&&levelJ===2&&!chatJ?1:0
     Behavior on tv {id:tvMove;enabled:root.unrolls;Unroll {opening:tvMove.targetValue===1}}
     Behavior on tr {id:trMove;enabled:root.unrolls;Unroll {opening:trMove.targetValue===1}}
     Behavior on tj {id:tjMove;enabled:root.unrolls;Unroll {opening:tjMove.targetValue===1}}
     Behavior on lr {id:lrMove;enabled:root.unrolls;Unroll {opening:lrMove.targetValue===0}}
     Behavior on lj {id:ljMove;enabled:root.unrolls;Unroll {opening:ljMove.targetValue===0}}
+    // ---- the page beside the cards has the form or the list of servers in sight. The
+    // cards leave out those keys. Who joined from there keeps the ticket without a stub.
+    readonly property bool formSeen:docked&&!!shell.pageOffersRoom
+    readonly property bool listSeen:docked&&!!shell.pageOffersVoice
+    property bool formHere:false
+    function seeForm(){if(!room.online)formHere=formSeen}
+    onFormSeenChanged:seeForm()
+    readonly property bool inside:!!room.online
+    onInsideChanged:seeForm()
+    property real roomKeysOwn:formHere?0:1
+    property real voiceKeysOwn:listSeen?0:1
+    Behavior on roomKeysOwn {enabled:root.cardMotion&&deck.t===1;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on voiceKeysOwn {enabled:root.cardMotion&&deck.t===1;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
     // How somebody is doing, for the lists of names.
     function standing(p){
         const uid=p.roomUid??p.uid
@@ -777,7 +791,7 @@ Item {
                     text:"未加入语音频道";font.bold:true;font.pixelSize:v.titleSize
                 }
                 Marquee {id:lastVisit;x:v.pad;y:v.titleY+v.titleH+7;width:v.inner;visible:!root.online
-                    text:root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
+                    text:root.listSeen?"在右侧选择服务器":root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
                     font.pixelSize:13;color:Theme.dim
                     SequentialAnimation {
                         id:lateText
@@ -838,6 +852,7 @@ Item {
             }
             Btn {
                 objectName:"homeOpenVoice";x:v.pad;y:v.height-54;height:38;quiet:v.quiet
+                opacity:(root.online?1:root.voiceKeysOwn)*(enabled||quiet?1:.46);visible:opacity>0
                 kind:v.guard||!root.online&&!v.waiting?"primary":"normal"
                 width:v.bar?v.bar.button:Math.min(Math.ceil(implicitWidth),Math.max(48,v.inner-(v.guard?46:0)))
                 tip:!root.online&&!v.waiting&&!root.talk.syncOnly?"先连接服务器分配的频道，再从实时列表切换":""
@@ -852,10 +867,10 @@ Item {
                 words:!!v.bar&&v.bar.side===38&&v.bar.need+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=v.inner
                 onLeave:root.leaveAudio()
             }
-            Btn {objectName:"homeServers";visible:!root.online&&voice.profiles.length>0&&!v.waiting;kind:"flat";fill:Theme.bubble
+            Btn {objectName:"homeServers";visible:!root.online&&voice.profiles.length>0&&!v.waiting&&opacity>0;opacity:root.voiceKeysOwn;kind:"flat";fill:Theme.bubble
                 x:v.width-v.pad-width;y:v.height-54;height:38;width:Math.ceil(implicitWidth);text:v.width<221?"服务器":"选择服务器";onClicked:root.chooseVoice()}
             Marquee {
-                visible:v.guard||(!root.online&&!!root.talk.notice&&root.talk.notice!=="已断开"&&!root.talk.busy)
+                visible:v.guard||(!root.online&&!root.listSeen&&!!root.talk.notice&&root.talk.notice!=="已断开"&&!root.talk.busy)
                 x:v.pad;y:v.height-83;width:v.inner;font.pixelSize:13
                 text:v.guard?"频道已变更，已闭麦，请确认当前频道":root.talk.notice||"";color:v.guard?Theme.dangerInk:Theme.dim
             }
@@ -1035,7 +1050,14 @@ Item {
             if(!merged&&root.fusing&&root.foldRoom)return {w:32,h:48,edge:w-44,middle:32,ticket:28}
             if(!merged&&paged)return {w:roomSheet.posterW,h:roomSheet.posterH,edge:edge,middle:48+roomSheet.posterH/2,ticket:deck.roomDock-36}
             const near=form(merged,true),far=form(merged,false),e=root.easeBoth(merged?1-root.tj:root.lr),mix=key=>near[key]+(far[key]-near[key])*e
-            return {w:mix("w"),h:mix("h"),edge:mix("edge"),middle:mix("middle"),ticket:merged?mix("middle")+mix("h")/2+20:deck.roomDock-36}
+            return {w:mix("w"),h:mix("h"),edge:mix("edge"),middle:mix("middle"),ticket:merged?mix("middle")+mix("h")/2+20:seat(far.h,e)}
+        }
+        // Where the ticket is torn: at the foot of the card, or below the ticket that
+        // stands in the middle, with the name and the fields under it.
+        function seat(paper,centred){
+            const own=root.roomKeysOwn,h=deck.roomRest,low=deck.roomDock-36+40*(1-own)
+            const floor=h-20-98*own,high=48+Math.max(0,(floor-120-paper-40*own)*.42)+paper+20
+            return low+(high-low)*centred
         }
         // The two forms of a card in the column. The poster stands at the side,
         // above the chat or in a low card, or in the middle with the names below.
@@ -1274,7 +1296,7 @@ Item {
             webSource:!!root.now?.web||/^https?:/i.test(root.room.mediaPath||"");available:m.allowed;ticketAction:m.actionLabel
             ticketKind:m.heading;ticketName:m.subject;ticketDetail:m.detail
             ticketIcon:m.hasInvite?"film":m.throughVoice?"head":m.method==="web"?"browser":m.method==="interface"||m.method==="tailscale"?"route":"network"
-            inside:root.room.online;showing:m.showing
+            inside:root.room.online;showing:m.showing;offer:root.roomKeysOwn
             art:root.art;filmTitle:m.filmText;sway:printSway;sourceName:root.room.mediaPath||"";pending:m.pending||m.sending;hasInvite:m.hasInvite
             posterWidth:m.printW;posterHeight:m.printH;rightInset:m.printEdge
             posterCenterY:m.printMiddle;ticketCenterY:m.placed("ticket")
@@ -1295,25 +1317,36 @@ Item {
                 opacity:!root.fusing?1:m.joined?0:root.shade
                 // A line may run over the ticket's column where it ends above the ticket.
                 readonly property real above:m.height-62-m.printH
-                function space(end){return root.simple||deck.side&&end<=above?m.inner:m.copyWidth}
+                // 1: the ticket stands in the middle and everything below it.
+                readonly property real mid:deck.side&&!root.simple?root.easeBoth(root.lr):0
+                readonly property real copy:mid>.5?m.inner:m.copyWidth
+                readonly property real foot:m.placed("ticket")-20+40*root.roomKeysOwn+16
+                function space(end){return root.simple||mid>.5||deck.side&&end<=above?m.inner:m.copyWidth}
+                // The old pass falls through the place of the words below the ticket.
+                readonly property real clear:foyer.replacing?1-mid*(1-foyer.ramp(.86,1.57,foyer.replacement)):1
+                function centred(face,text){return m.pad+mid*Math.max(0,(m.inner-root.span(face,text))/2)}
+                function lies(y,below){return y+(below-y)*mid}
                 readonly property real titleH:(titleSize===20?b20:b24).height
                 readonly property int titleSize:deck.side||root.simple?20:24
                 Icon {x:m.pad;y:18;name:"film";size:16;tint:Theme.dim}
-                PageLink {objectName:"homeScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14;text:(m.copyWidth<110?"观影":"同步观影")+root.leads;tip:"打开同步观影";onClicked:root.shell.openPage(2)}
+                PageLink {objectName:"homeScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14;text:(lobby.copy<110?"观影":"同步观影")+root.leads;tip:"打开同步观影";onClicked:root.shell.openPage(2)}
                 Marquee {
-                    x:m.pad;y:m.titleY;height:lobby.titleH;width:lobby.space(y+height);font.bold:true;font.pixelSize:lobby.titleSize
+                    x:lobby.centred(b20,text);y:lobby.lies(m.titleY,lobby.foot);opacity:lobby.clear;height:lobby.titleH;width:Math.min(m.width-m.pad-x,lobby.space(y+height));font.bold:true;font.pixelSize:lobby.titleSize
                     text:m.pending?(m.hasInvite?"正在联系影厅":"正在创建影厅"):"尚未加入影厅"
                 }
                 Txt {
-                    x:m.pad;y:m.titleY+lobby.titleH+7;width:lobby.space(y+f13.height)
-                    color:m.requestError||m.invalid?Theme.dangerInk:Theme.dim;font.pixelSize:m.copyWidth<160?12:13;elide:Text.ElideRight
-                    wrapMode:Text.Wrap;maximumLineCount:Math.max(1,Math.min(2,Math.floor((m.height-108-y)/16)))
-                    text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
+                    x:lobby.centred(f13,text);y:lobby.lies(m.titleY,lobby.foot)+lobby.titleH+7;width:Math.min(m.width-m.pad-x,lobby.space(y+f13.height))
+                    horizontalAlignment:lobby.mid>.5&&root.span(f13,text)>m.inner?Text.AlignHCenter:Text.AlignLeft;opacity:lobby.clear
+                    color:!root.formHere&&(m.requestError||m.invalid)?Theme.dangerInk:Theme.dim;font.pixelSize:lobby.copy<160?12:13;elide:Text.ElideRight
+                    wrapMode:Text.Wrap;maximumLineCount:Math.max(1,Math.min(2,Math.floor((m.height-20-88*root.roomKeysOwn-y)/16)))
+                    text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":root.formHere?"在右侧创建或加入":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
                 }
                 Item {
-                    x:m.pad;y:m.height-104;width:Math.min(m.copyWidth,root.simple?420:310);height:88
+                    x:m.pad;y:m.height-104;height:88
+                    readonly property real narrow:Math.min(m.copyWidth,root.simple?420:310)
+                    width:narrow+(m.inner-narrow)*lobby.mid;visible:opacity>0
                     // The outgoing full-height poster falls through this area.
-                    opacity:foyer.replacing?foyer.ramp(.86,1.57,foyer.replacement):1
+                    opacity:(foyer.replacing?foyer.ramp(.86,1.57,foyer.replacement):1)*root.roomKeysOwn
                     enabled:opacity>.5
                     Btn {
                         id:methodButton;objectName:"homeRoomMethod";width:parent.width
@@ -1340,6 +1373,8 @@ Item {
             // ---- in a room
             Item {
                 id:admitted;anchors.fill:parent;visible:root.room.online
+                // The ticket stands lower than the poster will. It moves up first.
+                opacity:deck.side&&!root.simple&&!root.fusing&&foyer.stage<1?1-root.lr*(1-foyer.ramp(.36,.76,foyer.stage)):1
                 Item {
                     id:roomTop;anchors.fill:parent;enabled:root.mateR<.5||m.joined;opacity:root.shade;visible:!m.covered&&!(m.paged&&!m.joined)
                     Icon {x:m.pad;y:18;name:m.joined?"network":"film";size:16;tint:Theme.dim}

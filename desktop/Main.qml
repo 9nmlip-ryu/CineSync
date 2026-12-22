@@ -249,6 +249,9 @@ ApplicationWindow {
     readonly property string pageChat:compact||settingsShown?"":
         mode===2&&screeningView.item?.chatOpen?"room":
         mode===3&&talk.online&&!voiceShowsMembers?"voice":""
+    // What the page offers already, a card beside it does not offer again.
+    readonly property bool pageOffersRoom:mode===2&&!compact&&!settingsShown&&!!screeningView.item?.showsForm
+    readonly property bool pageOffersVoice:mode===3&&!compact&&!settingsShown&&!talk.online
     readonly property Item flightLayer:cardFlight
     readonly property real homeScroll:homeView.contentY
     readonly property var roomStart:screeningView.item?.roomStart || null

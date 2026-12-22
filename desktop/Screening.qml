@@ -140,6 +140,8 @@ Item {
     // Embedding without a room is its own habit. Joining keeps that picture
     // for this session, without changing the choice made for rooms.
     property bool carried:desk.setting("embedIdle")
+    // The form for joining and creating is in sight.
+    readonly property bool showsForm:!inRoom&&(embedded?current==="connect":stage.mainWidth>0)
     readonly property bool embedded:canEmbed&&(inRoom?saved("embedPlayer")||carried:saved("embedIdle"))
     function toggleEmbed(){
         const on=!embedded
@@ -630,12 +632,12 @@ Item {
                     visible:body.shows("form")&&curtain.opacity<1;enabled:!roomPage.inRoom&&!roomPage.embedded
                     opacity:body.share("form");transform:Translate {x:body.shift("form")}
                     readonly property int headEnd:height<300?46:48
-                    B.Txt {x:18;y:8;height:34;text:"连接";font.pixelSize:B.Theme.textTitle}
+                    B.Txt {id:formTitle;x:18;y:8;height:34;text:"加入或创建房间";font.pixelSize:B.Theme.textTitle;width:Math.min(implicitWidth,parent.width-32)}
                     B.SourceChips {
                         visible:!connectionForm.sourcesBelow&&roomLobby.parent===formPlace
-                        opacity:connectionForm.shown;compact:true;shell:roomPage.shell;playerFound:connectionForm.installedPlayer
+                        opacity:connectionForm.shown;shell:roomPage.shell;playerFound:connectionForm.installedPlayer
                         onCheckPlayer:connectionForm.installedPlayer=desk.playerInstalled()
-                        room:parent.width-96;width:room;x:78;y:parent.headEnd-37
+                        x:formTitle.x+formTitle.width+16;width:Math.max(0,parent.width-x-14);y:parent.headEnd-37
                     }
                 }
                 // Chat when not embedded.

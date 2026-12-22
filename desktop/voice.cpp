@@ -767,7 +767,9 @@ void Voice::dispatch(int type,const QByteArray &data){
             cacheChannels();
             if(!dataOnly){loadChat(-1);addActivity(current(),session,"enter","加入频道");emit textChanged();}
             if(!dataOnly)send(20,num(1,current()));
-            config.setValue("profiles/"+endpoint+"/server",host);config.setValue("profiles/"+endpoint+"/port",port);config.setValue("profiles/"+endpoint+"/name",nick);emit profilesChanged();
+            config.setValue("profiles/"+endpoint+"/server",host);config.setValue("profiles/"+endpoint+"/port",port);config.setValue("profiles/"+endpoint+"/name",nick);
+            // Seconds, only to sort the saved servers by their last use.
+            config.setValue("profiles/"+endpoint+(dataOnly?"/syncUsedAt":"/usedAt"),QDateTime::currentSecsSinceEpoch());emit profilesChanged();
             if(!fromRetry&&!dataOnly){
                 auto policy=settings.value("startup",0).toInt();
                 restoreMic=policy==1||(policy==2&&config.value("lastMic",false).toBool());

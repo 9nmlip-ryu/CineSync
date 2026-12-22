@@ -121,16 +121,37 @@ struct VoiceChecks {
         const bool snapshots=qApp->arguments().contains("--snapshot");
         auto connectForm=[&]{
             CHECK(get("roomMethod")&&get("roomMethod")->property("currentIndex")==5);
-            if(auto tile=get("recentSyncServer")){
-                CHECK(tile->property("server").toMap()["id"]==id);
-                CHECK(tile->property("lastChannel")=="Balcony"&&get("connectSyncCard"));
-                return click("connectSyncCard");
+            CHECK(get("createRoomNow")&&get("createRoomNow")->property("text")=="连接并进入");
+            if(!v.profiles().isEmpty()){
+                CHECK(get("syncServers")->property("profile")==id&&!get("syncHost")&&!get("syncPassword"));
+                CHECK(get("savedSyncChannel")&&get("savedSyncChannel")->property("currentText")=="Balcony");
+                return click("createRoomNow");
             }
             CHECK(get("syncHost")&&get("syncHost")->property("text")==host);
             CHECK(get("syncPort")&&get("syncPort")->property("text")==port);
             CHECK(get("syncNick")&&get("syncNick")->property("text")=="Viewer");
             CHECK(get("rememberSync")&&get("rememberSync")->property("checked").toBool());
-            return click("syncLogin");
+            return click("createRoomNow");
+        };
+        // The list of the field 服务器: an entry by its key.
+        auto choose=[&](QString key){
+            auto box=get("syncServer");CHECK(box&&click("syncServer"));QTest::qWait(260);
+            const auto rows=box->property("entries").toList();
+            for(int i=0;i<rows.size();++i)if(rows[i].toMap()["key"]==key||rows[i].toMap()["text"]==key){
+                for(int k=0;k<9&&box->property("highlightedIndex").toInt()!=i;++k)
+                    QTest::keyClick(win,box->property("highlightedIndex").toInt()<i?Qt::Key_Down:Qt::Key_Up);
+                CHECK(box->property("highlightedIndex")==i);
+                QTest::keyClick(win,Qt::Key_Return);QTest::qWait(260);
+                return true;
+            }
+            return false;
+        };
+        auto serverMenu=[&]{
+            auto box=get("syncServer");CHECK(box&&box->isEnabled());
+            QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,box->mapToScene(box->boundingRect().center()).toPoint());
+            QTest::qWait(210);
+            CHECK(get("编辑")&&get("复制地址")&&get("移除"));
+            return true;
         };
         CHECK(open());
         get("roomMethod")->setProperty("currentIndex",5);
@@ -138,13 +159,18 @@ struct VoiceChecks {
         CHECK(get("syncHost")&&get("syncPort")&&get("syncNick")&&get("syncPassword"));
         get("syncHost")->setProperty("text",host);get("syncPort")->setProperty("text",port);
         get("syncNick")->setProperty("text","Viewer");get("syncPassword")->setProperty("text","fixture-only");
-        CHECK(get("addSyncServer")&&get("temporarySyncServer")&&!get("recentSyncServer"));
+        // The other card stays, whatever the way to connect.
+        CHECK(get("roomInvitation")&&get("joinRoomNow")&&get("syncServer")&&!get("savedSyncChannel"));
         CHECK(click("rememberSync")&&connectForm());
         CHECK(QTest::qWaitFor([&]{return v.pending==pin;},3500));
         QTest::qWait(140);
-        CHECK(server.logins==0&&click("syncLogin"));
+        CHECK(server.logins==0&&get("createRoomNow")->property("text")=="已核对指纹，信任并连接"&&get("cancelCreate"));
+        CHECK(click("createRoomNow"));
         CHECK(QTest::qWaitFor([&]{return desk.room.online();},5000));
         CHECK(server.logins==1&&v.syncOnly()&&v.current()==0&&desk.room.overMumble());
+        // Only the time of the kind of use there was.
+        CHECK(qAbs(v.profiles().first().toMap()["syncUsedAt"].toLongLong()-QDateTime::currentSecsSinceEpoch())<30);
+        CHECK(!v.config.contains("profiles/"+id+"/usedAt")&&v.profiles().first().toMap()["usedAt"]==0);
         v.changeChannel(8);
         CHECK(QTest::qWaitFor([&]{return server.requested==8;},1500));
         server.acknowledge();
@@ -248,7 +274,7 @@ struct VoiceChecks {
             return true;
         }
         CHECK(open());
-        CHECK(get("recentSyncServer")&&get("temporarySyncServer")&&!get("syncHost"));
+        CHECK(get("syncServer")&&get("roomInvitation")&&!get("syncHost"));
         CHECK(!get("joinVoice")&&!get("roomAdvanced"));
         CHECK(connectForm());
         CHECK(QTest::qWaitFor([&]{return server.logins==2&&server.requested==8;},3000));
@@ -263,40 +289,39 @@ struct VoiceChecks {
         // Reusing the ID for a differently named channel must pause. Only
         // a deliberate confirmation replaces the previously saved choice.
         server.renamed=true;
-        CHECK(open()&&get("recentSyncServer"));
-        const auto target=get("recentSyncServer")->mapToScene({32,36}).toPoint();
-        QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,target);
+        CHECK(open()&&click("createRoomNow"));
         CHECK(QTest::qWaitFor([&]{return v.guard&&get("roomStart")&&!get("roomStart")->property("continueSync").toBool();},3500));
         CHECK(server.logins==3&&server.requested<0&&!desk.room.connected()&&v.current()==0);
         CHECK(v.syncPreference({})["channel"].toMap()["id"]==8);
         QTest::qWait(120);
+        CHECK(get("syncLinked")&&get("changeSyncServer")&&get("syncChannel")&&get("createRoomNow")->property("text")=="在当前频道同步");
         CHECK(click("createRoomNow")&&QTest::qWaitFor([&]{return desk.room.online();},4500));
         CHECK(!v.guard&&v.syncPreference({})["channel"].toMap()["id"]==0);
         desk.room.leave();
         CHECK(QTest::qWaitFor([&]{return !v.online();},1000));
-        CHECK(open()&&get("recentSyncServer")&&get("recentSyncServer")->property("lastChannel")=="Lobby");
-        auto tile=get("recentSyncServer");
-        QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,tile->mapToScene(tile->boundingRect().center()).toPoint());
-        QTest::qWait(210);
-        CHECK(get("编辑")&&get("复制地址")&&get("移除")&&click("频道与密码…"));
-        QTest::qWait(200);
-        CHECK(get("savedSyncChannel")&&get("savedSyncChannel")->property("currentText")=="Lobby");
-        CHECK(get("syncPassword")&&get("syncPassword")->property("text").toString().isEmpty());
-        CHECK(get("rememberSync")&&get("rememberSync")->property("checked").toBool());
-        CHECK(click("取消"));QTest::qWait(120);
-        CHECK(click("临时连接…"));QTest::qWait(120);
-        CHECK(get("syncHost")&&get("syncNick")&&get("syncPassword"));
+        CHECK(open()&&get("savedSyncChannel")&&get("savedSyncChannel")->property("currentText")=="Lobby");
+        // The keyboard opens the list. Esc leaves everything as it was.
+        get("syncServer")->forceActiveFocus();QTest::keyClick(win,Qt::Key_Down);QTest::qWait(260);
+        CHECK(get("syncServer")->property("highlightedIndex")==0);
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(260);
+        CHECK(get("syncServers")->property("profile")==id&&win->property("mode")==2);
+        CHECK(choose("临时连接…"));
+        CHECK(get("syncHost")&&get("syncNick")&&get("syncPassword")&&!get("savedSyncChannel"));
         get("syncPassword")->setProperty("text","do-not-reuse");
         CHECK(click("rememberSync"));
         get("syncNick")->forceActiveFocus();
         QTest::keyClick(win,Qt::Key_X);
         CHECK(get("syncPassword")->property("text").toString().isEmpty());
         CHECK(get("rememberSync")&&!get("rememberSync")->property("checked").toBool());
-        CHECK(click("临时连接…"));
+        CHECK(choose(id)&&!get("syncHost")&&get("savedSyncChannel"));
+        // One filled key at a time.
+        CHECK(get("createRoomNow")->property("kind")=="primary"&&get("joinRoomNow")->property("kind")=="outline");
+        get("roomInvitation")->setProperty("text","cinesync://127.0.0.1:1/x");
+        CHECK(get("createRoomNow")->property("kind")=="outline"&&get("joinRoomNow")->property("kind")=="primary");
+        CHECK(QTest::qWaitFor([&]{return get("joinNickname")!=nullptr;},500));
+        get("roomInvitation")->setProperty("text","");QTest::qWait(60);
         // The shared server editor must connect to the sync room, not audio.
-        tile=get("recentSyncServer");CHECK(tile);
-        QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,tile->mapToScene(tile->boundingRect().center()).toPoint());
-        QTest::qWait(200);
+        CHECK(serverMenu());
         QTimer::singleShot(200,&desk,[&]{
             auto box=qobject_cast<QDialog*>(qApp->activeModalWidget());
             if(!box)return;
@@ -312,7 +337,7 @@ struct VoiceChecks {
         CHECK(v.syncPreference(id)["channel"].toMap()["name"]=="Lobby");
         // Add via the same deferred native dialog, without dialing.
         bool saved=false;
-        QTimer::singleShot(200,&desk,[&]{
+        QTimer::singleShot(1000,&desk,[&]{
             auto box=qobject_cast<QDialog*>(qApp->activeModalWidget());
             if(!box)return;
             const auto edits=box->findChildren<QLineEdit*>(QString(),Qt::FindDirectChildrenOnly);
@@ -320,8 +345,11 @@ struct VoiceChecks {
             for(auto *button:box->findChildren<QPushButton*>())if(button->text()=="保存"){saved=true;button->click();return;}
             box->reject();
         });
-        CHECK(click("addSyncServer")&&QTest::qWaitFor([&]{return saved&&v.profiles().size()==2;},2500));
-        CHECK(!v.online()&&!v.socket&&get("syncServerTile"));
+        CHECK(choose("add")&&QTest::qWaitFor([&]{return saved&&v.profiles().size()==2;},2500));
+        CHECK(!v.online()&&!v.socket);QTest::qWait(60);
+        // The new one is chosen, but not connected to.
+        CHECK(get("syncServers")->property("profile")==v.profileKey("studio.invalid",64738));
+        CHECK(choose(id));
         const auto alt="profiles/"+v.profileKey("studio.invalid",64738)+"/";
         v.config.setValue(alt+"title","周末放映室");v.config.setValue(alt+"name","小林");
         v.config.setValue(alt+"syncChannel",QVariantMap{{"name","二号厅"},{"id",3}});
@@ -337,28 +365,33 @@ struct VoiceChecks {
         v.config.setValue("server","studio.invalid");v.config.setValue("port",64738);
         emit v.profilesChanged();
         win->resize(1440,920);QTest::qWait(420);
-        CHECK(get("recentSyncServer")->property("server").toMap()["id"]==id);
-        CHECK(get("syncServerTile")&&get("addSyncServer")&&get("temporarySyncServer"));
+        CHECK(open()&&get("syncServers")->property("profile")==id);
+        // Newest first, those without a time behind them in their old order.
+        const auto k1="profiles/"+v.profileKey("studio3.example",64738)+"/";
+        v.config.setValue(k1+"syncUsedAt",QDateTime::currentSecsSinceEpoch()+60);emit v.profilesChanged();QTest::qWait(60);
+        const auto entries=get("syncServer")->property("entries").toList();
+        CHECK(entries.size()==8&&entries[0].toMap()["text"]=="朋友的客厅"&&entries[1].toMap()["key"]==id);
+        CHECK(entries[0].toMap()["note"]=="今天"&&entries[3].toMap()["note"]==""&&entries[7].toMap()["key"]=="other");
+        CHECK(get("syncServers")->property("profile")==id);
         if(snapshots)CHECK(win->grabWindow().save("sync-cards.png"));
-        tile=get("recentSyncServer");CHECK(tile);
-        QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,tile->mapToScene({215,56}).toPoint());
-        QTest::qWait(220);
-        CHECK(get("编辑")&&get("复制地址")&&get("移除")&&get("频道与密码…"));
+        CHECK(serverMenu());
         if(snapshots)CHECK(win->grabWindow().save("sync-menu.png"));
-        CHECK(get("编辑")->mapToScene({0,0}).x()>=tile->mapToScene({0,0}).x());
-        CHECK(click("频道与密码…"));QTest::qWait(230);
-        CHECK(get("savedSyncChannel")&&get("rememberSync")&&get("rememberSync")->property("checked").toBool());
-        if(snapshots)CHECK(win->grabWindow().save("saved-sync.png"));
-        CHECK(click("取消"));QTest::qWait(160);
-        win->resize(790,560);QTest::qWait(360);
-        CHECK(get("recentSyncServer")->width()>250&&get("recentSyncServer")->mapToScene({0,0}).y()<win->height());
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(200);
+        auto both=[&](const char *what){
+            auto join=get("joinRoomNow"),make=get("createRoomNow"),form=get("roomLobby");
+            if(!join||!make||!form)return false;
+            const auto view=form->mapRectToScene(form->boundingRect());
+            const auto a=join->mapRectToScene(join->boundingRect()),b=make->mapRectToScene(make->boundingRect());
+            qInfo()<<"Room form"<<what<<win->size()<<view<<a<<b;
+            return a.width()>=60&&b.width()>=150&&view.adjusted(-1,-1,1,1).contains(a)&&view.adjusted(-1,-1,1,1).contains(b);
+        };
+        CHECK(both("wide"));
+        for(const auto size:{QSize(1000,700),QSize(900,600),QSize(820,520)}){win->resize(size);QTest::qWait(360);CHECK(both("small"));}
         if(snapshots)CHECK(win->grabWindow().save("sync-narrow.png"));
         win->resize(1440,920);QTest::qWait(320);
-        auto other=get("syncServerTile");CHECK(other);
-        const auto profile=other->property("server").toMap();
-        CHECK(profile["id"]!=id);
-        const auto point=other->mapToScene({40,40}).toPoint();
-        QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,point);QTest::qWait(180);
+        const auto profile=QVariantMap{{"id",v.profileKey("studio1.example",64738)}};
+        CHECK(choose(profile["id"].toString())&&get("syncServers")->property("profile")==profile["id"]);
+        CHECK(serverMenu());
         // This action is deferred. Confirm only inside the isolated test process.
         QTimer::singleShot(100,&desk,[] {
             if(auto box=qobject_cast<QMessageBox*>(qApp->activeModalWidget()))
@@ -366,10 +399,11 @@ struct VoiceChecks {
         });
         CHECK(click("移除")&&QTest::qWaitFor([&]{return v.profiles().size()==5;},2500));
         CHECK(!v.config.contains("profiles/"+profile["id"].toString()+"/server"));
-        CHECK(v.syncPreference({})["id"]==id);
+        CHECK(v.syncPreference({})["id"]==id);QTest::qWait(60);
+        CHECK(get("syncServers")->property("profile")==id);
         for(int mode=0;mode<5;++mode){
             get("roomMethod")->setProperty("currentIndex",mode);QTest::qWait(70);
-            CHECK(!get("syncServers")&&get("roomInvitation")&&get("roomAdvanced")&&get("createRoomNow"));
+            CHECK(!get("syncServers")&&get("roomInvitation")&&get("roomAdvanced")&&get("createRoomNow")&&both("way"));
         }
         CHECK(QMetaObject::invokeMethod(win,"resizePanel"));QTest::qWait(400);
         CHECK(QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(true))));
@@ -377,9 +411,9 @@ struct VoiceChecks {
         bool popup=false;
         for(auto window:qApp->allWindows())if(window->objectName()=="connectionWindow"&&window->isVisible()){
             auto pop=qobject_cast<QQuickWindow*>(window);CHECK(pop);
-            auto top=findVisible(pop->contentItem(),"recentSyncServer");
-            CHECK(top&&top->width()>240&&top->mapToScene({0,0}).y()+top->height()<=pop->height());
-            CHECK(findVisible(pop->contentItem(),"addSyncServer")&&findVisible(pop->contentItem(),"temporarySyncServer"));
+            auto field=findVisible(pop->contentItem(),"syncServer"),go=findVisible(pop->contentItem(),"createRoomNow");
+            CHECK(field&&field->width()>180&&go&&go->mapToScene({0,0}).y()+go->height()<=pop->height());
+            CHECK(findVisible(pop->contentItem(),"savedSyncChannel")&&go->property("text")=="连接并进入");
             if(snapshots)CHECK(pop->grabWindow().save("sync-mini.png"));
             pop->close();popup=true;
         }
@@ -1216,12 +1250,26 @@ struct VoiceChecks {
         const auto end=servers->property("contentHeight").toReal()-servers->height();
         CHECK(end>2*servers->height()&&serverArea("recentServer"));
         servers->setProperty("contentY",end);QTest::qWait(180);
-        CHECK(serverArea("addVoiceServer")&&serverArea("temporaryServer"));
+        CHECK(serverArea("addVoiceServer")&&serverArea("temporaryConnection"));
         snapshot("voice-long-bottom");
         servers->setProperty("contentY",0.0);
         for(const auto &key:extra)v.config.remove(key);
         emit v.profilesChanged();QTest::qWait(150);
         CHECK(serverArea("recentServer"));
+        // One server, one line. The one used last leads, and only when the page opens.
+        const auto lines=[&]{QStringList list;for(const auto &id:get("voiceStart")->property("rows").toList())list<<v.config.value("profiles/"+id.toString()+"/server").toString();return list;};
+        CHECK(lines().size()==3&&lines().first()=="voice1.example");
+        CHECK(get("recentServer")->height()==62&&get("serverTile")->height()==62);
+        v.config.setValue("profiles/"+v.profileKey("voice2.example",64738)+"/usedAt",QDateTime::currentSecsSinceEpoch()-86400*3);
+        emit v.profilesChanged();QTest::qWait(80);
+        CHECK(lines().first()=="voice1.example"&&findVisible(win->contentItem(),"3 天前"));
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));QTest::qWait(300);
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));QTest::qWait(400);
+        CHECK(lines().first()=="voice2.example"&&lines()[1]=="voice1.example");
+        QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("temporaryConnection")));QTest::qWait(250);
+        CHECK(get("temporaryServer")&&get("temporaryHost")&&get("temporaryConnect"));
+        QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("temporaryConnection")));QTest::qWait(250);
+        CHECK(!get("temporaryServer"));
         qInfo()<<"PASS long server list, top, add and temporary connection reachable";
         win->resize(1280,760);QTest::qWait(280);
         // Start in sync-only mode without ever reporting an online audio session.

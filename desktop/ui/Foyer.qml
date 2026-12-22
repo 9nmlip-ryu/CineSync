@@ -15,6 +15,7 @@ Item {
     property bool available: true
     property string ticketAction: pending ? "取消加入" : hasInvite ? "加入影厅" : "创建影厅"
     property bool hasInvite: false
+    property real offer: 1             // 0: the page beside has the key, the ticket has no stub
     // Display strings only. Never print the invitation or its credentials.
     property string ticketKind: hasInvite ? "邀请" : "自动选择"
     property string ticketIcon: hasInvite ? "film" : "network"
@@ -455,7 +456,7 @@ Item {
                 property color paper: Theme.card
                 property color ivory: foyer.ivory
                 property color edge: foyer.passLine
-                property real unfold: foyer.fold
+                property real unfold: Math.max(foyer.fold,1-foyer.offer)
                 property real turn: foyer.peel
                 onAccentChanged: requestPaint()
                 onPaperChanged: requestPaint()
@@ -481,7 +482,7 @@ Item {
                     for(let j=1;j<=35;++j)c.lineTo(132-lip-(132-2*lip)*j/35,bottom-(j%2)*1.1*turn*(1-unfold))
                     c.quadraticCurveTo(1+notch,edgeY+k,1,edgeY);c.lineTo(1,12);c.quadraticCurveTo(1,1,12,1)
                     c.closePath();c.fill();c.stroke()
-                    c.strokeStyle=Qt.alpha(accent,.65*(1-turn));c.lineWidth=1.5
+                    c.strokeStyle=Qt.alpha(accent,.65*(1-turn)*(1-unfold));c.lineWidth=1.5
                     c.setLineDash([4,5]);c.beginPath();c.moveTo(14,197);c.lineTo(118,197);c.stroke()
                     c.restore()
                 }
@@ -673,9 +674,9 @@ Item {
         transformOrigin: Item.TopRight
         rotation: -12*foyer.tearPeel+foyer.tumble(foyer.tearFall)
         opacity: foyer.stubAlone?1-foyer.ramp(.52,.695,foyer.tear):
-            foyer.retiring?0:foyer.ticketOpacity*(1-foyer.ramp(.52,.695,foyer.stage))
+            foyer.retiring?0:foyer.offer*foyer.ticketOpacity*(1-foyer.ramp(.52,.695,foyer.stage))
         visible: opacity>0
-        enabled: !foyer.inside&&foyer.available&&!foyer.replacing&&foyer.stage<.01
+        enabled: !foyer.inside&&foyer.offer===1&&foyer.available&&!foyer.replacing&&foyer.stage<.01
         Accessible.description: [foyer.ticketKind,foyer.ticketName,foyer.ticketDetail].filter(Boolean).join(" · ")
         kind: "primary";text: foyer.ticketAction
         pixels: width<100&&text.length>4?11:width<100?13:14
