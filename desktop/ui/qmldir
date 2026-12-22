@@ -73,7 +73,11 @@ CardKeys 1.0 CardKeys.qml
 CardMelt 1.0 CardMelt.qml
 RingKey 1.0 RingKey.qml
 RoomTalk 1.0 RoomTalk.qml
+NewsDesk 1.0 NewsDesk.qml
+MessageNote 1.0 MessageNote.qml
 AimKey 1.0 AimKey.qml
+NewsDesk 1.0 NewsDesk.qml
+MessageNote 1.0 MessageNote.qml
 HallChat 1.0 HallChat.qml
 CardBar 1.0 CardBar.qml
 CardChat 1.0 CardChat.qml

@@ -602,9 +602,46 @@ struct VoiceChecks {
         CHECK(sent(-1)==(QStringList{"只给频道","回答频道"})&&sent(2).size()==1);
         CHECK(!v.replyTo("不该发出",line,"Yuki · 在吗")&&sent(2).size()==1);
         v.privateChat(-1);
+        // ---- a message nobody is looking at. In the column it comes and goes.
+        CHECK(click("voiceTalkKey"));QTest::qWait(500);
+        CHECK(shown()==0&&!get("messageNote"));
+        v.post("Yuki","悄悄话",2);QTest::qWait(400);
+        CHECK(v.unread.value(2)==1&&!get("messageNote"));        // private ones never show up
+        v.post("小九","自己说的",-1,{},true);QTest::qWait(400);
+        CHECK(!get("messageNote"));
+        v.post("Yuki","周六还有人吗",-1);
+        CHECK(QTest::qWaitFor([&]{return get("messageNote")&&get("messageNote")->opacity()>.99;},1500));
+        CHECK(get("messageNote")->property("said").toMap()["text"]=="周六还有人吗");
+        QTest::qWait(350);
+        CHECK(click("messageNote")&&QTest::qWaitFor([&]{return shown()==1&&!get("messageNote")&&!v.unread.value(-1);},2000));
+        // Folded, the second line of the bar says it.
+        CHECK(click("foldVoiceCard"));QTest::qWait(600);
+        v.post("Yuki","还在吗",-1);QTest::qWait(300);
+        CHECK(!get("messageNote")&&get("voiceCardBar")&&get("voiceCardBar")->property("note")=="Yuki：还在吗");
+        CHECK(click("voiceCardBar"));QTest::qWait(600);
+        CHECK(shown()==1&&!v.unread.value(-1));
+        // The home page keeps it until it is read, and opens the chat of the voice page.
+        CHECK(page(4));QTest::qWait(900);
+        v.post("Yuki","第一条",-1);v.post("Yuki","第二条",-1);QTest::qWait(6600);
+        CHECK(get("voiceNote")&&get("messageNote")&&get("messageNote")->property("said").toMap()["text"]=="第二条");
+        CHECK(get("voiceNote")->property("rest")=="还有 1 条");
+        CHECK(click("messageNote"));QTest::qWait(900);
+        CHECK(win->property("mode")==3&&shown()==1&&!v.unread.value(-1)&&!get("messageNote"));
+        // With the column folded it comes from the rail, but not on the watch page.
+        CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0))));QTest::qWait(500);
+        v.post("Yuki","卡片还在",-1);QTest::qWait(300);
+        CHECK(shown()==1&&!v.unread.value(-1)&&!get("messageNote")); // the card beside the settings shows it
+        win->setProperty("foldedByUser",true);QTest::qWait(500);
+        v.post("Yuki","在设置页",-1);QTest::qWait(500);
+        CHECK(get("railNote")&&get("messageNote"));
+        CHECK(QMetaObject::invokeMethod(win,"closePreferences"));QTest::qWait(500);
+        CHECK(QTest::qWaitFor([&]{return !v.unread.value(-1)&&!get("messageNote");},1500));
+        CHECK(page(2));QTest::qWait(900);
+        v.post("Yuki","别盖住电影",-1);QTest::qWait(500);
+        CHECK(!get("messageNote")&&v.unread.value(-1)==1);
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());
-        qInfo()<<"PASS one chat at a time, drafts by conversation, channel text never in a private chat";
+        qInfo()<<"PASS one chat at a time, drafts by conversation, channel text never in a private chat, notes for what nobody sees";
         return true;
     }
     static bool voiceLayers(const QString &path,bool snapshots){

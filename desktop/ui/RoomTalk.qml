@@ -20,6 +20,7 @@ Item {
     // Whoever shows the messages in the foreground sets this.
     property bool reading:false
     property int unread:0
+    signal came(var row)             // a new one that nobody has seen
     function submitLine(){
         if(!chatDraft.trim()||!screening.sendLine(chatDraft,replyLine,replyQuote,interactive&&options.danmaku&&floatLine))return false
         chatDraft="";replyLine="";replyQuote=""
@@ -33,6 +34,6 @@ Item {
     onChatKeyChanged:{chatDraft="";replyLine="";replyQuote="";unread=0}
     Connections {
         target:screening
-        function onLiveLine(msg){if(line.reading)line.unread=0;else if(!msg.mine)line.unread++}
+        function onLiveLine(msg){if(line.reading)line.unread=0;else if(!msg.mine){line.unread++;line.came(msg)}}
     }
 }

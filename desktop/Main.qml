@@ -216,9 +216,29 @@ ApplicationWindow {
         id:roomLine
         reading:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide||win.active&&homeView.showsRoomChat
     }
+    // Something new in a conversation that nobody is looking at.
+    readonly property alias news:newsDesk
+    B.NewsDesk {
+        id:newsDesk;line:roomLine;talk:win.talk
+        // On the home page and in the column the cards say it. With the column folded
+        // it comes from the rail, but never over the picture of the watch page.
+        onArrived:key=>{if(!win.compact&&!win.theaterOnly&&!win.homeActive&&(!win.channelsShown||win.cardsUnseen)&&(win.mode!==2||win.settingsShown)){railNote.spoken=key==="voice";railNote.start()}}
+    }
+    // Opens a conversation where that costs least: on the watch page beside the film,
+    // in a card of the column, and only then on the page it belongs to.
+    function openTalk(key){
+        const spoken=key==="voice"
+        if(mode===2&&!settingsShown&&!compact&&room.online&&screeningView.item?.showTalk(spoken))return
+        if(!homeActive&&channelsShown&&!cardsUnseen&&homeView.showTalk(key))return
+        if(settingsShown)closePreferences()
+        if(spoken){voice.privateChat(-1);openPage(3);Qt.callLater(()=>voiceView.item?.showChat())}
+        else {openPage(2);Qt.callLater(()=>screeningView.item?.showTalk(false))}
+    }
     readonly property bool readsChannel:!!screeningView.item?.readingVoice||win.active&&homeView.showsChannelChat
-    onReadsChannelChanged:voice.readingChannel(readsChannel)
-    readonly property bool cardReadsVoice:win.active&&homeView.showsVoiceChat
+    // Later, not at once: it changes what the cards are bound to.
+    onReadsChannelChanged:Qt.callLater(()=>voice.readingChannel(win.readsChannel))
+    readonly property bool readsVoice:win.active&&homeView.showsVoiceChat||!!voiceView.item?.readingNow
+    onReadsVoiceChanged:Qt.callLater(()=>voice.reading(win.readsVoice))
     // Which conversation the page itself shows. The cards leave that one out.
     readonly property string pageChat:compact||settingsShown?"":
         mode===2&&screeningView.item?.chatOpen?"room":
@@ -819,6 +839,13 @@ ApplicationWindow {
         id:nav;objectName:"navRail";z:5
         shell:win;x:viewTransition.railEdge-width;y:61;height:parent.height-61
         width:win.viewChanging?78:win.navSize;visible:viewTransition.railEdge>0
+    }
+    B.MessageNote {
+        id:railNote;objectName:"railNote";z:12;news:win.news;keys:["voice","room"];motion:!win.motionReduced
+        property bool spoken:true
+        allowed:!win.compact&&!win.homeActive&&!win.theaterOnly&&(win.mode!==2||win.settingsShown)
+        x:nav.x+nav.width+8;y:nav.y+nav.placeOf(spoken?3:2);width:280
+        onOpened:key=>{stop();win.openTalk(key)}
     }
     // Clip a full-width column behind the rail. The workspace shares this
     // moving edge at every frame, including when a gesture reverses.

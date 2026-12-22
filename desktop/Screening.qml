@@ -89,6 +89,21 @@ Item {
     readonly property bool chatOpen:chatMode&&inRoom
     readonly property var chatNow:embedded?panelChat:mainChat
     property var panelChat:null
+    // Shows the chat with the room or the voice channel. The panel may still have to open.
+    property var turnTo:null
+    function showTalk(spoken){
+        if(!inRoom)return false
+        turnTo=spoken
+        if(managing)managing=false
+        if(!chatMode)pick("chat")
+        Qt.callLater(turnChat)
+        return true
+    }
+    function turnChat(){
+        if(turnTo===null||!chatOpen||!chatNow)return
+        chatNow.voiceSide=turnTo;turnTo=null
+    }
+    onChatNowChanged:turnChat()
     readonly property bool voiceSide:chatOpen&&!!chatNow?.aimed
     readonly property bool readingVoice:readingChat&&voiceSide
     Binding {target:ownLine;property:"reading";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}

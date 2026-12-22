@@ -11,10 +11,11 @@ Item {
         objectName:"voicePagePicker"
         shell:page.shell||({talk:page.stateInfo,room:screening.info})
     }
-    // The card in the column may show the same conversation on another page.
-    readonly property bool readingNow:visible&&enabled&&Window.active||!!shell?.cardReadsVoice
-    onReadingNowChanged:voice.reading(readingNow)
-    Component.onCompleted:voice.reading(readingNow)
+    readonly property bool readingNow:visible&&enabled&&Window.active
+    // The window reports it together with the card that may show the same conversation.
+    function report(){if(!shell)voice.reading(readingNow)}
+    onReadingNowChanged:report()
+    Component.onCompleted:Qt.callLater(report)
     // Conversations shown as tabs: the channel, read-only offline messages,
     // then private chats with people here or with unread messages.
     readonly property var audience:[{name:stateInfo.room||"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
@@ -25,6 +26,7 @@ Item {
     readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
     // 成员 shows member cards with per-member volume; 聊天 the text chat. Remembered.
     property bool cards:desk.setting("voiceCards")
+    function showChat(){cards=false;desk.preference("voiceCards",false)}
     property string memberView:desk.preferenceText("layout/memberView")||"auto"
     readonly property var here:{
         if(!stateInfo.online)return []

@@ -62,6 +62,8 @@ Rectangle {
     }
     // Clicking the entry of the page already shown folds or unfolds the
     // channel column, like an activity bar.
+    // Where the entry of a connection stands.
+    function placeOf(page){return core.y+Math.max(0,shell.railCore.indexOf(page))*step}
     function go(page){
         if(page===shell.mode&&!shell.settingsShown){shell.toggleChannels();return}
         shell.openPage(page)
@@ -221,7 +223,7 @@ Rectangle {
                 }
                 tint:live?Theme.green:selected?Theme.accent:Theme.dim
                 selected:bar.shell.mode===page&&!bar.shell.settingsShown
-                count:chat&&!selected?(bar.shell.talk.unread||0):0
+                count:chat?bar.shell.talk.online?bar.shell.talk.unread||0:0:bar.shell.roomTalk?.unread||0
                 showTip:!bar.shell.channelsFolded||(!live&&tight)
                 onHoveredChanged:if(live){if(hovered)card.offer(destination);else card.later(destination)}
                 onLiveChanged:if(!live&&card.page===page)card.close()

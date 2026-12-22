@@ -269,6 +269,45 @@ Item {
         desk.preference(habit+"TalkOff"+which,!open)
     }
     function turnAim(){jointVoice=!jointVoice;desk.preference(habit+"JointVoice",jointVoice)}
+    // Opens the chat of a card, if there is one that can show this conversation.
+    function showTalk(key){
+        const spoken=key==="voice"
+        if(merged){
+            if(!canTalkJ||spoken&&pageChat==="voice")return false
+            if(jointVoice!==spoken)turnAim()
+            if(!chatJ)turnTalk("Joint")
+            return true
+        }
+        const which=spoken?"Voice":"Room"
+        if(spoken?!canTalkV:!canTalkR)return false
+        if(spoken)voice.privateChat(-1)
+        if(spoken?!chatV:!chatR)turnTalk(which)
+        return true
+    }
+    // ---- a message in a conversation that is not in sight. The home page keeps it on
+    // the card. In the column it slides over the head of its card, a folded card says
+    // it in its second line.
+    readonly property var news:shell.news??null
+    readonly property bool notes:!!news&&!shell.compact&&!simple
+    property var barWords:({})
+    function barNote(key){
+        const one=barWords[key]
+        return one&&news?.of(one.key).count?one.who+"："+one.text:""
+    }
+    Timer {id:barStay;interval:6000;onTriggered:root.barWords=({})}
+    Connections {
+        target:root.news
+        function onArrived(key){
+            if(!root.notes||!root.docked||!deck.visible)return
+            const spoken=key==="voice"
+            if(root.merged?root.foldJoint:spoken?root.foldVoice:root.foldRoom){
+                const next=Object.assign({},root.barWords)
+                next[root.merged?"joint":spoken?"voice":"room"]=root.news.of(key).last
+                root.barWords=next;barStay.restart()
+            }else if(root.merged||!spoken)filmNote.start()
+            else voiceNote.start()
+        }
+    }
     readonly property bool talkSeen:deck.visible&&!settingsCover
     readonly property bool settingsCover:!!shell.settingsShown&&!shell.compact&&!docked
     readonly property bool showsRoomChat:talkSeen&&(merged?chatJ&&!aimVoice:chatR)
@@ -655,9 +694,12 @@ Item {
         readonly property string crowd:people.length+" 人在线"
         // Beside a short name on a wide card, else on a row of its own.
         readonly property bool wide:!brief&&!root.simple&&root.online&&inner>=600&&
-            root.span(b24,root.talk.room||"")+47+root.facesWidth(Math.min(8,people.length),crowd)<=inner
+            root.span(b24,root.talk.room||"")+47+294+root.facesWidth(Math.min(8,people.length),crowd)<=inner
         readonly property bool named:brief&&root.online&&!root.simple&&!!crew.fit
-        readonly property int faces:root.simple?0:root.facesThatFit(people.length,wide?inner*.45:inner,crowd)
+        // Room for a message at the right of the name and the portraits, or left of them.
+        readonly property bool noted:voiceNote.on&&!brief
+        readonly property real noteW:Math.max(74,Math.min(270,inner-172))
+        readonly property int faces:root.simple?0:root.facesThatFit(people.length,wide?inner*.45:inner-(noted?noteW+14:0),crowd)
         readonly property real facesW:root.facesWidth(faces,crowd)
         readonly property var bar:root.online&&!guard?root.voiceKeys(inner):null
         readonly property bool quiet:root.merged||root.seam>=.12
@@ -712,7 +754,7 @@ Item {
                 }
                 ChannelPicker {
                     id:channelButton;visible:root.online&&!root.fusing;shell:root.shell;pixels:v.titleSize;x:v.pad;y:v.titleY
-                    height:v.titleH;width:Math.min(implicitWidth,v.inner-(v.wide?v.facesW+24:v.named?root.span(f12,v.crowd)+14:0))
+                    height:v.titleH;width:Math.min(implicitWidth,v.inner-(v.wide?v.facesW+24:v.named?root.span(f12,v.crowd)+14:0)-(v.noted&&!voiceNote.pill?v.noteW+(v.wide?24:14):0))
                 }
                 Faces {
                     id:speakers;stage:v;shown:!root.simple&&root.seam<1&&(root.online||linger.running);visible:shown&&!v.named
@@ -823,8 +865,16 @@ Item {
         CardBar {
             objectName:"voiceCardBar";anchors.fill:parent;bare:root.melting;visible:deck.side&&folded>0;folded:root.fv
             talk:root.talk;room:root.room;time:root.time;speaker:deck.speaker;tone:deck.tone
-            note:root.besideVoice&&root.shell.voiceShowsMembers!==false?root.lastWords:""
+            note:root.barNote("voice")||(root.besideVoice&&root.shell.voiceShowsMembers!==false?root.lastWords:"");noteInk:root.barNote("voice")?Theme.accent:Theme.dim
             onUnfold:root.foldCard("Voice",false)
+        }
+        MessageNote {
+            id:voiceNote;objectName:"voiceNote";z:5;news:root.news;keys:["voice"];sticky:!deck.side;motion:root.cardMotion
+            allowed:root.notes&&root.online&&!root.merged&&!v.guard&&!(root.docked&&root.foldVoice);opacity:deck.turned*root.shade;named:false
+            pill:!deck.side&&v.noteW<150
+            x:deck.side?8:v.wide?v.width-v.pad-v.facesW-24-width:v.width-v.pad-width;y:deck.side?8:pill?v.titleY+v.titleH+4:v.wide?44:50
+            width:deck.side?v.width-16:v.noteW
+            onOpened:key=>{stop();root.shell.openTalk(key)}
         }
         Grip {objectName:"homeDivider";pair:-1}
     }
@@ -979,7 +1029,8 @@ Item {
         readonly property int titleSize:tall?22:deck.side||root.simple?18:copyWidth<260?20:24
         readonly property int titleY:deck.side||root.simple?48:54
         readonly property var plan:arrange(root.fusing||shifting?frame(joined,beside>.5):
-            {joined,tall,width,pad,inner,copy:copyWidth,foot:printMiddle+printH/2,beside:beside>.5,chat:joined?root.chatJ:root.chatR})
+            {joined,tall,width,pad,inner,copy:copyWidth,foot:printMiddle+printH/2,beside:beside>.5,chat:joined?root.chatJ:root.chatR,
+            note:noted&&!noteLow&&!homeNames?noteW:0,low:noted&&noteLow})
         // The measures of a card at rest, two or one. On the way everything is laid
         // out for one of them and never for something in between.
         function frame(one,near){
@@ -1028,7 +1079,9 @@ Item {
             return out
         }
         function arrange(k){
-            const have=root.simple?0:Math.min(8,members.length),space=k.copy
+            const have=root.simple?0:Math.min(8,members.length)
+            // On the home page a message stands at the right, or below in a narrow card.
+            const aside=k.note||0,space=k.copy-(aside?aside+14:0),whole=k.copy
             const pad=k.pad,inner=k.inner
             const size=k.tall?22:deck.side||root.simple?18:k.copy<260?20:24
             const label=members.length+(deck.side||space<240?" 人":" 人在厅")
@@ -1084,14 +1137,32 @@ Item {
                 return out
             }
             const group=n=>count(n,label)+14+wide,tag=episode?root.span(f12,episode)+24:0
-            const roomy=wideIn(k.copy)
+            if(k.joined&&!root.simple){
+                const names=named(whole),left=names?whole-crewWide(whole)-24:space,y=titleY+row+7
+                out.title=headline(pad,titleY,size,left,1,0,1)
+                if(names){out.label="";out.faces=0;out.facesX=pad;out.facesY=y;out.ask=full;out.askX=pad;out.askY=y-1;return out}
+                const ask=aside?"":full,most=left-14-inviteW(ask)
+                out.faces=root.facesThatFit(have,most,label);out.facesX=pad;out.facesY=y
+                out.ask=ask;out.askX=pad+count(out.faces,label)+14;out.askY=y-1
+                return out
+            }
+            const roomy=wideIn(whole)
+            if(!roomy&&(aside||k.low)){
+                // The title keeps its lines, the invitation only its sign.
+                const twice=!root.simple&&deck.pageH>=300&&root.span(root.titleFace(size),filmText)+tag>whole
+                out.title=headline(pad,titleY,twice?20:size,space,twice?2:1,twice?27:0,twice?2:1)
+                const y=twice?titleY+(out.title.count-1)*27+b20.height+6:titleY+row+7
+                out.faces=root.facesThatFit(have,space-44,label);out.facesX=pad;out.facesY=y
+                out.ask="";out.askX=pad+count(out.faces,label)+14;out.askY=y-1
+                return out
+            }
             let n=have
-            while(n>2&&group(n)>(roomy?space*.45:space))n--
-            const free=space-(roomy?group(n)+28:0)
+            while(n>2&&group(n)>(roomy?whole*.45:space))n--
+            const free=whole-(roomy?group(n)+28+(aside?aside+24:0):0)
             const two=!k.joined&&!roomy&&!root.simple&&deck.pageH>=300&&root.span(root.titleFace(size),filmText)+tag>free
             out.title=headline(pad,titleY,two?20:size,free,two?2:1,two?27:0,two?2:1)
             if(roomy){
-                out.faces=n;out.facesX=pad+space-group(n);out.facesY=titleY+(row-28)/2
+                out.faces=n;out.facesX=pad+whole-group(n);out.facesY=titleY+(row-28)/2
                 out.ask=full;out.askX=out.facesX+count(n,label)+14;out.askY=out.facesY-1
                 return out
             }
@@ -1101,9 +1172,21 @@ Item {
             out.askX=one?pad+count(n,label)+14:pad;out.askY=one?y-1:y+36
             return out
         }
-        readonly property bool wideRow:wideIn(root.fusing&&!deck.side?frame(true,true).copy:copyWidth)
+        // The merged card of the home page: the names at the right, the wave beside them.
+        function named(copy){return !deck.side&&!root.simple&&copy>=640}
+        function crewWide(copy){return Math.max(250,Math.min(360,Math.round(copy*.34)))}
+        // Laid out for the card at rest, while two become one.
+        readonly property real homeCopy:root.fusing&&!deck.side?frame(true,true).copy:copyWidth
+        readonly property bool homeNames:joined&&named(homeCopy)
+        // A message on the home page.
+        readonly property bool noted:filmNote.on&&!deck.side
+        readonly property bool noteLow:!joined&&copyWidth<440
+        readonly property real noteW:joined?homeNames?crewWide(homeCopy):Math.max(170,Math.min(300,copyWidth-214)):
+            noteLow?Math.min(copyWidth,270):Math.max(220,Math.min(270,copyWidth-210))
+        readonly property real noteTop:!noteLow?joined?46:50:plan.facesY+35
+        readonly property real noteRoom:noteLow?height-105-noteTop:66
         function wideIn(space){return !deck.side&&!root.simple&&space>=600&&
-            root.span(b24,filmText)+(episode?root.span(f12,episode)+24:0)+28+root.facesWidth(Math.min(8,members.length),members.length+" 人在厅")+14+
+            root.span(b24,filmText)+(episode?root.span(f12,episode)+24:0)+28+294+root.facesWidth(Math.min(8,members.length),members.length+" 人在厅")+14+
             inviteW(root.room.mumble?"频道邀请":"邀请码 ··"+(root.room.inviteMark||""))<=space}
         // ---- names below the poster, then the wave and the bar; or bar, wave and chat
         readonly property var nearForm:form(joined,true)
@@ -1127,7 +1210,7 @@ Item {
         // Without a list of names the wave only fits between the portraits and the times.
         readonly property real waveShare:root.levelJ===2?1:(1-talking)*Math.max(0,Math.min(1,(lineBottom-lineTop-14)/16))
         Foyer {
-            id:foyer;anchors.fill:parent;visible:!root.simple;wall:root.melting?1-root.ramp(0,.25,root.seam)+root.ramp(.72,1,root.seam):1;calm:deck.side&&root.room.online?1-m.besideMove:0;active:root.cardMotion&&root.showRoom
+            id:foyer;anchors.fill:parent;visible:!root.simple;wall:root.melting?1-root.ramp(0,.25,root.seam)+root.ramp(.72,1,root.seam):1;calm:!root.room.online?0:deck.side?1-m.besideMove:Theme.day&&m.homeNames?.62:0;active:root.cardMotion&&root.showRoom
             webSource:!!root.now?.web||/^https?:/i.test(root.room.mediaPath||"");available:m.allowed;ticketAction:m.actionLabel
             ticketKind:m.heading;ticketName:m.subject;ticketDetail:m.detail
             ticketIcon:m.hasInvite?"film":m.throughVoice?"head":m.method==="web"?"browser":m.method==="interface"||m.method==="tailscale"?"route":"network"
@@ -1255,6 +1338,16 @@ Item {
                         }
                         Txt {id:visitorCount;objectName:"cardVisitors";x:filmFaces.used;height:28;font.pixelSize:13;text:m.plan.label
                             opacity:deck.side?1-foyer.ramp(0,.35,m.unfold):1}
+                    }
+                    // On a wide home page everybody has a name, below a message if there is one.
+                    CrewList {
+                        id:homeCrew;objectName:"homeCrew";visible:m.homeNames;limit:24
+                        readonly property real from:46+(m.noted?82:0)
+                        width:m.crewWide(m.homeCopy);x:m.pad+m.copyWidth-width
+                        y:from+Math.max(0,(m.height-112-from-tall)/2);room:m.homeNames?m.height-112-from:0
+                        Behavior on y {enabled:root.cardMotion&&m.homeNames&&!root.fusing;NumberAnimation {duration:300;easing.type:Easing.OutCubic}}
+                        talk:root.talk;motion:root.cardMotion
+                        people:root.merged&&!deck.side?m.members.map(p=>Theme.roomIdentity(p,root.room,root.talk)):[]
                     }
                     CrewList {
                         id:roomCrew;objectName:"roomCardCrew";visible:deck.side&&!root.simple&&m.unfold>0
@@ -1547,6 +1640,13 @@ Item {
             objectName:"foldRoomCard";visible:deck.side&&root.foldable&&!m.covered;opacity:root.shade;x:m.joined?parent.width-m.pad-54:parent.width-31;y:13;width:26;height:26
             symbol:"down";rotation:180;size:15;ink:Theme.dim;tip:"折叠卡片";onClicked:root.foldCard(root.merged?"Joint":"Room",true)
         }
+        MessageNote {
+            id:filmNote;objectName:"filmNote";z:5;news:root.news;keys:root.merged?["voice","room"]:["room"];sticky:!deck.side;motion:root.cardMotion
+            allowed:root.notes&&!!root.room.online&&!root.fusing&&!(root.docked&&(root.merged?root.foldJoint:root.foldRoom));opacity:deck.turned*root.shade;visible:deck.side||m.noteRoom>=34
+            pill:!deck.side&&m.noteRoom<66
+            x:deck.side?8:m.noteLow?m.pad:m.pad+m.copyWidth-width;y:deck.side?8:m.noteTop;width:deck.side?m.width-16:pill?Math.min(m.noteW,150):m.noteW
+            onOpened:key=>{stop();root.shell.openTalk(key)}
+        }
         TalkKey {
             objectName:"roomTalkKey";visible:deck.side&&(m.joined?root.canTalkJ:root.canTalkR)&&!m.covered;opacity:root.shade
             x:m.joined?parent.width-m.pad-80:parent.width-57;open:m.joined?root.chatJ:root.chatR
@@ -1556,8 +1656,9 @@ Item {
             objectName:"roomCardBar";anchors.fill:parent;visible:deck.side&&folded>0;folded:m.joined?root.fj:root.fr;bare:root.melting;shade:root.shade
             movie:true;both:m.joined;talk:root.talk;room:root.room;time:root.time;art:root.art;film:m.filmText+(m.episode?"  "+m.episode:"")
             speaker:deck.speaker;tone:deck.tone;timeless:root.besideRoom
-            note:!root.besideRoom||m.joined?"":root.lagging.length?root.lagging[0].name+" "+root.lagging[0].text+(root.lagging.length>1?"，另有 "+(root.lagging.length-1)+" 人":""):m.members.length+" 人已对齐"
-            noteInk:root.lagging.length?syncState.amber:Theme.green
+            readonly property string words:root.barNote(m.joined?"joint":"room")
+            note:words?words:!root.besideRoom||m.joined?"":root.lagging.length?root.lagging[0].name+" "+root.lagging[0].text+(root.lagging.length>1?"，另有 "+(root.lagging.length-1)+" 人":""):m.members.length+" 人已对齐"
+            noteInk:words?Theme.accent:root.lagging.length?syncState.amber:Theme.green
             onUnfold:root.foldCard(root.merged?"Joint":"Room",false)
         }
         Grip {pair:-1;start:true}
@@ -1572,7 +1673,9 @@ Item {
         // Where the line rests: on the page, in the column, alone and merged.
         readonly property real way:foyer.ramp(.3,.7,deck.t)
         function between(a,b){return a+(b-a)*way}
-        readonly property bool roomyFilm:m.wideRow
+        // On a wide home page the merged line leaves the right side to the names.
+        readonly property real names:m.homeNames?m.crewWide(m.homeCopy)+16:0
+        taper:names?110*unison:0
         property real rows:v.named?crew.rows:0
         Behavior on rows {enabled:root.cardMotion&&root.docked&&deck.t===1;NumberAnimation{duration:180;easing.type:Easing.OutCubic}}
         readonly property real dockTop:rows?88+36*rows:112
@@ -1580,10 +1683,10 @@ Item {
         readonly property real pageIdle:v.height*.5+14+(root.online&&!root.simple&&!v.wide?8:0)
         readonly property real idleY:between(pageIdle,root.online&&!root.simple?(dockTop+dockFoot)/2:v.height*.5+14)
         readonly property real idleH:between(Math.min(136,v.height*.44),Math.min(136,v.height*.44,root.online?Math.max(30,dockFoot-dockTop):136))
-        readonly property real pageTop:roomyFilm?92:128
+        readonly property real pageTop:128
         readonly property real centre:between((pageTop+m.height-108)/2,m.lineY)
-        readonly property real joinedH:between(Math.min(roomyFilm?84:64,m.height-102-pageTop),m.lineH)
-        width:Math.max(0,v.width+(deck.width-v.width-between(m.printW+m.printEdge,0))*unison)
+        readonly property real joinedH:between(Math.min(64,m.height-102-pageTop),m.lineH)
+        width:Math.max(0,v.width+(deck.width-v.width-between(m.printW+m.printEdge+names,0))*unison)
         height:idleH*(1-unison)+joinedH*unison
         y:idleY*(1-unison)+centre*unison-height/2
         z:unison>.42?2:0
@@ -1632,7 +1735,7 @@ Item {
         x:fromX+(deck.width-root.padding(deck.width)-13-fromX)*way-width/2
         y:fromY+(26-fromY)*way-height/2
         opacity:presence*(1-root.ramp(0,.2,deck.flying?Math.min(deck.t,1-deck.t):0))
-        visible:opacity>0&&root.showVoice&&root.showRoom&&!(deck.side&&root.seam===1&&root.fj>0)
+        visible:opacity>0&&root.showVoice&&root.showRoom&&!(deck.side&&root.seam===1&&(root.fj>0||filmNote.on))
         enabled:root.mergeable
         onClicked:root.joinOrPart()
     }
