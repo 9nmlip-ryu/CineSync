@@ -484,10 +484,15 @@ void Library::downloadSettings(int id){
             disk->setCurrentIndex(disk->findData(transfer_policy::defaultDiskThreads));upnp->setChecked(false);natpmp->setChecked(false);
         });
     }
-    body.addWidget(buttons);connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    body.addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&d,[&]{
+        if(quitting||draining){d.reject();return;}
+        if(id||setMediaRoot(root->text(),prefs.value("sort/watch").toString()))d.accept();
+        else {root->setFocus();root->selectAll();}
+    });
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     if(!d.exec()||quitting||draining)return;
     if(!id){
-        if(!setMediaRoot(root->text(),prefs.value("sort/watch").toString()))return;
         prefs.setValue("bt/fileChoice",filesPolicy.currentIndex());
         prefs.setValue("bt/keepVersions",similarPolicy.currentIndex()==1);
         prefs.setValue("down",down->value());prefs.setValue("up",up->value());
@@ -554,9 +559,48 @@ int downloadRule(const QListWidget *list){
     }
     return all?1:mainOnly?2:0;
 }
+bool Library::hasDownloadSpace(int id,qint64 total)const{
+    if(total<=0)return true; // metadata is still pending
+    const auto current=tasks.value(id);
+    QStorageInfo disk(current["path"].toString());
+    auto free=disk.bytesAvailable();
+    if(!disk.isValid()||!disk.isReady()||free<0)return false;
+    free-=prefs.value("sort/reserve",0).toLongLong()*1024*1024*1024;
+    for(int other:workers.keys()){
+        if(other==id)continue;
+        const auto job=tasks.value(other);
+        if(QStorageInfo(job["path"].toString()).rootPath()!=disk.rootPath())continue;
+        const auto reserved=workers.value(other)->property("spaceBudget").toLongLong();
+        const auto remaining=qMax<qint64>(0,qMax(job["size"].toInteger(),reserved)-qMax<qint64>(0,job["received"].toInteger()));
+        if(remaining>free)return false;
+        free-=remaining;
+    }
+    const auto written=qBound<qint64>(0,current["received"].toInteger(),total);
+    return total-written<=free;
+}
 void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     if(quitting||workers.value(id)!=owner||!owner||owner->property("stopping").toBool())return;
     QPointer<QProcess> process=workers[id];
+    auto start=[&](const QJsonArray &chosen){
+        if(!process||workers.value(id)!=process||process->property("stopping").toBool())return false;
+        qint64 total=0;
+        QSet<int> picks;
+        for(auto item:chosen)picks.insert(item.toInt());
+        for(const auto &v:files){
+            const auto f=v.toList();
+            if(!picks.contains(f.value(0).toInt()))continue;
+            const auto part=f.value(2).toLongLong();
+            if(part<0||part>std::numeric_limits<qint64>::max()-total){total=-1;break;}
+            total+=part;
+        }
+        if(total<0||!hasDownloadSpace(id,total)){
+            process->setProperty("spaceBlocked",true);
+            stopJob(id);notify("下载已暂停，请检查目标盘可用空间及预留容量后继续");return false;
+        }
+        process->setProperty("spaceBudget",total);
+        tasks[id]["selected"]=chosen;saveJob(id);
+        process->write(line({{"selected",chosen}}));return true;
+    };
     if(tasks[id].contains("episodeKey")&&!tasks[id]["manualFiles"].toBool()){
         auto selected=Tracker::safeSelection(files,tasks[id]["episodeKey"].toString().section('/',1).toInt());
         if(tasks[id]["episodeKey"].toString().endsWith("/upgrade")){
@@ -569,14 +613,11 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
             tasks[id]["manualFiles"]=true;
             saveJob(id);stopJob(id);return;
         }
-        tasks[id]["selected"]=selected;saveJob(id);
-        process->write(line({{"selected",selected}}));return;
+        start(selected);return;
     }
     if(!tasks[id]["manualFiles"].toBool()&&files.size()==1&&files.first().toList().size()==3){
         QJsonArray selected{files.first().toList().first().toInt()};
-        tasks[id]["selected"]=selected;
-        saveJob(id);
-        process->write(line({{"selected",selected}}));
+        start(selected);
         return;
     }
     const bool manual=tasks[id]["manualFiles"].toBool();
@@ -590,8 +631,7 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
             if(policy==1||extraVideoKind(f[1].toString()).isEmpty())chosen.append(f[0].toInt());
         }
         if(valid&&!chosen.isEmpty()){
-            tasks[id]["selected"]=chosen;saveJob(id);
-            process->write(line({{"selected",chosen}}));return;
+            start(chosen);return;
         }
     }
     QDialog dlg;
@@ -624,10 +664,9 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     }
     if (!process || workers.value(id)!=process || process->property("stopping").toBool()) return;
     if (selected.isEmpty()) { stopJob(id); return; }
+    if(!start(selected))return;
     if(!manual&&remember.isChecked()&&downloadRule(list))prefs.setValue("bt/fileChoice",downloadRule(list));
-    tasks[id]["selected"]=selected;
-    saveJob(id);
-    process->write(line({{"selected",selected}}));
+
 }
 void Library::readJob(int id) {
     auto p=workers.value(id);
@@ -855,7 +894,8 @@ void Library::launchJob(int id){
         }
         if(p->property("unresponsive").toBool()||(code&&!p->property("stopping").toBool())||(draining&&code))
             transferAlerts.insert(id);
-        if(j["manualFiles"].toBool()&&!j.contains("selected"))j["state"]="已暂停 · 继续时请选择下载文件";
+        if(p->property("spaceBlocked").toBool())j["state"]="已暂停 · 请检查磁盘空间和预留容量";
+        else if(j["manualFiles"].toBool()&&!j.contains("selected"))j["state"]="已暂停 · 继续时请选择下载文件";
         else if(p->property("unresponsive").toBool())j["state"]="下载进程未响应，已暂停，可重试";
         else if(code&&p->property("stopping").toBool())j["state"]="已停止 · 继续时将校验进度";
         else if (!code && j["complete"].toBool()) {
@@ -874,6 +914,11 @@ void Library::launchJob(int id){
     connect(p,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError err){
         if (err==QProcess::FailedToStart) finish(1);
     });
+    if(!j["complete"].toBool()&&j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger())){
+        p->setProperty("spaceBlocked",true);
+        p->setProperty("stopping",true);
+        finish(0);return;
+    }
     auto config=j;
     // Older queues may have serialized missing optional fields as JSON null.
     // Let the worker use its own defaults for these fields on resume.

@@ -1,3 +1,4 @@
+#include "version.h"
 #ifdef __APPLE__
 #include <QCoreApplication>
 #include <QPermission>
@@ -212,7 +213,7 @@ QVariantMap Voice::info()const{
             {"listenCount",me.listening.size()},{"listeners",listeners.value(current())},{"unread",badge},{"channelBadge",unread.value(-1)},{"html",html},{"trial",bool(trial)},
             {"tcpOnly",!settings.value("udp",true).toBool()||config.value("profiles/"+endpoint+"/tcp").toBool()},
             {"online",online()&&!dataOnly},{"connected",online()},{"syncOnly",dataOnly},
-            {"demo",previewing},{"title",title.isEmpty()?host:title},{"all",all},{"passwordNeeded",passwordNeeded},{"identityRejected",identityRejected},{"retrying",retry.isActive()},{"busy",bool(socket)||retry.isActive()},{"host",host},{"port",port},{"nick",nick},
+            {"demo",previewing},{"title",title.isEmpty()?host:title},{"all",all},{"passwordNeeded",passwordNeeded},{"identityRejected",identityRejected},{"exhausted",exhausted},{"retrying",retry.isActive()},{"busy",bool(socket)||retry.isActive()},{"host",host},{"port",port},{"nick",nick},
             {"guard",guard},{"confirmedChannel",confirmedChannel},{"canReturnChannel",canReturnChannel()},
             {"udp",net.active},{"rtt",net.active?net.ping:tunnelPing.ms},{"jitter",jitterMs(net)},
             {"gain",settings.value("gain",100)},{"volume",settings.value("volume",100)},{"peer",peerId},{"session",session},
@@ -238,8 +239,10 @@ void Voice::retryPassword(QString password){
     dial(host,port,nick,password);
 }
 void Voice::retryNow(){
-    if(!retry.isActive())return;
-    retry.start(0);
+    if(exhausted&&!socket&&!online()){
+        failures=0;exhausted=false;restoreMic=false;
+    }else if(!retry.isActive())return;
+    retry.start(0);emit changed();
 }
 void Voice::enter(const QString &server,int p,const QString &name,const QString &password){
     dataOnly=false;
@@ -396,7 +399,7 @@ void Voice::stop(const QString &s){
     if(trial)testInput(false);
     duckPreview.stop();duckUntil=0;unread.clear();samples.clear();upLate=0;lastNetwork=-2000;
     link.setGate(VoiceLink::closed);link.reset(false);tunnelPing={};tunnelCount=upGood=upLost=0;
-    identityRejected=passwordNeeded=false;retry.stop();clock.stop();++ticket;++generation;
+    exhausted=identityRejected=passwordNeeded=false;retry.stop();clock.stop();++ticket;++generation;
     level=0;emit meter();peerId=-1;guard=false;html=false;imageBytes=131072;messageBytes=5000;
     if(socket){auto old=socket.data();socket.clear();old->disconnect(this);old->abort();old->deleteLater();}
     if(audioThread.isRunning())QMetaObject::invokeMethod(&sound,&VoiceAudio::close,Qt::BlockingQueuedConnection);
@@ -407,12 +410,17 @@ void Voice::stop(const QString &s){
     emit changed();emit textChanged();
 }
 void Voice::lost(QString why){
-    bool again=!dataOnly&&(online()||fromRetry)&&settings.value("reconnect",true).toBool()&&failures<6;
+    const bool dropped=!dataOnly&&(online()||fromRetry);
+    bool again=dropped&&settings.value("reconnect",true).toBool()&&failures<6;
     if(online()){retryGuard=guard;restoreMic=mic&&!deaf&&!guard&&!voiceTarget;}
     stop(why);
     if(again){
         int ms=qMin(30000,1000<<++failures);
         retry.start(ms);notice=QString("语音连接中断，%1 秒后重试（%2/6）").arg(ms/1000).arg(failures);emit changed();
+    }else if(dropped){
+        exhausted=true;restoreMic=false;
+        notice=failures>=6?"语音重连未成功，请检查网络后重试":"语音连接已断开";
+        emit changed();
     }
 }
 void Voice::leave(){protectedPass.clear();restoreMic=false;fromRetry=false;dataOnly=false;stop("已断开");}
@@ -456,7 +464,7 @@ QString Voice::summary()const{
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
     const auto net=link.stats();
-    return QString("CineSync v1.5.0 · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("CineSync v" CINESYNC_VERSION " · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),net.active?"UDP":"TCP",ms(tunnelPing.ms),ms(net.ping),line("up"),line("down"))
         .arg(net.sentUdp).arg(net.sent-net.sentUdp).arg(net.received).arg(tunnelCount).arg(net.switches).arg(net.history.mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(jitterMs(net))+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
@@ -621,6 +629,7 @@ void Voice::post(const QString &name,const QString &text,int peer,QString image,
     QVariantMap row{{"lineId",shared?line:ChatLog::token()},{"shared",shared},{"mine",mine},{"name",name},
         {"actor",mine?chatActor(session):actor},{"body",text.left(4096)},{"peer",peer},{"image",image},
         {"reference",reference},{"quote",quote.left(140)}};
+    if(!saveChat)row["sessionOnly"]=true;
     ChatLog::stamp(row);chat<<row;
     ChatLog::store(chatPath(peer),row);
     int bytes=0;for(auto &r:chat)bytes+=r.toMap()["image"].toString().size();

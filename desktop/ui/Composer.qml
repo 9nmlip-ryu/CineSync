@@ -20,6 +20,11 @@ Rectangle {
     property alias input:entry
     readonly property bool disconnected:!!room&&!room.inRoom
     readonly property bool hasText:!!entry.text.trim()
+    readonly property int limit:channel?1000:500
+    readonly property int bytesLeft:!channel&&hasText&&screening.info.mumble?
+        screening.messageBudget(entry.text,room?.replyLine||"",excerpt,!!room?.floatLine):1000
+    readonly property bool tooLong:entry.length>limit||bytesLeft<0
+    property bool unsent:false
     readonly property bool images:channel||!screening.info.mumble
     signal submitted()
     implicitHeight:Math.max(40,Math.min(88,entry.contentHeight)+14)+quoteBar.height
@@ -31,22 +36,30 @@ Rectangle {
         else {refId="";quote=""}
     }
     function send(){
-        if(!hasText||disconnected||entry.inputMethodComposing)return
+        if(!hasText||tooLong||disconnected||entry.inputMethodComposing)return
         if(room)room.chatDraft=entry.text
         const ok=channel?(refId?voice.replyTo(entry.text,refId,quote):voice.submit(entry.text,channelOnly)):
             room?room.submitLine():screening.sendLine(entry.text)
         if(!ok){
-            if(feed)feed.failed={body:entry.text,ref:room?room.replyLine:refId,quote:excerpt,fly:room?.floatLine??false}
-            else return
+            if(feed)feed.failed={body:entry.text}
+            unsent=true;entry.forceActiveFocus();return
         }
+        if(feed)feed.failed=null
         cancelQuote()
         if(room)room.chatDraft=""
         entry.clear();entry.forceActiveFocus()
         if(feed){feed.follow=true;feed.positionViewAtEnd()}
         if(ok)submitted()
     }
+    function discardFailed(){
+        if(feed)feed.failed=null
+        if(!unsent)return
+        cancelQuote();entry.clear()
+        if(room)room.chatDraft=""
+    }
     function showHistory(){if(feed)feed.searchHistory()}
     Component.onCompleted:{
+        registerSearch()
         if(feed)feed.composer=box
         if(room)entry.text=room.chatDraft
     }
@@ -65,7 +78,19 @@ Rectangle {
         Txt {x:8;height:34;width:parent.width-48;text:"↪  "+box.excerpt;color:Theme.accent}
         Btn {anchors.right:parent.right;height:32;symbol:"close";onClicked:box.cancelQuote()}
     }
-    Shortcut {sequence:"Ctrl+F";context:Qt.WindowShortcut;enabled:box.visible&&box.enabled&&!!box.feed;onActivated:box.showHistory()}
+    readonly property var hostWindow:Window.window
+    property var searchHost:null
+    function registerSearch(){
+        if(searchHost&&searchHost!==hostWindow)searchHost.registerSearch(box,false)
+        searchHost=hostWindow&&typeof hostWindow.registerSearch==="function"?hostWindow:null
+        if(searchHost)searchHost.registerSearch(box,!!feed&&visible&&enabled)
+    }
+    onFeedChanged:registerSearch()
+    onHostWindowChanged:registerSearch()
+    onVisibleChanged:registerSearch()
+    onEnabledChanged:registerSearch()
+    Component.onDestruction:if(searchHost)searchHost.registerSearch(box,false)
+    Shortcut {sequence:"Ctrl+F";enabled:!box.searchHost&&box.visible&&box.enabled&&!!box.feed;onActivated:box.showHistory()}
     EmojiGrid {
         id:ordinary;view:box.feed
         onSelected:m=>{entry.insert(entry.cursorPosition,m);entry.forceActiveFocus()}
@@ -122,8 +147,8 @@ Rectangle {
                 placeholderText:box.disconnected?"已断开，正在重连…":box.danmaku?(box.room.floatLine?"发消息，同时飘过画面":"发消息"):box.placeholder
                 onTextChanged:{
                     if(inputMethodComposing)return
-                    const limit=box.channel?1000:500
-                    if(length>limit)remove(limit,length)
+                    if(box.feed)box.feed.failed=null
+                    box.unsent=false
                     if(box.room&&activeFocus&&box.room.chatDraft!==text)box.room.chatDraft=text
                 }
                 onCursorRectangleChanged:{
@@ -147,9 +172,16 @@ Rectangle {
             }
         }
         Btn {visible:box.emoji;implicitWidth:29;text:"🍿";tip:"互动表情";onClicked:interactMenu.present(box.width,box.feed.height)}
+        Txt {
+            visible:box.tooLong||(box.unsent&&!box.feed)||box.bytesLeft<100
+            color:box.tooLong||box.unsent?Theme.dangerInk:Theme.dim
+            font.pixelSize:12
+            text:entry.length>box.limit?("超出 "+(entry.length-box.limit)+" 字"):box.bytesLeft<0?("超出 "+(-box.bytesLeft)+" B"):
+                box.unsent?"未发出，请重试":("剩余 "+box.bytesLeft+" B")
+        }
         Btn {implicitWidth:29;symbol:"chatSmile";tip:"插入表情";onClicked:ordinary.present(box.width,box.feed.height)}
         Btn {
-            implicitWidth:30;visible:box.images||box.hasText;enabled:!box.disconnected
+            implicitWidth:30;visible:box.images||box.hasText;enabled:!box.disconnected&&!box.tooLong
             symbol:box.hasText?"send":"image";size:20;ink:box.hasText?Theme.accent:Theme.dim
             tip:box.hasText?"发送":"发送图片"
             onSymbolChanged:if(!Theme.still)swap.restart()

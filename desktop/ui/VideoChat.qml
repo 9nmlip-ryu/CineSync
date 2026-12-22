@@ -25,12 +25,11 @@ Item {
     readonly property bool trace:usable&&!button&&awake.running
     property var lanes:[]
     property int count:0
-    property var activeMarks:({})
     function clear(which){
         const list=Array.from(canvas.children)
         for(const v of list)if(which===undefined||v.isMark===which){v.visible=false;v.destroy()}
         if(which!==true){lanes=[];waiting=[]}
-        if(which!==false){activeMarks={};places={};nextPlace=0}
+        if(which!==false){places={};nextPlace=0}
     }
     HandlePosition {
         id:pos;w:hud.area.w||0;h:hud.area.h||0;top:hud.area.top||0;bottom:hud.area.bottom||0
@@ -161,37 +160,26 @@ Item {
         }
     }
     function reaction(mark,name,actor){
+        // Give every event its own flight. Reuse columns, never the previous emoji.
+        const columns=Math.max(1,Math.min(4,Math.floor((canvas.width-16)/markWidth)))
         const key="@"+actor
-        if(places[key]===undefined)places[key]=nextPlace++%8
-        const old=activeMarks[key]
-        if(old&&!old.ending&&old.mark===mark){old.repeatMark();return}
-        if(old){
-            delete activeMarks[key]
-            old.detach(key)
+        if(places[key]===undefined)places[key]=nextPlace++
+        const slot=places[key]%columns
+        let offset=0
+        for(let i=canvas.children.length-1;i>=0;--i){
+            const other=canvas.children[i]
+            if(other.isMark&&other.visible&&other.slot===slot)
+                offset=other.makeRoom(offset)
         }
-        const alike=[]
-        for(const id in activeMarks)if(!activeMarks[id].ending&&activeMarks[id].mark===mark)alike.push(id)
-        if(alike.length>=2){
-            const group=activeMarks[alike[0]]
-            for(const id of alike){
-                const other=activeMarks[id]
-                if(other!==group){
-                    group.copies+=other.copies;other.retire()
-                    activeMarks[id]=group
-                }
-            }
-            activeMarks[key]=group
-            group.people=alike.concat([key]);group.repeatMark();return
-        }
-        const item=face.createObject(canvas,{mark:mark,who:name,slot:places[key],people:[key]})
-        if(item){activeMarks[key]=item;count++;item.start()}
+        const item=face.createObject(canvas,{mark:mark,who:name,slot:slot})
+        if(item){count++;item.start()}
     }
+    readonly property real markSize:Math.max(28,Math.min(48,canvas.height*.055))
+    readonly property real markWidth:Math.max(56,markSize*1.6)
     Component {id:face
         FloatingMark {
-            onEnded:markItem=>{
-                for(const id in hud.activeMarks)if(hud.activeMarks[id]===markItem)delete hud.activeMarks[id]
-                markItem.destroy()
-            }
+            size:hud.markSize;width:hud.markWidth
+            id:flightItem;onEnded:flightItem.destroy()
             Component.onDestruction:if(hud)hud.count=Math.max(0,hud.count-1)
         }
     }

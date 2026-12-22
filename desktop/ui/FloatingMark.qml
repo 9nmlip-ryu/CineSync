@@ -5,54 +5,39 @@ Item {
     required property string who
     required property string mark
     required property int slot
-    required property var people
-    property int copies:1
-    readonly property bool group:people.length>=3
-    readonly property real size:Math.max(28,Math.min(48,parent.height*.055))
-    readonly property real col:Math.max(46,size*1.35)
-    readonly property real anchorX:parent.width-26-col*(4-slot%4)
-    readonly property real anchorY:parent.height*(slot>=4?.56:.70)
-    property real startY:Theme.still?0:20
-    property real drift:0
-    property real gone:0
+    required property real size
+    readonly property real baseY:parent.height*.78-height
+    readonly property real drift:flight*Math.min(parent.height*.40,size*6)
+    property real flight:0
+    property real lift:0
     property real action:1
-    property real pulse:0
-    property bool ending:false
-    signal ended(var markItem)
-    width:col;height:size+20
-    x:anchorX-(mark==="🍅"?(1-action)*38:0)
-    y:anchorY+startY-drift-gone
-    opacity:Theme.still?1:Math.max(0,1-startY/20-gone/22)
+    property real entry:Theme.still?1:0
+    property real fade:1
+    signal ended()
+    height:size+20
+    x:parent.width-14-width*(slot+1)-(mark==="🍅"?(1-action)*38:0)
+    y:baseY-drift-lift
+    opacity:entry*fade
     function start(){
-        expiry.restart()
-        if(!Theme.still){rise.start();move.start();play()}
+        expiry.start()
+        if(!Theme.still){entryMotion.start();move.start();action=0;effect.start()}
     }
-    function play(){
-        if(mark==="🍿"&&copies!==1&&copies%3!==0)return
-        action=0;effect.restart()
+    // If several clicks arrive together, only push earlier flights far enough
+    // to keep their names clear. Empty space is filled by normal upward motion.
+    function makeRoom(below){
+        const offset=Math.max(drift+lift,below+height+5)
+        if(offset>baseY){visible=false;ended();return offset}
+        lift=offset-drift
+        return offset
     }
-    function repeatMark(){
-        ++copies;expiry.restart()
-        if(!Theme.still){pulse=1;beat.restart();play()}
-    }
-    function detach(key){
-        people=people.filter(k=>k!==key)
-        if(!people.length)retire()
-    }
-    function retire(){
-        if(ending)return
-        ending=true;expiry.stop();exit.duration=Theme.still?0:160;exit.restart()
-    }
-    Timer {id:expiry;interval:2200;onTriggered:{face.ending=true;exit.start()}}
-    NumberAnimation {id:rise;target:face;property:"startY";to:0;duration:230;easing.type:Easing.OutCubic}
-    NumberAnimation {id:move;target:face;property:"drift";to:34;duration:2600;easing.type:Easing.OutCubic}
+    Behavior on lift {NumberAnimation{duration:Theme.still?0:185;easing.type:Easing.OutCubic}}
+    Timer {id:expiry;interval:2200;onTriggered:exit.start()}
+    NumberAnimation {id:entryMotion;target:face;property:"entry";to:1;duration:180;easing.type:Easing.OutCubic}
+    NumberAnimation {id:move;target:face;property:"flight";to:1;duration:2620}
     NumberAnimation {id:effect;target:face;property:"action";to:1;duration:face.mark==="🍅"?480:620}
-    NumberAnimation {id:beat;target:face;property:"pulse";to:0;duration:Theme.motion;easing.type:Easing.OutCubic}
-    NumberAnimation {id:exit;target:face;property:"gone";to:22;duration:Theme.still?0:420;easing.type:Easing.InCubic;onFinished:face.ended(face)}
+    NumberAnimation {id:exit;target:face;property:"fade";to:0;duration:Theme.still?0:420;easing.type:Easing.InCubic;onFinished:face.ended()}
     Item {
         width:parent.width;height:parent.height
-        scale:face.group?1.35:1
-        Behavior on scale {NumberAnimation{duration:Theme.still?0:230;easing.type:Easing.OutCubic}}
         Txt {
             id:icon
             readonly property real t:face.action
@@ -62,7 +47,7 @@ Item {
             text:face.mark;font.pixelSize:face.size
             y:face.mark==="😭"?4*wave:face.mark==="🍅"?-20*Math.sin(t*Math.PI):0
             rotation:face.mark==="😂"?9*wave:0
-            scale:1-face.startY*.02+(face.copies>1?face.pulse*.18:0)+
+            scale:.6+.4*face.entry+
                 (face.mark==="👏"||face.mark==="❤️"?(face.mark==="👏"?.16:.14)*Math.abs(Math.sin(2*Math.PI*t)):
                 face.mark==="😮"?.2*Math.sin(t*Math.PI):0)
             transform:Scale {origin.y:icon.height;yScale:face.mark==="🍅"?1-.2*Math.max(0,1-Math.abs(icon.t-.84)*7):1}
@@ -76,7 +61,6 @@ Item {
                 y:face.size*.25-Math.sin(face.action*Math.PI)*(16+index*4)
             }
         }
-        Txt {visible:face.copies>1;anchors.right:parent.right;y:-4;text:"×"+face.copies;font.bold:true;color:"white";style:Text.Outline;styleColor:"black";scale:1+face.pulse*.35}
     }
-    Txt {width:parent.width;y:face.size*(face.group?1.35:1)+8;text:face.people.length>1?face.people.length+" 人":face.who;horizontalAlignment:Text.AlignHCenter;font.pixelSize:12;color:"white";style:Text.Outline;styleColor:"black"}
+    Txt {width:parent.width;y:face.size+8;text:face.who;horizontalAlignment:Text.AlignHCenter;font.pixelSize:12;color:"white";style:Text.Outline;styleColor:"black"}
 }

@@ -1,8 +1,8 @@
 # 桌面端构建指南
 
-v1.5.0 面向 Windows x64。macOS 暂停维护，历史构建请使用 [Mac v1.0.0 对应的源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)。下方的 macOS 步骤供维护历史版本参考。
+v1.5.1 面向 Windows x64。macOS 暂停维护，历史构建请使用 [Mac v1.0.0 对应的源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)。下方的 macOS 步骤供维护历史版本参考。
 
-## macOS 15 及以上版本
+## 历史构建参考 · macOS 15 及以上版本
 
 在相应架构的 Mac 上准备 Xcode 命令行工具、Homebrew、CMake、Ninja、pkg-config、Python 3 与 OpenSSL 3。Apple 芯片使用 Homebrew 的下载依赖；Intel 机器上 `mac-intel.sh` 将经 SHA-256 核验的依赖编译到当前用户目录。自动构建配置见 [macOS 工作流](.github/workflows/mac.yml)。
 

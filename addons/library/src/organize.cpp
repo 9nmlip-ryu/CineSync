@@ -204,7 +204,7 @@ QVariantMap Library::decorate(QVariantMap row) const{
     if(display.isEmpty())display=row["nfoName"].toString();
     if(display.isEmpty())display=prefs.value(wk+"zh",prefs.value(prior+"zh")).toString();
     if(display.isEmpty())display=row["autoDisplay"].toString();
-    if(display.isEmpty())display=localizedName(title,Titles::aliases());
+    if(display.isEmpty())display=builtinLocalizedName(title);
     row["displayTitle"]=display.isEmpty()?series:display;
     // The shelf can localize a label without changing the work, its alias
     // index, the original filename or a user-selected spelling.
@@ -298,22 +298,29 @@ void Library::organizeSettings(){
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
     auto preview=buttons->addButton("保存并预览已有资源",QDialogButtonBox::ActionRole);
     form.addRow(buttons);
-    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QString watch;
+    const auto oldWatch=prefs.value("sort/watch").toString();
+    auto validate=[&](int code){
+        watch=QDir::fromNativeSeparators(directories["watch"]->text().trimmed());
+        for(auto it=directories.begin();it!=directories.end();++it){
+            auto path=QDir::fromNativeSeparators(it.value()->text().trimmed());
+            const QFileInfo info(path);
+            if(path.isEmpty())continue;
+            if(!info.isAbsolute()||!info.isDir()||!info.isReadable()||(it.key()!="watch"&&!info.isWritable())){
+                QMessageBox::warning(&dialog,"无法保存","请指定可访问的绝对目录 "+path);
+                it.value()->setFocus();it.value()->selectAll();return;
+            }
+            if(it.key()!="watch"&&!watch.isEmpty()&&(watch.compare(path,Qt::CaseInsensitive)==0||inside(path,watch))){
+                QMessageBox::warning(&dialog,"无法保存","整理目标不能位于监控源目录内");
+                it.value()->setFocus();return;
+            }
+        }
+        if(setMediaRoot(directories["default"]->text(),watch))dialog.done(code);
+    };
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{validate(1);});
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-    connect(preview,&QPushButton::clicked,&dialog,[&]{dialog.done(2);});
+    connect(preview,&QPushButton::clicked,&dialog,[&]{validate(2);});
     auto result=dialog.exec();if(!result)return;
-    auto watch=QDir::fromNativeSeparators(directories["watch"]->text().trimmed());
-    auto oldWatch=prefs.value("sort/watch").toString();
-    for(auto it=directories.begin();it!=directories.end();++it){
-        auto path=QDir::fromNativeSeparators(it.value()->text().trimmed());
-        if(!path.isEmpty()&&(!QDir::isAbsolutePath(path)||!QFileInfo(path).isDir())){
-            QMessageBox::warning(nullptr,"无法保存","请指定有效的绝对目录 "+path);return;
-        }
-        if(it.key()!="watch"&&!watch.isEmpty()&&(watch.compare(path,Qt::CaseInsensitive)==0||inside(path,watch))){
-            QMessageBox::warning(nullptr,"无法保存","整理目标不能位于监控源目录内");return;
-        }
-    }
-    if(!setMediaRoot(directories["default"]->text(),watch))return;
     filingAttempts.clear();
     directories.remove("default");
     for(auto it=directories.begin();it!=directories.end();++it)
@@ -483,6 +490,11 @@ void Library::startHistory(){
         }
         auto note=result.isEmpty()?(j.allowCopy?QString("整理完成"):taskLabel(j.mode)+"完成"):result;
         QFile log(home+"/filing.log");
+        if(log.size()>2*1024*1024){
+            const auto target=log.fileName();
+            QFile::remove(target+".previous");
+            if(log.rename(target+".previous"))log.setFileName(target);
+        }
         if(log.open(QIODevice::WriteOnly|QIODevice::Append))log.write((QDateTime::currentDateTime().toString(Qt::ISODate)+" "+note+" "+j.source+" → "+j.target+"\n").toUtf8());
         filingNote=note+"   ·   "+QFileInfo(j.source).fileName();
         prefs.sync();notify(filingNote);nextFiling();

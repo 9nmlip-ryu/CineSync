@@ -29,7 +29,7 @@ QVariantList Room::searchArchive(QString id,QString query)const{
     if(file.isSymLink()||!file.isFile())return {};
     return ChatLog::read(file.absoluteFilePath(),query.trimmed());
 }
-void Room::sendChat(const QString &text){sendLine(text.left(500));}
+void Room::sendChat(const QString &text){sendLine(text);}
 QVariantList Room::searchMessages(QString query)const{
     if(!online()||query.trimmed().isEmpty())return {};
     return ChatLog::read(chatFile,query.trimmed());
@@ -50,15 +50,29 @@ bool Room::react(QString line,QString mark,bool add){
     if(!chatCapable||!ChatLog::emoji(mark)||!ChatLog::has(chat,line))return false;
     return sendEvent({},{{"op","reaction"},{"ref",line},{"emoji",mark},{"add",add}});
 }
+// Allow a short run of taps while keeping the sustained rate unchanged.
+static bool allowEmoji(qint64 &next,qint64 now,int interval,int burst){
+    if(next>now+interval*(burst-1))return false;
+    next=qMax(next,now)+interval;
+    return true;
+}
 bool Room::interact(QString mark){
-    if(!interactionReady()||!ChatLog::emoji(mark)||!ready||!state.valid||!state.playing)return false;
-    const auto now=clock.elapsed();
-    if(now-lastEmoji.value("local",-500)<280)return false;
-    lastEmoji["local"]=now;
+    if(!interactionReady()||!ChatLog::emoji(mark)||!ready||!state.valid)return false;
+    if(!allowEmoji(nextEmoji["local"],clock.elapsed(),280,4))return false;
     return sendEvent({},{{"op","emoji"},{"emoji",mark}});
 }
-bool Room::sendEvent(QString text,QJsonObject meta,bool overlay){
-    if(!online()||text.size()>500)return false;
+int Room::messageBudget(QString text,QString reference,QString quote,bool overlay)const{
+    if(!viaMumble)return 1000;
+    QJsonObject meta;
+    text=text.trimmed();
+    if(!reference.isEmpty()){
+        quote=quote.simplified().left(140);
+        if(chatCapable){meta["ref"]=reference;meta["quote"]=quote;}
+        else text="↪ "+quote+"\n"+text;
+    }
+    return 1000-int(QJsonDocument(chatPacket(text,meta,overlay)).toJson(QJsonDocument::Compact).size());
+}
+QJsonObject Room::chatPacket(const QString &text,QJsonObject meta,bool overlay)const{
     QJsonObject packet{{"t","chat"},{"text",text}};
     if(chatCapable){
         meta["id"]=ChatLog::token();
@@ -69,13 +83,26 @@ bool Room::sendEvent(QString text,QJsonObject meta,bool overlay){
             auto source=leading()?ownId:remoteId;
             if(source.isEmpty())source=ChatLog::digest({local.value("sample").toString(),QFileInfo(target.path).fileName(),QString::number(qRound(state.duration))}).left(24);
             meta["source"]=source;
-            meta["live"]=state.playing&&overlay;
-            meta["sent"]=QDateTime::currentMSecsSinceEpoch();
+            // Overlay messages use wall time, even while the film is paused.
+            meta["live"]=overlay;
+            const qint64 sent=QDateTime::currentMSecsSinceEpoch();
+            meta["sent"]=sent; // v1.5.0 receivers
+            if(clockSynced)meta["roomSent"]=sent+qRound64(1000*deltaUtc);
+            const auto sample=local.value("sample").toString();
+            if((leading()?ownId:remoteId).isEmpty()&&!sample.isEmpty())
+                meta["content"]=ChatLog::digest({sample,QString::number(qRound(state.duration))}).left(24);
         }
         packet["cine"]=meta;
     }
-    if(viaMumble&&(QJsonDocument(packet).toJson(QJsonDocument::Compact).size()>1000||outbox.size()>=47)){
-        dialogMessage("消息较长或队列繁忙，请缩短后重试。");return false;
+    return packet;
+}
+bool Room::sendEvent(QString text,QJsonObject meta,bool overlay){
+    if(!online()||text.size()>500)return false;
+    const auto packet=chatPacket(text,meta,overlay);
+    if(viaMumble){
+        const auto size=QJsonDocument(packet).toJson(QJsonDocument::Compact).size();
+        if(size>1000){dialogMessage(QString("超过 Mumble 消息上限 %1 字节，请缩短后重试。").arg(size-1000));return false;}
+        if(outbox.size()>=47){dialogMessage("发送队列繁忙，请稍后重试。");return false;}
     }
     if(!viaMumble&&!ws&&(!socket||socket->state()!=QAbstractSocket::ConnectedState||socket->bytesToWrite()>=512000))return false;
     write(packet);return true;
@@ -95,22 +122,31 @@ void Room::chatReceived(const QJsonObject &o){
         recentEffects<<id;
         if(recentEffects.size()>120)recentEffects.removeFirst();
         if(op=="reaction"){
-            if(ChatLog::react(chat,chatFile,meta["ref"].toString(),mark,sender,name,sender==uid,meta["add"].toBool()))
+            if(ChatLog::react(chat,saveChat?chatFile:QString{},meta["ref"].toString(),mark,sender,name,sender==uid,meta["add"].toBool()))
                 emit chatChanged();
             return;
         }
         if(op!="emoji")return;
     }
     const auto pos=meta["at"].toDouble(-1);
-    const auto sent=meta["sent"].toInteger();
-    const auto now=QDateTime::currentMSecsSinceEpoch();
+    const bool aligned=clockSynced&&meta["roomSent"].toInteger()>0;
+    const auto sent=aligned?meta["roomSent"].toInteger():meta["sent"].toInteger();
+    const auto now=QDateTime::currentMSecsSinceEpoch()+(aligned?qRound64(deltaUtc*1000):0);
     auto source=leading()?ownId:remoteId;
-    if(source.isEmpty())source=ChatLog::digest({local.value("sample").toString(),QFileInfo(target.path).fileName(),QString::number(qRound(state.duration))}).left(24);
-    const bool live=ready&&!browser&&state.valid&&state.playing&&meta["live"].toBool()&&
-        !source.isEmpty()&&meta["source"]==source&&qAbs(state.position-pos)<6&&sent>now-5000&&sent<now+5000;
+    bool same=!source.isEmpty()&&meta["source"]==source;
+    if(source.isEmpty()){
+        const auto sample=local.value("sample").toString();
+        const auto duration=QString::number(qRound(state.duration));
+        same=meta.contains("content")?
+            !sample.isEmpty()&&meta["content"]==ChatLog::digest({sample,duration}).left(24):
+            meta["source"]==ChatLog::digest({sample,QFileInfo(target.path).fileName(),duration}).left(24);
+    }
+    const bool live=ready&&!browser&&state.valid&&meta["live"].toBool()&&
+        same&&pos>=0&&qAbs(state.position-pos)<6&&sent>now-5000&&sent<now+5000;
     if(op=="emoji"){
-        if(live&&clock.elapsed()-lastEmoji.value(sender,-500)>=220){
-            lastEmoji[sender]=clock.elapsed();emit videoEffect(mark,name,true);
+        // A Mumble batch can deliver several separate clicks in one tick.
+        if(live&&allowEmoji(nextEmoji["@"+sender],clock.elapsed(),220,6)){
+            emit videoEffect(mark,name,true);
             emit playbackMessage(mark,name,true,sender,sender==uid);
         }
         return;
@@ -127,8 +163,9 @@ void Room::chatReceived(const QJsonObject &o){
         const auto film=QFileInfo(meta["film"].toString()).fileName().left(90);
         row["movie"]=(film+" "+meta["ep"].toString().left(16)).trimmed();
         row["at"]=int(pos);row["overlay"]=meta["live"].toBool();
-        if(sent>now-60000&&sent<now+5000)row["sentAt"]=sent;
+        if(sent>now-60000&&sent<now+5000)row["sentAt"]=sent-(aligned?qRound64(deltaUtc*1000):0);
     }
+    if(!saveChat)row["sessionOnly"]=true;
     chat.append(row);ChatLog::store(chatFile,row);
     int total=0;
     for(auto &v:chat)total+=v.toMap()["image"].toString().size();

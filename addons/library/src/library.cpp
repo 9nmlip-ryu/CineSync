@@ -76,7 +76,9 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     startHistory();
     connect(&watcher,&QFutureWatcher<ScanResult>::finished,this,[this]{
         auto result=watcher.result();
-        tracker->indexed(result.error.isEmpty()&&!stop->load());
+        progressTick.stop();
+        tracker->indexed(result.error.isEmpty()&&result.offline.isEmpty()&&!stop->load());
+        if(stop->load()){emit scanned();emit railActivityChanged();return;}
         if (!result.error.isEmpty()) notify("未能更新目录  ·  "+result.error);
         else {
             if(!quitting&&!draining&&started)watchFolders(result.directories);
@@ -86,9 +88,10 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
             markDownloadSources();
             subs->index();
             note=filingNote.isEmpty()?"选中作品后，可播放、一起看或整理文件":filingNote;
+            if(!result.offline.isEmpty())note=QString("%1 个目录不可用，保留上次扫描的条目，重新连接后请重扫").arg(result.offline.size());
             classifyWorks();
             // A transfer may have finished after this scan took its snapshot.
-            if (!refresh&&!draining) automaticFiling();
+            if (!refresh&&!draining&&result.offline.isEmpty()) automaticFiling();
             refreshPictures();
             render();
         }
@@ -184,6 +187,27 @@ bool samePlayback(const QVariantMap &source,const QVariantMap &row){
     return (!id||id==row["ident"].toInt())&&(sample.isEmpty()||sample==row["sample"]);
 }
 }
+void Library::updatePlaybackRows(const QString &path){
+    // Membership or a watched transition may change filtered views.
+    if(category=="继续观看"||category=="已看"){render();return;}
+    for(auto *list:{&visible,&homeCatalogue}){
+        for(qsizetype i=0;i<list->size();++i){
+            auto r=list->at(i).toMap();
+            if(r["path"].toString()!=path)continue;
+            const auto key="items/"+r["ident"].toString()+"/";
+            const int pos=prefs.value(key+"position",0).toInt();
+            r["position"]=pos;
+            if(list==&visible){
+                r["played"]=prefs.value(key+"played",0);
+                r["seen"]=prefs.value(key+"seen").toBool();
+                r["badge"]=r["seen"].toBool()?QVariant("已看"):r.value("_baseBadge");
+                if(pos>0)r["badge"]=QString("%1:%2").arg(pos/60).arg(pos%60,2,10,QChar('0'));
+            }
+            (*list)[i]=r;break;
+        }
+    }
+    emit updated();
+}
 void Library::eventFromHost(QString topic,QVariantMap data){
     if(topic=="history.policy"){
         const bool skip=data.value("skip").toBool();
@@ -202,11 +226,15 @@ void Library::eventFromHost(QString topic,QVariantMap data){
             recording=r.toMap();
             recording["_playId"]=data.value("_playId");
             prefs.setValue("items/"+r.toMap()["ident"].toString()+"/played",QDateTime::currentSecsSinceEpoch());
-            journal->opened(decorate(r.toMap()));
+            const auto row=decorate(r.toMap());
+            if(journal->opened(row)){render();return;}
             break;
         }
-        render();
-    }else if(topic=="media.closed"){playingPath.clear();opening.clear();recording.clear();render();}
+        updatePlaybackRows(playingPath);
+    }else if(topic=="media.closed"){
+        auto path=playingPath;playingPath.clear();opening.clear();recording.clear();
+        if(!path.isEmpty())updatePlaybackRows(path);else emit updated();
+    }
     else if(topic=="media.failed"){opening.clear();notify(data["message"].toString());}
     else if(topic=="media.position"&&!setting("skipHistory")){
         if(recording.isEmpty()||data.value("_playId")!=recording.value("_playId")||
@@ -356,7 +384,13 @@ void Library::scanFolders(QStringList dirs) {
         return;
     }
     notify("正在后台更新影视库…");
-    watcher.setFuture(QtConcurrent::run(indexChanged,home+"/catalog.sqlite",roots,stop,dirs,indexedRows,indexedDirs));
+    auto progress=std::make_shared<std::atomic_int>(0);
+    progressTick.disconnect(this);
+    connect(&progressTick,&QTimer::timeout,this,[this,progress]{
+        if(watcher.isRunning()&&progress->load())notify(QString("正在后台更新影视库 · 已处理 %1 个文件").arg(progress->load()));
+    });
+    progressTick.start(600);
+    watcher.setFuture(QtConcurrent::run(scanProgress,home+"/catalog.sqlite",roots,stop,dirs,indexedRows,indexedDirs,progress));
     emit railActivityChanged();
 }
 void Library::render() {
@@ -373,19 +407,27 @@ void Library::render() {
                 preferredEpisodes.insert({target["groupId"].toString(),target["ep"].toString()});
         }
     }
+    journal->invalidateIndex();
+    QVariantList matchedCatalogue;
     visible.clear();
-    for (const auto &entry:library) {
+    for (const auto &entry:std::as_const(library)) {
         auto row=decorate(entry.toMap());
         auto id=row["ident"].toString();
         QString key="items/"+id+"/";
         if (prefs.value(key+"hidden").toBool()||row["omitted"].toBool()) continue;
+        if(!row.value("offline").toBool()&&!row.contains("extraKind")){
+            auto match=row;
+            match["title"]=prefs.value(key+"name",match["title"]);
+            Titles::matchKeys(match);
+            matchedCatalogue.append(match);
+        }
         if(!row["sample"].toString().isEmpty()){
             row["preferred"]=prefs.value("preferred/"+id)==row["sample"];
             if(prefs.value("retired/"+id)==row["sample"]&&preferredEpisodes.contains({row["groupId"].toString(),row["ep"].toString()}))continue;
         }
         row["position"]=prefs.value(key+"position",0);
         if(row["homeTitle"].toString().isEmpty())row["homeTitle"]=row.value("displayTitle",row["work"]);
-        homeCatalogue.append(row);
+        if(!row.value("offline").toBool())homeCatalogue.append(row);
         if(category=="最近添加"&&visible.size()>=40)continue;
         if (category=="重复文件" && !duplicates.contains(id.toInt()))continue;
         if (category=="继续观看" && prefs.value(key+"position").toDouble()<=0)continue;
@@ -409,29 +451,18 @@ void Library::render() {
         row["played"]=prefs.value(key+"played",0);
         auto seconds=prefs.value(key+"position",0).toInt();
         row["position"]=seconds;
+        row["_baseBadge"]=row.value("badge");
         row["favorite"]=fav;
         row["seen"]=prefs.value(key+"seen").toBool();
         if (prefs.value(key+"seen").toBool()) row["badge"]="已看";
         if(seconds>0) row["badge"]=QString("%1:%2").arg(seconds/60).arg(seconds%60,2,10,QChar('0'));
+        if(row.value("offline").toBool())row["badge"]="目录离线";
         visible.append(row);
 
     }
     addWebRows();
-    publishCatalogue();
+    call("media.catalogue",{{"rows",matchedCatalogue},{"automatic",autoMatch()}});
     emit updated();
-}
-void Library::publishCatalogue() {
-    QVariantList rows;
-    for (const auto &entry:library) {
-        auto row=decorate(entry.toMap());
-        auto key="items/"+row["ident"].toString()+"/";
-        if (prefs.value(key+"hidden").toBool()||row["omitted"].toBool()||row.contains("extraKind")) continue;
-        row["title"]=prefs.value(key+"name",row["title"]);
-        Titles::matchKeys(row);
-        rows.append(row);
-    }
-
-    call("media.catalogue",{{"rows",rows},{"automatic",autoMatch()}});
 }
 void Library::search(const QString &words,bool download) {
     if (download) { taskQuery=words; emit downloadsChanged(); }
@@ -450,7 +481,7 @@ void Library::preference(const QString &key,bool value) {
         if(value)recording.clear();
         call("history.policy",{{"skip",value}});
     }
-    if(key=="autoMatch")publishCatalogue();
+    if(key=="autoMatch"){render();return;}
     emit updated();
 }
 void Library::action(const QString &key,int id) {
@@ -689,6 +720,7 @@ void Library::filmMenu(int id,QString scope,QString expectedGroup) {
     }
 }
 void Library::play(QVariantMap row,bool announce,bool automatic) {
+    if(row.value("offline").toBool()){notify("目录离线，请重新连接后重扫");return;}
     if(filingActive){notify("正在整理文件，完成后再播放");return;}
     if(row["ident"].toInt()>0)row=decorate(row);
     if (!opening.isEmpty()) {notify("请等待上一次选片结束");return;}

@@ -1,4 +1,5 @@
 #include "art_selection.h"
+#include "titles.h"
 #include "library.h"
 #include <QDateTime>
 #include <QDir>
@@ -116,6 +117,25 @@ QString chineseTitle(QString title){
     }
     return {};
 }
+QString builtinLocalizedName(const QString &title){
+    // Only the bundled dictionary is immutable. Preserve first-match order;
+    // caller-provided alias groups still use the general lookup below.
+    static const auto names=[]{
+        QHash<QString,QString> index;
+        for(const auto &group:Titles::aliases()){
+            const auto list=group.toStringList();
+            const auto first=std::find_if(list.begin(),list.end(),hasChinese);
+            if(first==list.end())continue;
+            for(const auto &alias:list){
+                auto key=workKey(alias,true);
+                if(!index.contains(key))index.insert(key,*first);
+            }
+        }
+        return index;
+    }();
+    const auto found=names.constFind(workKey(title,true));
+    return found==names.cend()?chineseTitle(title):found.value();
+}
 QString localizedName(QString title,const QVariantList &aliases){
     auto id=workKey(title,true);
     for(auto set:aliases){
@@ -156,6 +176,7 @@ void selectLocalArt(QVariantList &movies,const QStringList &roots){
     }
     for(auto &v:movies){
         auto r=v.toMap();r.remove("poster");
+        if(r.value("offline").toBool()){v=r;continue;}
         QFileInfo file(r["path"].toString());
         bool series=!r["ep"].toString().isEmpty();
         QStringList folders{file.absolutePath()};

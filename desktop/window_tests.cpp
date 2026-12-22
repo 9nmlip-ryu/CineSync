@@ -181,7 +181,9 @@ static int checkHud(Desktop &desk,QQuickWindow *win,HWND pot,QObject *hud){
             for(int i=1;i<=4;i++)layers("🍿",i,true);
             capture(140);
             qInfo()<<"Burst"<<hud->property("tracks")<<hud->property("count")<<hud->property("waiting").value<QJSValue>().property("length").toInt();
-            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+1);
+            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+4);
+            layers("🍿",1,true);layers("🍿",1,true);
+            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+6);
             REQUIRE(hud->property("waiting").value<QJSValue>().property("length").toInt()==12);
             capture(1100);
             REQUIRE(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,true)));
@@ -365,14 +367,18 @@ static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
         REQUIRE(QTest::qWaitFor([&]{return win->findChild<QObject*>("videoChatOverlay")!=nullptr;},2800));
         auto hud=win->findChild<QObject*>("videoChatOverlay");
         qInfo()<<"Video area and readiness"<<desk.videoArea()<<hud->property("usable");
+        if(desk.room.timeline()["playing"].toBool())desk.room.toggle();
+        REQUIRE(QTest::qWaitFor([&]{return desk.room.timeline()["ready"].toBool()&&!desk.room.timeline()["playing"].toBool();},2300));
         REQUIRE(desk.room.sendLine("local fixture"));
         REQUIRE(QTest::qWaitFor([&]{return desk.room.messages().size()==1;},2000));
         REQUIRE(hud->property("usable").toBool());
         REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==1;},1200));
         if(hud->property("usable").toBool()){
-            REQUIRE(desk.room.interact("🍿"));
-            REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==2;},1200));
+            for(int i=0;i<3;++i){REQUIRE(desk.room.interact("🍿"));QTest::qWait(100);}
+            REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==4;},1200));
             QTest::qWait(300);
+            REQUIRE(!desk.room.timeline()["playing"].toBool());
+            qInfo()<<"Paused: one scrolling message and three independent emoji"<<hud->property("count");
             for(auto top:QGuiApplication::topLevelWindows()){
                 auto item=qobject_cast<QQuickWindow*>(top);
                 if(item&&item->isVisible()&&item->flags().testFlag(Qt::WindowTransparentForInput)){
@@ -382,6 +388,9 @@ static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
                 }
             }
         }
+        desk.room.toggle();
+        REQUIRE(QTest::qWaitFor([&]{return desk.room.timeline()["playing"].toBool();},2300));
+        REQUIRE(hud->property("count").toInt()==4);
         if(qEnvironmentVariableIsSet("CINESYNC_HUD_RUN"))REQUIRE(checkHud(desk,win,h,hud)==0);
         const auto historyCount=desk.room.messages().size();
         auto sampleCpu=[&](QString tag){

@@ -1,6 +1,7 @@
 #include "apm.h"
 #include <random>
 #include "desktop.h"
+#include "chatlog.h"
 #include "handover.h"
 
 #include <QJsonArray>
@@ -38,6 +39,95 @@ QVariantList parseFeed(const QByteArray &,bool,QString &);
 static bool write(const QString &s,const QByteArray &data){
     QFile f(s);return f.open(QFile::WriteOnly|QFile::NewOnly)&&f.write(data)==data.size();
 }
+struct ChatChecks {
+    static int run(const QString &dir){
+        ENSURE(ChatLog::clean("看 https://example.org/film 八点开始")=="看 https://example.org/film 八点开始");
+        for(auto s:QStringList{"https://example.org/?private=1","mumble://private","D:/Private Data/a.mkv","\\\\server\\demo\\a.mp4"})
+            ENSURE(ChatLog::clean(s+" 后文")=="[链接或路径已隐藏] 后文");
+        const auto path=ChatLog::file(dir,{"voice","channel"});
+        auto append=[&](QString body){
+            const auto id=ChatLog::token();
+            ChatLog::store(path,{{"body",body},{"lineId",id}});return id;
+        };
+        auto old=append("first");
+        QFile log(path);ENSURE(log.open(QIODevice::Append));log.write("{partial");log.close();
+        auto last=append("next");
+        ENSURE(ChatLog::read(path).size()==2&&ChatLog::read(path,"next").size()==1);
+        Desktop desk(dir);
+        auto &r=desk.room;
+        r.members={QVariantMap{{"uid","sender"},{"name","Demo"}}};
+        r.chatFile=path;
+        auto ticket=desk.pendingDelete(true,old);
+        r.chatFile=ChatLog::file(dir,{"other"});
+        ChatLog::store(r.chatFile,{{"body","keep"},{"lineId",old}});
+        ENSURE(desk.finishDelete(ticket,false)&&ChatLog::read(r.chatFile).size()==1);
+        ENSURE(ChatLog::read(path).size()==1&&log.open(QIODevice::ReadOnly)&&log.readAll().contains("{partial\n"));log.close();
+        r.chatFile=path;
+        ENSURE(desk.finishDelete(desk.pendingDelete(true,last),true)&&ChatLog::read(path).size()==1);
+        r.uid="self";r.leader="sender";r.state.position=30;r.state.duration=120;
+        r.state.valid=r.state.playing=r.ready=r.chatCapable=r.clockSynced=true;
+        r.target.path="X:/sample.mp4";r.local["sample"]="same-sample";
+        int shown=0;
+        QObject::connect(&r,&Room::videoEffect,[&](QString,QString,bool){++shown;});
+        auto packet=[&](){
+            auto p=r.chatPacket("test",{},true);
+            p["from"]="sender";return p;
+        };
+        auto first=packet();r.target.path="X:/renamed.mp4";
+        auto meta=first["cine"].toObject();
+        meta["sent"]=QDateTime::currentMSecsSinceEpoch()-80000;
+        first["cine"]=meta;
+        r.chatReceived(first);r.chatReceived(first);ENSURE(shown==1);
+        auto other=packet();r.local["sample"]="another";
+        r.chatReceived(other);ENSURE(shown==1);
+        auto stale=packet();r.deltaUtc=10;r.chatReceived(stale);ENSURE(shown==1);
+        auto current=packet();r.state.playing=false;r.chatReceived(current);ENSURE(shown==2);
+        auto pausedText=packet();r.chatReceived(pausedText);ENSURE(shown==3&&r.chat.last().toMap()["overlay"].toBool());
+        auto chatOnly=r.chatPacket("quiet",{},false);chatOnly["from"]="sender";
+        r.chatReceived(chatOnly);ENSURE(shown==3&&!r.chat.last().toMap()["overlay"].toBool());
+        auto mark=[&](){
+            auto p=r.chatPacket({},{{"op","emoji"},{"emoji","🍿"}},true);
+            p["from"]="sender";return p;
+        };
+        const auto rows=r.chat.size();
+        auto paused=mark();r.chatReceived(paused);r.chatReceived(paused);
+        ENSURE(shown==4&&r.chat.size()==rows);
+        auto wrong=mark();r.state.position+=8;r.chatReceived(wrong);r.state.position-=8;
+        auto late=mark();r.deltaUtc+=10;r.chatReceived(late);r.deltaUtc-=10;
+        auto mismatch=mark();r.local["sample"]="different";r.chatReceived(mismatch);r.local["sample"]="another";
+        ENSURE(shown==4);
+        r.state.playing=true;
+        r.chatReceived(pausedText);r.chatReceived(paused);ENSURE(shown==4);
+        auto legacy=packet();meta=legacy["cine"].toObject();meta.remove("content");meta.remove("roomSent");legacy["cine"]=meta;
+        r.chatReceived(legacy);ENSURE(shown==5);
+        r.viaMumble=true;
+        ENSURE(r.messageBudget(QString(400,QChar(0x7532)),{},{},true)<0);
+        ENSURE(r.messageBudget("a",{},{},true)>0);
+        r.viaMumble=false;
+        desk.chatPolicy("save",0);
+        auto privateLine=packet();const auto count=ChatLog::read(path).size();
+        r.chatReceived(privateLine);desk.chatPolicy("save",1);
+        ENSURE(r.chat.last().toMap()["sessionOnly"].toBool());
+        ENSURE(ChatLog::react(r.chat,path,privateLine["cine"].toObject()["id"].toString(),"🍿","self","Self",true,true));
+        ENSURE(ChatLog::read(path).size()==count);
+        const auto archive=ChatLog::digest({"old"});
+        const auto earlier=QFileInfo(path).absoluteDir().filePath(archive+".jsonl");
+        ChatLog::store(earlier,{{"body","old"},{"lineId",last}});
+        ChatLog::store(earlier,{{"body","reactions"},{"lineId",last}});
+        ENSURE(!desk.pendingDelete(true,last,"../old"));
+        ENSURE(desk.finishDelete(desk.pendingDelete(true,last,archive),false));
+        ENSURE(ChatLog::read(earlier).isEmpty()&&ChatLog::read(path).size()==count);
+        auto aged=ChatLog::token();
+        ChatLog::store(path,{{"body","obsolete"},{"lineId",aged},{"sentAt",QDateTime::currentMSecsSinceEpoch()-qint64(45)*86400000}});
+        ENSURE(ChatLog::read(path,"obsolete").size()==1);
+        QTimer::singleShot(0,[]{for(auto widget:QApplication::topLevelWidgets())if(auto dialog=qobject_cast<QMessageBox*>(widget))if(auto accept=dialog->button(QMessageBox::Yes))accept->click();});
+        desk.chatPolicy("retention",30);
+        ENSURE(desk.preferenceText("chat/retention")=="30");
+        ENSURE(ChatLog::read(path,"obsolete").isEmpty()&&ChatLog::read(path).size()==count);
+        r.members.clear();r.chatFile.clear();
+        return 0;
+    }
+};
 int main(int argc,char **argv){
     QApplication app(argc,argv);
     app.setProperty("offlineArtwork",!app.arguments().contains("--test-online-art"));
@@ -70,6 +160,21 @@ int main(int argc,char **argv){
     QTemporaryDir base(QDir::currentPath()+"/native-tests-XXXXXX");ENSURE(base.isValid());
     QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
     auto dir=base.path();
+    if(app.arguments().contains("--chat-regression"))return ChatChecks::run(dir);
+#ifdef Q_OS_WIN
+    {
+        auto path=base.filePath("manual.mp4");
+        ENSURE(write(path,"demo")&&write(base.filePath(".cinesync-incomplete"),"pending"));
+        auto row=manualMedia(path);
+        ENSURE(row["modified"].toLongLong()==QFileInfo(path).lastModified().toMSecsSinceEpoch());
+        ENSURE(launchAndVerify("",row,{}).message.contains("等待文件"));
+        auto changed=row;changed["modified"]=0;
+        ENSURE(launchAndVerify("",changed,{}).message.contains("文件已改变"));
+        changed=row;changed["sample"]="stale";
+        ENSURE(launchAndVerify("",changed,{}).message.contains("指纹"));
+        ENSURE(QFile::remove(base.filePath(".cinesync-incomplete")));
+    }
+#endif
     if(argc==3&&app.arguments()[1]=="--test-identity"){
         Desktop legacy(dir+"/native");
         auto config=app.arguments().at(2);

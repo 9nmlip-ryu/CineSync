@@ -1,3 +1,4 @@
+#include "version.h"
 // Room transport over Mumble PluginDataTransmission.
 //
 // The Mumble server only forwards plugin data, so the room authority (the same
@@ -131,7 +132,7 @@ void Room::sayHello(){
     QList<int> to;
     if(authority>=0&&authority!=bus->self())to<<authority;
     else to=bus->peers().keys();
-    queueMumble(to,{{"t","hello"},{"proto",5},{"chatV1",true},{"version","1.5.0"},{"name",nickname},{"src","PotPlayer"},
+    queueMumble(to,{{"t","hello"},{"proto",5},{"chatV1",true},{"version",CINESYNC_VERSION},{"name",nickname},{"src","PotPlayer"},
                      {"tz",QDateTime::currentDateTime().offsetFromUtc()/60}});
 }
 void Room::queueMumble(const QList<int> &to,const QJsonObject &o){

@@ -75,6 +75,18 @@ public:
     QVariantList messages() const;
     QVariantList conversationFeed() const;
     Q_INVOKABLE QVariantList searchMessages(QString query)const;
+    bool saveChat=true;
+    void clearChatMemory(bool all){
+        if(all){chat.clear();restoredChats.clear();unread.clear();}
+        else {chat.removeIf([&](auto r){return r.toMap()["peer"].toInt()==peerId;});restoredChats.remove(peerId);unread.remove(peerId);}
+        emit textChanged();emit changed();
+    }
+    void forgetStoredLine(const QString &path,const QString &id){
+        if(path.isEmpty())return;
+        chat.removeIf([&](auto v){auto r=v.toMap();return r["lineId"]==id&&restoredChats.value(r["peer"].toInt())==path;});
+        emit textChanged();
+    }
+    void expireChat(qint64 t){chat.removeIf([=](auto v){auto ms=v.toMap()["sentAt"].toLongLong();return ms>0&&ms<t;});emit textChanged();}
     QString currentChatFile()const{return chatPath(peerId);}
     void forgetChatLine(QString id){
         chat.removeIf([&](auto v){const auto r=v.toMap();return r["lineId"]==id&&r["peer"].toInt()==peerId;});
@@ -268,6 +280,7 @@ private:
     QTimer routeTimer;
     void publishRoute();
     int jitterMs(const LinkStats &net)const{return net.active?net.jitter:tunnelPing.jitter();}
+    bool exhausted=false;
     int target=-1,peerId=-1,imageBytes=131072,messageBytes=5000,failures=0;
     quint64 generation=0;
     quint64 channelEpoch=0,moveRequest=0;

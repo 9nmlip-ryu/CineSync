@@ -130,7 +130,13 @@ Item {
         captureIndex=-1;feedback="";stopTests();flick.contentY=0
         if(visible){slide.restart();fade.restart()}
     }
-    Connections {target:desk;function onUpdated(){prefs.serial++}}
+    property int historySerial:0
+    Connections {
+        target:desk;ignoreUnknownSignals:true
+        function onUpdated(){prefs.serial++}
+        function onUpdateOptionsChanged(){prefs.serial++}
+        function onHistoryOptionsChanged(){prefs.serial++;prefs.historySerial++}
+    }
     Shortcut {sequence:"Escape";enabled:prefs.visible;onActivated:if(prefs.captureIndex>=0)prefs.captureIndex=-1;else prefs.close()}
     function saved(key,fallback){
         let revision=serial
@@ -186,7 +192,8 @@ Item {
             if(!term)return []
             const aliases={"首页偏好":"首页样式 卡片样式 动态 简约 syph syys dt jy","麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 自定义 主题色 zts jmys","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
             aliases["观影互动"]="弹幕 互动 表情 把手 快捷键"
-            aliases["聊天记录"]="聊天记录 欢迎消息"
+            aliases["聊天记录"]="聊天记录 历史 私信 欢迎消息 保留期限 清空 导出 保存 ltjl lsjl sx qk dc"
+            aliases["上次成功检查"]="自动检查 更新 检查更新 自动更新 ztjcgx jc gx zdgx"
             aliases["首页卡片"]="管理卡片 添加卡片 移除卡片 删除卡片 隐藏卡片 恢复默认卡片 sykp glkp"
             let out=[]
             function add(n,title,node,group="",keywords=""){
@@ -740,7 +747,38 @@ Item {
             }
             Group {
                 searchPage:2;visible:prefs.page===2;title:"聊天记录"
-                Line {label:"保存在本机的记录";Txt {color:Theme.dim;text:prefs.page===2?desk.chatUsage():""}}
+                Line {
+                    label:"保存聊天记录到本机"
+                    SwitchBar {objectName:"saveHistory";checked:prefs.saved("chat/save",true);onClicked:desk.chatPolicy("save",checked?1:0)}
+                }
+                Line {
+                    label:"保留期限"
+                    Combo {
+                        objectName:"historyRetention";model:["永久保留","30 天","90 天"]
+                        currentIndex:Math.max(0,[0,30,90].indexOf(prefs.number("chat/retention",0)))
+                        onActivated:i=>{
+                            desk.chatPolicy("retention",[0,30,90][i])
+                            currentIndex=Qt.binding(()=>Math.max(0,[0,30,90].indexOf(prefs.number("chat/retention",0))))
+                        }
+                    }
+                }
+                Line {label:"保存在本机的记录";Txt {color:Theme.dim;text:{let rev=prefs.historySerial;return prefs.page===2?desk.chatUsage():""}}}
+                Line {
+                    label:"记录目录"
+                    Btn {text:"语音与私信";kind:"outline";onClicked:desk.chatPolicy("folder",0)}
+                    Btn {text:"观影";kind:"outline";onClicked:desk.chatPolicy("folder",1)}
+                }
+                Line {
+                    label:"导出已保存的记录"
+                    Btn {text:"当前语音会话";kind:"outline";onClicked:desk.chatPolicy("export",0)}
+                    Btn {text:"当前影厅";kind:"outline";onClicked:desk.chatPolicy("export",1)}
+                }
+                Line {
+                    label:"清空本机记录"
+                    Btn {text:"当前语音会话";kind:"outline";onClicked:desk.chatPolicy("voice",0)}
+                    Btn {text:"当前影厅";kind:"outline";onClicked:desk.chatPolicy("room",0)}
+                    Btn {text:"全部";kind:"outline";ink:Theme.dangerInk;onClicked:desk.chatPolicy("clear",0)}
+                }
                 Line {visible:prefs.shell.hasVoice;label:"隐藏服务器欢迎消息";SwitchBar {checked:voice.hideWelcome;onClicked:voice.hideWelcome=checked}}
             }
             Group {
@@ -995,7 +1033,9 @@ Item {
                 }
             }
             Group {
-                searchPage:10;visible:prefs.page===10;title:"CineSync v1.5.0  ·  "+(desk.betaBuild?"测试版":"正式版")
+                searchPage:10;visible:prefs.page===10;title:"CineSync v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")
+                Flag {label:"每天自动检查桌面更新，仅提示";key:"updates/auto"}
+                Line {label:"上次成功检查";Txt {color:Theme.dim;text:{let rev=prefs.serial;return prefs.page===10?desk.lastUpdateCheck():""}}}
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {

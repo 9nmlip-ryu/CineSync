@@ -42,6 +42,7 @@ jobs:
           "$RUNNER_TEMP/chrome" --version
       - name: Browser tests
         run: |
+          node tests/extension-browser.mjs "$RUNNER_TEMP/chrome"
           node tests/extension-panel.mjs "$RUNNER_TEMP/chrome"
           node tests/episode-browser.mjs "$RUNNER_TEMP/chrome"
           node tests/extension-sync.mjs "$RUNNER_TEMP/chrome"

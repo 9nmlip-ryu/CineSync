@@ -2,9 +2,9 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-当前源码为桌面端 **v1.5.0**、影视库 **v1.3.2** 和浏览器扩展 **v1.3.1**。
+本地验证中的源码为桌面端 **v1.5.1**、影视库 **v1.3.3** 和浏览器扩展 **v1.3.1**。
 
-**CineSync v1.5.0 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-SHA256SUMS.txt)
+**已发布版本 CineSync v1.5.0 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-SHA256SUMS.txt)
 
 [发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.5.0) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
 

@@ -21,6 +21,15 @@ double Desktop::soloPosition() const {
     if(alone.state.playing&&alone.state.sampled>0)at+=qBound(qint64(0),monotonic()-alone.state.sampled,qint64(3*pollMs))/1000.;
     return qBound(0.,at,alone.state.duration>0?alone.state.duration:1e7);
 }
+void Desktop::playbackKey(int code){
+    if(code<0||code>2)return;
+    const auto offset=code==1?-10.:10.;
+    if(room.online()){
+        if(!code)room.toggle();else room.seek(room.timeline()["position"].toDouble()+offset);
+    }else if(alone.on&&alone.state.valid&&watching.window&&watching.path==alone.path&&opening.isEmpty()){
+        if(!code)soloToggle();else soloSeek(soloPosition()+offset);
+    }
+}
 void Desktop::soloWatch(bool on){
     if(alone.on==on)return;
     alone.on=on;

@@ -6,6 +6,10 @@
 #include <QTimer>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QCryptographicHash>
 #include <QAbstractNativeEventFilter>
 #include <functional>
 #endif
@@ -84,6 +88,70 @@ static void placeSurface(HWND surface,const QRect &area){
 static void restoreRegion(HWND pot,const QByteArray &saved){
     HRGN original=saved.isEmpty()?nullptr:ExtCreateRegion(nullptr,DWORD(saved.size()),reinterpret_cast<const RGNDATA*>(saved.constData()));
     if(!SetWindowRgn(pot,original,TRUE)&&original)DeleteObject(original);
+}
+// A crash can strand the native player with its frame stripped. Keep only
+// geometry and style data. The property dies with this exact player HWND.
+namespace {
+constexpr auto recoveryFlag=L"CineSync.Detached.1";
+struct OriginalFrame {
+    quintptr hwnd=0;
+    quint32 pid=0;
+    FILETIME birth{};
+    qintptr style=0,extended=0;
+    WINDOWPLACEMENT placement{};
+};
+bool born(DWORD pid,FILETIME *value){
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+    if(!process)return false;
+    FILETIME end,kernel,user;
+    bool ok=GetProcessTimes(process,value,&end,&kernel,&user);
+    CloseHandle(process);
+    return ok;
+}
+HANDLE frameToken(const QString &base,const QByteArray &bytes){
+    auto digest=QCryptographicHash::hash(base.toUtf8()+'\0'+bytes,QCryptographicHash::Sha256);
+    quintptr value=0;memcpy(&value,digest.constData(),sizeof(value));
+    return reinterpret_cast<HANDLE>(value|1);
+}
+void saveFrame(const QString &base,HWND pot,const WINDOWPLACEMENT &wp,qintptr style,qintptr extended,const QByteArray &region){
+    OriginalFrame frame{};
+    frame.hwnd=quintptr(pot);frame.pid=potProcess(pot);
+    if(!frame.pid||!born(frame.pid,&frame.birth)||region.size()>1024*1024||GetPropW(pot,recoveryFlag))return;
+    frame.style=style;frame.extended=extended;frame.placement=wp;
+    const auto data=QByteArray(reinterpret_cast<const char*>(&frame),sizeof(frame))+region;
+    QSaveFile file(base+"/embedded-window.bin");
+    if(file.open(QIODevice::WriteOnly)&&file.write(data)==data.size()&&file.commit())
+        SetPropW(pot,recoveryFlag,frameToken(base,data));
+}
+}
+void restoreDetachedPlayer(const QString &base){
+    QFile file(base+"/embedded-window.bin");
+    if(file.size()<qint64(sizeof(OriginalFrame))||file.size()>qint64(sizeof(OriginalFrame))+1024*1024||
+       QFileInfo(file).isSymLink()||!file.open(QIODevice::ReadOnly))return;
+    auto data=file.read(1024*1024+sizeof(OriginalFrame));
+    file.close();
+    if(data.size()<qsizetype(sizeof(OriginalFrame)))return;
+    OriginalFrame frame{};
+    memcpy(&frame,data.constData(),sizeof(frame));
+    auto pot=reinterpret_cast<HWND>(frame.hwnd);
+    FILETIME current{};
+    if(!frame.pid||frame.pid!=potProcess(pot)||GetPropW(pot,recoveryFlag)!=frameToken(base,data)||
+       !born(frame.pid,&current)||CompareFileTime(&frame.birth,&current)!=0||
+       frame.placement.length!=sizeof(WINDOWPLACEMENT)){file.remove();return;}
+    // Leave a player alone if the user or another application changed its mode.
+    constexpr auto mask=WS_EX_TOOLWINDOW|WS_EX_APPWINDOW;
+    if((GetWindowLongPtrW(pot,GWL_EXSTYLE)&mask)==WS_EX_TOOLWINDOW&&!IsHungAppWindow(pot)){
+        restoreRegion(pot,data.mid(sizeof(frame)));
+        SetWindowLongPtrW(pot,GWL_STYLE,frame.style);
+        SetWindowLongPtrW(pot,GWL_EXSTYLE,frame.extended);
+        SetWindowPos(pot,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_SHOWWINDOW|SWP_ASYNCWINDOWPOS);
+        auto &wp=frame.placement;
+        wp.flags=0;
+        if(wp.showCmd!=SW_SHOWMAXIMIZED)wp.showCmd=SW_SHOWNOACTIVATE;
+        SetWindowPlacement(pot,&wp);
+    }
+    RemovePropW(pot,recoveryFlag);
+    file.remove();
 }
 // Keep the player and its render surface mapped across a page change. An
 // empty window region excludes both drawing and hit testing. Check again on
@@ -216,6 +284,8 @@ void Desktop::freePlayer() {
 #ifdef Q_OS_WIN
     auto pot=reinterpret_cast<HWND>(snap.window);
     if(snap.pid&&potProcess(pot)==snap.pid){
+        RemovePropW(pot,recoveryFlag);
+        QFile::remove(home+"/embedded-window.bin");
         const auto surface=reinterpret_cast<HWND>(snap.surface);
         if(!snap.full&&belongsToPlayer(pot,surface,snap.pid)&&!snap.originalSurface.isEmpty())
             placeSurface(surface,snap.originalSurface);
@@ -287,6 +357,7 @@ void Desktop::placePlayer() {
         }
         snap.style=GetWindowLongPtrW(pot,GWL_STYLE);
         snap.exStyle=GetWindowLongPtrW(pot,GWL_EXSTYLE);
+        saveFrame(home,pot,wp,snap.style,snap.exStyle,snap.originalRegion);
         if(IsIconic(pot)||IsZoomed(pot))ShowWindowAsync(pot,SW_SHOWNOACTIVATE);
         SetWindowLongPtrW(pot,GWL_STYLE,snap.style&~qintptr(WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX));
         SetWindowLongPtrW(pot,GWL_EXSTYLE,(snap.exStyle|WS_EX_TOOLWINDOW)&~qintptr(WS_EX_APPWINDOW));

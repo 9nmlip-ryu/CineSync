@@ -163,7 +163,23 @@ FocusScope {
                         GradientStop{position:.81;color:"#253244"}
                         GradientStop{position:1;color:"#727e8d"}
                     }
-                    Icon {anchors.centerIn:parent;name:"film";size:29;tint:"#bbdfeaf6";visible:poster.status!==Image.Ready}
+                    Text {
+                        objectName:"homeCaseTitle"
+                        anchors.centerIn:parent
+                        width:Math.max(1,parent.width*.77);height:parent.height*.73
+                        text:pack.item?.title?.trim()||""
+                        visible:text.length>0&&poster.status!==Image.Ready
+                        textFormat:Text.PlainText;renderType:Text.QtRendering
+                        color:"#f1f5fd";font.weight:Font.DemiBold
+                        font.pixelSize:Math.max(12,Math.min(23,Math.round(parent.width*.17)))
+                        fontSizeMode:Text.Fit;minimumPixelSize:11
+                        horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+                        wrapMode:Text.Wrap;maximumLineCount:6;elide:Text.ElideRight
+                    }
+                    Icon {
+                        anchors.centerIn:parent;name:"film";size:29;tint:"#bbdfeaf6"
+                        visible:!pack.item?.title?.trim()&&poster.status!==Image.Ready
+                    }
                     Image {
                         id:poster
                         x:1;y:2;width:parent.width-4;height:parent.height-4

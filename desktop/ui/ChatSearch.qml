@@ -52,7 +52,12 @@ Rectangle {
     }
     Connections {
         target:desk
-        function onFoundChat(id,result){if(search.request===id){search.matches=result;search.busy=false}}
+        function onFoundChat(id,result){
+            if(search.request!==id)return
+            if(result.invalidated&&search.visible){search.run(false);return}
+            if(!result.invalidated)search.matches=result
+            search.busy=false
+        }
     }
     ParallelAnimation {
         id:intro

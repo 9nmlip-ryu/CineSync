@@ -68,8 +68,9 @@ Item {
         gradient:Gradient {GradientStop {position:0;color:Theme.card}GradientStop {position:1;color:Qt.alpha(Theme.card,0)}}
     }
     Field {
-        id:entry;objectName:"cardMessage";anchors.bottom:parent.bottom;width:parent.width;height:36;rightPadding:38
-        font.pixelSize:13;maximumLength:1000;placeholderText:"回复…";enabled:chat.talk.peer!==-2
+        id:entry;objectName:"cardMessage";anchors.bottom:parent.bottom;width:parent.width;height:36;rightPadding:over?84:38
+        readonly property bool over:length>1000
+        font.pixelSize:13;placeholderText:"回复…";enabled:chat.talk.peer!==-2
         // One draft per conversation: a reply must not end up somewhere else.
         property var drafts:({})
         property string target:""
@@ -79,8 +80,9 @@ Item {
             if(!goal)drafts={}
             target=goal;text=drafts[goal]||""
         }
-        function send(){if(text.trim()&&voice.submit(text))clear()}
+        function send(){if(!over&&!inputMethodComposing&&text.trim()&&voice.submit(text))clear()}
         onAccepted:send()
-        Btn {anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;anchors.rightMargin:2;width:34;height:32;symbol:"send";size:18;ink:Theme.accent;tip:"发送";onClicked:entry.send()}
+        Txt {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;visible:entry.over;text:"限 1000 字";font.pixelSize:12;color:Theme.dangerInk}
+        Btn {visible:!entry.over;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;anchors.rightMargin:2;width:34;height:32;symbol:"send";size:18;ink:Theme.accent;tip:"发送";onClicked:entry.send()}
     }
 }

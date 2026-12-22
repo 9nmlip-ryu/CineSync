@@ -122,6 +122,15 @@ struct VoiceChecks {
             log.leave();
             qInfo()<<"PASS connection-only channel activity, roster, self echo, deafen, switching and reconnect";
         }
+        {
+            Voice offline(tmp.filePath("offline.ini"),true);
+            offline.fromRetry=true;offline.failures=6;offline.lost("offline");
+            CHECK(offline.info()["exhausted"].toBool()&&!offline.retry.isActive());
+            offline.retryNow();
+            CHECK(!offline.exhausted&&offline.retry.isActive());
+            offline.leave();
+            CHECK(!offline.retry.isActive()&&!offline.exhausted);
+        }
         Voice v(tmp.filePath("voice.ini"),true);
         v.endpoint="test";v.host="127.0.0.1";v.nick="Test";
         v.dispatch(0,num(1,0x010500));

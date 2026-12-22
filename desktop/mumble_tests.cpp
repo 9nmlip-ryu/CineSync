@@ -212,7 +212,7 @@ static int election(){
     auto *voiceOnly=hub.join("Voice only");
     int rendered=0,popcorn=0;
     QObject::connect(&a,&Room::videoEffect,[&](QString text,QString,bool emoji){
-        if(text=="hi over mumble"&&!emoji)++rendered;
+        if((text=="hi over mumble"||text=="while paused")&&!emoji)++rendered;
         if(text=="🍿"&&emoji)++popcorn;
     });
     b.sendChat("hi over mumble");
@@ -220,7 +220,7 @@ static int election(){
     CHECK(a.messages().last().toMap()["name"]=="Beta");
     const auto id=a.messages().last().toMap()["lineId"].toString();
     CHECK(!hub.leak&&rendered==1&&b.messages().last().toMap()["lineId"]==id&&c.messages().last().toMap()["lineId"]==id);
-    CHECK(b.interact("🍿")&&!b.interact("🍅"));
+    CHECK(b.interact("🍿"));
     CHECK(until([&]{return popcorn==1;}));
     CHECK(a.messages().size()==1&&b.messages().size()==1);
     CHECK(c.react(id,"👍",true));
@@ -230,6 +230,17 @@ static int election(){
     CHECK(a.sendLine("quoted",id,"Beta · hi"));
     CHECK(until([&]{return b.messages().size()==2&&b.messages().last().toMap()["reference"]==id;}));
     CHECK(rendered==1&&popcorn==1);
+    a.toggle();
+    CHECK(until([&]{return !a.timeline()["playing"].toBool()&&!b.timeline()["playing"].toBool();}));
+    CHECK(b.interact("🍿")&&b.interact("🍿")&&b.interact("🍿"));
+    CHECK(until([&]{return popcorn==4;}));
+    CHECK(a.messages().size()==2&&b.messages().size()==2&&!a.timeline()["playing"].toBool());
+    CHECK(b.sendLine("while paused"));
+    CHECK(until([&]{return rendered==2&&a.messages().size()==3&&c.messages().size()==3;}));
+    CHECK(!a.timeline()["playing"].toBool()&&a.messages().last().toMap()["overlay"].toBool());
+    a.toggle();
+    CHECK(until([&]{return a.timeline()["playing"].toBool()&&b.timeline()["playing"].toBool();}));
+    CHECK(rendered==2&&popcorn==4);
     CHECK(a.searchMessages("hi").size()>=1);
     CHECK(a.chatArchives().isEmpty());
     CHECK(a.searchArchive("../outside","hi").isEmpty());

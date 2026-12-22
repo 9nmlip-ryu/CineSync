@@ -11,11 +11,13 @@ ListView {
     property var composer:null
     property var failed:null
     property string pending:""
+    property int deletion:0
     property string warning:""
     property string highlighted:""
     property var historical:null
     property int unread:0
     property string tail:""
+    readonly property bool searching:search.visible
     property bool follow:true
     property var target:null
     property bool selection:false
@@ -74,14 +76,18 @@ ListView {
     }
     function removeLine(){
         if(pending)commitRemoval()
-        const id=selectedRow?.lineId
+        const id=selectedRow?.lineId,archive=selectedRow?._archive||""
         menu.close();hideActions()
-        if(id){pending=id;undo.restart()}
+        if(id){deletion=desk.pendingDelete(!!room,id,archive);if(deletion){pending=id;undo.restart()}else warning="未能删除本机记录"}
     }
     function commitRemoval(){
         if(!pending)return
-        if(!desk.removeLocalLine(!!room,pending))warning="未能删除本机记录"
-        else if(historical?.lineId===pending)historical=null
+        if(!desk.finishDelete(deletion,false))warning="未能删除本机记录"
+        else {
+            if(historical?.lineId===pending)historical=null
+            if(search.visible)search.run(false)
+            else if(search.cursor>=0)search.reset()
+        }
         pending=""
     }
     Timer {id:undo;interval:5000;onTriggered:feed.commitRemoval()}
@@ -105,7 +111,12 @@ ListView {
     }
     Timer {id:appear;interval:80;onTriggered:if(feed.target)actions.shown=true}
     Timer {interval:150;running:actions.shown&&!feed.selection&&!feed.target?.hovered&&!over.hovered;onTriggered:feed.hideActions()}
+    Connections {target:desk;function onHistoryReset(){
+        undo.stop();desk.finishDelete(feed.deletion,true);feed.pending="";feed.deletion=0;feed.historical=null;feed.hideActions();search.reset()
+        if(feed.composer)feed.composer.cancelQuote()
+    }}
     onConversationChanged:{
+        if(pending){undo.stop();commitRemoval()}
         follow=true;unread=0;tail="";historical=null;failed=null;warning="";pending=""
         if(search)search.reset()
         if(menu){menu.close();picker.close();hideActions()}
@@ -196,7 +207,7 @@ ListView {
             text:feed.warning||(feed.pending?"已删除本机记录":"以前的聊天记录读不出来，原文件已保留。新消息照常保存。")
             font.pixelSize:12;color:Theme.dim
         }
-        Btn {visible:!!feed.pending;text:"撤销";anchors.right:parent.right;onClicked:{undo.stop();feed.pending=""}}
+        Btn {visible:!!feed.pending;text:"撤销";anchors.right:parent.right;onClicked:{undo.stop();desk.finishDelete(feed.deletion,true);feed.pending=""}}
     }
     Rectangle {
         parent:feed;visible:!!feed.failed;z:18;anchors.bottom:parent.bottom
@@ -205,11 +216,8 @@ ListView {
         Row {
             y:25
             Txt {text:"没发出去";color:Theme.red;height:32}
-            Btn {text:"重发";onClicked:{
-                const r=feed.failed
-                if(feed.room?screening.sendLine(r.body,r.ref,r.quote,r.fly):r.ref?voice.replyTo(r.body,r.ref,r.quote):voice.submit(r.body))feed.failed=null
-            }}
-            Btn {text:"删除";onClicked:feed.failed=null}
+            Btn {text:"重发";onClicked:feed.composer?.send()}
+            Btn {text:"删除";onClicked:feed.composer?.discardFailed()}
         }
     }
     ChatSearch {id:search;parent:feed;width:feed.width;height:feed.height;feed:feed}

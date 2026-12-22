@@ -27,6 +27,13 @@
 Desktop::Desktop(const QString &base):
     voice(base+"/voice.ini"),home(base), prefs(base+"/native.ini",QSettings::IniFormat) {
     room.setChatRoot(base);
+    room.saveChat=voice.saveChat=prefs.value("chat/save",true).toBool();
+    auto prune=new QTimer(this);
+    auto expiry=[this]{expireHistory(prefs.value("chat/retention",0).toInt());};
+    connect(prune,&QTimer::timeout,this,expiry);
+    prune->start(24*60*60*1000);
+    if(prefs.value("chat/retention").toInt()>0)QTimer::singleShot(0,this,expiry);
+    connect(qApp,&QCoreApplication::aboutToQuit,this,&Desktop::finishDeletes);
     static const int animationType=qmlRegisterType<FrozenFrame>("CineSync.Frames",1,0,"FrozenFrame");
     Q_UNUSED(animationType);
     // Capture the previous release hint before refreshing the bundled extension.
@@ -156,6 +163,7 @@ Desktop::Desktop(const QString &base):
     connect(&voice,&Voice::changed,this,sessionChange);
 }
 Desktop::~Desktop() {
+    finishDeletes();
     releasePlayer();
     stop->store(true);sampling.waitForFinished();
     rememberPlayback(true);
@@ -227,6 +235,7 @@ void Desktop::trackPosition(){
     });
 }
 void Desktop::preference(const QString &key,bool value) {
+    if(key=="updates/auto"){prefs.setValue(key,value);emit updateOptionsChanged();return;}
     if(key=="extensionAuto"){
         prefs.setValue(key,value);
         syncExtension();
@@ -457,7 +466,7 @@ QVariantMap manualMedia(const QString &path){
     }
     const auto time=duration.split(':');
     const auto seconds=time.size()==3?time.at(0).toInt()*3600+time.at(1).toInt()*60+time.at(2).toInt():0;
-    QVariantMap row{{"duration",seconds},{"bytes",size},
+    QVariantMap row{{"duration",seconds},{"bytes",size},{"modified",fi.lastModified().toMSecsSinceEpoch()},
             {"sample",QString::fromLatin1(hash.result().toHex())},{"tracks",tracks}};
 
     row["title"]=fi.completeBaseName();row["path"]=fi.canonicalFilePath();row["ident"]=0;
