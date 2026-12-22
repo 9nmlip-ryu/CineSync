@@ -179,12 +179,19 @@ static int checkHud(Desktop &desk,QQuickWindow *win,HWND pot,QObject *hud){
             };
             for(int i=0;i<20;i++)layers(i%2?"这是一条较长的弹幕 · "+QString::number(i):QString::number(i),i+1,false);
             for(int i=1;i<=4;i++)layers("👏",i,true);
-            capture(140);
-            qInfo()<<"Burst"<<hud->property("tracks")<<hud->property("count")<<hud->property("waiting").value<QJSValue>().property("length").toInt();
-            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+4);
+            // At the moment of sending: taking pictures takes long enough for tracks to come free.
+            const int tracks=hud->property("tracks").toInt();
+            auto shown=[&]{return hud->property("count").toInt();};
+            auto queued=[&]{return hud->property("waiting").value<QJSValue>().property("length").toInt();};
+            qInfo()<<"Burst"<<tracks<<shown()<<queued();
+            REQUIRE(shown()==tracks+4);
             layers("👏",1,true);layers("👏",1,true);
-            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+6);
-            REQUIRE(hud->property("waiting").value<QJSValue>().property("length").toInt()==12);
+            REQUIRE(shown()==tracks+6);
+            REQUIRE(queued()==12);
+            capture(140);
+            // Lines only move from the queue to the picture, and nothing gets lost.
+            qInfo()<<"Burst under way"<<shown()<<queued();
+            REQUIRE(queued()<=12&&shown()+queued()==tracks+6+12);
             capture(1100);
             REQUIRE(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,true)));
             QTest::qWait(190);

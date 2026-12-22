@@ -2427,9 +2427,14 @@ Item {
         // The window and its pictures are given back after a while, and come again.
         layer->clear();QTest::qWait(1500);
         send("🍅",1);send("🍿",2);QTest::qWait(1100);
-        CHECK(layer->busy());paint->grabWindow().save("effects/again.png");
-        QTest::qWait(3500);CHECK(!layer->busy()&&!paint->isVisible());
-        QTest::qWait(1500);
+        CHECK(layer->busy()&&layer->holdsPictures());paint->grabWindow().save("effects/again.png");
+        layer->clear();QTest::qWait(100);
+        // Without taking pictures: it comes to its end and gives everything back.
+        send("🍅",1);CHECK(layer->busy());
+        CHECK(QTest::qWaitFor([&]{return !layer->busy();},12000));
+        CHECK(count()==0&&!paint->isVisible());
+        CHECK(QTest::qWaitFor([&]{return !layer->holdsPictures();},5000));
+        qInfo()<<"PASS drawn with the graphics card, given back, drawn again";
         return true;
     }
     // The tests draw in software: every emoji floats as before.
@@ -2465,6 +2470,13 @@ Item {
     QTest::qWait(1400);                         // the window is given back
     send("🍅",1);QTest::qWait(40);CHECK(layer->busy()&&count()==1&&paint->isVisible());
     wipe();
+    // The pictures never come. What was cleared stays away, the rest floats, once each.
+    send("🍅",4);wipe();
+    send("🍿",1);send("🍅",2);CHECK(layer->busy()&&count()==1);
+    layer->loaded({});QTest::qWait(40);
+    CHECK(!layer->ready()&&!layer->busy()&&count()==2&&paint->isVisible());
+    send("🍿",3);CHECK(count()==3&&!layer->busy());
+    wipe();CHECK(count()==0);
     if(!warnings.isEmpty())qWarning()<<warnings;
     CHECK(warnings.isEmpty());
     qInfo()<<"PASS tomato and popcorn: numbers, limits, words, switches, clearing, fallback";

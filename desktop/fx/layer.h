@@ -12,6 +12,7 @@ class FxLayer:public QQuickItem {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool still MEMBER still NOTIFY optionsChanged)
     Q_PROPERTY(bool subtitles MEMBER subtitles NOTIFY optionsChanged)
+    Q_PROPERTY(bool named MEMBER named NOTIFY optionsChanged)
     Q_PROPERTY(QStringList names READ names NOTIFY wordsChanged)
     Q_PROPERTY(QString crowd READ crowd NOTIFY wordsChanged)
 public:
@@ -30,7 +31,11 @@ public:
     fx::Stage stage;
     bool rehearsal=false;               // for tests: play without a graphics card
     struct Pictures;
+    bool holdsPictures()const{return !!pictures;}
+    void loaded(const QList<QImage> &result);
 signals:
+    // Accepted, but the pictures for it never came: show it some other way.
+    void missed(QString mark,QString actor,QString name,bool mine);
     void readyChanged();
     void busyChanged();
     void optionsChanged();
@@ -41,7 +46,9 @@ protected:
     void releaseResources() override;
 private:
     void load();
-    bool still=false,subtitles=true,active=false,failed=false;
+    struct Throw {QString mark,actor,name;bool mine;};
+    QList<Throw> unseen;                // thrown while the pictures are still on their way
+    bool still=false,subtitles=true,named=true,active=false,failed=false;
     bool painted=false;                 // the window has asked for the first frame
     double waited=0;
     QStringList namesNow;

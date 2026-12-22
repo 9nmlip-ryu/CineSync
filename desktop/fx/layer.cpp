@@ -1,4 +1,5 @@
 #include "layer.h"
+#include <QFile>
 #include <QQuickWindow>
 #include <QRandomGenerator>
 #include <QRunnable>
@@ -7,6 +8,7 @@
 #include <QSGRendererInterface>
 #include <QSGTexture>
 #include <QtConcurrentRun>
+#include <utility>
 
 struct FxLayer::Pictures {
     std::unique_ptr<QSGTexture> sheet[2];
@@ -55,6 +57,7 @@ QSGMaterialShader *SpriteMaterial::createShader(QSGRendererInterface::RenderMode
 
 QList<QImage> readPictures(){
     QList<QImage> result;
+    for(auto name:{":/fx/sprite.vert.qsb",":/fx/sprite.frag.qsb"})if(!QFile::exists(QString::fromLatin1(name)))return {};
     for(auto name:{":/fx/pieces.webp",":/fx/juice.webp"}){
         QImage image(QString::fromLatin1(name));
         if(image.isNull())return {};
@@ -67,18 +70,25 @@ QList<QImage> readPictures(){
 FxLayer::FxLayer(QQuickItem *parent):QQuickItem(parent){
     setFlag(ItemHasContents);
     connect(this,&FxLayer::optionsChanged,this,[this]{stage.still=still;stage.subtitles=subtitles;});
-    connect(&loader,&QFutureWatcherBase::finished,this,[this]{
-        images=loader.result();
-        if(images.isEmpty()){failed=true;clear();emit readyChanged();}
-        update();
-    });
+    connect(&loader,&QFutureWatcherBase::finished,this,[this]{loaded(loader.result());});
+}
+void FxLayer::loaded(const QList<QImage> &result){
+    images=result;
+    const auto waiting=std::exchange(unseen,{});
+    if(images.isEmpty()){
+        failed=true;emit readyChanged();
+        // First the others, so that the window need not close in between.
+        for(const auto &t:waiting)emit missed(t.mark,t.actor,t.name,t.mine);
+        clear();
+    }
+    update();
 }
 FxLayer::~FxLayer(){loader.waitForFinished();releaseResources();}
 bool FxLayer::ready()const{
+    if(rehearsal)return !failed;
 #ifdef Q_OS_MACOS
     return false;
 #else
-    if(rehearsal)return true;
     return !failed&&window()&&window()->rendererInterface()->graphicsApi()!=QSGRendererInterface::Software;
 #endif
 }
@@ -89,9 +99,9 @@ void FxLayer::load(){
 bool FxLayer::play(const QString &mark,const QString &actor,const QString &name,bool mine){
     const int kind=mark=="🍅"?fx::Stage::Tomatoes:mark=="🍿"?fx::Stage::Popcorn:-1;
     if(kind<0||!ready()||width()<=0||height()<=0)return false;
-    if(!pictures)load();
+    if(!pictures){load();if(images.isEmpty())unseen.append({mark,actor,name,mine});}
     stage.aspect=width()/height();
-    stage.play(fx::Stage::Kind(kind),actor,name,mine,QRandomGenerator::global()->generate());
+    stage.play(fx::Stage::Kind(kind),actor,named?name:QString(),mine,QRandomGenerator::global()->generate());
     refresh();
     return true;
 }
@@ -102,7 +112,7 @@ void FxLayer::advance(double seconds){
     stage.step(qBound(0.,seconds,.05));
     refresh();
 }
-void FxLayer::clear(){stage.clear();refresh();}
+void FxLayer::clear(){unseen.clear();stage.clear();refresh();}
 void FxLayer::refresh(){
     if(namesNow!=stage.names()||crowdNow!=stage.crowd()){
         namesNow=stage.names();crowdNow=stage.crowd();emit wordsChanged();

@@ -162,7 +162,7 @@ Item {
     }
     function reaction(mark,name,actor,mine){
         // 🍅 and 🍿 happen on the picture. Without the graphics for it they float like the rest.
-        if(fx.play(mark,actor,cfg.names?name:"",mine))return
+        if(fx.play(mark,actor,name,mine))return
         // Give every event its own flight. Reuse columns, never the previous emoji.
         const columns=Math.max(1,Math.min(4,Math.floor((canvas.width-16)/markWidth)))
         const key="@"+actor
@@ -238,7 +238,8 @@ Item {
         FxLayer {
             // The window itself has no size before it is first shown.
             id:fx;objectName:"movieEffects";width:hud.area.w||0;height:hud.area.h||0
-            still:Theme.still;subtitles:hud.cfg.subtitles
+            still:Theme.still;subtitles:hud.cfg.subtitles;named:hud.cfg.names
+            onMissed:(mark,actor,name,mine)=>{if(hud.usable&&hud.cfg.emoji)hud.reaction(mark,name,actor,mine)}
             onBusyChanged:hud.count=Math.max(0,hud.count+(busy?1:-1))
             readonly property real unit:Math.max(.92,height/720)
             FrameAnimation {running:fx.busy;onTriggered:fx.advance(frameTime)}
