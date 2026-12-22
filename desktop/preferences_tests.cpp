@@ -1,5 +1,6 @@
 #include "desktop.h"
 #include "mumble_wire.h"
+#include "fx/layer.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -2286,6 +2287,182 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
     return true;
 }
 
+// 🍅 and 🍿 without a window: numbers only.
+static bool checkEffects(){
+    using fx::Stage;
+    auto same=[](const fx::Sprites &a,const fx::Sprites &b){
+        if(a.list.size()!=b.list.size())return false;
+        for(int i=0;i<a.list.size();++i){
+            const auto &p=a.list[i],&q=b.list[i];
+            if(qAbs(p.x-q.x)+qAbs(p.y-q.y)+qAbs(p.w-q.w)+qAbs(p.h-q.h)+qAbs(p.angle-q.angle)+qAbs(p.alpha-q.alpha)>1e-4||
+               p.cell.x!=q.cell.x||p.cell.y!=q.cell.y||p.cell.sheet!=q.cell.sheet)return false;
+        }
+        return true;
+    };
+    auto shot=[](const fx::Effect &e,double age){fx::Sprites out;e.draw(out,age);return out;};
+    // Any moment can be asked for in any order.
+    const auto a=fx::tomato(7,.9,{1.2,.3},1.78,1),b=fx::tomato(7,.9,{1.2,.3},1.78,1),c=fx::tomato(8,.9,{1.2,.3},1.78,1);
+    const auto p=fx::popcorn(7,.9,1.78,22,true),q=fx::popcorn(7,.9,1.78,22,true);
+    const auto latest=shot(*a,2.9);
+    for(double t:{0.,.2,.5,.56,.9,1.7,2.9}){
+        CHECK(same(shot(*a,t),shot(*b,t))&&same(shot(*p,t),shot(*q,t)));
+        CHECK(!shot(*a,t).list.isEmpty()&&(t==0||!shot(*p,t).list.isEmpty()));
+    }
+    CHECK(same(latest,shot(*b,2.9))&&!same(shot(*a,.8),shot(*c,.8)));
+    CHECK(shot(*a,a->length()+.01).list.isEmpty()&&shot(*p,p->length()+.01).list.isEmpty());
+    // Landing: clear of the edges and of the subtitles, a second one close to the first.
+    for(int n=0;n<300;++n){
+        Stage stage;stage.aspect=n%3?16/9.:2.39;
+        const auto who=QString::number(n%9);
+        for(int k=0;k<3;++k){stage.play(Stage::Tomatoes,who,{},n%9==0,n*5+k);stage.step(.2);}
+        QPointF before;
+        for(const auto &act:stage.all()){
+            const double x=act.to.x()/stage.aspect,y=act.to.y();
+            CHECK(x>=.0899&&x<=.9101&&y>=.1499&&y<=.5601);
+            if(!before.isNull())CHECK(qAbs(act.to.x()-before.x())<=.1701&&qAbs(y-before.y())<=.1201);
+            before=act.to;
+        }
+        CHECK(stage.all().size()==3);
+    }
+    // The ninth stain dries the first one.
+    {
+        Stage stage;
+        for(int i=0;i<8;++i){stage.play(Stage::Tomatoes,QString::number(i),{},false,i+1);stage.step(.05);}
+        stage.step(.6);
+        CHECK(stage.all().size()==8&&stage.all()[0].dry==qInf());
+        stage.play(Stage::Tomatoes,"9",{},false,99);
+        CHECK(stage.all().size()==9&&stage.all()[0].dry<qInf()&&stage.all()[1].dry==qInf());
+        const auto second=stage.all()[1].actor;
+        stage.step(.7);
+        CHECK(stage.all().size()==8&&stage.all()[0].actor==second);
+        // One long step ends where many short ones do.
+        Stage one,many;
+        for(auto s:{&one,&many}){s->play(Stage::Tomatoes,"a",{},true,3);s->play(Stage::Popcorn,"b",{},false,4);}
+        one.step(1.2);for(int i=0;i<60;++i)many.step(.02);
+        fx::Sprites x,y;one.draw(x);many.draw(y);CHECK(same(x,y));
+        many.clear();CHECK(!many.busy());
+        // Reduced motion: one picture that comes and goes.
+        Stage calm;calm.still=true;calm.play(Stage::Tomatoes,"a",{},true,3);
+        fx::Sprites early,late;calm.step(.5);calm.draw(early);calm.step(.8);calm.draw(late);
+        CHECK(!early.list.isEmpty()&&same(early,late));
+        calm.step(1);CHECK(calm.all().empty());
+    }
+    // Everybody at once.
+    {
+        Stage stage;fx::Dice r(5);int most=0,seen=0;double cost=0;QElapsedTimer clock;
+        for(int i=0;i<600;++i){
+            for(int k=0;k<(i%2?3:1);++k)stage.play(r()<.5?Stage::Tomatoes:Stage::Popcorn,QString::number(int(r(0,30))),"N",false,++seen);
+            stage.step(1/60.);
+            clock.start();fx::Sprites out;stage.draw(out);cost+=clock.nsecsElapsed()/1e6;
+            most=qMax<int>(most,out.list.size());CHECK(out.list.size()<=fx::Sprites::Limit);
+        }
+        qInfo()<<"Effects: 120 a second from 30 people"<<most<<"sprites at most"<<cost/600<<"ms a frame";
+        CHECK(most>200);
+        stage.step(5);stage.step(5);CHECK(!stage.busy());
+    }
+    return true;
+}
+// The same through the overlay: which way each emoji goes, words, switches, clearing.
+static bool checkEffectLayer(const QString &path,bool snapshots){
+    Desktop desk(path);
+    QStringList warnings;
+    QQmlEngine engine;
+    QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+    auto ctx=engine.rootContext();
+    ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+    ctx->setContextProperty("screening",&desk.room);ctx->setContextProperty("webPlayer",&desk.web);
+    QQmlComponent fixture(&engine);
+    fixture.setData(R"QML(
+import QtQuick
+import "qrc:/ui" as B
+Item {
+    id:page
+    property bool interactive:true
+    property bool inRoom:true
+    property var info:({mediaPath:""})
+    function exclusiveNotice(){}
+    B.VideoChat {objectName:"hud";page:page}
+})QML",QUrl("qrc:/effects.qml"));
+    if(fixture.isError())qWarning()<<fixture.errors();
+    std::unique_ptr<QObject> page(fixture.create());CHECK(page);
+    auto hud=page->findChild<QObject*>("hud");CHECK(hud);
+    auto poll=hud->findChild<QObject*>("overlayPoll");CHECK(poll);
+    poll->setProperty("running",false);
+    auto paint=hud->findChild<QQuickWindow*>("moviePaint");
+    auto layer=hud->findChild<FxLayer*>("movieEffects");CHECK(paint&&layer);
+    hud->setProperty("area",QVariantMap{{"x",0},{"y",0},{"w",1280},{"h",720},{"top",0},{"bottom",0},{"full",false},{"embedded",true}});
+    CHECK(hud->property("usable").toBool());
+    auto send=[&](const char *mark,int who){emit desk.room.playbackMessage(mark,QString("成员%1").arg(who),true,QString::number(who),who==1);};
+    auto count=[&]{return hud->property("count").toInt();};
+    auto wipe=[&]{QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,QVariant()));QTest::qWait(30);};
+    if(snapshots){
+        // With a graphics card: real pictures, at chosen moments.
+        CHECK(layer->ready());paint->setColor("#1b2036");
+        QDir().mkpath("effects");
+        send("🍅",1);
+        CHECK(QTest::qWaitFor([&]{return paint->isExposed()&&layer->busy();},2000));
+        QTest::qWait(700);                     // the pictures are loaded
+        struct Scene {const char *name;int people;const char *marks[2];double gap;QList<double> moments;};
+        for(const auto &scene:QList<Scene>{{"tomato",1,{"🍅","🍅"},0,{.1,.3,.45,.6,.8,1.4,2.2,3}},{"popcorn",1,{"🍿","🍿"},0,{.15,.35,.5,.7,1,1.6,2.2,2.8}},{"crowd",8,{"🍅","🍿"},.09,{.5,1,1.5,2.5}}}){
+            for(auto object:layer->findChildren<QObject*>())if(object->inherits("QQuickFrameAnimation"))object->setProperty("running",false);
+            layer->stage.clear();double now=0;
+            for(int i=0;i<scene.people;++i){
+                layer->stage.play(QByteArray(scene.marks[i%2])=="🍅"?fx::Stage::Tomatoes:fx::Stage::Popcorn,QString::number(i),QString("成员%1").arg(i+1),i==0,11+i);
+                layer->stage.step(scene.gap);now+=scene.gap;
+            }
+            for(double t:scene.moments){
+                while(t-now>1e-6){const double step=qMin(.02,t-now);layer->advance(step);now+=step;}
+                QTest::qWait(20);
+                paint->grabWindow().save(QString("effects/%1-%2.png").arg(scene.name).arg(int(t*100),3,10,QChar('0')));
+            }
+        }
+        // The window and its pictures are given back after a while, and come again.
+        layer->clear();QTest::qWait(1500);
+        send("🍅",1);send("🍿",2);QTest::qWait(1100);
+        CHECK(layer->busy());paint->grabWindow().save("effects/again.png");
+        QTest::qWait(3500);CHECK(!layer->busy()&&!paint->isVisible());
+        QTest::qWait(1500);
+        return true;
+    }
+    // The tests draw in software: every emoji floats as before.
+    CHECK(!layer->ready());
+    send("🍅",1);QTest::qWait(60);send("🍿",2);send("😂",3);QTest::qWait(40);
+    CHECK(count()==3&&!layer->busy()&&paint->isVisible());
+    wipe();CHECK(count()==0&&!paint->isVisible());
+    layer->rehearsal=true;
+    send("🍅",1);send("🍅",1);send("🍿",2);QTest::qWait(60);
+    CHECK(layer->busy()&&count()==1&&paint->isVisible()&&layer->stage.all().size()==3);
+    CHECK(layer->names().join("").isEmpty()&&layer->crowd().isEmpty());
+    send("😂",3);send("👏",3);CHECK(count()==3);
+    // Danmaku alone goes, the picture stays.
+    CHECK(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,false)));CHECK(layer->busy()&&count()==3);
+    wipe();CHECK(!layer->busy()&&count()==0&&!paint->isVisible());
+    // Names follow their switch; three people make one line.
+    desk.configureInteraction("names",true);
+    send("🍅",1);send("🍅",1);send("🍅",2);QTest::qWait(40);
+    CHECK(layer->names()[0]=="成员1 ×2"&&layer->names()[1]=="成员2"&&layer->crowd().isEmpty());
+    send("🍅",3);send("🍿",3);QTest::qWait(40);
+    CHECK(layer->names()[2]=="成员3"&&layer->crowd()=="3 人一起扔了 🍅 ×4");
+    // It ends by itself, and the window goes with it.
+    CHECK(QTest::qWaitFor([&]{return !layer->busy();},9000));
+    CHECK(count()==0&&!paint->isVisible()&&layer->names().join("").isEmpty()&&layer->crowd().isEmpty());
+    send("🍿",1);CHECK(layer->busy());
+    desk.configureInteraction("emoji",false);
+    CHECK(!layer->busy()&&count()==0);
+    send("🍿",1);CHECK(!layer->busy()&&count()==0);
+    desk.configureInteraction("emoji",true);
+    send("🍅",1);CHECK(layer->busy());
+    page->setProperty("info",QVariantMap{{"mediaPath","another"}});emit desk.room.changed();
+    CHECK(!layer->busy()&&count()==0);
+    QTest::qWait(1400);                         // the window is given back
+    send("🍅",1);QTest::qWait(40);CHECK(layer->busy()&&count()==1&&paint->isVisible());
+    wipe();
+    if(!warnings.isEmpty())qWarning()<<warnings;
+    CHECK(warnings.isEmpty());
+    qInfo()<<"PASS tomato and popcorn: numbers, limits, words, switches, clearing, fallback";
+    return true;
+}
+
 int main(int argc,char **argv){
     QApplication app(argc,argv);
     app.setProperty("offlineArtwork",true);
@@ -2303,6 +2480,10 @@ int main(int argc,char **argv){
     if(app.arguments().contains("--field")){
         QTemporaryDir profile;
         return profile.isValid()&&checkPoster()&&checkField(profile.path())?0:1;
+    }
+    if(app.arguments().contains("--effects")){
+        QTemporaryDir profile;
+        return profile.isValid()&&checkEffects()&&checkEffectLayer(profile.path(),app.arguments().contains("--snapshot"))?0:1;
     }
     if(app.arguments().contains("--joining")){
         QTemporaryDir profile;

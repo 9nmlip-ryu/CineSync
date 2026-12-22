@@ -6,3 +6,5 @@
 *.npz binary
 *.tar.gz binary
 *.png binary
+*.webp binary
+*.qsb binary

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Window
+import CineSync.Frames
 Item {
     id:hud;objectName:"videoChatOverlay"
     required property var page
@@ -29,7 +30,7 @@ Item {
         const list=Array.from(canvas.children)
         for(const v of list)if(which===undefined||v.isMark===which){v.visible=false;v.destroy()}
         if(which!==true){lanes=[];waiting=[]}
-        if(which!==false){places={};nextPlace=0}
+        if(which!==false){places={};nextPlace=0;fx.clear()}
     }
     HandlePosition {
         id:pos;w:hud.area.w||0;h:hud.area.h||0;top:hud.area.top||0;bottom:hud.area.bottom||0
@@ -129,7 +130,7 @@ Item {
     Timer {running:hud.waiting.length>0;interval:260;repeat:true;onTriggered:hud.drain()}
     function add(text,name,isMark,actor,mine){
         if(!usable||!(isMark?cfg.emoji:cfg.danmaku))return
-        if(isMark){reaction(text,name,actor||name);return}
+        if(isMark){reaction(text,name,actor||name,!!mine);return}
         const row={body:text.replace(/\s+/g," "),nick:cfg.names?name:"",mine:!!mine,birth:Date.now()}
         if(waiting.length>=12){
             let oldest=0
@@ -159,7 +160,9 @@ Item {
             if(item){lanes[lane]=item;count++;item.start()}
         }
     }
-    function reaction(mark,name,actor){
+    function reaction(mark,name,actor,mine){
+        // 🍅 and 🍿 happen on the picture. Without the graphics for it they float like the rest.
+        if(fx.play(mark,actor,cfg.names?name:"",mine))return
         // Give every event its own flight. Reuse columns, never the previous emoji.
         const columns=Math.max(1,Math.min(4,Math.floor((canvas.width-16)/markWidth)))
         const key="@"+actor
@@ -230,6 +233,39 @@ Item {
         onVisibleChanged:{
             if(visible){discardPaint.stop();desk.videoInput(paint,false);raise();if(knob.visible)knob.raise();if(tool.visible)tool.raise()}
             else discardPaint.restart()
+        }
+        // Beside the canvas, which loses all its children when cleared, and below the text.
+        FxLayer {
+            // The window itself has no size before it is first shown.
+            id:fx;objectName:"movieEffects";width:hud.area.w||0;height:hud.area.h||0
+            still:Theme.still;subtitles:hud.cfg.subtitles
+            onBusyChanged:hud.count=Math.max(0,hud.count+(busy?1:-1))
+            readonly property real unit:Math.max(.92,height/720)
+            FrameAnimation {running:fx.busy;onTriggered:fx.advance(frameTime)}
+            component Caption:Txt {
+                id:caption
+                property string words:""
+                property real beat:1
+                onWordsChanged:{
+                    if(!words)return
+                    if(text&&opacity>0&&words.indexOf("×")>0&&!Theme.still)pulse.restart()
+                    text=words
+                }
+                color:"white";style:Text.Outline;styleColor:Qt.rgba(0,0,0,.72)
+                opacity:words?1:0;visible:opacity>0;scale:beat
+                Behavior on opacity {NumberAnimation{duration:caption.words?120:400}}
+                NumberAnimation {id:pulse;target:caption;property:"beat";from:1.16;to:1;duration:160}
+            }
+            Repeater {
+                model:[.5,.39,.61,.28,.72,.17,.83,.06]
+                Caption {
+                    required property int index
+                    required property real modelData
+                    words:fx.names[index]||"";font.pixelSize:Math.round(13*fx.unit)
+                    x:Math.max(8,Math.min(fx.width-width-8,fx.width*modelData-width/2));y:fx.height-height-7*fx.unit
+                }
+            }
+            Caption {objectName:"movieCrowd";words:fx.crowd;font.pixelSize:Math.round(17*fx.unit);font.bold:true;anchors.horizontalCenter:parent.horizontalCenter;y:fx.height*.075-height/2}
         }
         Item {id:canvas;anchors.fill:parent;clip:true}
         Rectangle {visible:hud.trace;x:pos.cx-width/2;y:pos.cy-height/2;width:5;height:44;radius:3;color:"white";opacity:.42;border.color:"black"}
