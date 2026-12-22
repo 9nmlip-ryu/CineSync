@@ -216,7 +216,7 @@ ApplicationWindow {
     readonly property var voiceDrafts:({})
     B.RoomTalk {
         id:roomLine
-        reading:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide||win.active&&homeView.showsRoomChat
+        showing:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide||win.active&&homeView.showsRoomChat
     }
     // Something new in a conversation that nobody is looking at.
     readonly property alias news:newsDesk

@@ -51,8 +51,7 @@ Item {
             NumberAnimation {property:"scale";from:.985;to:1;duration:key.spread;easing.type:Easing.OutCubic}
         }
         exit:Transition {NumberAnimation {property:"opacity";to:0;duration:key.spread*2/3}}
-        onAboutToShow:{step="";place()}
-        onOpened:settle()
+        onAboutToShow:{step="";place();Qt.callLater(settle)}
         onClosed:{step="";if(byKeys)button.forceActiveFocus(Qt.TabFocusReason)}
         onStepChanged:if(visible)Qt.callLater(settle)
         // The person may have left in the meantime.

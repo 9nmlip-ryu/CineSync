@@ -106,7 +106,7 @@ Item {
     onChatNowChanged:turnChat()
     readonly property bool voiceSide:chatOpen&&!!chatNow?.aimed
     readonly property bool readingVoice:readingChat&&voiceSide
-    Binding {target:ownLine;property:"reading";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}
+    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}
     property var bubbles:({})
     readonly property string newestBubble:"@"+((screening.messages[screening.messages.length-1]||{}).sender||"")
     Connections {

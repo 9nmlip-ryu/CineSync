@@ -16,9 +16,17 @@ Rectangle {
     property bool twoWay:false
     property bool voiceSide:false
     property bool news:false
-    signal turned()
+    signal turned(bool keep)         // keep: go on typing in the other field
     // On a card the tools come with the pointer, the focus or some text.
     property bool shy:false
+    // In a narrow field the text and the send key come first. The other keys take
+    // what is left, and with nothing written yet nearly all of it.
+    readonly property real inside:width-13-(images||hasText?32:0)-(warning.visible?Math.ceil(warning.implicitWidth)+2:0)
+    readonly property bool aimBrief:twoWay&&inside<190
+    readonly property real spare:inside-(twoWay?(aimBrief?30:62)+2:0)-(hasText?72:16)
+    readonly property bool fitsSmile:spare>=31
+    readonly property bool fitsFloat:spare>=(fitsSmile?31:0)+26
+    readonly property bool fitsMarks:spare>=(fitsSmile?31:0)+(danmaku&&fitsFloat?26:0)+31
     readonly property bool popping:ordinary.visible||interactMenu.visible||editMenu.visible||options.visible
     readonly property bool tools:!shy||over.hovered||entry.activeFocus||hasText||popping
     HoverHandler {id:over}
@@ -159,11 +167,11 @@ Rectangle {
     RowLayout {
         anchors.fill:parent;anchors.topMargin:quoteBar.height;anchors.leftMargin:8;anchors.rightMargin:5;spacing:2
         AimKey {
-            visible:box.twoWay;Layout.leftMargin:-3;Layout.rightMargin:3;voice:box.voiceSide;news:box.news
-            onClicked:box.turned()
+            id:aim;brief:box.aimBrief;visible:box.twoWay;Layout.leftMargin:-3;Layout.rightMargin:3;voice:box.voiceSide;news:box.news
+            onClicked:box.turned(entry.activeFocus||activeFocus)
         }
         Item {
-            visible:box.danmaku&&box.tools;Layout.preferredWidth:24;Layout.preferredHeight:24
+            objectName:"floatKey";visible:box.danmaku&&box.tools&&box.fitsFloat;Layout.preferredWidth:24;Layout.preferredHeight:24
             Rectangle {
                 anchors.fill:parent;radius:7;border.color:box.room?.floatLine?Theme.accent:Theme.dim
                 color:box.room?.floatLine?Theme.selected:"transparent"
@@ -211,17 +219,17 @@ Rectangle {
                 TapHandler {acceptedButtons:Qt.RightButton;onTapped:box.lift(editMenu,box.width/2)}
             }
         }
-        Btn {visible:box.emoji&&box.tools;implicitWidth:29;text:"🍿";tip:"互动表情";onClicked:box.lift(interactMenu,box.width)}
+        Btn {visible:box.emoji&&box.tools&&box.fitsMarks;implicitWidth:29;text:"🍿";tip:"互动表情";onClicked:box.lift(interactMenu,box.width)}
         Txt {
-            visible:box.tooLong||(box.unsent&&!box.feed)||box.bytesLeft<100
+            id:warning;visible:box.tooLong||(box.unsent&&!box.feed)||box.bytesLeft<100
             color:box.tooLong||box.unsent?Theme.dangerInk:Theme.dim
             font.pixelSize:12
             text:entry.length>box.limit?("超出 "+(entry.length-box.limit)+" 字"):box.bytesLeft<0?("超出 "+(-box.bytesLeft)+" B"):
                 box.unsent?"未发出，请重试":("剩余 "+box.bytesLeft+" B")
         }
-        Btn {visible:box.tools;implicitWidth:29;symbol:"chatSmile";tip:"插入表情";onClicked:box.lift(ordinary,box.width)}
+        Btn {visible:box.tools&&box.fitsSmile;implicitWidth:29;symbol:"chatSmile";tip:"插入表情";onClicked:box.lift(ordinary,box.width)}
         Btn {
-            implicitWidth:30;visible:(box.images||box.hasText)&&box.tools;enabled:!box.disconnected&&!box.tooLong
+            objectName:"sendKey";implicitWidth:30;visible:(box.images||box.hasText)&&box.tools;enabled:!box.disconnected&&!box.tooLong
             symbol:box.hasText?"send":"image";size:20;ink:box.hasText?Theme.accent:Theme.dim
             tip:box.hasText?"发送":"发送图片"
             onSymbolChanged:if(!Theme.still)swap.restart()

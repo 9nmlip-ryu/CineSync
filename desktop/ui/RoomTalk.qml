@@ -17,8 +17,15 @@ Item {
     property string replyLine:""
     property string replyQuote:""
     property bool floatLine:true
-    // Whoever shows the messages in the foreground sets this.
+    // Whoever shows the messages in the foreground sets this. They count as read
+    // once they stand still: while pages change, a chat can be there for a frame.
+    property bool showing:false
     property bool reading:false
+    onShowingChanged:{
+        if(showing)settle.restart()
+        else {settle.stop();reading=false}
+    }
+    Timer {id:settle;interval:300;onTriggered:line.reading=line.showing}
     property int unread:0
     signal came(var row)             // a new one that nobody has seen
     function submitLine(){

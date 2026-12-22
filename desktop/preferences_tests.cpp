@@ -1280,6 +1280,7 @@ struct VoiceChecks {
         CHECK(QTest::qWaitFor([&]{return !get("cardHostKey")&&!get("hostGive");},1500));
         applicant.give(desk.room.info()["me"].toString());
         CHECK(QTest::qWaitFor([&]{return desk.room.leading()&&get("cardHostKey");},2000));
+        QTest::qWait(150);
         // Losing the lead closes the open menu. The watch page has its own key.
         CHECK(press("cardHostKey")&&get("hostEverybody"));
         desk.room.give(applicant.info()["me"].toString());
@@ -1881,6 +1882,16 @@ Window {
     CHECK(is("showsRoomChat")&&!is("showsChannelChat")&&find("movieMessage")->setProperty("text","影厅草稿"));
     CHECK(QTest::qWaitFor([&]{return board->property("tj").toDouble()==1;},1500));
     QTest::qWait(80); // One frame, so that the row of the field has its places.
+    // Typing goes on in the other field at once.
+    CHECK(press("movieMessage")&&press("chatAim"));QTest::keyClick(view,Qt::Key_X);
+    CHECK(find("voiceMessage")&&find("voiceMessage")->property("text")=="x");
+    CHECK(QTest::qWaitFor([&]{return !find("movieMessage");},1500));QTest::qWait(80);
+    CHECK(press("chatAim"));QTest::qWait(450);
+    // Without a real room this one takes no text, but it has the focus.
+    CHECK(find("movieMessage")&&view->activeFocusItem()==find("movieMessage"));
+    find("movieMessage")->setProperty("text","影厅草稿");
+    CHECK(press("chatAim"));QTest::qWait(400);find("voiceMessage")->setProperty("text","");
+    CHECK(press("chatAim"));QTest::qWait(400);
     CHECK(press("chatAim"));
     CHECK(is("showsChannelChat")&&!is("showsRoomChat")&&desk.setting("cardJointVoice"));
     CHECK(QTest::qWaitFor([&]{return shown()==1&&find("voiceMessage")&&!find("movieMessage");},1500));
@@ -1899,6 +1910,21 @@ Window {
     view->resize(1000,1420);view->setProperty("dockHeight",1300);
     CHECK(press("cardRings")&&at(0));QTest::qWait(500);
     CHECK(is("canTalkV")&&is("canTalkR")&&is("chatV")&&!is("chatR")&&shown()==1);
+    // Half a word of an input method is not thrown away with a card that gets lower.
+    QTest::mouseMove(view,center(find("voiceMessage")));QTest::qWait(80); // The tools come with the pointer.
+    CHECK(press("voiceMessage"));
+    {
+        QInputMethodEvent begun("zhong",{});
+        QCoreApplication::sendEvent(find("voiceMessage"),&begun);
+        view->setProperty("dockHeight",920);QTest::qWait(500);
+        CHECK(shown()==1&&find("voiceMessage")&&find("voiceMessage")->property("preeditText")=="zhong");
+        QInputMethodEvent done;done.setCommitString("中");
+        QCoreApplication::sendEvent(find("voiceMessage"),&done);
+        CHECK(QTest::qWaitFor([&]{return !shown();},1500));
+        view->setProperty("dockHeight",1300);
+        CHECK(QTest::qWaitFor([&]{return shown()==1&&find("voiceMessage")&&find("voiceMessage")->property("text")=="中";},1500));
+        QTest::qWait(400);
+    }
     CHECK(press("roomTalkKey")&&QTest::qWaitFor([&]{return shown()==1&&is("chatR")&&!is("chatV");},1500));
     view->setProperty("dockHeight",700);view->resize(1000,820);
     CHECK(QTest::qWaitFor([&]{return !shown();},1500)&&press("cardRings")&&at(1));
@@ -1913,6 +1939,78 @@ Window {
     if(!warnings.isEmpty())qWarning()<<warnings;
     CHECK(warnings.isEmpty());
     qInfo()<<"PASS joined by choice, one chat for two conversations, own habits for each window, reset and undo";
+    return true;
+}
+
+// The field in every width a card can have, and what counts as read.
+static bool checkField(const QString &path){
+    Desktop desk(path);
+    QStringList warnings;
+    QQmlEngine engine;
+    QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+    auto ctx=engine.rootContext();
+    ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+    ctx->setContextProperty("screening",&desk.room);ctx->setContextProperty("webPlayer",&desk.web);
+    QQmlComponent fixture(&engine);
+    fixture.setData(R"QML(
+import QtQuick
+import "qrc:/ui" as B
+Window {
+    id:view;visible:true;width:420;height:420;color:B.Theme.bg
+    property int sent:0
+    property alias showing:line.showing
+    property alias unread:line.unread
+    B.RoomTalk {id:line}
+    QtObject {
+        id:hall
+        property bool localMovie:true
+        property bool inRoom:true
+        property bool floatLine:true
+        property string chatDraft:""
+        property string replyLine:""
+        property string replyQuote:""
+        function submitLine(){view.sent++;return true}
+    }
+    Item {id:card;x:20;y:20;width:340;height:360}
+    B.Composer {objectName:"field";x:20;y:340;width:298;height:40;sheet:card;room:hall;twoWay:true;shy:true;searchable:false}
+})QML",QUrl("qrc:/field.qml"));
+    if(fixture.isError())qWarning()<<fixture.errors();
+    std::unique_ptr<QObject> holder(fixture.create());
+    auto view=qobject_cast<QQuickWindow*>(holder.get());CHECK(view);
+    view->requestActivate();QTest::qWait(300);
+    auto find=[&](const char *name){return findVisible(view->contentItem(),name);};
+    auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
+    auto box=find("field");CHECK(box);
+    for(int width:{185,195,220,240,298}){
+        box->setWidth(width);
+        find("movieMessage")->setProperty("text","");
+        QTest::mouseMove(view,center(box)-QPoint(2,0));QTest::mouseMove(view,center(box));QTest::qWait(60);
+        // Empty: the tools can be reached. With text it has room, and so has the send key.
+        CHECK(find("floatKey"));
+        QTest::mouseClick(view,Qt::LeftButton,{},center(find("movieMessage")));
+        find("movieMessage")->setProperty("text","两个汉字");QTest::qWait(60);
+        auto send=find("sendKey");CHECK(send);
+        const auto key=send->mapRectToItem(box,send->boundingRect());
+        CHECK(key.right()<=width&&find("movieMessage")->width()>=70);
+        const int before=view->property("sent").toInt();
+        QTest::mouseClick(view,Qt::LeftButton,{},center(send));QTest::qWait(30);
+        CHECK(view->property("sent").toInt()==before+1);
+    }
+    // Its settings close with Escape.
+    QTest::mouseClick(view,Qt::RightButton,{},center(find("floatKey")));QTest::qWait(250);
+    auto options=holder->findChild<QObject*>("interactionOptions");
+    CHECK(options&&options->property("visible").toBool());
+    QTest::keyClick(view,Qt::Key_Escape);
+    CHECK(QTest::qWaitFor([&]{return !options->property("visible").toBool();},1000));
+    // A chat that is there for a moment only, while pages change, was not read.
+    view->setProperty("unread",2);
+    view->setProperty("showing",true);QTest::qWait(120);view->setProperty("showing",false);
+    QTest::qWait(400);CHECK(view->property("unread").toInt()==2);
+    view->setProperty("showing",true);
+    CHECK(QTest::qWaitFor([&]{return view->property("unread").toInt()==0;},1000));
+    if(!warnings.isEmpty())qWarning()<<warnings;
+    CHECK(warnings.isEmpty());
+    qInfo()<<"PASS sending from every width, options closed by Escape, read only when it stands";
     return true;
 }
 
@@ -2050,6 +2148,10 @@ int main(int argc,char **argv){
         QTemporaryDir profile;
         const bool snapshot=app.arguments().contains("--snapshot");
         return profile.isValid()&&checkCards(profile.path(),false,snapshot)&&checkCards(profile.path(),true,snapshot)?0:1;
+    }
+    if(app.arguments().contains("--field")){
+        QTemporaryDir profile;
+        return profile.isValid()&&checkField(profile.path())?0:1;
     }
     if(app.arguments().contains("--joining")){
         QTemporaryDir profile;

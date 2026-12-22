@@ -5,11 +5,12 @@ import QtQuick.Controls.Basic
 AbstractButton {
     id:key
     property bool voice:false
+    property bool brief:false        // only the sign, in a narrow field
     property bool news:false         // something new on the other side
     readonly property color ink:voice?Theme.green:Theme.accent
     objectName:"chatAim"
-    implicitWidth:face.width+16;implicitHeight:26;padding:0
-    hoverEnabled:true
+    implicitWidth:brief?30:face.width+16;implicitHeight:26;padding:0
+    hoverEnabled:true;focusPolicy:Qt.TabFocus    // a click leaves the focus in the field
     Accessible.name:voice?"发到语音频道，切换到影厅":"发到影厅，切换到语音频道"
     ToolTip.visible:hovered;ToolTip.delay:650;ToolTip.text:voice?"切换到影厅聊天":"切换到语音聊天"
     HoverHandler {cursorShape:Qt.PointingHandCursor}
@@ -26,7 +27,7 @@ AbstractButton {
         Row {
             id:face;anchors.centerIn:parent;spacing:4
             Icon {name:key.voice?"network":"film";size:14;tint:key.ink;anchors.verticalCenter:parent.verticalCenter}
-            Txt {text:key.voice?"语音":"影厅";font.pixelSize:12;color:key.ink}
+            Txt {visible:!key.brief;text:key.voice?"语音":"影厅";font.pixelSize:12;color:key.ink}
         }
     }
 }

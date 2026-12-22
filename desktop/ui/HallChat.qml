@@ -18,10 +18,9 @@ Item {
     readonly property bool aimed:voiceSide&&twoWay
     readonly property var field:aimed?below:composer
     readonly property bool typing:composer.input.activeFocus||below.input.activeFocus
-    function turn(){
-        const busy=typing
+    function turn(keep){
         voiceSide=!aimed
-        if(busy)field.input.forceActiveFocus()
+        if(keep)field.input.forceActiveFocus()
     }
     property real way:aimed?1:0
     Behavior on way {enabled:!Theme.still&&hall.visible;NumberAnimation {duration:230;easing.type:Easing.OutCubic}}
@@ -32,7 +31,7 @@ Item {
         onClicked:hall.field.showHistory()
     }
     Item {
-        anchors.fill:parent;visible:hall.way<1;opacity:1-hall.way;enabled:!hall.aimed
+        anchors.fill:parent;visible:hall.way<1||!hall.aimed;opacity:1-hall.way;enabled:!hall.aimed
         Messages {
             id:roomFeed;x:hall.side-1-12*hall.way;y:0;width:parent.width-2*hall.side+2;height:Math.max(0,composer.y-8)
             entries:screening.messages;conversation:hall.line.chatKey;room:hall.line
@@ -42,11 +41,11 @@ Item {
             x:hall.side;y:parent.height-height-12;width:parent.width-2*hall.side
             placeholder:screening.info.chatCompatible===false?"请升级旧版成员或服务以启用互动":hall.twoWay?"发到影厅":"发送消息…";targetKey:hall.targetKey
             onSubmitted:roomFeed.positionViewAtEnd()
-            onTurned:hall.turn()
+            onTurned:keep=>hall.turn(keep)
         }
     }
     Item {
-        anchors.fill:parent;visible:hall.way>0;opacity:hall.way;enabled:hall.aimed
+        anchors.fill:parent;visible:hall.way>0||hall.aimed;opacity:hall.way;enabled:hall.aimed
         Messages {
             id:voiceFeed;x:hall.side-1+12*(1-hall.way);y:0;width:parent.width-2*hall.side+2;height:Math.max(0,below.y-8)
             entries:hall.talk.online?voice.channelMessages:[];conversation:hall.talk.channelTarget||""
@@ -58,7 +57,7 @@ Item {
             x:hall.side;y:parent.height-height-12;width:parent.width-2*hall.side
             placeholder:"发到语音频道";store:hall.drafts;targetKey:hall.talk.online?hall.talk.channelTarget||"":""
             onSubmitted:voiceFeed.positionViewAtEnd()
-            onTurned:hall.turn()
+            onTurned:keep=>hall.turn(keep)
         }
     }
 }

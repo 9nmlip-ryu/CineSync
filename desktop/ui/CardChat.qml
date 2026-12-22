@@ -15,7 +15,8 @@ Item {
     property string hint:"回复…"
     property color ground:Theme.card
     property Item sheet:chat         // the card, for the pickers
-    signal turned()
+    signal turned(bool keep)
+    readonly property bool composing:entry.input.inputMethodComposing
     readonly property bool typing:entry.input.activeFocus||entry.popping
     function type(){entry.input.forceActiveFocus()}
     // What the field expects of the list it belongs to.
@@ -99,6 +100,6 @@ Item {
         twoWay:chat.twoWay;voiceSide:!chat.line;news:chat.news;placeholder:chat.hint;store:chat.line?null:chat.drafts
         targetKey:chat.line?(chat.line.inRoom?chat.line.chatKey:""):!chat.talk.online?"":
             chat.channelOnly||(chat.talk.peer??-1)<0?chat.talk.channelTarget||"":chat.talk.destination||""
-        onTurned:chat.turned()
+        onTurned:keep=>chat.turned(keep)
     }
 }

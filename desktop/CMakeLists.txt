@@ -106,6 +106,7 @@ target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test
 add_test(NAME settings-modules COMMAND CineSyncPreferencesTests)
 add_test(NAME home-cards COMMAND CineSyncPreferencesTests --home-cards)
 add_test(NAME joined-cards COMMAND CineSyncPreferencesTests --joining)
+add_test(NAME chat-field COMMAND CineSyncPreferencesTests --field)
 add_test(NAME card-chat COMMAND CineSyncPreferencesTests --card-chat)
 add_test(NAME voice-sidebar COMMAND CineSyncPreferencesTests --sidebar)
 add_test(NAME sync-form COMMAND CineSyncPreferencesTests --sync-form)

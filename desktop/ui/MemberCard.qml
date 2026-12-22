@@ -61,7 +61,8 @@ Rectangle {
     HoverHandler {
         id:hover
         onHoveredChanged:{
-            if(hovered&&volumeTag.visible&&!Theme.still)approach.restart()
+            // Time to reach the volume, not an effect: it stays with reduced motion.
+            if(hovered&&volumeTag.visible)approach.restart()
             else approach.stop()
         }
     }

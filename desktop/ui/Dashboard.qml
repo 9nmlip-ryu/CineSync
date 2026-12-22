@@ -232,16 +232,18 @@ Item {
     readonly property bool allFolded:merged?foldJoint:(!showVoice||foldVoice)&&(!showRoom||foldRoom)
     // ---- three heights. A card is measured unfolded, and the step back lies lower
     // than the step up, so that it does not flicker between two forms.
-    function tier(h,was,held){return h>=(was===2?held?470:550:590)?2:h>=(was>0?425:440)?1:0}
+    // The chat stays as long as an input method is at work in it: what is not
+    // committed yet would be lost with the field.
+    function tier(h,was,held,composing){return h>=(was===2?composing?330:held?470:550:590)?2:h>=(was>0?425:440)?1:0}
     property int levelV:0
     property int levelR:0
     property int levelJ:0
     readonly property real tallV:deck.voiceRest
     readonly property real tallR:deck.roomRest
     readonly property real tallJ:deck.full
-    function measureV(){levelV=tier(tallV,levelV,voiceTalk.typing)}
-    function measureR(){levelR=tier(tallR,levelR,hallTalk.typing)}
-    function measureJ(){levelJ=tier(tallJ,levelJ,hallTalk.typing)}
+    function measureV(){levelV=tier(tallV,levelV,voiceTalk.typing,voiceTalk.composing)}
+    function measureR(){levelR=tier(tallR,levelR,hallTalk.typing,hallTalk.composing)}
+    function measureJ(){levelJ=tier(tallJ,levelJ,hallTalk.typing,hallTalk.composing)}
     onTallVChanged:measureV()
     onTallRChanged:measureR()
     onTallJChanged:measureJ()
@@ -819,6 +821,8 @@ Item {
                 x:v.pad;y:voiceTrace.dockTop+62+10*(1-late);width:v.inner;height:v.height-64-(voiceTrace.dockTop+62)
                 visible:root.tv>0&&deck.side;opacity:late
                 onTypingChanged:root.measureV()
+                readonly property bool composing:!!voiceTalkBox.item?.composing
+                onComposingChanged:root.measureV()
                 Loader {
                     id:voiceTalkBox;anchors.fill:parent;active:voiceTalk.visible
                     sourceComponent:CardChat {
@@ -1595,23 +1599,25 @@ Item {
             x:m.pad;y:m.talkTop+10*(1-late);width:m.inner;height:m.keysTop-m.talkTop
             visible:deck.side&&(m.joined?root.tj:root.tr)>0&&!m.covered;opacity:late*root.shade
             onTypingChanged:{root.measureR();root.measureJ()}
-            function turn(){
-                const busy=typing
+            readonly property bool composing:!!hallBox.item?.composing||!!channelBox.item?.composing
+            onComposingChanged:{root.measureR();root.measureJ()}
+            readonly property bool aimed:m.joined&&root.aimVoice
+            function turn(keep){
                 root.turnAim()
-                if(busy)Qt.callLater(()=>{const box=root.aimVoice?channelBox.item:hallBox.item;if(box)box.type()})
+                if(keep)Qt.callLater(()=>{const box=root.aimVoice?channelBox.item:hallBox.item;if(box)box.type()})
             }
             Loader {
-                id:hallBox;width:parent.width;height:parent.height;x:-12*hallTalk.way;active:hallTalk.visible;visible:hallTalk.way<1;opacity:1-hallTalk.way;enabled:hallTalk.way<.5
+                id:hallBox;width:parent.width;height:parent.height;x:-12*hallTalk.way;active:hallTalk.visible;visible:hallTalk.way<1||!hallTalk.aimed;opacity:1-hallTalk.way;enabled:!hallTalk.aimed
                 sourceComponent:CardChat {
                     sheet:m;talk:root.talk;entries:screening.messages;line:root.shell.roomTalk??null;hint:"发到影厅"
-                    twoWay:m.joined&&root.pageChat!=="voice";news:(root.talk.channelBadge||0)>0;onTurned:hallTalk.turn()
+                    twoWay:m.joined&&root.pageChat!=="voice";news:(root.talk.channelBadge||0)>0;onTurned:keep=>hallTalk.turn(keep)
                 }
             }
             Loader {
-                id:channelBox;width:parent.width;height:parent.height;x:12*(1-hallTalk.way);active:hallTalk.visible&&m.joined;visible:hallTalk.way>0;opacity:hallTalk.way;enabled:hallTalk.way>=.5
+                id:channelBox;width:parent.width;height:parent.height;x:12*(1-hallTalk.way);active:hallTalk.visible&&m.joined;visible:hallTalk.way>0||hallTalk.aimed;opacity:hallTalk.way;enabled:hallTalk.aimed
                 sourceComponent:CardChat {
                     sheet:m;talk:root.talk;entries:voice.channelMessages;channelOnly:true;drafts:root.shell.voiceDrafts??null;hint:"发到语音频道"
-                    twoWay:true;news:(root.shell.roomTalk?.unread||0)>0;onTurned:hallTalk.turn()
+                    twoWay:true;news:(root.shell.roomTalk?.unread||0)>0;onTurned:keep=>hallTalk.turn(keep)
                 }
             }
         }
