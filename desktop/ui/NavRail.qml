@@ -392,11 +392,12 @@ Rectangle {
             }
         }
         Rectangle {width:40;height:1;color:Theme.line;anchors.horizontalCenter:parent.horizontalCenter;visible:bar.shell.hasVoice&&((bar.shell.ownSound??1)>0||bar.shell.height>=760)}
-        // Away while a card has these keys. The rest closes up behind them.
+        // Away while a card has these keys. The rest closes up behind them. They work as
+        // long as they can be seen: at any moment there is one key to mute with.
         Item {
             readonly property real share:bar.shell.ownSound??1
             readonly property real full:2*Theme.controlLarge+tools.spacing
-            width:parent.width;height:(full+tools.spacing)*share-tools.spacing;visible:bar.shell.hasVoice&&share>0;enabled:share===1;opacity:share;clip:share<1
+            width:parent.width;height:(full+tools.spacing)*share-tools.spacing;visible:bar.shell.hasVoice&&share>0;opacity:share;clip:share<1
             component Gain:GainButton {
                 shell:bar.shell;anchors.horizontalCenter:parent.horizontalCenter
                 implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20

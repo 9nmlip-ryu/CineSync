@@ -699,6 +699,47 @@ struct VoiceChecks {
         win->setProperty("foldedByUser",true);
         CHECK(QTest::qWaitFor([&]{return get("gainInput")&&get("gainInput")->isEnabled();},2000));
         CHECK(QMetaObject::invokeMethod(win,"closePreferences"));
+        // While the keys change places there is always one that works.
+        CHECK(page(2));QTest::qWait(700);
+        for(int i=0;i<6;++i){
+            const bool folding=i%2;
+            const char *next=folding?"gainInput":"cardMic";
+            QElapsedTimer watch;watch.start();
+            win->setProperty("foldedByUser",folding);
+            const int moment=QList<int>{40,90,140}[i/2];
+            while(watch.elapsed()<moment)QTest::qWait(4);
+            const bool mic=v.mic;int tried=0;
+            // On a busy machine a key can slide away between press and release: try
+            // again, but only for as long as the keys are still on their way.
+            do for(const char *name:{"gainInput","cardMic"}){
+                auto key=get(name);if(!key||!key->isEnabled())continue;
+                const auto spot=key->mapToScene(key->boundingRect().center()).toPoint();
+                if(!QRect(QPoint(),win->size()).contains(spot))continue;
+                ++tried;
+                QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,spot);
+                if(v.mic!=mic)break;
+            } while(v.mic==mic&&win->property("ownSound").toReal()>0&&win->property("ownSound").toReal()<1);
+            qInfo()<<"Microphone key on the way"<<folding<<moment<<win->property("ownSound").toReal()<<tried<<(v.mic!=mic);
+            CHECK(v.mic!=mic);
+            CHECK(QTest::qWaitFor([&]{auto key=get(next);return key&&key->isEnabled()&&!get(folding?"cardMic":"gainInput");},2000));
+            QTest::qWait(300);
+            CHECK(click(next)&&v.mic==mic);
+        }
+        // A tap shows the quiet keys and they stay, also when a made up pointer follows.
+        win->setProperty("foldedByUser",false);QTest::qWait(900);
+        {
+            auto deck=get("sessionDeck"),card=get("homeRoomCard");CHECK(deck&&card);
+            std::unique_ptr<QPointingDevice> screen(QTest::createTouchDevice());
+            const auto spot=card->mapToScene({card->width()/2,card->height()*.45}).toPoint();
+            QTest::mouseMove(win,QPoint(5,5));QTest::qWait(60);
+            CHECK(!deck->property("touched").toBool());
+            QTest::touchEvent(win,screen.get()).press(0,spot,win);QTest::qWait(40);
+            QTest::touchEvent(win,screen.get()).release(0,spot,win);
+            QTest::mouseMove(win,spot);QTest::mouseMove(win,QPoint(5,5));QTest::qWait(200);
+            CHECK(deck->property("touched").toBool());QTest::qWait(700);
+            QTest::mouseMove(win,spot);QTest::qWait(30);
+            CHECK(!deck->property("touched").toBool());
+        }
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());
         qInfo()<<"PASS one chat at a time, drafts by conversation, channel text never in a private chat, notes for what nobody sees";

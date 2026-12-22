@@ -598,7 +598,8 @@ Item {
     }
     component Presence:HoverHandler {
         acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad|PointerDevice.Stylus
-        onHoveredChanged:if(hovered)root.touched=false
+        // A finger is followed by a made up pointer at the same place.
+        onHoveredChanged:if(hovered&&!finger.active&&!afterTouch.running)root.touched=false
     }
     component HeadKey:Btn {
         property bool waits:true
@@ -630,7 +631,13 @@ Item {
     // it lives above both viewports to avoid clipping by either scroll view.
     Item {
         id:deck;objectName:"sessionDeck"
-        PointHandler {acceptedDevices:PointerDevice.TouchScreen;onActiveChanged:if(active)root.touched=true}
+        readonly property bool touched:root.touched
+        // Above everything: what lies below may take the press for itself.
+        Item {
+            anchors.fill:parent;z:50
+            PointHandler {id:finger;acceptedDevices:PointerDevice.TouchScreen;onActiveChanged:if(active)root.touched=true;else afterTouch.restart()}
+        }
+        Timer {id:afterTouch;interval:700}
         opacity:home?root.wing:1;layer.enabled:root.asOne&&home&&root.wing<1&&root.wing>0
         readonly property real t:root.docking
         readonly property bool flying:root.travels?(root.docked?t<1:t>0):t>0&&t<1
