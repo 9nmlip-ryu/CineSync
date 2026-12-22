@@ -4,6 +4,7 @@ AbstractButton {
     id: b
     scale:down&&!Theme.still?.97:1
     Behavior on scale {enabled:!Theme.still;SpringAnimation {spring:Theme.springSnappy;damping:Theme.dampSnappy;epsilon:.001}}
+    layer.enabled:scale!==1;layer.smooth:true
     property string symbol
     property string tip
     property string kind: "flat"
@@ -19,7 +20,9 @@ AbstractButton {
     implicitWidth: (text ? label.implicitWidth+(symbol?size+7:0)+22 : Math.max(32,size+10))+(menu?18:0)
     implicitHeight: Theme.controlRegular
     padding: 0
-    opacity: enabled?1:.46
+    // Only takes no clicks, without looking switched off.
+    property bool quiet: false
+    opacity: enabled||quiet?1:.46
     hoverEnabled: true
     Accessible.name: text||tip
     ToolTip.visible: hovered&&!!tip

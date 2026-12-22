@@ -21,6 +21,9 @@ Popup {
     height: Math.min(parent ? parent.height - 22 : 570,
                      !catalog.length ? 248 : 205 + (catalog.length>columns?44:0) + Math.min(2, Math.ceil(works.length / columns)) * tileHeight)
     background: Card { radius: Theme.cornerCard }
+    // While it grows, the content is scaled as one picture.
+    Binding {target:chooser.contentItem;property:"layer.enabled";value:chooser.scale!==1}
+    Binding {target:chooser.contentItem;property:"layer.smooth";value:true}
     enter: Transition {
         NumberAnimation { property:"scale"; from:.97; to:1; duration:Theme.motion; easing.type:Easing.OutCubic }
         NumberAnimation { property:"opacity"; from:0; to:1; duration:Theme.motion }

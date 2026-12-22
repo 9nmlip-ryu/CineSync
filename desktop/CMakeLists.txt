@@ -73,7 +73,7 @@ set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
     ui/NavRail.qml ui/RailEntry.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
     ui/ChannelPicker.qml ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
-    ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/SwitchBar.qml
+    ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/Spring.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
     ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
     ui/Sheet.qml ui/Schedule.qml ui/VoiceStart.qml ui/RoomStart.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml

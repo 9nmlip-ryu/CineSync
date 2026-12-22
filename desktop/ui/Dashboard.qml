@@ -15,12 +15,39 @@ Item {
     readonly property Item slot:shell.channelDock || null
     readonly property bool docked:!!slot&&!shell.homeActive&&!shell.compact
     readonly property bool cardMotion:!simple&&!Theme.still&&deck.visible&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden
-    property real docking:docked?1:0
-    Behavior on docking {
-        enabled:root.slot!==null&&root.shell.initialized&&!root.simple&&!Theme.still&&
+    readonly property bool travels:root.slot!==null&&root.shell.initialized&&!root.simple&&!Theme.still&&
                 !root.shell.compact&&!root.shell.viewChanging&&!root.shell.theaterOnly&&!root.shell.channelsFolded&&
                 !root.shell.settingsShown&&!desk.embedding?.active
+    property real dockingBase:docked?1:0
+    readonly property real docking:Math.max(0,Math.min(1,dockingBase+dockCarry.extra))
+    Carry {id:dockCarry;value:root.dockingBase;goal:root.docked?1:0;span:390}
+    Behavior on dockingBase {
+        enabled:root.travels
         NumberAnimation {duration:390;easing.type:Easing.InOutCubic}
+    }
+    readonly property bool cardsHere:deck.home
+    component Carry:QtObject {
+        id:carry
+        required property real value      // the animated number
+        required property real goal       // where it is heading
+        required property int span        // its duration
+        property real from:goal
+        property real to:goal
+        property real speed:0             // per millisecond, at the turn
+        property real shift:0             // what an earlier turn still owed
+        property real u:1
+        readonly property real extra:(shift*(1+2*u)+speed*120*u)*(1-u)*(1-u)
+        property NumberAnimation fade:NumberAnimation {target:carry;property:"u";from:0;to:1;duration:120}
+        onGoalChanged:{
+            const way=to-from,p=way?Math.max(0,Math.min(1,(value-from)/way)):1
+            const s=p<.5?Math.cbrt(p/4):1-Math.cbrt((1-p)/4)
+            const base=p>0&&p<1?way/span*12*(s<.5?s*s:(1-s)*(1-s)):0
+            const left=extra,more=-shift*6*u*(1-u)/120+speed*(1-u)*(1-3*u)
+            fade.stop()
+            shift=left;speed=base+more;u=shift||speed?0:1
+            from=value;to=goal
+            if(u===0)fade.start()
+        }
     }
     readonly property bool motion:!simple&&!Theme.still&&visible&&!shell.settingsShown&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden
     property real viewportTop:0
@@ -60,8 +87,10 @@ Item {
     property real leftSize:Math.max(minVoice,Math.min(splitWidth-minRoom,splitWidth*topSize))
     property real lo:Math.max(250,Math.min(total-500,total*first))
     property real hi:Math.max(250,Math.min(total-lo-250,total*last))
-    property real blend:merged?1:0
-    Behavior on blend {enabled:root.cardMotion&&root.showVoice&&root.showRoom;NumberAnimation{duration:640;easing.type:Easing.InOutCubic}}
+    property real blendBase:merged?1:0
+    readonly property real blend:Math.max(0,Math.min(1,blendBase+blendCarry.extra))
+    Carry {id:blendCarry;value:root.blendBase;goal:root.merged?1:0;span:640}
+    Behavior on blendBase {enabled:root.cardMotion&&root.showVoice&&root.showRoom;NumberAnimation{duration:640;easing.type:Easing.InOutCubic}}
     readonly property real topH:!showVoice&&!showRoom?0:rowH+(stacked&&showVoice&&showRoom?(rowH+gap)*(1-blend):0)
     readonly property real secondY:topH+(topH>0&&count?gap:0)
     implicitHeight:secondY+lowerRows*lowerH+Math.max(0,lowerRows-1)*gap
@@ -158,8 +187,10 @@ Item {
         required property var entries
         property bool cinema:false
         property int maximum:4
+        // The card the row stands on. A departing portrait stays where it was
+        // even though the row itself collapses in the same frame.
+        required property Item stage
         spacing:-5
-        Item {id:departures;z:3}
         Component {
             id:exitFace
             Rectangle {
@@ -176,8 +207,9 @@ Item {
         }
         Repeater {
             onItemRemoved:(idx,item)=>{
-                if(root.cardMotion&&item&&!deck.flying&&faceRow.visible&&item.opacity>.5&&departures)
-                    exitFace.createObject(departures,{x:item.x,y:0,color:item.color,letter:item.letter})
+                if(!root.cardMotion||!item||deck.flying||!faceRow.visible||item.opacity<=.5)return
+                const at=item.mapToItem(faceRow.stage,0,0)
+                exitFace.createObject(faceRow.stage,{x:at.x,y:at.y,z:3,color:item.color,letter:item.letter})
             }
             model:StableRows {id:faces;entries:!root.simple?faceRow.entries.slice(0,faceRow.maximum).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
             Rectangle {
@@ -210,9 +242,10 @@ Item {
         }
     }
     component AudioControls:Row {
+        id:audioRow;property bool quiet:false
         spacing:5
-        Btn {kind:"normal";symbol:root.talk.mic?"mic":"mute";tip:root.talk.guard?"请先确认当前频道":root.talk.mic?"关闭麦克风":"打开麦克风";onClicked:if(root.talk.guard)root.shell.openPage(3);else voice.setMic(!root.talk.mic)}
-        Btn {kind:"normal";symbol:root.talk.deaf?"deaf":"head";tip:root.talk.deaf?"开启耳机":"关闭耳机";checked:root.talk.deaf;onClicked:voice.setDeaf(!root.talk.deaf)}
+        Btn {quiet:audioRow.quiet;kind:"normal";symbol:root.talk.mic?"mic":"mute";tip:root.talk.guard?"请先确认当前频道":root.talk.mic?"关闭麦克风":"打开麦克风";onClicked:if(root.talk.guard)root.shell.openPage(3);else voice.setMic(!root.talk.mic)}
+        Btn {quiet:audioRow.quiet;kind:"normal";symbol:root.talk.deaf?"deaf":"head";tip:root.talk.deaf?"开启耳机":"关闭耳机";checked:root.talk.deaf;onClicked:voice.setDeaf(!root.talk.deaf)}
     }
     HomeVoice {
         id:picker;shell:root.shell;popupType:desk.embedding.active?Popup.Window:Popup.Item
@@ -243,8 +276,10 @@ Item {
     Item {
         id:deck;objectName:"sessionDeck"
         readonly property real t:root.docking
-        readonly property bool flying:t>0&&t<1
+        readonly property bool flying:root.travels?(root.docked?t<1:t>0):t>0&&t<1
         readonly property bool side:t>=.5
+        readonly property bool gliding:flying||root.blend>0&&root.blend<1
+        readonly property bool home:parent===root
         readonly property real inset:root.slot?.width<240?7:11
         parent:flying?root.shell.flightLayer:root.docked?root.slot:root
         x:flying?root.shell.navSize+mix(16,inset):0
@@ -277,6 +312,7 @@ Item {
         readonly property bool waiting:!root.online&&!!root.talk.busy&&!root.talk.syncOnly
         readonly property int pad:width<245?9:width<360?14:21
         readonly property bool brief:deck.side&&root.online
+        readonly property bool quiet:root.merged||root.blend>=.12
         Rectangle {
             anchors.fill:parent;radius:parent.radius
             gradient:Gradient {
@@ -292,10 +328,10 @@ Item {
             Icon {visible:v.brief&&v.width>220;name:"network";size:15;tint:Theme.dim}
             Txt {visible:v.brief;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;color:Theme.dim
                 font.pixelSize:12;text:root.talk.title||""}
-            PageLink {objectName:"homeVoicePage";text:v.width<232?"语音 ↗":"语音频道 ↗";pixels:deck.side?12:14;tip:"打开语音频道";onClicked:root.shell.openPage(3)}
+            PageLink {objectName:"homeVoicePage";quiet:v.quiet;text:v.width<232?"语音 ↗":"语音频道 ↗";pixels:deck.side?12:14;tip:"打开语音频道";onClicked:root.shell.openPage(3)}
             Item {Layout.fillWidth:true;visible:!v.brief}
             Rectangle {visible:!v.brief;width:6;height:6;radius:3;color:stateText.color}
-            Txt {id:stateText;visible:!v.brief;color:v.guard?Theme.dangerInk:root.online?Theme.green:Theme.dim;font.pixelSize:13
+            Txt {id:stateText;layer.enabled:deck.gliding;layer.smooth:true;visible:!v.brief;color:v.guard?Theme.dangerInk:root.online?Theme.green:Theme.dim;font.pixelSize:13
                 text:v.guard?"待确认":root.online?(root.simple&&root.talk.members?.some(p=>p.talking)?"发言中":"已连接"):root.talk.retrying?"重新连接中":v.waiting?"连接中":"未连接"}
         }
         Txt {
@@ -316,7 +352,7 @@ Item {
                 Layout.minimumWidth:0;Layout.maximumWidth:Math.max(58,parent.width-61-(speakers.visible?speakers.implicitWidth:0))}
             Item {visible:root.online;Layout.fillWidth:true}
             Faces {
-                id:speakers;visible:!root.simple&&v.width>215&&(root.online||linger.running)
+                id:speakers;stage:v;visible:!root.simple&&v.width>215&&(root.online||linger.running)
                 maximum:v.width<263?2:v.width<345?3:4
                 entries:root.online?(root.talk.members||[]):[]
                 Timer {id:linger;interval:260}
@@ -334,15 +370,15 @@ Item {
         }
         RowLayout {
             x:v.pad;y:parent.height-54;width:parent.width-2*v.pad;spacing:v.width<265?3:7
-            Btn {objectName:"homeOpenVoice";kind:"primary";implicitHeight:38
+            Btn {objectName:"homeOpenVoice";quiet:v.quiet;kind:"primary";implicitHeight:38
                 tip:!root.online&&!v.waiting&&!root.talk.syncOnly?"先连接服务器分配的频道，再从实时列表切换":""
                 Layout.minimumWidth:0;Layout.maximumWidth:Math.max(48,parent.width-(root.online?(v.guard?44:127):0))
                 text:v.guard?"确认频道并保持闭麦":root.online?(v.width<226?"切换":"切换频道"):root.talk.pending||root.talk.passwordNeeded?"继续验证":v.waiting?"取消连接":root.talk.syncOnly&&root.talk.connected?"加入语音":!voice.profiles.length?"选择服务器":"加入语音"
                 enabled:!v.guard||!root.talk.moving
                 onClicked:if(v.guard)voice.action("confirm",-1,root.talk.channelTarget);else if(!root.online&&(root.talk.pending||root.talk.passwordNeeded))root.chooseVoice();else if(v.waiting)voice.leave();else root.join()}
             Item {Layout.fillWidth:true}
-            AudioControls{visible:root.online&&!v.guard}
-            ExitButton {objectName:"homeLeaveVoice";visible:root.online;tip:"退出语音";onClicked:root.leaveAudio()}
+            AudioControls{quiet:v.quiet;visible:root.online&&!v.guard}
+            ExitButton {objectName:"homeLeaveVoice";quiet:v.quiet;visible:root.online;tip:"退出语音";onClicked:root.leaveAudio()}
             Btn {objectName:"homeServers";visible:!root.online&&voice.profiles.length>0&&!v.waiting;kind:"flat";fill:Theme.bubble;implicitHeight:38;text:v.width<221?"服务器":"选择服务器";onClicked:root.chooseVoice()}
         }
         Txt {
@@ -458,6 +494,18 @@ Item {
         readonly property real ticketPrint:homePrint*(1+.06*homeRoom)
         readonly property real mergedPrint:ticketPrint+(homePrint*1.12-ticketPrint)*root.blend*foyer.ramp(640,800,deck.wide)
         readonly property real printSize:deck.mix(mergedPrint,dockPrint+(fullPrint-dockPrint)*root.blend)
+        // Whole pixels where the cards rest, exact in between: the rounding of
+        // the four rest states is spread over the way instead of being applied
+        // to every frame.
+        function settled(raw,home,merged,docked,full){
+            const t=deck.t,u=root.blend,fix=x=>Math.round(x)-x
+            return raw+(1-t)*((1-u)*fix(home)+u*fix(merged))+t*((1-u)*fix(docked)+u*fix(full))
+        }
+        readonly property real mergedEnd:ticketPrint+(homePrint*1.12-ticketPrint)*foyer.ramp(640,800,deck.wide)
+        readonly property real paperWidth:settled(printSize,ticketPrint,mergedEnd,dockPrint,fullPrint)
+        readonly property real paperHeight:settled(paperWidth*1.5,Math.round(ticketPrint)*1.5,Math.round(mergedEnd)*1.5,
+            Math.round(dockPrint)*1.5,Math.round(fullPrint)*1.5)
+        readonly property real homeEdge:cardPadding(homeWidth)+20*homeRoom
         // The right edge of the deck stays fixed through a merge. Keep the
         // ticket and both faces centred on one axis, independent of the tear.
         readonly property real homeInset:cardPadding(homeWidth)+20*homeRoom+(ticketPrint-mergedPrint)/2
@@ -493,8 +541,9 @@ Item {
             ticketIcon:m.hasInvite?"film":m.throughVoice?"head":m.method==="web"?"browser":m.method==="interface"||m.method==="tailscale"?"route":"network"
             inside:root.room.online;showing:root.room.online&&(!!root.room.film||!!root.room.local||root.time.ready)
             art:root.art;sourceName:root.room.mediaPath||"";pending:m.pending||m.sending;hasInvite:m.hasInvite
-            posterWidth:m.printSize
-            rightInset:deck.mix(m.homeInset,m.pad)+((width-m.printSize)/2-m.pad)*m.middle
+            posterWidth:m.paperWidth;posterHeight:m.paperHeight
+            rightInset:m.settled(deck.mix(m.homeInset,m.pad)+((width-m.printSize)/2-m.pad)*m.middle,
+                m.homeEdge,m.homeEdge+(m.ticketPrint-m.mergedEnd)/2,m.cardPadding(deck.slim),(deck.slim-m.fullPrint)/2)
             posterCenterY:m.passCenter
             // Clear the invite (second line below 280 px) before switching
             // to the merged header. Use the same path going back to the side.
@@ -547,13 +596,13 @@ Item {
                     +filmFaces.implicitWidth+spacing+countBadge.implicitWidth):
                     Math.min(m.tight||m.tall?m.lineWidth:m.copyWidth,Math.max(440,filmLabel.implicitWidth+184))
                 spacing:m.arranged?8:m.tiny?3:6
-                Txt {id:filmLabel;objectName:"cardFilmTitle";Layout.fillWidth:true;Layout.minimumWidth:0;text:m.titleText;elide:Text.ElideRight
+                Txt {id:filmLabel;layer.enabled:deck.gliding;layer.smooth:true;objectName:"cardFilmTitle";Layout.fillWidth:true;Layout.minimumWidth:0;text:m.titleText;elide:Text.ElideRight
                     Layout.rightMargin:m.arranged?12:0
                     font.bold:true;font.pixelSize:m.tiny?16:m.tight?19:m.width<575?21:26
                     ToolTip.visible:titlePoint.hovered&&truncated;ToolTip.text:text;ToolTip.delay:350
                     HoverHandler {id:titlePoint}
                 }
-                Faces {id:filmFaces;objectName:"cardFilmFaces";cinema:true;visible:!root.simple
+                Faces {id:filmFaces;stage:m;objectName:"cardFilmFaces";cinema:true;visible:!root.simple
                     maximum:m.arranged?(admitted.titleRoom<270?2:admitted.titleRoom<320?3:4):
                         parent.width<194?1:parent.width<230?2:parent.width<332?3:4
                     entries:root.room.members||[]}
@@ -727,7 +776,15 @@ Item {
                             Repeater {model:3
                                 Icon {required property int index;name:"right";size:34;tint:Theme.accent;opacity:.6-index*.13}
                             }
-                            SequentialAnimation on opacity {running:root.motion&&!shortcuts.setup&&root.viewportBottom>moduleCard.y+y&&root.viewportTop<moduleCard.y+y+height;loops:Animation.Infinite;NumberAnimation{from:.55;to:1;duration:1450}NumberAnimation{to:.55;duration:1450}}
+                            property double began:0
+                            // The same triangle wave, 24 steps a second: an idle
+                            // page is not redrawn at the full refresh rate.
+                            Timer {
+                                interval:42;repeat:true
+                                running:root.motion&&!shortcuts.setup&&root.viewportBottom>moduleCard.y+parent.y&&root.viewportTop<moduleCard.y+parent.y+parent.height
+                                onRunningChanged:if(running)parent.began=Date.now()
+                                onTriggered:{const c=((Date.now()-parent.began)%2900)/1450;parent.opacity=.55+.45*(c<1?c:2-c)}
+                            }
                         }
                         Row {
                             x:shortcuts.pad;y:19;spacing:9

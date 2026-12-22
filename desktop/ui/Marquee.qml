@@ -46,8 +46,12 @@ Item {
             Txt {
                 id: full
                 objectName: "scrollingTitle"
-                width: frame.width
-                height: frame.height
+                // As wide as the text and drawn once: moving it then costs one
+                // textured rectangle and it can stand between two pixels.
+                width: Math.ceil(implicitWidth)
+                height: Math.ceil(frame.height)
+                layer.enabled: true
+                layer.smooth: true
                 text: label.text
                 color: label.color
                 font: label.font
@@ -56,7 +60,7 @@ Item {
                 minimumPixelSize: label.minimumPixelSize
                 horizontalAlignment: Text.AlignLeft
                 elide: Text.ElideNone
-                readonly property real distance: Math.max(0, Math.ceil(contentWidth - width))
+                readonly property real distance: Math.max(0, Math.ceil(contentWidth - frame.width))
                 readonly property int travel: Math.max(360, Math.round(distance * 1000 / 52))
                 SequentialAnimation on x {
                     running: full.distance > 0

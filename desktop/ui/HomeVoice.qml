@@ -17,6 +17,9 @@ Popup {
     width:Math.min(398,Math.max(0,(parent?.width??420)-22))
     height:Math.min(Math.max(0,(parent?.height??540)-22),body.implicitHeight+topPadding+bottomPadding)
     background:Rectangle {radius:17;color:Theme.card;border.color:Theme.edge}
+    // While it grows, the content is scaled as one picture.
+    Binding {target:panel.contentItem;property:"layer.enabled";value:panel.scale!==1}
+    Binding {target:panel.contentItem;property:"layer.smooth";value:true}
     closePolicy:authenticating?Popup.NoAutoClose:Popup.CloseOnEscape|Popup.CloseOnPressOutside
     enter:Transition {
         NumberAnimation {property:"opacity";from:0;to:1;duration:panel.simple?0:Theme.fast}

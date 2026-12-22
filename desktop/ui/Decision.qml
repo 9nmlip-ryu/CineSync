@@ -13,6 +13,9 @@ Popup {
     width:Math.min(360,parent.width-22)
     modal:true;padding:20;focus:true
     background:Card{}
+    // While it grows, the content is scaled as one picture.
+    Binding {target:prompt.contentItem;property:"layer.enabled";value:prompt.scale!==1}
+    Binding {target:prompt.contentItem;property:"layer.smooth";value:true}
     enter:Transition {
         NumberAnimation {property:"scale";from:.98;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
         NumberAnimation {property:"opacity";from:0;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}

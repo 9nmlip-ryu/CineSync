@@ -773,7 +773,7 @@ ApplicationWindow {
     // moving edge at every frame, including when a gesture reverses.
     Item {
         x:viewTransition.railEdge;y:61;width:viewTransition.column;height:parent.height-y
-        clip:true;visible:width>0
+        clip:true;visible:width>0||win.channelsShown
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
@@ -823,7 +823,7 @@ ApplicationWindow {
         property real rise:0
         property real fade:1
         opacity:pinnedPicture?1:fade*viewTransition.pageAlpha
-        transform:Translate {y:pages.pinnedPicture?0:pages.rise}
+        transform:Translate {y:pages.pinnedPicture?0:Math.round(pages.rise*Screen.devicePixelRatio)/Screen.devicePixelRatio}
         ParallelAnimation {
             id:pageTransition
             NumberAnimation {target:pages;property:"fade";from:B.Theme.still?1:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
@@ -873,7 +873,7 @@ ApplicationWindow {
         }
         B.Home {
             id:homeView;objectName:"homeView";shell:win;fullViewport:pages.parent.height-pages.y
-            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown;enabled:visible
+            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown||!win.compact&&cardsHere;enabled:visible
         }
         // Covers the current page while open; any rail entry returns to a page.
         B.Preferences {

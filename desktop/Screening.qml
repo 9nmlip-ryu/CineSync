@@ -515,11 +515,11 @@ Item {
             B.Card {
                 id:mainCard;objectName:!roomPage.inRoom?"screenIdle":roomPage.embedded?"pictureCard":"roomChatCard"
                 visible:stage.mainWidth>0
-                x:stage.flip?stage.width-stage.mainWidth:0
-                width:stage.mainWidth;height:parent.height
+                x:place.value;width:span.value;height:parent.height
                 color:roomPage.embedded?"#07090c":B.Theme.card
-                Behavior on width {enabled:!roomPage.still&&!split.pressed&&!roomPage.embedded&&!roomPage.shell?.viewChanging;SpringAnimation{spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.25}}
-                Behavior on x {enabled:!roomPage.still&&!split.pressed&&!roomPage.embedded&&!roomPage.shell?.viewChanging;SpringAnimation{spring:B.Theme.springSmooth;damping:B.Theme.dampSmooth;epsilon:.25}}
+                readonly property bool springs:!roomPage.still&&!split.pressed&&!roomPage.embedded&&!roomPage.shell?.viewChanging
+                B.Spring {id:span;goal:stage.mainWidth;stiff:B.Theme.springSmooth;damp:B.Theme.dampSmooth;enabled:mainCard.springs}
+                B.Spring {id:place;goal:stage.flip?stage.width-stage.mainWidth:0;stiff:B.Theme.springSmooth;damp:B.Theme.dampSmooth;enabled:mainCard.springs}
                 // Before joining, show the empty screen without acquiring a
                 // native player window or touching the user's embed preference.
                 Loader {
