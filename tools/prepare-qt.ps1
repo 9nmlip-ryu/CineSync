@@ -7,6 +7,11 @@ $dev = Join-Path $root 'Dev'
 $cache = Join-Path $dev 'deps'
 $sdk = Join-Path $dev 'qt-sdk'
 New-Item -ItemType Directory -Path $cache,$sdk -Force | Out-Null
+# Windows Server's tar.exe can read .7z headers even when it cannot decode LZMA.
+$sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+if (!(Test-Path -LiteralPath $sevenZip -PathType Leaf)) {
+    $sevenZip = (Get-Command 7z.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+}
 $hashes = [ordered]@{
     qtimageformats = '8CA361259B8C9A72AD9117E064AC6FBEF58342002B4EED1EA27678DBE560F0C8'
     qtwebsockets = 'C77F049FDADBCBBFC5C8146D27177D34A1BC08496A5B834B9E11D86EF72C4D9E'
@@ -31,7 +36,15 @@ foreach ($name in $hashes.Keys) {
     if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $hashes[$name]) {
         throw "Unexpected archive hash for $name"
     }
-    if ($name -eq 'qtimageformats') { tar -xkf $archive -C $sdk plugins/imageformats/qwebp.dll }
-    else { tar -xkf $archive -C $sdk }
+    $files = @()
+    if ($name -eq 'qtimageformats') { $files = @('plugins/imageformats/qwebp.dll') }
+    if ($sevenZip) {
+        & $sevenZip x -aos -bd "-o$sdk" $archive @files
+    } else {
+        tar -xkf $archive -C $sdk @files
+    }
     if ($LASTEXITCODE) { throw "Unable to extract $name" }
+    if ($files.Count -and !(Test-Path -LiteralPath (Join-Path $sdk $files[0]) -PathType Leaf)) {
+        throw "Missing $($files[0]) in $name"
+    }
 }
