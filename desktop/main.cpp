@@ -245,7 +245,8 @@ void Desktop::preference(const QString &key,bool value) {
         configureInteraction(key.mid(12),value);
         return;
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint"}.contains(key)) prefs.setValue(key,value);
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
+                   "miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardJoined","miniCardsReady"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){

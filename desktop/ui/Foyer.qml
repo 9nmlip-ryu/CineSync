@@ -25,6 +25,8 @@ Item {
     property real rightInset: -1
     property real posterCenterY: -1
     property real ticketCenterY: -1
+    // The hall and the picture on the wall, without the paper in front of them.
+    property real wall: 1
     signal joinRequested()
     function focusAction(){stub.forceActiveFocus()}
 
@@ -164,6 +166,11 @@ Item {
     readonly property real veil: replacing ? departureVeil*(1-ramp(.62,1.94,replacement)) :
         bannerReady?ramp(1.025,1.085,stage)*ramp(0,.3,arrived):0
 
+    // One picture while it fades: the veils must not thin out before the image.
+    Item {
+        anchors.fill: parent
+        opacity: foyer.wall;visible: opacity>0
+        layer.enabled: foyer.wall>0&&foyer.wall<1
     // Clip the hall in its own coordinate system. A single horizon is used
     // for both the corridor and the two foreshortened door pulls.
     Canvas {
@@ -364,6 +371,7 @@ Item {
             GradientStop {position:.93;color:Qt.alpha(Theme.card,.79+.17*foyer.backdrop)}
             GradientStop {position:.97;color:Theme.card}
         }
+    }
     }
 
     // Paper, seat art and print are expressed in the same 132 × 198 frame

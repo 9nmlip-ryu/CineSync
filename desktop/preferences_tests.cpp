@@ -1447,10 +1447,14 @@ static bool checkMotion(const QString &path){
         CHECK(cards);
         for(auto key:{"Voice","Room","Joint"})
             CHECK(QMetaObject::invokeMethod(cards,"foldCard",Q_ARG(QVariant,QVariant(key)),Q_ARG(QVariant,QVariant(true))));
+        const QStringList habits{"cardJoined","miniCardJoined","miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardsReady"};
+        for(auto key:habits)desk.preference(key,true);
         CHECK(QMetaObject::invokeMethod(win,"resetLayout"));QTest::qWait(100);
         bool reset=true,undo=true;
         for(auto key:{"Voice","Room","Joint"}) reset&=!desk.setting(QString("cardFold")+key)&&!cards->property(qPrintable(QString("fold")+key)).toBool();
+        for(auto key:habits)reset&=!desk.setting(key);
         CHECK(QMetaObject::invokeMethod(win,"undoLayout"));QTest::qWait(100);
+        for(auto key:habits)undo&=desk.setting(key);
         for(auto key:{"Voice","Room","Joint"}) undo&=desk.setting(QString("cardFold")+key)&&cards->property(qPrintable(QString("fold")+key)).toBool();
         qInfo()<<"reset"<<reset<<"undo"<<undo<<"warnings"<<warnings.size()<<warnings.value(0);
         CHECK(commands&&reset&&undo&&warnings.isEmpty());
@@ -1495,6 +1499,7 @@ Window {
         auto view=qobject_cast<QQuickWindow*>(holder.get());CHECK(view);
         desk.voice.preview();
         auto dashboard=view->findChild<QQuickItem*>("fixture");CHECK(dashboard);
+        dashboard->setProperty("joinCards",true);
         QTest::qWait(170);
         QElapsedTimer timer;timer.start();
         auto grip=findVisible(view->contentItem(),"homeDivider");
@@ -1594,6 +1599,127 @@ Window {
     if(!warnings.isEmpty())qWarning()<<warnings;
     CHECK(warnings.isEmpty());
     qInfo()<<"PASS home clock, dock transfer, folded pause, room hover, pin, reversal and resume; reduced motion"<<still;
+    return true;
+}
+
+// Two session cards or one: only by choice, remembered for each window.
+static bool checkJoining(const QString &path,bool restart){
+    Desktop desk(path);
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+    auto ctx=engine.rootContext();
+    ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+    ctx->setContextProperty("screening",&desk.room);ctx->setContextProperty("webPlayer",&desk.web);
+    QQmlComponent fixture(&engine);
+    // The real cards in a stand-in window. Nothing here connects anywhere.
+    fixture.setData(R"QML(
+import QtQuick
+import "qrc:/ui" as B
+Window {
+    id:view;visible:true;width:1000;height:820;color:B.Theme.bg
+    property bool compact:false
+    property bool homeActive:false
+    property int roomChannel:7
+    property bool inRoom:true
+    readonly property bool cardsInMini:true
+    readonly property bool channelsShown:true
+    readonly property bool channelsFolded:false
+    readonly property bool initialized:true
+    readonly property bool viewChanging:false
+    readonly property bool theaterOnly:false
+    readonly property int mode:homeActive?4:0
+    readonly property int navSize:78
+    readonly property real homeScroll:0
+    readonly property Item channelDock:dock
+    readonly property Item flightLayer:layer
+    property var people:[{id:1,uid:"a",name:"甲"},{id:2,uid:"b",name:"乙"}]
+    property var talk:({online:true,busy:false,title:"测试服务器",room:"大厅",channel:7,channelTarget:"",session:1,mic:true,deaf:false,members:people,channels:[{id:7,name:"大厅"}]})
+    property var room:({online:inRoom,mumble:true,canControl:true,leading:true,me:"a",leader:"a",mumbleChannel:roomChannel,members:inRoom?people:[],film:inRoom?"测试影片":"",ep:""})
+    readonly property bool hasLibrary:false
+    readonly property bool settingsShown:false
+    readonly property bool hasVoice:true
+    readonly property bool hasSync:true
+    property var entryPages:[]
+    property var homeEntries:[]
+    function homeShows(key){return key!=="quick"}
+    Item {id:dock;x:20;y:60;width:300;height:700;property real scroll:0}
+    B.Dashboard {id:board;objectName:"fixture";x:340;y:60;width:640;height:implicitHeight;shell:view;firstUse:false
+        time:({position:60,duration:600,ready:view.inRoom,playing:true})}
+    Item {id:layer;anchors.fill:parent}
+})QML",QUrl("qrc:/joining.qml"));
+    if(fixture.isError())qWarning()<<fixture.errors();
+    std::unique_ptr<QObject> holder(fixture.create());
+    auto view=qobject_cast<QQuickWindow*>(holder.get());CHECK(view);
+    auto board=view->findChild<QQuickItem*>("fixture");CHECK(board);
+    auto find=[&](const char *name){return findVisible(view->contentItem(),name);};
+    auto is=[&](const char *name){return board->property(name).toBool();};
+    auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
+    auto at=[&](double seam){return QTest::qWaitFor([&]{return board->property("seam").toDouble()==seam;},2500);};
+    auto press=[&](const char *name){auto item=find(name);if(!item)return false;QTest::mouseClick(view,Qt::LeftButton,{},center(item));return true;};
+    QTest::qWait(300);
+    CHECK(is("mergeable"));
+    if(restart){
+        // Kept over a restart, both sets apart.
+        CHECK(is("merged")&&board->property("seam").toDouble()==1&&!find("homeVoiceCard"));
+        view->setProperty("compact",true);
+        CHECK(!is("merged")&&is("foldVoice"));
+        CHECK(warnings.isEmpty());
+        return true;
+    }
+    // The same channel alone joins nothing.
+    CHECK(!is("merged")&&find("homeVoiceCard")&&find("homeRoomCard")&&find("cardRings"));
+    // By the rings, there and back, and turned round on the way.
+    CHECK(press("cardRings"));
+    if(!desk.reduceMotion()){
+        CHECK(QTest::qWaitFor([&]{return board->property("seam").toDouble()>.25;},1500)&&is("fusing")&&find("cardOutline"));
+        board->metaObject()->invokeMethod(board,"joinOrPart");
+        CHECK(!is("merged")&&at(0));
+        board->metaObject()->invokeMethod(board,"joinOrPart");
+    }
+    CHECK(at(1)&&is("merged")&&desk.setting("cardJoined"));
+    CHECK(!find("homeVoiceCard")&&!find("cardOutline")&&find("mergedChannelPicker")&&find("cardRings"));
+    // Folded there is no ring key. Open the card first.
+    CHECK(press("foldRoomCard")&&QTest::qWaitFor([&]{return find("roomCardBar")&&!find("cardRings");},1200)&&desk.setting("cardFoldJoint"));
+    CHECK(QTest::qWaitFor([&]{return board->property("fj").toDouble()==1;},1200));
+    CHECK(press("roomCardBar")&&QTest::qWaitFor([&]{return !find("roomCardBar")&&find("cardRings");},1200)&&!desk.setting("cardFoldJoint"));
+    // Another channel parts them and keeps the choice, and so does leaving the room.
+    view->setProperty("roomChannel",9);
+    CHECK(!is("mergeable")&&!is("merged")&&desk.setting("cardJoined")&&at(0));
+    CHECK(QTest::qWaitFor([&]{return find("homeVoiceCard")&&!find("cardRings");},1000));
+    view->setProperty("roomChannel",7);
+    CHECK(is("merged")&&at(1));
+    view->setProperty("inRoom",false);CHECK(!is("merged")&&at(0));
+    view->setProperty("inRoom",true);CHECK(is("merged")&&at(1));
+    // The home page shares the choice with the column.
+    view->setProperty("homeActive",true);QTest::qWait(700);
+    CHECK(is("merged")&&press("cardRings")&&at(0)&&!desk.setting("cardJoined"));
+    CHECK(press("cardRings")&&at(1)&&desk.setting("cardJoined"));
+    view->setProperty("homeActive",false);QTest::qWait(700);
+    // The first mini mode starts like the full window. After that each has its own.
+    view->setProperty("compact",true);
+    CHECK(desk.setting("miniCardsReady")&&is("merged")&&board->property("seam").toDouble()==1);
+    CHECK(!find("cardScreenPage")||!find("cardScreenPage")->isEnabled());
+    board->metaObject()->invokeMethod(board,"joinOrPart");CHECK(at(0));
+    CHECK(press("foldVoiceCard")&&is("foldVoice")&&desk.setting("miniCardFoldVoice")&&!desk.setting("cardFoldVoice"));
+    CHECK(desk.setting("cardJoined")&&!desk.setting("miniCardJoined"));
+    view->setProperty("compact",false);
+    // At once, without the animation.
+    CHECK(is("merged")&&!is("foldVoice")&&board->property("seam").toDouble()==1&&!is("fusing"));
+    view->setProperty("compact",true);
+    CHECK(!is("merged")&&is("foldVoice")&&board->property("seam").toDouble()==0);
+    view->setProperty("compact",false);
+    // Reset and undo carry both sets.
+    QVariant saved;
+    CHECK(QMetaObject::invokeMethod(board,"habits",Q_RETURN_ARG(QVariant,saved)));
+    CHECK(QMetaObject::invokeMethod(board,"restoreHabits",Q_ARG(QVariant,QVariant(QVariantMap{}))));
+    for(auto key:{"cardJoined","cardFoldVoice","miniCardJoined","miniCardFoldVoice","miniCardsReady"})CHECK(!desk.setting(key));
+    CHECK(!is("merged")&&at(0));
+    CHECK(QMetaObject::invokeMethod(board,"restoreHabits",Q_ARG(QVariant,saved)));
+    CHECK(is("merged")&&desk.setting("miniCardsReady")&&desk.setting("miniCardFoldVoice")&&!desk.setting("miniCardJoined")&&at(1));
+    if(!warnings.isEmpty())qWarning()<<warnings;
+    CHECK(warnings.isEmpty());
+    qInfo()<<"PASS joined by choice, own habits for each window, reset and undo";
     return true;
 }
 
@@ -1731,6 +1857,10 @@ int main(int argc,char **argv){
         QTemporaryDir profile;
         const bool snapshot=app.arguments().contains("--snapshot");
         return profile.isValid()&&checkCards(profile.path(),false,snapshot)&&checkCards(profile.path(),true,snapshot)?0:1;
+    }
+    if(app.arguments().contains("--joining")){
+        QTemporaryDir profile;
+        return profile.isValid()&&checkJoining(profile.path(),false)&&checkJoining(profile.path(),true)?0:1;
     }
     if(app.arguments().contains("--motion")){
         QTemporaryDir profile;

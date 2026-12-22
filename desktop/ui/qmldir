@@ -70,6 +70,8 @@ Portrait 1.0 Portrait.qml
 CrewList 1.0 CrewList.qml
 VoiceBars 1.0 VoiceBars.qml
 CardKeys 1.0 CardKeys.qml
+CardMelt 1.0 CardMelt.qml
+RingKey 1.0 RingKey.qml
 CardBar 1.0 CardBar.qml
 CardChat 1.0 CardChat.qml
 SyncBrief 1.0 SyncBrief.qml

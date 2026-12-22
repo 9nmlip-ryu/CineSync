@@ -533,7 +533,7 @@ ApplicationWindow {
         layoutBackup=null
         rail=b.rail;split=b.split;entryOrder=b.entries;tabOrder=b.tabs;theater=b.theater
         homeView.undoWidths(b.widths)
-        homeView.restoreFolds(b.folds)
+        homeView.restoreHabits(b.habits)
         homeHidden=b.homeHidden
         desk.navigation("homeHidden",homeHidden.join(","))
         for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,b.strings[key])
@@ -552,11 +552,11 @@ ApplicationWindow {
             const pref=desk.preferenceText("layout/view-"+key)
             layout["view-"+key]=Number(pref||0)
         }
-        layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),folds:homeView.cardFolds(),homeHidden:homeHidden,
+        layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),habits:homeView.cardHabits(),homeHidden:homeHidden,
             strings,layout,flags,tab:screeningView.item?.plainTab||"hall",list:lib.item?.savedListWidth}
         rail=306;split=2/3;voiceFold=false;roomFold=false
         homeView.restoreCardWidths()
-        homeView.restoreFolds([false,false,false])
+        homeView.restoreHabits({})
         resetHomeCards()
         entryOrder=[];tabOrder=[]
         for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,"")

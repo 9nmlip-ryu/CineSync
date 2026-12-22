@@ -17,17 +17,19 @@ Rectangle {
     property color noteInk:Theme.dim
     property bool timeless:false     // the page beside it shows the progress
     property real folded:0
+    property real shade:1            // while two cards become one
+    property bool bare:false         // no frame of its own then
     readonly property bool live:movie?!!room.online:!!talk.online
     readonly property bool playable:movie&&live&&!!time.ready
     signal unfold()
     visible:folded>0;enabled:folded>.5
-    opacity:Math.min(1,2.2*folded)
-    radius:18;color:Theme.card;border.color:Theme.line;clip:true
+    opacity:Math.min(1,2.2*folded)*shade
+    radius:18;color:bare?"transparent":Theme.card;border.color:bare?"transparent":Theme.line;clip:true
     function clock(n){n=Math.max(0,Math.floor(n||0));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(x=>String(x).padStart(2,"0")).join(":")}
     Accessible.role:Accessible.Button;Accessible.name:title.text+"，展开卡片";Accessible.onPressAction:bar.unfold()
     MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:bar.unfold()}
     Item {
-        anchors.fill:parent;opacity:bar.opacity<1?0:Math.max(0,2*bar.folded-1)
+        anchors.fill:parent;opacity:2.2*bar.folded<1?0:Math.max(0,2*bar.folded-1)
         Rectangle {
             visible:!cover.visible;x:12;y:16;width:32;height:32;radius:10;color:bar.live?Theme.greenSoft:Theme.btn
             Icon {anchors.centerIn:parent;name:bar.movie?"film":"talk";size:18;tint:bar.live?Theme.green:Theme.dim}
