@@ -86,6 +86,7 @@ PluginOutbox::Batch PluginOutbox::take(qint64 now,const QSet<int> &present,const
     QSet<int> all;
     int budget=2;
     for(int i=0;i<items.size();++i){
+        if(!chosen.isEmpty()&&(items[i].body["t"]=="chat"||bodies.first()["t"]=="chat")&&items[i].to!=all)continue;
         auto body=items[i].body;
         if(finalize)finalize(body,items[i],now);
         auto probe=body;probe["@"]=sessions(items[i].to);

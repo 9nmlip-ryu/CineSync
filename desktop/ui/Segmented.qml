@@ -12,9 +12,9 @@ Rectangle {
     radius:10;color:Theme.segment;border.color:Theme.line
     Accessible.role:Accessible.PageTabList
     Rectangle {
-        x:3+seg.currentIndex*seg.cell;y:3;width:seg.cell;height:seg.height-6;radius:8
+        x:slide.value;y:3;width:seg.cell;height:seg.height-6;radius:8
         color:Theme.checked;border.color:Theme.day?Theme.line:"transparent"
-        Behavior on x {enabled:!Theme.still;SpringAnimation {spring:Theme.springSnappy;damping:Theme.dampSnappy;epsilon:.25}}
+        Spring {id:slide;goal:3+seg.currentIndex*seg.cell;stiff:Theme.springSnappy;damp:Theme.dampSnappy;enabled:!Theme.still}
     }
     Repeater {
         model:seg.model

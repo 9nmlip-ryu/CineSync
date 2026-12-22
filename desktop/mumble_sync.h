@@ -16,6 +16,7 @@ class MumbleBus final: public QObject {
 public:
     static QByteArray dataId(){return QByteArrayLiteral("cinesync/1");}
     bool unconfirmedMove=false;
+    QString historyScope; // Local-only digest of server, self and channel. Never transmitted.
     int self()const{return me;}
     int channel()const{return room;}
     bool online()const{return me>=0;}
@@ -69,6 +70,14 @@ public:
     bool isEmpty()const{return items.isEmpty();}
     int size()const{return int(items.size());}
     bool contains(const QString &key)const;
+    void filterChat(const QList<int> &members,qint64 now,bool cancelEmoji=false){
+        const QSet<int> allowed(members.cbegin(),members.cend());
+        for(auto &item:items)if(item.body["t"]=="chat"){
+            item.to&=allowed;
+            if(item.body["cine"].toObject()["op"]=="emoji"&&(cancelEmoji||now-item.queued>1800))item.to.clear();
+        }
+        items.removeIf([](const PluginItem &item){return item.to.isEmpty();});
+    }
     void clear(){items.clear();}
     void dropPlayback(){
         items.removeIf([](const PluginItem &i){

@@ -105,7 +105,12 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
     auto filesList=downloadChoices(&buttons,inputs,&buttons);
     CHECK(filesList->count()==choices.size()&&buttons.buttons().size()==1);
     for(int i=0;i<filesList->count();++i)CHECK(filesList->item(i)->checkState()==Qt::Checked);
+    CHECK(downloadRule(filesList)==1);
     buttons.buttons().first()->click();
+    CHECK(downloadRule(filesList)==2);
+    filesList->item(0)->setCheckState(Qt::Unchecked);
+    CHECK(downloadRule(filesList)==0);
+    filesList->item(0)->setCheckState(Qt::Checked);
     for(int i=0;i<filesList->count();++i){
         CHECK(filesList->item(i)->data(Qt::UserRole).toInt()==i);
         CHECK(filesList->item(i)->checkState()==(i>=1&&i<=3?Qt::Unchecked:Qt::Checked));

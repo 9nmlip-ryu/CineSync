@@ -1,5 +1,22 @@
 singleton Theme 1.0 Theme.qml
+ChatSearch 1.0 ChatSearch.qml
+ReactionStrip 1.0 ReactionStrip.qml
+VideoChat 1.0 VideoChat.qml
+FloatingMark 1.0 FloatingMark.qml
+EmojiGrid 1.0 EmojiGrid.qml
+ChatPopup 1.0 ChatPopup.qml
+ActivityGroup 1.0 ActivityGroup.qml
+HandlePosition 1.0 HandlePosition.qml
+HandleSheet 1.0 HandleSheet.qml
+QuickMarks 1.0 QuickMarks.qml
+StylePanel 1.0 StylePanel.qml
+VideoPanel 1.0 VideoPanel.qml
+InteractionOptions 1.0 InteractionOptions.qml
 NavRail 1.0 NavRail.qml
+RailWave 1.0 RailWave.qml
+CardTuck 1.0 CardTuck.qml
+SideStep 1.0 SideStep.qml
+SourceChips 1.0 SourceChips.qml
 RailEntry 1.0 RailEntry.qml
 GainButton 1.0 GainButton.qml
 Home 1.0 Home.qml
@@ -28,6 +45,7 @@ Card 1.0 Card.qml
 Combo 1.0 Combo.qml
 ActionMenu 1.0 ActionMenu.qml
 Messages 1.0 Messages.qml
+ChannelNotice 1.0 ChannelNotice.qml
 StableRows 1.0 StableRows.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml
@@ -47,3 +65,11 @@ ExtensionManager 1.0 ExtensionManager.qml
 Decision 1.0 Decision.qml
 LogBook 1.0 LogBook.qml
 Notice 1.0 Notice.qml
+Spring 1.0 Spring.qml
+Portrait 1.0 Portrait.qml
+CrewList 1.0 CrewList.qml
+VoiceBars 1.0 VoiceBars.qml
+CardKeys 1.0 CardKeys.qml
+CardBar 1.0 CardBar.qml
+CardChat 1.0 CardChat.qml
+SyncBrief 1.0 SyncBrief.qml

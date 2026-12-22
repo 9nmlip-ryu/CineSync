@@ -117,7 +117,7 @@ Item {
             // A soft radial wash needs very few texels. Move the texture with
             // the trace and repaint it only on a colour or connection change.
             Canvas {
-                id:mist
+                id:mist;opacity:pageWave.opacity/.64;visible:opacity>0
                 width:320;height:160;smooth:true
                 property color leftColor:linked?pageWave.tone:pageWave.warm
                 property color rightColor:pageWave.cool
@@ -128,12 +128,13 @@ Item {
                     xScale:backdrop.width*(mist.linked?1.5:1)/mist.width
                     yScale:backdrop.height/mist.height
                 }
-                onLeftColorChanged:if(backdrop.awake)requestPaint()
-                onRightColorChanged:if(backdrop.awake)requestPaint()
-                onLinkedChanged:if(backdrop.awake)requestPaint()
+                onVisibleChanged:if(visible)requestPaint()
+                onLeftColorChanged:if(backdrop.awake&&visible)requestPaint()
+                onRightColorChanged:if(backdrop.awake&&visible)requestPaint()
+                onLinkedChanged:if(backdrop.awake&&visible)requestPaint()
                 Connections {
                     target:backdrop
-                    function onAwakeChanged(){if(backdrop.awake)mist.requestPaint()}
+                    function onAwakeChanged(){if(backdrop.awake&&mist.visible)mist.requestPaint()}
                 }
                 onPaint:{
                     const ctx=getContext("2d")
@@ -155,10 +156,11 @@ Item {
                 id:pageWave
                 objectName:"voicePageWave";background:true;info:page.stateInfo
                 width:parent.width;height:Math.min(parent.height*.78,Math.min(436,Math.max(242,width*.59)))
-                y:backdrop.mid-height*.5;focusX:backdrop.bias;animate:backdrop.awake
+                y:backdrop.mid-height*.5;focusX:backdrop.bias;animate:backdrop.awake&&(opacity>0||!online||!msgs.visible)
                 layoutGain:Math.min(1,.76*Math.min(backdrop.mid,parent.height-backdrop.mid)/Math.max(1,.37*height))
                 // The channel stays connected when changing between chat and members.
-                opacity:msgs.visible ? .34 : .64
+                opacity:msgs.visible&&online&&elapsed>=1.21?0:.64
+                Behavior on opacity {enabled:pageWave.online;NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}}
             }
         }
         ColumnLayout {
@@ -176,6 +178,7 @@ Item {
                         text:page.here.length+" 人"+(page.stateInfo.jitter>=0?" · 抖动 "+page.stateInfo.jitter+" ms":"")
                     }
                 }
+                B.Btn {visible:page.stateInfo.online&&!page.cards;symbol:"chatFind";tip:"查找聊天记录";onClicked:compose.showHistory()}
                 B.Segmented {
                     objectName:"voiceView"
                     model:["成员","聊天"];currentIndex:page.cards?0:1
@@ -185,7 +188,6 @@ Item {
             RowLayout {
                 Layout.fillWidth:true;Layout.fillHeight:false;Layout.leftMargin:12;Layout.rightMargin:12
                 Layout.topMargin:page.stateInfo.online?0:10;Layout.bottomMargin:8;spacing:8
-                Item {Layout.fillWidth:true;visible:page.stateInfo.online&&page.cards}
                 B.Btn {
                     id:memberLayout;objectName:"memberLayout"
                     visible:page.stateInfo.online&&page.cards
@@ -203,10 +205,21 @@ Item {
                         MenuItem {text:"紧凑";checkable:true;checked:page.memberView==="compact";onTriggered:memberLayout.selectMode("compact")}
                     }
                 }
+                Item {Layout.fillWidth:true;visible:page.stateInfo.online&&page.cards}
                 Flow {
                     id:target;objectName:"chatTarget";visible:page.stateInfo.online&&!page.cards
                     Layout.fillWidth:true;Layout.minimumWidth:110;spacing:4
-                    property B.StableRows model:B.StableRows {id:conversations;entries:page.audience;labels:true}
+                    property B.StableRows model:B.StableRows {id:conversations;entries:target.shown;labels:true}
+                    FontMetrics {id:tabMetrics;font.pixelSize:B.Theme.textSmall}
+                    readonly property var ordered:page.audience.slice(0,1).concat(page.audience.slice(1).sort((a,b)=>Number(b.id===page.stateInfo.peer)-Number(a.id===page.stateInfo.peer)||Number(!!b.badge)-Number(!!a.badge)))
+                    readonly property var shown:{
+                        let used=0,list=[]
+                        const wide=r=>tabMetrics.advanceWidth(r.name+(r.badge?"      ":""))+52
+                        const all=ordered.reduce((n,r)=>n+wide(r)+4,0)
+                        for(const r of ordered){used+=wide(r)+4;if(list.length&&used>width-(all>width?112:0))break;list.push(r)}
+                        return list
+                    }
+                    readonly property int rest:page.audience.length-shown.length
                     readonly property int currentValue:page.audience.some(m=>m.id===page.stateInfo.peer)?page.stateInfo.peer:-1
                     Accessible.role:Accessible.PageTabList;Accessible.name:"聊天对象"
                     Repeater {
@@ -227,7 +240,29 @@ Item {
                             }
                         }
                     }
+                    B.Btn {
+                        id:others;objectName:"chatOthers"
+                        visible:target.rest>0;menu:true;implicitHeight:34;pixels:B.Theme.textSmall;ink:B.Theme.dim;text:"其他 "+target.rest+" 人"
+                        // Frozen while the menu is open, so rows do not change under the pointer.
+                        onClicked:{othersMenu.rows=target.ordered.slice(target.shown.length);othersMenu.popup(others,0,height+4)}
+                        B.ActionMenu {
+                            id:othersMenu
+                            property var rows:[]
+                            Instantiator {
+                                model:othersMenu.rows
+                                delegate:MenuItem {
+                                    required property var modelData
+                                    text:modelData.name+(modelData.badge?"   "+modelData.badge:"")
+                                    onTriggered:voice.privateChat(modelData.id)
+                                }
+                                onObjectAdded:(index,item)=>othersMenu.insertItem(index,item)
+                                onObjectRemoved:(index,item)=>othersMenu.removeItem(item)
+                            }
+                        }
+                    }
                 }
+                B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:12;text:"语音服务器";font.pixelSize:B.Theme.textTitle;font.bold:true}
+                B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:4;color:B.Theme.dim;text:"已保存 "+voice.profiles.length+" 个"}
                 Item {visible:!page.stateInfo.online;Layout.fillWidth:true}
                 B.Btn {
                     objectName:"listenChip"
@@ -292,8 +327,8 @@ Item {
                         }
                     }
                 }
-                B.Btn {visible:!page.stateInfo.online;text:"语音设置";onClicked:page.shell.preferences(3)}
-                B.Btn {visible:!page.stateInfo.online;text:"服务器";onClicked:voice.options("servers")}
+                B.Btn {visible:!page.stateInfo.online;text:"语音设置";kind:"normal";implicitHeight:34;pixels:B.Theme.textSmall;onClicked:page.shell.preferences(3)}
+                B.Btn {visible:!page.stateInfo.online;text:"管理服务器";kind:"normal";implicitHeight:34;pixels:B.Theme.textSmall;onClicked:voice.options("servers")}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line}
             B.Txt {
@@ -371,12 +406,19 @@ Item {
                             id:memberTile
                             required property string rowKey
                             required property int index
-                            SequentialAnimation on opacity {
+                            // Card by card: each one grows while it fades in. Only a
+                            // new card grows, a return to this tab just fades.
+                            property bool grown:false
+                            SequentialAnimation {
                                 running:!B.Theme.still&&voiceCards.visible
-                                PropertyAction {value:0}
+                                PropertyAction {target:memberTile;property:"opacity";value:0}
+                                PropertyAction {target:memberTile;property:"scale";value:memberTile.grown?1:.74}
                                 PauseAnimation {duration:60+Math.min(7,Math.max(0,index))*50}
-                                NumberAnimation {to:1;duration:185;easing.type:Easing.OutCubic}
-                                onStopped:memberTile.opacity=1
+                                ParallelAnimation {
+                                    NumberAnimation {target:memberTile;property:"opacity";to:1;duration:185;easing.type:Easing.OutCubic}
+                                    NumberAnimation {target:memberTile;property:"scale";to:1;duration:430;easing.type:Easing.OutBack}
+                                }
+                                onStopped:{memberTile.opacity=1;memberTile.scale=1;memberTile.grown=true}
                             }
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
                             info:page.stateInfo;shell:page.shell;compact:voiceCards.compact
@@ -412,10 +454,10 @@ Item {
             }
             B.Messages {id:msgs;objectName:"voiceFeed";visible:page.stateInfo.online&&!page.cards;Layout.fillWidth:true;Layout.fillHeight:true
                 Layout.leftMargin:22;Layout.rightMargin:18;Layout.topMargin:12
-                entries:voice.messages;conversation:page.stateInfo.destination}
+                entries:voice.conversationFeed??voice.messages;conversation:page.stateInfo.destination}
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line;visible:compose.visible}
             B.Composer {
-                id:compose;visible:page.stateInfo.online&&!page.cards&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
+                id:compose;feed:msgs;visible:page.stateInfo.online&&!page.cards&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 targetKey:page.stateInfo.online?page.stateInfo.destination:""
                 placeholder:"发送到"+page.stateInfo.recipient

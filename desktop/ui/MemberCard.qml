@@ -5,10 +5,7 @@ import QtQuick.Controls.Basic
 // Keep identity, focus, the menu and the level envelope alive across density changes.
 Rectangle {
     id:card
-    SequentialAnimation on scale {
-        running:!Theme.still
-        NumberAnimation {from:.74;to:1;duration:430;easing.type:Easing.OutBack}
-    }
+    layer.enabled:scale!==1;layer.smooth:true
     required property var person
     required property var info
     required property bool compact

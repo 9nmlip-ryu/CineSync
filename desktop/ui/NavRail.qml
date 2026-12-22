@@ -75,10 +75,113 @@ Rectangle {
     onVisibleChanged:if(visible)Qt.callLater(reveal)
     Connections {
         target:bar.shell
-        function onModeChanged(){Qt.callLater(bar.reveal)}
-        function onChannelsFoldedChanged(){delay.stop();card.close()}
+        function onModeChanged(){bar.untuck();Qt.callLater(bar.reveal)}
+        function onCompactChanged(){bar.untuck()}
+        function onChannelsFoldedChanged(){delay.stop();card.close();bar.tuckCards()}
     }
     Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:Theme.line}
+
+    // ---- what the rail shows for a card that is out of sight
+    readonly property int here:shell.settingsShown?-1:shell.mode
+    readonly property bool away:!!shell.channelsFolded&&here!==4
+    readonly property bool cardless:away||!!shell.cardsUnseen
+    // The small wave: only while neither a card nor the voice page draws one.
+    readonly property bool humming:!!shell.talk.online&&here!==3&&here!==4&&cardless
+    property real humV:humming?1:0
+    Behavior on humV {
+        id:humMove;enabled:!Theme.still&&!(bar.tucking&&bar.bound)
+        SequentialAnimation {
+            PauseAnimation {duration:bar.tucking&&humMove.targetValue===1?110:0}
+            NumberAnimation {duration:120}
+        }
+    }
+    readonly property bool lively:visible&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden&&!Theme.still
+    property real loud:0
+    property real clock:0
+    property var voices:new Map()
+    function sample(id,strength){
+        if(!(strength>0))return
+        const a=voices.get(id)||{level:0,target:0,at:0}
+        a.target=Math.min(1,strength/90);a.at=clock
+        voices.set(id,a);speech.running=true
+    }
+    function beat(dt){
+        clock+=dt
+        let top=0
+        for(const [id,a] of voices){
+            if(clock-a.at>.115)a.target=0
+            a.level+=(a.target-a.level)*(1-Math.exp(-dt/(a.target>a.level?.039:.112)))
+            if(!a.target&&a.level<.003)voices.delete(id);else top=Math.max(top,a.level)
+        }
+        loud=top
+    }
+    onLivelyChanged:if(!lively){voices.clear();loud=0}
+    Connections {
+        target:bar.lively&&(bar.humming||bar.tucking)?voice:null
+        function onSpeakerLevel(session,strength){
+            if(bar.people.some(u=>u.id===session&&!u.mute&&!u.muted&&!u.deaf))bar.sample(session,strength)
+        }
+        function onMeter(){if(!bar.muted)bar.sample(-1,Math.sqrt(voice.inputLevel)*10)}
+    }
+    FrameAnimation {
+        id:speech
+        running:false
+        readonly property bool wanted:bar.lively&&(bar.tucking||bar.humming)
+        onWantedChanged:running=wanted&&(bar.tucking||bar.voices.size>0)
+        onTriggered:{
+            bar.beat(Math.min(frameTime,.1))
+            if(!bar.tucking&&!bar.voices.size||!wanted)running=false
+        }
+    }
+    // Nobody talks: the line only breathes. A few pictures a second are enough,
+    // and none at all while another window is in front.
+    Timer {
+        interval:42;repeat:true;running:speech.wanted&&!speech.running&&bar.Window.active
+        onTriggered:bar.beat(.042)
+    }
+
+    // ---- folding the column carries the cards into the rail and back
+    property bool tucking:false
+    property bool bound:false
+    property real tuckV:1
+    property var tuckTiles:[]
+    property var tuckLine:null
+    function smooth(a,b,t){const x=Math.max(0,Math.min(1,(t-a)/(b-a)));return x*x*(3-2*x)}
+    NumberAnimation {id:tuckMove;target:bar;property:"tuckV";duration:240;easing.type:Easing.OutCubic;onFinished:bar.tucking=false}
+    function untuck(){tuckMove.stop();tucking=false}
+    function tuckCards(){
+        const cards=typeof shell.cardsToTuck==="function"?shell.cardsToTuck():null
+        if(!cards||Theme.still||!visible||GraphicsInfo.api===GraphicsInfo.Software){untuck();return}
+        const folded=!!shell.channelsFolded
+        if(!tucking){
+            const left=width+cards.inset,list=[]
+            const slot=page=>{for(const e of core.children)if(e.page===page)return e;return null}
+            const add=(page,card,top,h)=>{
+                const e=slot(page)
+                if(!e||!e.live)return
+                list.push({card:card,top:top,x:left,y:card.mapToItem(bar,0,0).y+top,w:card.width,h:h,
+                    y1:core.y+e.y,h1:e.height,goal:page===here?Theme.selected:e.liveFill,page:page})
+            }
+            if(cards.merged){
+                const h=cards.room.height/2
+                add(3,cards.room,0,h);add(2,cards.room,h,h)
+            }else{
+                if(cards.voice)add(3,cards.voice,0,cards.voice.height)
+                if(cards.room)add(2,cards.room,0,cards.room.height)
+            }
+            if(!list.length)return
+            bound=!!cards.line&&!!shell.talk.online&&here!==3
+            const e=slot(3)
+            tuckLine=bound&&e?{wave:cards.line,h:cards.line.height,x:left+cards.line.x,w:cards.line.width,y:cards.line.mapToItem(bar,0,0).y+cards.line.height/2,y1:core.y+e.y+bar.markY}:null
+            tuckTiles=list;tuckV=folded?1:0;tucking=true
+        }
+        tuckMove.stop();tuckMove.from=tuckV;tuckMove.to=folded?0:1;tuckMove.start()
+    }
+    readonly property int markY:tight?22:21
+    Loader {
+        active:bar.tucking;width:bar.width;height:bar.height
+        sourceComponent:CardTuck {v:bar.tuckV;tiles:bar.tuckTiles;line:bar.tuckLine;loud:bar.loud;clock:bar.clock}
+    }
 
     component Entry:RailEntry {
         property int page:-1
@@ -104,16 +207,17 @@ Rectangle {
                 readonly property bool live:chat?!!bar.shell.talk.online:!!bar.shell.room.online
                 objectName:chat?"voiceTab":"movieTab"
                 title:bar.shell.railName(page)
-                glyph:chat?(bar.talking?"talk":"chat"):"film"
+                glyph:chat?"chat":"film"
                 connected:live
-                waveform:chat&&live&&bar.talking&&bar.shell.channelsFolded
-                pulse:chat?bar.talking&&!waveform:live&&!!screening.timeline.playing
-                Connections {
-                    target:destination.waveform&&destination.visible&&destination.Window.visibility!==Window.Minimized&&destination.Window.visibility!==Window.Hidden?voice:null
-                    function onSpeakerLevel(session,strength){
-                        if(bar.people.some(u=>u.id===session&&!u.mute&&!u.muted&&!u.deaf))destination.sample(strength)
-                    }
-                    function onMeter(){if(!bar.muted)destination.sample(Math.sqrt(voice.inputLevel)*10)}
+                filled:bar.away
+                bare:bar.tucking&&live
+                pulse:!chat&&live&&!!screening.timeline.playing
+                glyphOpacity:!chat?1:bar.tucking&&bar.bound?bar.smooth(.35,.8,bar.tuckV):1-bar.humV
+                RailWave {
+                    objectName:"railWave";visible:destination.chat&&bar.humV>0&&!(bar.tucking&&bar.bound);opacity:bar.humV
+                    x:18;y:bar.markY-12;width:42;height:24;loud:bar.loud;clock:bar.clock
+                    // Leaves room for the muted microphone.
+                    span:bar.muted?28:42
                 }
                 tint:live?Theme.green:selected?Theme.accent:Theme.dim
                 selected:bar.shell.mode===page&&!bar.shell.settingsShown

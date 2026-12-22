@@ -185,6 +185,8 @@ Item {
             const term=find.text.toLowerCase().replace(/\s/g,"")
             if(!term)return []
             const aliases={"首页偏好":"首页样式 卡片样式 动态 简约 syph syys dt jy","麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 自定义 主题色 zts jmys","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
+            aliases["观影互动"]="弹幕 互动 表情 把手 快捷键"
+            aliases["聊天记录"]="聊天记录 欢迎消息"
             aliases["首页卡片"]="管理卡片 添加卡片 移除卡片 删除卡片 隐藏卡片 恢复默认卡片 sykp glkp"
             let out=[]
             function add(n,title,node,group="",keywords=""){
@@ -260,7 +262,7 @@ Item {
     Btn {visible:prefs.colorEditor;objectName:"resetColors";x:parent.width-width-25;y:13;symbol:"undo";size:16;pixels:13;text:"恢复默认颜色";ink:Theme.accent;onClicked:{Theme.restore();palettePicker.openSection=-1}}
     Rectangle {
         visible:tabs.count>0
-        x:parent.width-width-25;y:12;width:tabRow.width+6;height:36
+        x:Math.min(196+876-16,parent.width-25)-width;y:12;width:tabRow.width+6;height:36
         color:Theme.segment;radius:Theme.cornerControl;border.color:Theme.line
         Row {
             id:tabRow;x:3;y:3;spacing:2
@@ -277,6 +279,7 @@ Item {
             }
         }
     }
+    HandleSheet {id:handleSheet;shell:prefs.shell}
     component Group:Card {
         property int searchPage:-1
         readonly property var contentRows:fields.children
@@ -514,7 +517,7 @@ Item {
         Txt {id:feedbackLabel;anchors.centerIn:parent;text:prefs.feedback;color:Theme.accent}
     }
     Flickable {
-        id:flick;objectName:"settingsContent";x:196;y:58;width:parent.width-x-9;height:parent.height-y-13
+        id:flick;objectName:"settingsContent";x:196;y:58;width:Math.min(876,parent.width-x-9);height:parent.height-y-13
         clip:true;boundsBehavior:Flickable.StopAtBounds
         contentWidth:width;contentHeight:body.implicitHeight+4
         transform:Translate {id:pageShift}
@@ -637,6 +640,16 @@ Item {
             }
             Group {
                 searchPage:0;visible:prefs.page===0&&!prefs.colorEditor;title:"窗口与布局"
+                Line {
+                    label:"界面缩放（重启后生效）"
+                    Segmented {
+                        objectName:"uiScale"
+                        readonly property var steps:[100,110,125]
+                        model:steps.map(n=>n+"%")
+                        currentIndex:Math.max(0,steps.indexOf(prefs.number("ui/scale",100)))
+                        onPicked:index=>desk.uiValue("ui/scale",steps[index])
+                    }
+                }
                 Flag {label:"显示迷你悬浮窗";key:"miniFloat"}
                 Flag {label:"关闭主窗口时最小化到托盘";key:"tray"}
                 Link {label:"布局";caption:"恢复全部布局";onRun:layoutConfirm.open()}
@@ -676,6 +689,59 @@ Item {
                 Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:"功能键可单独使用，其他键需配合修饰键。退格清除，Esc 取消。";color:Theme.dim;font.pixelSize:Theme.textSmall}
                 Link {visible:prefs.shell.hasVoice;label:"按键说话";caption:"设置说话按键";onRun:prefs.go(3)}
                 Line {label:"切换标签页";Txt{text:"Ctrl + Tab  /  Ctrl + Shift + Tab";color:Theme.dim}}
+            }
+            Group {
+                id:watchOptions
+                searchPage:2;visible:prefs.page===2&&prefs.shell.hasSync&&Qt.platform.os==="windows";title:"观影互动"
+                property bool hasInput:desk.interaction.danmaku||desk.interaction.emoji
+                property bool styleOpen:false
+                property bool marksOpen:false
+                Line {label:"启用弹幕";SwitchBar {checked:desk.interaction.danmaku;onClicked:desk.configureInteraction("danmaku",checked)}}
+                Line {visible:desk.interaction.danmaku;label:"弹幕样式";Btn {text:watchOptions.styleOpen?"收起":"调整";onClicked:watchOptions.styleOpen=!watchOptions.styleOpen}}
+                Item {
+                    Layout.fillWidth:true;clip:true;implicitHeight:watchOptions.styleOpen&&desk.interaction.danmaku?styleBox.implicitHeight+52:0
+                    Behavior on implicitHeight {NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+                    Rectangle {width:parent.width;height:46;radius:8;color:Theme.field
+                        Txt {anchors.centerIn:parent;font.bold:true;font.pixelSize:desk.interaction.size*.8;opacity:desk.interaction.opacity/100;text:"这是一条示例弹幕"}}
+                    StylePanel {id:styleBox;y:52;width:parent.width}
+                }
+                Line {label:"启用互动表情";SwitchBar {checked:desk.interaction.emoji;onClicked:desk.configureInteraction("emoji",checked)}}
+                Line {visible:desk.interaction.emoji;label:"快捷表情";Btn {text:watchOptions.marksOpen?"收起":"调整";onClicked:watchOptions.marksOpen=!watchOptions.marksOpen}}
+                Item {
+                    Layout.fillWidth:true;clip:true;implicitHeight:watchOptions.marksOpen&&desk.interaction.emoji?235:0
+                    Behavior on implicitHeight {NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+                    QuickMarks {width:parent.width}
+                }
+                Line {
+                    visible:watchOptions.hasInput;label:"把手位置"
+                    HandlePosition {id:positionLabel;w:520;h:292}
+                    Txt {text:positionLabel.caption;color:Theme.dim}
+                    Btn {text:"调整";objectName:"adjustHandle";onClicked:handleSheet.present()}
+                }
+                Line {
+                    visible:watchOptions.hasInput;label:"呼出快捷键"
+                    Txt {text:desk.interactionConflict?"被别的软件占用":desk.interaction.key||"未设置";color:Theme.dim}
+                    Btn {
+                        id:captureKey;property bool listening:false
+                        text:listening?"按一个键":"更换"
+                        onClicked:{forceActiveFocus();listening=true}
+                        onActiveFocusChanged:if(!activeFocus)listening=false
+                        Keys.onPressed:e=>{
+                            if(!listening)return
+                            e.accepted=true
+                            if(e.key===Qt.Key_Escape){listening=false;return}
+                            if(e.key===Qt.Key_Backspace)desk.configureInteraction("key","")
+                            else if(e.text.length===1&&e.modifiers===Qt.NoModifier&&!/[0-9\s]/.test(e.text))desk.configureInteraction("key",e.text)
+                            else return
+                            listening=false
+                        }
+                    }
+                }
+            }
+            Group {
+                searchPage:2;visible:prefs.page===2;title:"聊天记录"
+                Line {label:"保存在本机的记录";Txt {color:Theme.dim;text:prefs.page===2?desk.chatUsage():""}}
+                Line {visible:prefs.shell.hasVoice;label:"隐藏服务器欢迎消息";SwitchBar {checked:voice.hideWelcome;onClicked:voice.hideWelcome=checked}}
             }
             Group {
                 searchPage:2;visible:prefs.page===2;title:"成员进出通知"
@@ -813,28 +879,34 @@ Item {
                 }
             }
             Group {
-                searchPage:6;visible:prefs.page===6;title:"播放与同步"
+                searchPage:6;visible:prefs.page===6;title:"播放器与记录"
                 Line {
                     label:"来源"
                     Combo {model:[(Qt.platform.os==="osx"?"本地播放":"PotPlayer"),"浏览器"];currentIndex:webPlayer.selected?1:0
                         onActivated:index=>{webPlayer.selectBrowser(index===1);currentIndex=Qt.binding(()=>webPlayer.selected?1:0)}}
                 }
+                Link {visible:Qt.platform.os!=="osx";label:"本地播放器";caption:"指定 PotPlayer 路径";onRun:desk.action("player",0)}
                 Flag {label:"记住播放进度和偏移";key:"skipHistory";inverted:true}
                 Link {label:"本机续播记录";caption:"清空记录";onRun:desk.roomMenu("clearHistory")}
-                Link {visible:Qt.platform.os!=="osx";label:"本地播放器";caption:"指定 PotPlayer 路径";onRun:desk.action("player",0)}
-                Line {visible:prefs.shell.hasLibrary;label:"唯一指纹匹配时自动打开本机影片";SwitchBar {checked:desk.workspace?.autoMatch()||false;onClicked:desk.workspace.preference("autoMatch",checked)}}
+                Link {label:"单机定时播放";caption:"设置时间";onRun:desk.roomMenu("solo")}
+            }
+            Group {
+                searchPage:6;visible:prefs.page===6;title:"自动识别"
                 Flag {visible:Qt.platform.os!=="osx";label:"入房后自动发现 PotPlayer 和外部换片";key:"sync/discover";fallback:true}
+                Line {visible:prefs.shell.hasLibrary;label:"唯一指纹匹配时自动打开本机影片";SwitchBar {checked:desk.workspace?.autoMatch()||false;onClicked:desk.workspace.preference("autoMatch",checked)}}
                 Flag {label:"自动分析当前文件的音轨";key:"sync/autoFile";fallback:true}
                 Flag {visible:Qt.platform.os!=="osx";label:"播放时允许系统声音回环（含其他应用，仅在内存中处理）";key:"sync/loopback";fallback:false}
+            }
+            Group {
+                searchPage:6;visible:prefs.page===6;title:"同步校正"
                 Flag {label:"自动校正播放进度";key:"sync/correct";fallback:true}
-                Flag {label:"等待成员缓冲和广告结束";key:"sync/wait";fallback:true}
                 Line {
                     label:"自动校正阈值"
                     RangeBar {id:threshold;Layout.preferredWidth:188;from:50;to:3000;stepSize:10
                         value:1000*prefs.number("sync/threshold",.30);onMoved:desk.threshold(value/1000)}
                     Txt {text:Math.round(threshold.value)+" ms";color:Theme.dim;Layout.preferredWidth:65}
                 }
-                Link {label:"单机定时播放";caption:"设置时间";onRun:desk.roomMenu("solo")}
+                Flag {label:"等待成员缓冲和广告结束";key:"sync/wait";fallback:true}
             }
             Group {
                 searchPage:6;visible:prefs.page===6;title:"播放器诊断"
@@ -843,7 +915,7 @@ Item {
             }
             HallStyle {Layout.fillWidth:true;visible:prefs.page===7}
             Group {
-                searchPage:7;visible:prefs.page===7;title:"座位与银幕"
+                searchPage:7;visible:prefs.page===7;title:"显示与布局"
                 Flag {label:"显示银幕";key:"hallNoScreen";inverted:true}
                 Flag {label:"显示座位昵称";key:"hallNoNames";inverted:true}
                 Link {label:"影厅卡片与侧栏";caption:"恢复影厅布局";onRun:{prefs.shell.resetHallLayout();prefs.say("已恢复影厅布局")}}
@@ -923,7 +995,7 @@ Item {
                 }
             }
             Group {
-                searchPage:10;visible:prefs.page===10;title:"CineSync v1.4.2  ·  "+(desk.betaBuild?"测试版":"正式版")
+                searchPage:10;visible:prefs.page===10;title:"CineSync v1.5.0  ·  "+(desk.betaBuild?"测试版":"正式版")
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}
             }
             Group {
@@ -937,6 +1009,15 @@ Item {
                     }
                 }
                 visible:prefs.page===11;title:"我的模组"
+                Link {visible:!!moduleGroup.manager;label:"放入 .csaddon，下次启动识别";caption:"打开投放文件夹";onRun:moduleGroup.manager.openInbox()}
+                Line {
+                    visible:!!moduleGroup.manager;label:"自动安装投放文件夹中通过签名验证的本机代码"
+                    SwitchBar {checked:moduleGroup.manager?.inboxAuto??false;onClicked:moduleGroup.manager.inboxAuto=checked}
+                }
+                Line {
+                    visible:!!moduleGroup.manager;label:"投放安装成功后删除原安装包"
+                    SwitchBar {checked:moduleGroup.manager?.cleanInbox??false;onClicked:moduleGroup.manager.cleanInbox=checked}
+                }
                 RowLayout {
                     enabled:!moduleGroup.manager?.busy;Layout.fillWidth:true;spacing:6
                     Btn {objectName:"updateLocalAddon";text:"加载本地模组";visible:!!moduleGroup.manager;kind:"outline";onClicked:moduleGroup.manager.openFile()}

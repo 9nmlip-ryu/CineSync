@@ -407,6 +407,15 @@ void Library::downloadSettings(int id){
         body.addWidget(tabs);
     }
     QFormLayout form(basic);
+    QComboBox filesPolicy,similarPolicy;
+    if(!id){
+        filesPolicy.addItems({"每次询问","全部下载","排除疑似附加视频"});
+        filesPolicy.setCurrentIndex(prefs.value("bt/fileChoice",0).toInt());
+        similarPolicy.addItems({"每次询问","保留已有版本并下载"});
+        similarPolicy.setCurrentIndex(prefs.value("bt/keepVersions",false).toBool()?1:0);
+        form.addRow("多文件下载",&filesPolicy);
+        form.addRow("已有相似资源",&similarPolicy);
+    }
     auto root=id?nullptr:folderField(form,"媒体库目录",prefs.value("sort/default").toString());
     if(root){
         root->setPlaceholderText("首次下载时选择");
@@ -479,6 +488,8 @@ void Library::downloadSettings(int id){
     if(!d.exec()||quitting||draining)return;
     if(!id){
         if(!setMediaRoot(root->text(),prefs.value("sort/watch").toString()))return;
+        prefs.setValue("bt/fileChoice",filesPolicy.currentIndex());
+        prefs.setValue("bt/keepVersions",similarPolicy.currentIndex()==1);
         prefs.setValue("down",down->value());prefs.setValue("up",up->value());
         prefs.setValue("bt/metadataMinutes",metadataMinutes->value());
         prefs.setValue("bt/policy",policy->currentIndex());
@@ -532,6 +543,17 @@ QListWidget *downloadChoices(QWidget *parent,const QVariantList &files,QDialogBu
     }
     return list;
 }
+// Persist rules, never file indexes: two torrents can order the same episodes differently.
+int downloadRule(const QListWidget *list){
+    bool all=true,mainOnly=true;
+    for(int i=0;i<list->count();++i){
+        auto item=list->item(i);
+        const bool selected=item->checkState()==Qt::Checked;
+        all&=selected;
+        mainOnly&=selected==item->data(Qt::UserRole+1).toString().isEmpty();
+    }
+    return all?1:mainOnly?2:0;
+}
 void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     if(quitting||workers.value(id)!=owner||!owner||owner->property("stopping").toBool())return;
     QPointer<QProcess> process=workers[id];
@@ -557,6 +579,21 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
         process->write(line({{"selected",selected}}));
         return;
     }
+    const bool manual=tasks[id]["manualFiles"].toBool();
+    const int policy=manual?0:prefs.value("bt/fileChoice",0).toInt();
+    if(policy==1||policy==2){
+        QJsonArray chosen;
+        bool valid=true;
+        for(const auto &v:files){
+            const auto f=v.toList();
+            if(f.size()!=3){valid=false;break;}
+            if(policy==1||extraVideoKind(f[1].toString()).isEmpty())chosen.append(f[0].toInt());
+        }
+        if(valid&&!chosen.isEmpty()){
+            tasks[id]["selected"]=chosen;saveJob(id);
+            process->write(line({{"selected",chosen}}));return;
+        }
+    }
     QDialog dlg;
     dlg.setWindowTitle("选择下载文件");
     dlg.resize(560,420);
@@ -564,6 +601,18 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dlg);
     auto list=downloadChoices(&dlg,files,buttons);
     layout->addWidget(list);
+    QCheckBox remember("记住我的选择，下次不再询问");
+    if(!manual){
+        layout->addWidget(&remember);
+        auto refresh=[&]{
+            const int rule=downloadRule(list);
+            remember.setEnabled(rule!=0);
+            if(!rule)remember.setChecked(false);
+            remember.setToolTip(rule==1?"以后全部下载":rule==2?"以后排除疑似附加视频":"手动选集仅对本次有效");
+        };
+        connect(list,&QListWidget::itemChanged,&remember,refresh);
+        refresh();
+    }
     layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
@@ -575,6 +624,7 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     }
     if (!process || workers.value(id)!=process || process->property("stopping").toBool()) return;
     if (selected.isEmpty()) { stopJob(id); return; }
+    if(!manual&&remember.isChecked()&&downloadRule(list))prefs.setValue("bt/fileChoice",downloadRule(list));
     tasks[id]["selected"]=selected;
     saveJob(id);
     process->write(line({{"selected",selected}}));

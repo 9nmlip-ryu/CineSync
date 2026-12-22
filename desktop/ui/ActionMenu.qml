@@ -4,6 +4,8 @@ import QtQuick.Controls.Basic
 Menu {
     id:menu
     padding:5
+    palette.mid:Theme.line
+    palette.disabled.windowText:Theme.dim
     // Basic's default background supplies the menu width. The ListView alone
     // only measures height, so a custom background must size the rows too.
     FontMetrics {id:metrics;font:menu.font}
@@ -16,6 +18,9 @@ Menu {
         return Math.min(preferred,Overlay.overlay?Overlay.overlay.width:preferred)
     }
     background:Rectangle {radius:9;color:Theme.card;border.color:Theme.edge}
+    // While it grows, the content is scaled as one picture. The list is
+    // created with the menu, so bind to it when the menu first opens.
+    onAboutToShow:if(contentItem){contentItem.layer.smooth=true;contentItem.layer.enabled=Qt.binding(()=>menu.scale!==1)}
     enter:Transition {
         NumberAnimation {property:"opacity";from:0;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
         NumberAnimation {property:"scale";from:.985;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}

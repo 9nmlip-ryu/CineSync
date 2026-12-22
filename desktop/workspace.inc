@@ -133,10 +133,13 @@ void AddonManager::bootstrap(QObject *owner,QString root){
     host=owner;
     QSettings prior(profile+"/native.ini",QSettings::IniFormat);
     QDir dir(root);
+    packageDir=dir.absolutePath();
+    inbox=QDir::cleanPath(packageDir+"/../../Addons-Inbox");
     for(const auto &filename:dir.entryList({"*.csaddon"},QDir::Files|QDir::NoSymLinks)){
         QFile file(dir.filePath(filename));
         auto header=headerFrom(file);auto doc=authenticate(header);
         auto id=doc["id"].toString(),key=packageKey(id);
+        if(workspaceKey(id).isEmpty()&&!doc.isEmpty())continue; // Private copies are not bundled workspaces.
         if(workspaceKey(id).isEmpty()){notice="预装包签名或兼容性检查失败";continue;}
         bundles[id]=file.fileName();
         if(!settings.contains(key+"index")){

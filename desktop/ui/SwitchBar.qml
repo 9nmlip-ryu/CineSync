@@ -13,8 +13,8 @@ AbstractButton {
         color:control.checked?Theme.colors.toggle:(Theme.day?"#c3cad5":"#484e59")
         border.color:control.visualFocus||control.hovered?Theme.ink:"transparent"
         Rectangle {
-            width:16;height:16;radius:8;y:3;x:control.checked?parent.width-19:3;color:"white"
-            Behavior on x {enabled:!Theme.still;SpringAnimation {spring:Theme.springSnappy;damping:Theme.dampSnappy;epsilon:.25}}
+            width:16;height:16;radius:8;y:3;x:slide.value;color:"white"
+            Spring {id:slide;goal:control.checked?control.width-19:3;stiff:Theme.springSnappy;damp:Theme.dampSnappy;enabled:!Theme.still}
         }
     }
 }

@@ -13,14 +13,78 @@ Item {
     // Only the two session cards move. Module slots, their providers and
     // homepage preferences remain owned by the home scroll view.
     readonly property Item slot:shell.channelDock || null
-    readonly property bool docked:!!slot&&!shell.homeActive&&!shell.compact
+    // Leaving the home page with the column folded: the cards step towards the
+    // rail before they are gone.
+    readonly property bool leaving:!!shell.channelsFolded&&!shell.homeActive&&pageMotion&&wing>0
+    readonly property bool started:!slot||shell.homeActive!==false
+    property real wing:started?1:0
+    NumberAnimation {id:wingMove;target:root;property:"wing";easing.type:Easing.OutCubic}
+    // The cards below fade and sink a little, the second one just behind the first.
+    property real lowA:started?1:0
+    property real lowB:started?1:0
+    readonly property bool lingering:lowA>0&&lowMoveA.running||lowB>0&&lowMoveB.running||leaving
+    NumberAnimation {id:lowMoveA;target:root;property:"lowA";easing.type:Easing.OutCubic}
+    SequentialAnimation {
+        id:lowMoveB
+        PauseAnimation {id:lowWait;duration:0}
+        NumberAnimation {id:lowGlide;target:root;property:"lowB";easing.type:Easing.OutCubic}
+    }
+    function step(on,folded){
+        wingMove.stop();lowMoveA.stop();lowMoveB.stop()
+        const goal=on?1:0
+        if(!pageMotion){wing=goal;lowA=goal;lowB=goal;return}
+        wingMove.duration=on?200:160;wingMove.to=goal
+        if(folded)wingMove.start();else wing=goal
+        lowMoveA.duration=on?200:120;lowMoveA.to=goal;lowMoveA.start()
+        lowWait.duration=on?40:0;lowGlide.duration=on?200:120;lowGlide.to=goal;lowMoveB.start()
+    }
+    readonly property bool pageMotion:!!shell.initialized&&!Theme.still&&!shell.viewChanging&&!shell.compact&&!desk.embedding?.active
+    Connections {
+        target:root.shell;ignoreUnknownSignals:true
+        function onHomeActiveChanged(){root.step(root.shell.homeActive,!!root.shell.channelsFolded)}
+    }
+    // One picture while it fades, so that the parts do not shine through each other.
+    readonly property bool asOne:GraphicsInfo.api!==GraphicsInfo.Software
+    function tuckCards(){
+        if(!docked||deck.t!==1||blend>0&&blend<1)return null
+        return {merged:merged,inset:deck.inset,voice:showVoice&&!merged?v:null,room:showRoom?m:null,
+            line:online&&showVoice&&!simple&&voiceTrace.shows>0&&(merged?fj:fv)<.5?voiceTrace:null}
+    }
+    readonly property bool docked:!!slot&&!shell.homeActive&&!leaving&&(!shell.compact||!!shell.cardsInMini)
     readonly property bool cardMotion:!simple&&!Theme.still&&deck.visible&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden
-    property real docking:docked?1:0
-    Behavior on docking {
-        enabled:root.slot!==null&&root.shell.initialized&&!root.simple&&!Theme.still&&
+    readonly property bool travels:root.slot!==null&&root.shell.initialized&&!root.simple&&!Theme.still&&
                 !root.shell.compact&&!root.shell.viewChanging&&!root.shell.theaterOnly&&!root.shell.channelsFolded&&
                 !root.shell.settingsShown&&!desk.embedding?.active
+    property real dockingBase:docked?1:0
+    readonly property real docking:Math.max(0,Math.min(1,dockingBase+dockCarry.extra))
+    Carry {id:dockCarry;value:root.dockingBase;goal:root.docked?1:0;span:390}
+    Behavior on dockingBase {
+        enabled:root.travels
         NumberAnimation {duration:390;easing.type:Easing.InOutCubic}
+    }
+    readonly property bool cardsHere:deck.home
+    component Carry:QtObject {
+        id:carry
+        required property real value      // the animated number
+        required property real goal       // where it is heading
+        required property int span        // its duration
+        property real from:goal
+        property real to:goal
+        property real speed:0             // per millisecond, at the turn
+        property real shift:0             // what an earlier turn still owed
+        property real u:1
+        readonly property real extra:(shift*(1+2*u)+speed*120*u)*(1-u)*(1-u)
+        property NumberAnimation fade:NumberAnimation {target:carry;property:"u";from:0;to:1;duration:120}
+        onGoalChanged:{
+            const way=to-from,p=way?Math.max(0,Math.min(1,(value-from)/way)):1
+            const s=p<.5?Math.cbrt(p/4):1-Math.cbrt((1-p)/4)
+            const base=p>0&&p<1?way/span*12*(s<.5?s*s:(1-s)*(1-s)):0
+            const left=extra,more=-shift*6*u*(1-u)/120+speed*(1-u)*(1-3*u)
+            fade.stop()
+            shift=left;speed=base+more;u=shift||speed?0:1
+            from=value;to=goal
+            if(u===0)fade.start()
+        }
     }
     readonly property bool motion:!simple&&!Theme.still&&visible&&!shell.settingsShown&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden
     property real viewportTop:0
@@ -60,11 +124,124 @@ Item {
     property real leftSize:Math.max(minVoice,Math.min(splitWidth-minRoom,splitWidth*topSize))
     property real lo:Math.max(250,Math.min(total-500,total*first))
     property real hi:Math.max(250,Math.min(total-lo-250,total*last))
-    property real blend:merged?1:0
-    Behavior on blend {enabled:root.cardMotion&&root.showVoice&&root.showRoom;NumberAnimation{duration:640;easing.type:Easing.InOutCubic}}
+    property real blendBase:merged?1:0
+    readonly property real blend:Math.max(0,Math.min(1,blendBase+blendCarry.extra))
+    Carry {id:blendCarry;value:root.blendBase;goal:root.merged?1:0;span:640}
+    Behavior on blendBase {enabled:root.cardMotion&&root.showVoice&&root.showRoom;NumberAnimation{duration:640;easing.type:Easing.InOutCubic}}
     readonly property real topH:!showVoice&&!showRoom?0:rowH+(stacked&&showVoice&&showRoom?(rowH+gap)*(1-blend):0)
     readonly property real secondY:topH+(topH>0&&count?gap:0)
     implicitHeight:secondY+lowerRows*lowerH+Math.max(0,lowerRows-1)*gap
+    // ---- folded cards of the column, 64 high
+    readonly property bool foldable:docked
+    property bool foldVoice:desk.setting("cardFoldVoice")
+    property bool foldRoom:desk.setting("cardFoldRoom")
+    property bool foldJoint:desk.setting("cardFoldJoint")
+    function foldCard(which,shut){
+        if(which==="Voice")foldVoice=shut
+        else if(which==="Room")foldRoom=shut
+        else foldJoint=shut
+        desk.preference("cardFold"+which,shut)
+    }
+    property real fv:foldVoice?1:0
+    property real fr:foldRoom?1:0
+    property real fj:foldJoint?1:0
+    Behavior on fv {enabled:root.cardMotion;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on fr {enabled:root.cardMotion;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on fj {enabled:root.cardMotion;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    readonly property real deckEnd:deck.height
+    readonly property real foldShare:merged?fj:Math.min(showVoice?fv:1,showRoom?fr:1)
+    readonly property bool allFolded:merged?foldJoint:(!showVoice||foldVoice)&&(!showRoom||foldRoom)
+    // ---- beside its own page a card shows what the page does not show. It
+    // takes that form once every flight, fusion and connection has ended.
+    readonly property bool settled:docked&&!shell.compact&&!shell.settingsShown&&!simple&&deck.t===1&&(blend===0||blend===1)
+    readonly property bool besideVoice:settled&&shell.mode===3&&shell.voiceShowsMembers!==false&&online&&!talk.guard&&voiceTrace.elapsed>=1.21
+    readonly property bool besideRoom:settled&&shell.mode===2&&room.online&&m.showing&&foyer.settled
+    property real mateV:besideVoice?1:0
+    property real mateR:besideRoom?1:0
+    property real crewV:besideVoice||besideRoom?1:0
+    // The merged card: 1 only the wave is left, 0 only the progress bar.
+    property real duo:0
+    readonly property bool duoWave:besideRoom
+    function turnDuo(){
+        if(!besideVoice&&!besideRoom)return
+        duoMove.enabled=cardMotion&&crewV>0
+        duo=besideRoom?1:0
+    }
+    onBesideVoiceChanged:turnDuo()
+    onBesideRoomChanged:turnDuo()
+    component Pairing:NumberAnimation {
+        property bool opening
+        duration:opening?280:root.docked?180:64
+    }
+    Behavior on mateV {id:mateVMove;enabled:root.cardMotion;Pairing {opening:mateVMove.targetValue===1}}
+    Behavior on mateR {id:mateRMove;enabled:root.cardMotion;Pairing {opening:mateRMove.targetValue===1}}
+    Behavior on crewV {id:crewMove;enabled:root.cardMotion;Pairing {opening:crewMove.targetValue===1}}
+    Behavior on duo {id:duoMove;NumberAnimation {duration:280}}
+    function easeBoth(u){return u<.5?4*u*u*u:1-Math.pow(2-2*u,3)/2}
+    // Who is not in step with the host, the worst first. A value that only
+    // brushes the limit changes nothing: it has to stay for a moment.
+    readonly property var laggingNow:{
+        if(!room.online||!time.ready||room.waiting||room.calibrating)return []
+        const limit=room.health?.thresholdMs||300
+        return (room.members||[]).filter(p=>p.uid!==room.leader&&(p.ready===false||p.ready===undefined&&!Number.isFinite(p.skewMs)||Math.abs(p.skewMs||0)>limit))
+            .sort((a,b)=>Math.abs(b.skewMs||0)-Math.abs(a.skewMs||0))
+            .map(p=>({key:String(p.uid),name:p.name,text:Number.isFinite(p.skewMs)?(p.skewMs>0?"领先 ":"落后 ")+Math.abs(p.skewMs)+" ms":"没准备好"}))
+    }
+    property var lagging:[]
+    readonly property string laggingWho:laggingNow.map(p=>p.key).join()
+    onLaggingNowChanged:if(laggingWho===lagging.map(p=>p.key).join())lagging=laggingNow
+    onLaggingWhoChanged:lagDelay.restart()
+    Timer {id:lagDelay;interval:700;onTriggered:root.lagging=root.laggingNow}
+    readonly property string lastWords:{
+        if(!besideVoice)return ""
+        const words=voice.messages,last=words[words.length-1]
+        return last?(last.name||"")+"："+(last.text||last.body||(last.image?"[图片]":"")):""
+    }
+    // ---- measures the cards share
+    FontMetrics {id:f12;font.pixelSize:12}
+    FontMetrics {id:f13;font.pixelSize:13}
+    FontMetrics {id:f14;font.pixelSize:14}
+    FontMetrics {id:b18;font.pixelSize:18;font.bold:true}
+    FontMetrics {id:b20;font.pixelSize:20;font.bold:true}
+    FontMetrics {id:b22;font.pixelSize:22;font.bold:true}
+    FontMetrics {id:b24;font.pixelSize:24;font.bold:true}
+    function titleFace(size){return size===18?b18:size===20?b20:size===22?b22:b24}
+    function span(face,text){return Math.ceil(face.advanceWidth(text))}
+    function padding(w){return w<245?10:w<360?16:20}
+    // Portraits, as many as fit, followed by the head count.
+    function facesWidth(n,label){return (n>0?28*n-5*(n-1)+8:0)+span(f13,label)}
+    function facesThatFit(have,space,label){
+        let n=Math.min(8,have)
+        while(n>1&&facesWidth(n,label)>space)n--
+        return n
+    }
+    // What a row of buttons looks like in this much room, the best form that
+    // fits. Words give way first, then the size, then the space before the exit.
+    function pick(space,list){return list.find(q=>q.need<=space)||list[list.length-1]}
+    function voiceKeys(space){
+        const bye=span(f14,"退出语音")+47
+        const row=(text,side,gap,parting,named)=>{
+            const button=span(f14,text)+24
+            return {text,side,gap,parting,named,button,need:button+8+2*side+gap+parting+(named?bye:38)}
+        }
+        return pick(space,[row("切换频道",38,8,25,true),row("切换",38,8,25,true),row("切换频道",38,8,25),
+                           row("切换",38,8,25),row("切换",32,5,15),row("切换",32,5,3)])
+    }
+    function roomKeys(space,line,playable,combined,exitText,verb){
+        const playW=span(f14,verb)+45,sourceW=span(f14,"换片源")+43
+        const named=span(f14,exitText)+(combined?63:47),plain=combined?58:38
+        const row=o=>{
+            const q=Object.assign({play:true,source:false,side:38,gap:8,parting:25,next:8,named:false,audio:combined},o)
+            q.playW=playW;q.sourceW=sourceW
+            q.need=(playable?(q.play?playW:38)+q.next+(q.source?sourceW:q.side):0)+8+
+                (q.audio?2*q.side+q.gap+q.parting:4)+(q.named?named:plain)
+            return q
+        }
+        const list=(line>=420&&playable?[{source:true,named:true}]:[]).concat([{named:true},{named:true,play:false},{},{play:false}],
+            combined?[{play:false,side:32,gap:5,parting:15,next:6},{play:false,side:32,gap:5,parting:3,next:3},
+                      {audio:false,named:true},{audio:false,play:false}]:[])
+        return pick(space,list.map(row))
+    }
     function restoreWidths(){
         topSize=.436;first=columns===2?.55:.34;last=.32
         desk.navigation("homeWidths","")
@@ -158,8 +335,14 @@ Item {
         required property var entries
         property bool cinema:false
         property int maximum:4
+        // The card the row stands on. A departing portrait stays where it was
+        // even though the row itself collapses in the same frame.
+        required property Item stage
+        // Portraits enter when somebody joins or the row itself appears. A card
+        // that only travels between the page and the column keeps them.
+        property bool shown:true
+        visible:shown
         spacing:-5
-        Item {id:departures;z:3}
         Component {
             id:exitFace
             Rectangle {
@@ -176,43 +359,22 @@ Item {
         }
         Repeater {
             onItemRemoved:(idx,item)=>{
-                if(root.cardMotion&&item&&!deck.flying&&faceRow.visible&&item.opacity>.5&&departures)
-                    exitFace.createObject(departures,{x:item.x,y:0,color:item.color,letter:item.letter})
+                if(!root.cardMotion||!item||deck.flying||!faceRow.visible||!item.visible||item.opacity<=.5)return
+                const at=item.mapToItem(faceRow.stage,0,0)
+                exitFace.createObject(faceRow.stage,{x:at.x,y:at.y,z:3,color:item.color,letter:item.letter})
             }
-            model:StableRows {id:faces;entries:!root.simple?faceRow.entries.slice(0,faceRow.maximum).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
-            Rectangle {
+            model:StableRows {id:faces;entries:!root.simple?faceRow.entries.slice(0,8).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
+            Portrait {
                 id:portrait
                 required property string rowKey
                 required property int index
                 property var person:faces.byKey[rowKey]||({})
-                property var member:faceRow.cinema?Theme.roomIdentity(person,root.room,root.talk):person
-                property string letter:Theme.avatarText(member,root.talk)
-                width:28;height:28;radius:14;color:Theme.avatarColor(member,root.talk)
-                property real glow:member.talking?1:0
-                Behavior on glow {enabled:root.cardMotion&&faceRow.visible;NumberAnimation{duration:portrait.member.talking?65:300}}
-                readonly property color ring:member.id!==undefined?Theme.speakerInk(member.id,root.talk.session):
-                    Theme.day?color:Qt.lighter(color,1.95)
-                border.width:1+glow*2;border.color:Theme.mix(Theme.card,ring,glow)
-                Txt {anchors.centerIn:parent;color:"#fff";text:portrait.letter;font.pixelSize:text.length>1?11:14;visible:portraitPhoto.status!==Image.Ready}
-                Image {id:portraitPhoto;anchors.centerIn:parent;width:20;height:20;visible:status===Image.Ready;sourceSize.width:48
-                    source:portrait.member.avatar?"data:image/jpeg;base64,"+portrait.member.avatar:""}
-                SequentialAnimation {
-                    running:root.cardMotion&&faceRow.visible&&!deck.flying
-                    PropertyAction {target:portrait;property:"opacity";value:0}
-                    PauseAnimation{duration:180+index*50}
-                    ParallelAnimation {
-                        NumberAnimation {target:portrait;property:"opacity";to:1;duration:140}
-                        NumberAnimation {target:portrait;property:"scale";from:.6;to:1;duration:500;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,1.5,.5,1,1,1]}
-                    }
-                    onStopped:{portrait.opacity=1;portrait.scale=1}
-                }
+                member:faceRow.cinema?Theme.roomIdentity(person,root.room,root.talk):person
+                talk:root.talk;order:index;motion:root.cardMotion;shown:faceRow.shown
+                // Hidden, not removed, where the row is too narrow for everybody.
+                visible:index<faceRow.maximum
             }
         }
-    }
-    component AudioControls:Row {
-        spacing:5
-        Btn {kind:"normal";symbol:root.talk.mic?"mic":"mute";tip:root.talk.guard?"请先确认当前频道":root.talk.mic?"关闭麦克风":"打开麦克风";onClicked:if(root.talk.guard)root.shell.openPage(3);else voice.setMic(!root.talk.mic)}
-        Btn {kind:"normal";symbol:root.talk.deaf?"deaf":"head";tip:root.talk.deaf?"开启耳机":"关闭耳机";checked:root.talk.deaf;onClicked:voice.setDeaf(!root.talk.deaf)}
     }
     HomeVoice {
         id:picker;shell:root.shell;popupType:desk.embedding.active?Popup.Window:Popup.Item
@@ -233,21 +395,63 @@ Item {
         implicitHeight:24;pixels:14;implicitWidth:text.length*pixels+1
         ink:hovered||visualFocus?Theme.accent:Theme.dim
     }
-    component ExitButton:Btn {
-        kind:"danger";symbol:"leave";size:17
-        implicitWidth:menu?58:38;implicitHeight:38;rounding:10
-        ink:hovered?"white":Theme.red
-    }
     // The top row changes visual parent, not data model. During a transfer
     // it lives above both viewports to avoid clipping by either scroll view.
     Item {
         id:deck;objectName:"sessionDeck"
+        opacity:home?root.wing:1;layer.enabled:root.asOne&&home&&root.wing<1&&root.wing>0
         readonly property real t:root.docking
-        readonly property bool flying:t>0&&t<1
-        readonly property bool side:t>=.5
-        readonly property real inset:root.slot?.width<240?7:11
+        readonly property bool flying:root.travels?(root.docked?t<1:t>0):t>0&&t<1
+        // The arrangement for the column and the one for the page. They change
+        // over half way, behind a fading picture of the outgoing one.
+        readonly property bool wantsSide:t>=.5
+        property bool side:wantsSide
+        property real turned:1
+        NumberAnimation {id:turning;target:deck;property:"turned";from:0;to:1;duration:110;easing.type:Easing.BezierSpline;easing.bezierCurve:[1/3,0,2/3,1,1,1];onFinished:veil.active=false}
+        Component.onCompleted:side=wantsSide
+        onWantsSideChanged:{
+            if(!flying||!root.cardMotion||!Window.visible||GraphicsInfo.api===GraphicsInfo.Software){settle();return}
+            if(side===wantsSide){veil.active=false;return}
+            turning.stop();turned=1
+            veil.active=false;veil.active=true
+        }
+        onFlyingChanged:if(!flying&&side!==wantsSide)settle()
+        function settle(){turning.stop();turned=1;side=wantsSide;veil.active=false}
+        function turnOver(){
+            if(side===wantsSide||!veil.active)return
+            side=wantsSide;turning.restart()
+        }
+        // Pictures of what the cards said just before. The top part keeps to the
+        // upper edge, the row of buttons to the lower one.
+        component Veil:Item {
+            id:film
+            required property Item card
+            required property Item body
+            property real tall:1
+            property real wide:1
+            x:card.x;y:card.y;width:card.width;height:card.height;z:5;clip:true
+            visible:card.visible;opacity:(1-deck.turned)*card.opacity
+            Component.onCompleted:{tall=card.height;wide=card.width;ends.scheduleUpdate()}
+            ShaderEffectSource {live:false;sourceItem:film.body;sourceRect:Qt.rect(0,0,film.wide,film.tall-62);width:film.wide;height:film.tall-62}
+            ShaderEffectSource {
+                id:ends;live:false;sourceItem:film.body;sourceRect:Qt.rect(0,film.tall-62,film.wide,62);width:film.wide;height:62;y:film.height-62
+                onScheduledUpdateCompleted:deck.turnOver()
+            }
+        }
+        Loader {
+            id:veil;active:false;z:5
+            sourceComponent:Item {
+                Veil {card:v;body:voiceBody}
+                Veil {card:m;body:roomBody}
+                // Should no picture arrive, the cards change over all the same.
+                Timer {interval:50;running:true;onTriggered:deck.turnOver()}
+            }
+        }
+        readonly property bool gliding:flying||root.blend>0&&root.blend<1
+        readonly property bool home:parent===root
+        readonly property real inset:(root.slot?.width??300)<246?7:11
         parent:flying?root.shell.flightLayer:root.docked?root.slot:root
-        x:flying?root.shell.navSize+mix(16,inset):0
+        x:flying?root.shell.navSize+mix(16,inset):home?-24*(1-root.wing):0
         y:flying?61+mix(16-root.shell.homeScroll,inset-root.slot.scroll):0
         readonly property real wide:flying?root.shell.width-root.shell.navSize-32:root.width
         readonly property real slim:Math.max(164,root.slot?.width||300)
@@ -255,10 +459,19 @@ Item {
         readonly property bool pair:root.showVoice&&root.showRoom
         readonly property real gap:root.gap
         readonly property real pageH:root.simple?210:wide<620?274:306
-        readonly property real dockH:Math.max(root.simple?210:252,root.slot?.height||0)
-        readonly property real half:Math.max(root.simple?210:252,(dockH-gap)/2)
-        readonly property real split:pair?half:dockH
-        readonly property real full:Math.max(root.simple?240:494,dockH)
+        readonly property real least:root.simple?210:200
+        readonly property real dockH:Math.max(least,root.slot?.height||0)
+        readonly property real half:Math.max(least,(dockH-gap)/2)
+        readonly property real full:Math.max(root.simple?240:420,dockH)
+        // A folded card leaves its height to the other one.
+        readonly property real folded:64
+        readonly property real freed:Math.max(half,dockH-gap-folded)
+        function lerp(a,b,k){return a+(b-a)*k}
+        readonly property real voiceRest:pair?lerp(half,freed,root.fr):dockH
+        readonly property real roomRest:pair?lerp(half,freed,root.fv):dockH
+        readonly property real voiceDock:lerp(voiceRest,folded,root.fv)
+        readonly property real roomDock:lerp(roomRest,folded,root.fr)
+        readonly property real jointDock:lerp(full,folded,root.fj)
         readonly property real homeLeft:flying?Math.max(Math.min(335,(wide-gap)*.427),
             Math.min(wide-gap-Math.min(406,(wide-gap)*.55),(wide-gap)*root.topSize)):root.leftSize
         width:mix(wide,slim)
@@ -267,7 +480,7 @@ Item {
         readonly property bool speaking:!!speaker&&!root.simple
         readonly property color tone:speaker?Theme.speakerInk(speaker.id,root.talk.session):Theme.dim
     Panel {
-        id:v;objectName:"homeVoiceCard";height:deck.mix(deck.pageH,deck.split)
+        id:v;objectName:"homeVoiceCard";height:deck.mix(deck.pageH,deck.voiceDock)
         width:deck.mix(!deck.pair||deck.wide<620?deck.wide:deck.homeLeft,deck.slim)
         visible:root.showVoice&&root.blend<1;enabled:!root.merged&&root.blend<.12
         CardContext {cardKey:"voice"}
@@ -275,8 +488,24 @@ Item {
         scale:1-.035*Math.sin(Math.PI*root.blend)
         readonly property bool guard:root.online&&!!root.talk.guard
         readonly property bool waiting:!root.online&&!!root.talk.busy&&!root.talk.syncOnly
-        readonly property int pad:width<245?9:width<360?14:21
-        readonly property bool brief:deck.side&&root.online
+        readonly property int pad:root.padding(width)
+        readonly property real inner:width-2*pad
+        // The arrangement inside follows the place of the card, not its flight.
+        readonly property bool brief:deck.side
+        readonly property int titleSize:brief||root.simple?20:24
+        readonly property int titleY:brief||root.simple?48:54
+        readonly property real titleH:(titleSize===20?b20:b24).height
+        readonly property var people:root.online?root.talk.members||[]:[]
+        readonly property string crowd:people.length+" 人在线"
+        // Beside a short name on a wide card, else on a row of its own.
+        readonly property bool wide:!brief&&!root.simple&&root.online&&inner>=600&&
+            root.span(b24,root.talk.room||"")+47+root.facesWidth(Math.min(8,people.length),crowd)<=inner
+        readonly property bool named:brief&&root.online&&!root.simple&&!!crew.fit
+        readonly property int faces:root.simple?0:root.facesThatFit(people.length,wide?inner*.45:inner,crowd)
+        readonly property real facesW:root.facesWidth(faces,crowd)
+        readonly property var bar:root.online&&!guard?root.voiceKeys(inner):null
+        readonly property bool quiet:root.merged||root.blend>=.12
+        readonly property bool beside:root.mateV>.5
         Rectangle {
             anchors.fill:parent;radius:parent.radius
             gradient:Gradient {
@@ -287,90 +516,157 @@ Item {
             }
             border.color:Theme.line
         }
-        RowLayout {
-            x:v.pad;y:14;width:v.width-v.pad*2;spacing:5
-            Icon {visible:v.brief&&v.width>220;name:"network";size:15;tint:Theme.dim}
-            Txt {visible:v.brief;Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;color:Theme.dim
-                font.pixelSize:12;text:root.talk.title||""}
-            PageLink {objectName:"homeVoicePage";text:v.width<232?"语音 ↗":"语音频道 ↗";pixels:deck.side?12:14;tip:"打开语音频道";onClicked:root.shell.openPage(3)}
-            Item {Layout.fillWidth:true;visible:!v.brief}
-            Rectangle {visible:!v.brief;width:6;height:6;radius:3;color:stateText.color}
-            Txt {id:stateText;visible:!v.brief;color:v.guard?Theme.dangerInk:root.online?Theme.green:Theme.dim;font.pixelSize:13
-                text:v.guard?"待确认":root.online?(root.simple&&root.talk.members?.some(p=>p.talking)?"发言中":"已连接"):root.talk.retrying?"重新连接中":v.waiting?"连接中":"未连接"}
-        }
-        Txt {
-            x:v.pad;y:49;width:v.width-v.pad*2;visible:!root.online
-            text:"未加入语音频道";font.bold:true;font.pixelSize:v.width<365?19:22;elide:Text.ElideRight
-        }
-        Row {
-            x:v.pad;y:44;visible:root.online&&!v.brief;spacing:6
-            Icon {name:"network";size:15;tint:Theme.dim}
-            Txt {width:v.width-v.pad*2-22;elide:Text.ElideRight;font.pixelSize:13;color:Theme.dim;text:root.talk.title||""}
-        }
-        RowLayout {
-            x:v.pad;y:root.online?(v.brief?42:65):80;width:v.width-v.pad*2;spacing:6
-            Behavior on y {enabled:root.cardMotion;NumberAnimation{duration:290;easing.type:Easing.OutCubic}}
-            Txt {visible:!root.online;text:root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
-                font.pixelSize:14;color:Theme.dim;Layout.fillWidth:true;elide:Text.ElideRight}
-            ChannelPicker {id:channelButton;visible:root.online;shell:root.shell;pixels:v.width<365?19:24
-                Layout.minimumWidth:0;Layout.maximumWidth:Math.max(58,parent.width-61-(speakers.visible?speakers.implicitWidth:0))}
-            Item {visible:root.online;Layout.fillWidth:true}
-            Faces {
-                id:speakers;visible:!root.simple&&v.width>215&&(root.online||linger.running)
-                maximum:v.width<263?2:v.width<345?3:4
-                entries:root.online?(root.talk.members||[]):[]
-                Timer {id:linger;interval:260}
-                Connections {target:root;function onOnlineChanged(){if(!root.online&&root.cardMotion)linger.restart();else linger.stop()}}
+        Item {
+            id:voiceBody;objectName:"voiceCardBody";anchors.fill:parent;opacity:deck.turned
+            Item {
+                id:voiceTop;anchors.fill:parent;enabled:!v.beside
+                Icon {x:v.pad;y:18;name:"network";size:16;tint:Theme.dim}
+                PageLink {
+                    id:voiceLink;objectName:"homeVoicePage";x:v.pad+22;y:14;quiet:v.quiet
+                    text:v.inner<300?"语音 ↗":"语音频道 ↗";pixels:v.brief?13:14;tip:"打开语音频道";onClicked:root.shell.openPage(3)
+                }
+                Row {
+                    id:voiceState;x:v.width-v.pad-(v.brief&&root.foldable?24:0)-width;y:14;height:24;spacing:5
+                    Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:stateText.color}
+                    Txt {id:stateText;anchors.verticalCenter:parent.verticalCenter;color:v.guard?Theme.dangerInk:root.online?Theme.green:Theme.dim;font.pixelSize:13
+                        text:v.guard?"待确认":root.online?(root.simple&&root.talk.members?.some(p=>p.talking)?"发言中":"已连接"):root.talk.retrying?"重新连接中":v.waiting?"连接中":"未连接"}
+                }
+                Marquee {
+                    readonly property real space:voiceState.x-x-14
+                    x:voiceLink.x+voiceLink.width+6;y:14;height:24;visible:root.online&&space>48
+                    width:Math.min(Math.ceil(implicitWidth),space);text:"· "+(root.talk.title||"");font.pixelSize:13;color:Theme.dim
+                }
+                Marquee {
+                    x:v.pad;y:v.titleY;width:v.inner;height:v.titleH;visible:!root.online
+                    text:"未加入语音频道";font.bold:true;font.pixelSize:v.titleSize
+                }
+                Marquee {id:lastVisit;x:v.pad;y:v.titleY+v.titleH+7;width:v.inner;visible:!root.online
+                    text:root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
+                    font.pixelSize:13;color:Theme.dim
+                    SequentialAnimation {
+                        id:lateText
+                        PropertyAction {target:lastVisit;property:"opacity";value:0}
+                        PauseAnimation {duration:130}
+                        NumberAnimation {target:lastVisit;property:"opacity";to:1;duration:160;easing.type:Easing.BezierSpline;easing.bezierCurve:[1/3,0,2/3,1,1,1]}
+                        onStopped:lastVisit.opacity=1
+                    }
+                    Connections {target:root;function onOnlineChanged(){if(!root.online&&root.cardMotion)lateText.restart();else lateText.stop()}}
+                }
+                ChannelPicker {
+                    id:channelButton;visible:root.online;shell:root.shell;pixels:v.titleSize;x:v.pad;y:v.titleY
+                    height:v.titleH;width:Math.min(implicitWidth,v.inner-(v.wide?v.facesW+24:v.named?root.span(f12,v.crowd)+14:0))
+                }
+                Faces {
+                    id:speakers;stage:v;shown:!root.simple&&root.blend<1&&(root.online||linger.running);visible:shown&&!v.named
+                    maximum:v.faces;entries:v.people
+                    x:v.wide?Math.round(v.width-v.pad-v.facesW):v.pad
+                    y:v.wide?v.titleY+(v.titleH-28)/2:v.titleY+v.titleH+7
+                    Timer {id:linger;interval:260}
+                    Connections {target:root;function onOnlineChanged(){if(!root.online&&root.cardMotion)linger.restart();else linger.stop()}}
+                }
+                Txt {
+                    id:onlineLabel;visible:root.online;color:Theme.dim;text:v.crowd;font.pixelSize:v.named?12:13
+                    x:v.named?Math.round(v.width-v.pad-implicitWidth):speakers.x+(v.faces?28*v.faces-5*(v.faces-1)+8:0)
+                    y:v.named?v.titleY:speakers.y;height:v.named?v.titleH:28
+                    SequentialAnimation on opacity {
+                        running:root.cardMotion&&root.online&&v.visible
+                        PropertyAction{value:0}
+                        PauseAnimation{duration:450}
+                        NumberAnimation{to:1;duration:220}
+                        onStopped:onlineLabel.opacity=1
+                    }
+                }
+                // In the column everybody has a name. Measured for the settled card.
+                CrewList {
+                    id:crew;objectName:"voiceCardCrew";visible:v.named;x:v.pad;y:88;width:deck.slim-2*root.padding(deck.slim)
+                    room:deck.voiceRest-180;talk:root.talk;people:root.simple?[]:v.people;motion:root.cardMotion;shown:!root.simple&&root.online
+                }
             }
-            Txt {id:onlineLabel;visible:root.online;color:Theme.dim;text:(root.talk.members?.length||0)+" 人在线";font.pixelSize:v.width<320?12:13
-                SequentialAnimation on opacity {
-                    running:root.cardMotion&&root.online&&v.visible
-                    PropertyAction{value:0}
-                    PauseAnimation{duration:450}
-                    NumberAnimation{to:1;duration:220}
-                    onStopped:onlineLabel.opacity=1
+            Btn {
+                objectName:"homeOpenVoice";x:v.pad;y:v.height-54;height:38;quiet:v.quiet
+                kind:v.guard||!root.online&&!v.waiting?"primary":"normal"
+                width:v.bar?v.bar.button:Math.min(Math.ceil(implicitWidth),Math.max(48,v.inner-(v.guard?46:0)))
+                tip:!root.online&&!v.waiting&&!root.talk.syncOnly?"先连接服务器分配的频道，再从实时列表切换":""
+                text:v.guard?"确认频道并保持闭麦":root.online?v.bar.text:root.talk.pending||root.talk.passwordNeeded?"继续验证":v.waiting?"取消连接":root.talk.syncOnly&&root.talk.connected?"加入语音":!voice.profiles.length?"选择服务器":"加入语音"
+                enabled:!v.guard||!root.talk.moving
+                onClicked:if(v.guard)voice.action("confirm",-1,root.talk.channelTarget);else if(!root.online&&(root.talk.pending||root.talk.passwordNeeded))root.chooseVoice();else if(v.waiting)voice.leave();else root.join()
+            }
+            CardKeys {
+                visible:root.online;x:v.width-v.pad-width;y:v.height-54;quiet:v.quiet
+                talk:root.talk;shell:root.shell;audio:!v.guard;exitName:"homeLeaveVoice";exitTip:"退出语音"
+                exitLabel:v.bar?.named?"退出语音":"";side:v.bar?.side??38;gap:v.bar?.gap??8;parting:v.bar?.parting??25
+                words:!!v.bar&&v.bar.side===38&&v.bar.need+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=v.inner
+                onLeave:root.leaveAudio()
+            }
+            Btn {objectName:"homeServers";visible:!root.online&&voice.profiles.length>0&&!v.waiting;kind:"flat";fill:Theme.bubble
+                x:v.width-v.pad-width;y:v.height-54;height:38;width:Math.ceil(implicitWidth);text:v.width<221?"服务器":"选择服务器";onClicked:root.chooseVoice()}
+            Marquee {
+                visible:v.guard||(!root.online&&!!root.talk.notice&&root.talk.notice!=="已断开"&&!root.talk.busy)
+                x:v.pad;y:v.height-83;width:v.inner;font.pixelSize:13
+                text:v.guard?"频道已变更，已闭麦，请确认当前频道":root.talk.notice||"";color:v.guard?Theme.dangerInk:Theme.dim
+            }
+        }
+        // ---- beside the voice page: members or messages, whichever the page leaves out
+        Item {
+            id:voiceSheet;objectName:"voiceCardSheet"
+            x:1;y:1;width:v.width-2;height:v.height-63;clip:true;visible:root.mateV>0
+            Rectangle {
+                width:parent.width;height:parent.height+20;radius:17;opacity:foyer.ramp(0,.32,root.mateV)
+                gradient:Gradient {orientation:Gradient.Horizontal;GradientStop{position:0;color:Theme.card}GradientStop{position:1;color:Theme.mix(Theme.card,Theme.green,.085)}}
+            }
+            MouseArea {anchors.fill:parent;enabled:v.beside;acceptedButtons:Qt.LeftButton}
+            Row {
+                x:v.width-v.pad-(root.foldable?24:0)-width-1;y:13;height:24;spacing:5;opacity:foyer.ramp(0,.32,root.mateV)
+                Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:Theme.green}
+                Txt {anchors.verticalCenter:parent.verticalCenter;color:Theme.green;font.pixelSize:13;text:"已连接"}
+            }
+            Item {
+                id:sheetSwap;x:v.pad-1;y:13;width:v.inner;height:parent.height-13-9
+                readonly property real late:foyer.ramp(.42,1,root.mateV)
+                component Side:Item {
+                    property string glyph
+                    property string title
+                    property string extra
+                    width:sheetSwap.width;height:sheetSwap.height;enabled:v.beside
+                    Icon {y:4;name:parent.glyph;size:16;tint:Theme.dim;opacity:sheetSwap.late}
+                    Txt {id:sideTitle;x:23;height:24;font.pixelSize:14;font.bold:true;text:parent.title;opacity:sheetSwap.late;width:Math.min(implicitWidth,sheetSwap.width-120)}
+                    Txt {x:sideTitle.x+sideTitle.width+7;height:24;font.pixelSize:13;color:Theme.dim;text:parent.extra;opacity:sheetSwap.late}
+                }
+                Side {
+                    glyph:"chat";title:(root.talk.peer??-1)<0?"聊天":root.talk.recipient||"聊天"
+                    Loader {
+                        active:root.besideVoice||root.mateV>0;y:34+10*(1-sheetSwap.late);width:parent.width;height:parent.height-34;opacity:sheetSwap.late
+                        sourceComponent:CardChat {talk:root.talk;entries:voice.conversationFeed??voice.messages}
+                    }
                 }
             }
         }
-        RowLayout {
-            x:v.pad;y:parent.height-54;width:parent.width-2*v.pad;spacing:v.width<265?3:7
-            Btn {objectName:"homeOpenVoice";kind:"primary";implicitHeight:38
-                tip:!root.online&&!v.waiting&&!root.talk.syncOnly?"先连接服务器分配的频道，再从实时列表切换":""
-                Layout.minimumWidth:0;Layout.maximumWidth:Math.max(48,parent.width-(root.online?(v.guard?44:127):0))
-                text:v.guard?"确认频道并保持闭麦":root.online?(v.width<226?"切换":"切换频道"):root.talk.pending||root.talk.passwordNeeded?"继续验证":v.waiting?"取消连接":root.talk.syncOnly&&root.talk.connected?"加入语音":!voice.profiles.length?"选择服务器":"加入语音"
-                enabled:!v.guard||!root.talk.moving
-                onClicked:if(v.guard)voice.action("confirm",-1,root.talk.channelTarget);else if(!root.online&&(root.talk.pending||root.talk.passwordNeeded))root.chooseVoice();else if(v.waiting)voice.leave();else root.join()}
-            Item {Layout.fillWidth:true}
-            AudioControls{visible:root.online&&!v.guard}
-            ExitButton {objectName:"homeLeaveVoice";visible:root.online;tip:"退出语音";onClicked:root.leaveAudio()}
-            Btn {objectName:"homeServers";visible:!root.online&&voice.profiles.length>0&&!v.waiting;kind:"flat";fill:Theme.bubble;implicitHeight:38;text:v.width<221?"服务器":"选择服务器";onClicked:root.chooseVoice()}
+        Btn {
+            objectName:"foldVoiceCard";visible:deck.side&&root.foldable;x:parent.width-31;y:13;width:26;height:26;quiet:v.quiet
+            symbol:"down";rotation:180;size:15;ink:Theme.dim;tip:"折叠卡片";onClicked:root.foldCard("Voice",true)
         }
-        Txt {
-            visible:v.guard||(!root.online&&!!root.talk.notice&&root.talk.notice!=="已断开"&&!root.talk.busy)
-            x:v.pad;y:parent.height-83;width:parent.width-2*v.pad;elide:Text.ElideRight;font.pixelSize:13
-            text:v.guard?"频道已变更，已闭麦，请确认当前频道":root.talk.notice||"";color:v.guard?Theme.dangerInk:Theme.dim
+        CardBar {
+            objectName:"voiceCardBar";anchors.fill:parent;visible:deck.side&&folded>0;folded:root.fv
+            talk:root.talk;room:root.room;time:root.time;speaker:deck.speaker;tone:deck.tone
+            note:root.besideVoice&&root.shell.voiceShowsMembers!==false?root.lastWords:""
+            onUnfold:root.foldCard("Voice",false)
         }
         Grip {objectName:"homeDivider";pair:-1}
     }
     Panel {
         id:m;objectName:"homeRoomCard";visible:root.showRoom
-        height:deck.mix(deck.pageH,deck.split+(deck.full-deck.split)*root.blend)
+        height:deck.mix(deck.pageH,deck.roomDock+(deck.jointDock-deck.roomDock)*root.blend)
         CardContext {cardKey:"sync"}
         x:deck.mix(deck.wide<620||!root.showVoice?0:deck.homeLeft+deck.gap,0)*(1-root.blend)
-        y:root.showVoice?deck.mix(deck.wide<620?deck.pageH+deck.gap:0,deck.split+deck.gap)*(1-root.blend):0
+        y:root.showVoice?deck.mix(deck.wide<620?deck.pageH+deck.gap:0,deck.voiceDock+deck.gap)*(1-root.blend):0
         width:deck.width-x
         z:1
         readonly property bool joined:root.blend>.45
         readonly property bool combined:root.merged&&joined
-        readonly property bool tall:deck.side&&joined&&!root.simple
-        readonly property bool tight:width<420
-        function cardPadding(w) {return w<239?9:w<400?14:21}
-        readonly property int pad:cardPadding(width)
-        readonly property int space:root.simple||tall?pad:foyer.occupied+10
-        readonly property real copyWidth:Math.max(70,width-space-pad)
-        readonly property real lineWidth:Math.max(0,width-2*pad)
-        readonly property bool tiny:width<255
-        readonly property bool narrowJoined:combined&&lineWidth<335
+        readonly property bool tall:deck.side&&joined
+        readonly property int pad:root.padding(width)
+        readonly property real inner:width-2*pad
+        readonly property int arrowRoom:deck.side&&root.foldable?24:0
         readonly property bool pending:!!root.room.connecting||connection.working
         readonly property var offered:hasInvite?voice.offer(invite.text.trim()):({})
         readonly property bool directLink:invite.text.trim().startsWith("cinesync://")
@@ -439,40 +735,38 @@ Item {
                 waitingForResult=!!root.room.connecting
             }finally{sending=false}
         }
-        // Size the paper once for each layout, independent of the room state.
-        // The two sides share a frame. Only a real change of layout (docking
-        // or merging the cards) interpolates between different frames.
-        function titleClearance(w) {return Math.min(1,Math.max(0,(470-w)/50))}
-        function sidePrint(w,h,available) {
-            const preferred=w<302?Math.max(70,Math.min(87,w*.30)):
-                Math.min(132,Math.max(w<370?86:105,w*.245))
-            return Math.min(preferred,(h-104-38*titleClearance(available))/1.5)
+        // ---- one frame for both sides of the ticket. Only docking and merging
+        // move between the four places where a card can rest.
+        readonly property real homeWidth:deck.wide<620||!root.showVoice?deck.wide:deck.wide-deck.homeLeft-deck.gap
+        function rest(docked,merged){
+            const w=docked?deck.slim:merged?deck.wide:homeWidth,edge=root.padding(w)
+            if(!docked){
+                const ph=Math.min(deck.pageH-78,Math.round(Math.max(84,Math.min(152,homeWidth*.3)))*1.5)
+                return {w:Math.round(ph/1.5),h:ph,edge:edge,middle:deck.pageH-16-ph/2,ticket:deck.pageH-36}
+            }
+            if(!merged){
+                const h=deck.roomRest,pw=Math.round(Math.max(60,Math.min(120,(h-120)/1.5,w-2*edge-138))),ph=Math.round(pw*1.5)
+                return {w:pw,h:ph,edge:edge,middle:54+ph/2,ticket:deck.roomDock-36}
+            }
+            const h=deck.full,top=138+second(w)
+            const ph=Math.round(Math.max(78,Math.min(300,(w-2*edge)*1.5,h-top-Math.max(210,Math.min(290,h*.4))))),pw=Math.round(ph/1.5)
+            return {w:pw,h:ph,edge:Math.round((w-pw)/2),middle:top+ph/2,ticket:top+ph+20}
         }
-        readonly property real middle:deck.t*root.blend
-        readonly property bool spansHome:deck.wide<620||!root.showVoice
-        readonly property real homeWidth:spansHome?deck.wide:deck.wide-deck.homeLeft-deck.gap
-        readonly property real homeRoom:foyer.ramp(420,550,homeWidth)
-        readonly property real homePrint:sidePrint(spansHome?deck.wide:(deck.wide-deck.gap)*.565,deck.pageH,homeWidth)
-        readonly property real dockPrint:sidePrint(deck.slim,deck.split,deck.slim)
-        readonly property real fullPrint:Math.max(72,Math.min(deck.slim*.48,190,(deck.full-378)/1.5))
-        readonly property real ticketPrint:homePrint*(1+.06*homeRoom)
-        readonly property real mergedPrint:ticketPrint+(homePrint*1.12-ticketPrint)*root.blend*foyer.ramp(640,800,deck.wide)
-        readonly property real printSize:deck.mix(mergedPrint,dockPrint+(fullPrint-dockPrint)*root.blend)
-        // The right edge of the deck stays fixed through a merge. Keep the
-        // ticket and both faces centred on one axis, independent of the tear.
-        readonly property real homeInset:cardPadding(homeWidth)+20*homeRoom+(ticketPrint-mergedPrint)/2
-        readonly property real homeArt:(1-deck.t)*foyer.ramp(420,550,width)*foyer.shift*
-            (foyer.retiring?1-foyer.ramp(0,1,foyer.replacement):1)
-        readonly property bool arranged:!root.simple&&!deck.side&&width>=420&&(!joined||width>=640)
-        readonly property int titleCenterY:76
-        // Align the top of the print with the 28 px portraits in the title row.
-        readonly property real passCenter:arranged?titleCenterY-14+foyer.paperH/2:
-            height/2+(17*titleClearance(width)-12)*(1-middle)-38*middle+homeArt*(5+17*root.blend)
-        // Align the header, title and transport to one content column.
-        readonly property real contentLeft:arranged?24:pad
-        readonly property real actionWidth:arranged?Math.max(180,width-foyer.occupied-contentLeft-10-(22-14*root.blend)*homeArt):lineWidth
-        readonly property bool besideClock:!root.simple&&!tall&&passCenter+printSize*.75>height-101
-        readonly property bool squeeze:width<280
+        readonly property var rests:[rest(false,false),rest(true,false),rest(false,true),rest(true,true)]
+        function placed(key){
+            const t=deck.t,u=root.blend,q=rests
+            return (1-t)*((1-u)*q[0][key]+u*q[2][key])+t*((1-u)*q[1][key]+u*q[3][key])
+        }
+        readonly property real printW:placed("w")
+        readonly property real printH:placed("h")
+        readonly property real printEdge:placed("edge")
+        readonly property real printMiddle:placed("middle")
+        // Free width beside the ticket, and the width of the rows at the bottom.
+        readonly property real copyWidth:root.simple?inner:Math.max(70,width-pad-printW-printEdge-(width<420?14:24))
+        readonly property real lineWidth:deck.side?inner:copyWidth
+        // The merged header needs a second row when the column is narrow.
+        function second(w){return w-2*root.padding(w)<262?20:0}
+        readonly property int extraRow:tall?second(width):0
         readonly property var localPeer:(root.room.members||[]).find(p=>p.uid===root.room.me)
         readonly property string accuracy:{
             if(!root.time.ready||!root.room.online)return ""
@@ -482,209 +776,491 @@ Item {
             if(!Number.isFinite(d))return ""
             return d===0?"已对齐":(d>0?"领先 ":"落后 ")+Math.abs(d)+" ms"
         }
-        readonly property string titleText:(root.now?.homeTitle||root.now?.displayTitle||root.room.local||
-            root.room.film||(root.time.ready?"正在观影":"暂无排片"))+(root.room.ep?"  "+root.room.ep:"")
+        readonly property string filmText:root.now?.homeTitle||root.now?.displayTitle||root.room.local||
+            root.room.film||(root.time.ready?"正在观影":"暂无排片")
+        readonly property string episode:root.room.ep||""
         readonly property string statusText:root.time.ready?(root.time.playing?"正在放映":"已暂停"):
             root.room.film?"等待片源":"已入厅"
+        readonly property string statusLong:statusText+(accuracy?" · "+accuracy:"")
+        readonly property bool showing:root.room.online&&(!!root.room.film||!!root.room.local||root.time.ready)
+        readonly property var members:root.room.members||[]
+        // ---- how title, people and invitation share the space
+        readonly property int titleSize:tall?22:deck.side||root.simple?18:copyWidth<260?20:24
+        readonly property int titleY:deck.side||root.simple?48:54
+        readonly property var plan:arrange()
+        function inviteW(s){return s?root.span(f12,s)+40:30}
+        // The title in at most `most` lines, the episode behind the last one or,
+        // with a line to spare, below it.
+        function headline(x,y,size,space,most,step,all){
+            const face=root.titleFace(size),tag=episode?root.span(f12,episode)+24:0,out={x:x,y:y,size:size,step:step,space:space,lines:[],last:space,tagX:-1,tagLine:0}
+            function wrap(count,spare){
+                const list=[];let rest=filmText
+                while(rest&&list.length<count){
+                    if(list.length===count-1||root.span(face,rest)<=space-(list.length===count-1?spare:0)){list.push(rest);break}
+                    const c=Array.from(rest);let n=1
+                    while(n<c.length&&root.span(face,c.slice(0,n+1).join(""))<=space)n++
+                    list.push(c.slice(0,n).join("").trim());rest=c.slice(n).join("").trim()
+                }
+                return list
+            }
+            out.lines=wrap(most,0)
+            const end=out.lines.length-1,w=root.span(face,out.lines[end])
+            out.count=end+1
+            if(!tag)return out
+            if(w+tag<=space){out.tagX=x+w+10;out.tagLine=end}
+            else if(end+1<all){out.tagX=x;out.tagLine=end+1;out.count++}
+            else{
+                out.lines=wrap(end+1,tag);out.last=Math.max(40,space-tag)
+                out.tagLine=out.lines.length-1
+                out.tagX=x+Math.min(root.span(face,out.lines[out.tagLine]),out.last)+10
+            }
+            return out
+        }
+        function arrange(){
+            const have=root.simple?0:Math.min(8,members.length),space=copyWidth
+            const label=members.length+(deck.side||space<240?" 人":" 人在厅")
+            const channel=!!root.room.mumble,full=channel?"频道邀请":root.room.inviteMark?"邀请码 ··"+root.room.inviteMark:"邀请"
+            const count=root.facesWidth,wide=inviteW(full),row=root.titleFace(titleSize).height
+            const out={label:label}
+            if(tall){
+                const y=92+extraRow,name=statusText,dots=11
+                const ask=root.span(f13,name)+dots+12+inviteW(full)<=inner?full:"邀请"
+                out.title=headline(pad,titleY+extraRow,22,inner,1,0,1)
+                out.ask=ask;out.askX=width-pad-inviteW(ask);out.askY=y
+                out.facesX=pad;out.facesY=printMiddle+printH/2+18
+                out.faces=root.facesThatFit(have,inner-110,label)
+                return out
+            }
+            if(deck.side){
+                const h=deck.roomRest,foot=h-110,step=row-2,rows=below=>Math.floor((foot-titleY-below)/step)
+                const roomy=count(Math.min(4,have),label)+14+wide<=space
+                const fits=root.span(root.titleFace(18),filmText)+(episode?root.span(f12,episode)+24:0)<=space
+                let n=Math.min(roomy?8:2,have)
+                while(n>1&&count(n,label)+(roomy?14+wide:8+inviteW("邀请"))>space)n--
+                const low=h<246,joint=low||roomy||(!fits&&rows(66)<2&&count(n,label)+8+inviteW("邀请")<=space)
+                const lines=Math.max(1,rows(joint?34:66))
+                out.title=headline(pad,titleY,18,space,Math.min(2,lines),step,lines)
+                const y=titleY+out.title.count*step+4
+                out.facesX=pad
+                if(low){
+                    const ask=[full,"邀请",""].find(s=>count(Math.min(2,have),label)+10+inviteW(s)<=space)??""
+                    let m=have
+                    while(m>1&&count(m,label)+10+inviteW(ask)>space)m--
+                    out.faces=m;out.facesY=y-2;out.ask=ask;out.askX=pad+count(m,label)+10;out.askY=y-3
+                }else if(joint){
+                    out.faces=n;out.facesY=y;out.ask=roomy?full:"邀请"
+                    out.askX=pad+count(n,label)+(roomy?14:8);out.askY=y-1
+                }else{
+                    out.faces=Math.min(4,root.facesThatFit(have,space,label));out.facesY=y
+                    out.ask=wide<=space?full:"邀请";out.askX=pad;out.askY=y+32
+                }
+                return out
+            }
+            const group=n=>count(n,label)+14+wide,tag=episode?root.span(f12,episode)+24:0
+            const roomy=wideRow
+            let n=have
+            while(n>2&&group(n)>(roomy?space*.45:space))n--
+            const free=space-(roomy?group(n)+28:0)
+            const two=!joined&&!roomy&&!root.simple&&deck.pageH>=300&&root.span(root.titleFace(titleSize),filmText)+tag>free
+            out.title=headline(pad,titleY,two?20:titleSize,free,two?2:1,two?27:0,two?2:1)
+            if(roomy){
+                out.faces=n;out.facesX=pad+space-group(n);out.facesY=titleY+(row-28)/2
+                out.ask=full;out.askX=out.facesX+count(n,label)+14;out.askY=out.facesY-1
+                return out
+            }
+            const y=two?titleY+(out.title.count-1)*27+b20.height+6:titleY+row+(root.simple?2:7),one=group(n)<=space
+            out.faces=one?n:root.facesThatFit(have,space,label);out.facesX=pad;out.facesY=y
+            out.ask=one||wide<=space?full:"邀请"
+            out.askX=one?pad+count(n,label)+14:pad;out.askY=one?y-1:y+36
+            return out
+        }
+        readonly property bool wideRow:!deck.side&&!root.simple&&copyWidth>=600&&
+            root.span(b24,filmText)+(episode?root.span(f12,episode)+24:0)+28+root.facesWidth(Math.min(8,members.length),members.length+" 人在厅")+14+
+            inviteW(root.room.mumble?"频道邀请":"邀请码 ··"+(root.room.inviteMark||""))<=copyWidth
+        // ---- beside its own page the merged card lists the people instead
+        readonly property real crewY:printMiddle+printH/2+18
+        readonly property bool listing:tall&&!root.simple&&root.merged
+        // The wave and the progress bar share one line, in the middle between
+        // the names and the buttons. With both in sight (split 1) they part
+        // from there to their own places. Each starts and ends as a thin line.
+        readonly property bool shared:listing&&root.crewV>0
+        readonly property real split:1-root.crewV
+        readonly property real part:root.easeBoth(split)
+        readonly property real waveShare:shared?Math.max(root.duo,split):1
+        readonly property real barShare:shared?Math.max(1-root.duo,split):1
+        property real crewRows:roomCrew.rows
+        Behavior on crewRows {enabled:root.cardMotion&&root.crewV>0;NumberAnimation{duration:180;easing.type:Easing.OutCubic}}
+        readonly property real lineTop:crewY+6+(crewRows?crewRows*36-8:28)
+        readonly property real lineBottom:height-64
+        readonly property real lineY:(lineTop+lineBottom)/2
+        readonly property real lineH:Math.max(40,Math.min(92,lineBottom-lineTop))
         Foyer {
             id:foyer;anchors.fill:parent;visible:!root.simple;active:root.cardMotion&&root.showRoom
             webSource:!!root.now?.web||/^https?:/i.test(root.room.mediaPath||"");available:m.allowed;ticketAction:m.actionLabel
             ticketKind:m.heading;ticketName:m.subject;ticketDetail:m.detail
             ticketIcon:m.hasInvite?"film":m.throughVoice?"head":m.method==="web"?"browser":m.method==="interface"||m.method==="tailscale"?"route":"network"
-            inside:root.room.online;showing:root.room.online&&(!!root.room.film||!!root.room.local||root.time.ready)
+            inside:root.room.online;showing:m.showing
             art:root.art;sourceName:root.room.mediaPath||"";pending:m.pending||m.sending;hasInvite:m.hasInvite
-            posterWidth:m.printSize
-            rightInset:deck.mix(m.homeInset,m.pad)+((width-m.printSize)/2-m.pad)*m.middle
-            posterCenterY:m.passCenter
-            // Clear the invite (second line below 280 px) before switching
-            // to the merged header. Use the same path going back to the side.
-            headerClearance:(149+30*(1-ramp(280,310,width)))*
-                ramp(.08,.45,root.blend)*ramp(.05,.5,deck.t)
+            posterWidth:m.printW;posterHeight:m.printH;rightInset:m.printEdge
+            posterCenterY:m.printMiddle;ticketCenterY:m.placed("ticket")
             onJoinRequested:m.submit()
         }
-        Column {
-            x:m.pad;y:root.simple?12:16;width:m.copyWidth;spacing:root.simple?4:7;visible:!root.room.online
-            Row {spacing:5
-                Icon {visible:m.copyWidth>116;name:"film";size:16;tint:Theme.dim;anchors.verticalCenter:parent.verticalCenter}
-                PageLink {objectName:"homeScreenPage";text:m.copyWidth<110?"观影 ↗":"同步观影 ↗";tip:"打开同步观影";onClicked:root.shell.openPage(2)}
-            }
-            Txt {width:parent.width;font.pixelSize:m.copyWidth<159?16:m.copyWidth<201?18:m.copyWidth<248?20:root.simple?21:26;font.bold:true;elide:Text.ElideRight
-                text:m.pending?(m.hasInvite?"正在联系影厅":"正在创建影厅"):"尚未加入影厅"}
-            Txt {width:parent.width;color:m.requestError||m.invalid?Theme.dangerInk:Theme.dim;font.pixelSize:m.copyWidth<205?12:13;elide:Text.ElideRight
-                wrapMode:Text.Wrap;maximumLineCount:root.simple?1:2
-                text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")}
-        }
         Item {
-            id:admitted;anchors.fill:parent;visible:root.room.online
-            readonly property bool headingStack:m.joined&&m.width<605&&!root.simple
-            readonly property bool oneLine:m.joined&&m.width>=760
-            readonly property real titleRoom:m.copyWidth-(m.contentLeft-m.pad)-(m.arranged&&m.joined?copyInvite.width+16:0)
-            readonly property int titleY:m.arranged?Math.round(m.titleCenterY-filmRow.height/2):headingStack?76:oneLine?59:45
-            readonly property int badgeY:m.arranged?14:oneLine?16:headingStack?114:82
-            readonly property real statusX:m.arranged?m.width-m.contentLeft-statusLine.implicitWidth:
-                oneLine?Math.min(365,m.width*.405):m.pad
-            readonly property bool lineInvite:m.tall&&!m.squeeze||oneLine||root.simple||(!m.tight&&m.copyWidth>310)
-            RowLayout {
-                x:m.contentLeft;y:m.arranged?Math.round(27-height/2):12
-                width:m.arranged?Math.min(m.actionWidth,admitted.statusX-x-24):m.lineWidth
-                spacing:m.arranged?8:m.tiny?3:6
-                Icon {visible:!m.tiny;name:m.joined?"network":"film";size:15;tint:Theme.dim}
-                Txt {visible:m.joined;Layout.maximumWidth:m.width>670?125:parent.width*.49;id:serverLabel;Layout.minimumWidth:0
-                    Layout.preferredWidth:m.arranged?Math.max(63,implicitWidth):implicitWidth
-                    font.pixelSize:12;text:root.talk.title||"";color:Theme.dim;elide:Text.ElideRight}
-                ChannelPicker {id:fusedPicker;objectName:"mergedChannelPicker";visible:m.joined&&!admitted.headingStack
-                    Layout.maximumWidth:Math.min(190,parent.width*.28,admitted.oneLine?Math.max(52,admitted.statusX-Math.min(125,serverLabel.implicitWidth)-m.pad-48):190);Layout.minimumWidth:0;shell:root.shell;pixels:15}
-                PageLink {visible:!m.joined;objectName:"cardScreenPage";text:"同步观影 ↗";pixels:13;tip:"打开同步观影";onClicked:root.shell.openPage(2)}
-                Item {Layout.fillWidth:true}
-                PageLink {visible:m.joined;text:"语音 ↗";pixels:12;tip:"打开语音频道";onClicked:root.shell.openPage(3)}
-                PageLink {visible:m.joined;text:"影厅 ↗";pixels:12;tip:"打开同步观影";onClicked:root.shell.openPage(2)}
-            }
-            ChannelPicker {visible:admitted.headingStack;objectName:visible?"mergedChannelPicker":"compactPicker"
-                shell:root.shell;x:m.pad;y:37;width:Math.min(implicitWidth,m.lineWidth);pixels:20}
-            RowLayout {
-                id:filmRow;objectName:"cardTitleRow";x:m.contentLeft;y:admitted.titleY
-                width:m.arranged?Math.min(admitted.titleRoom,Math.max(m.joined?192:184,filmLabel.implicitWidth+20)
-                    +filmFaces.implicitWidth+spacing+countBadge.implicitWidth):
-                    Math.min(m.tight||m.tall?m.lineWidth:m.copyWidth,Math.max(440,filmLabel.implicitWidth+184))
-                spacing:m.arranged?8:m.tiny?3:6
-                Txt {id:filmLabel;objectName:"cardFilmTitle";Layout.fillWidth:true;Layout.minimumWidth:0;text:m.titleText;elide:Text.ElideRight
-                    Layout.rightMargin:m.arranged?12:0
-                    font.bold:true;font.pixelSize:m.tiny?16:m.tight?19:m.width<575?21:26
-                    ToolTip.visible:titlePoint.hovered&&truncated;ToolTip.text:text;ToolTip.delay:350
-                    HoverHandler {id:titlePoint}
+            id:roomBody;objectName:"roomCardBody";anchors.fill:parent;opacity:deck.turned
+            // ---- not in a room yet
+            Item {
+                id:lobby;anchors.fill:parent;visible:!root.room.online
+                // A line may run over the ticket's column where it ends above the ticket.
+                readonly property real above:m.height-62-m.printH
+                function space(end){return root.simple||deck.side&&end<=above?m.inner:m.copyWidth}
+                readonly property real titleH:(titleSize===20?b20:b24).height
+                readonly property int titleSize:deck.side||root.simple?20:24
+                Icon {x:m.pad;y:18;name:"film";size:16;tint:Theme.dim}
+                PageLink {objectName:"homeScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14;text:m.copyWidth<110?"观影 ↗":"同步观影 ↗";tip:"打开同步观影";onClicked:root.shell.openPage(2)}
+                Marquee {
+                    x:m.pad;y:m.titleY;height:lobby.titleH;width:lobby.space(y+height);font.bold:true;font.pixelSize:lobby.titleSize
+                    text:m.pending?(m.hasInvite?"正在联系影厅":"正在创建影厅"):"尚未加入影厅"
                 }
-                Faces {id:filmFaces;objectName:"cardFilmFaces";cinema:true;visible:!root.simple
-                    maximum:m.arranged?(admitted.titleRoom<270?2:admitted.titleRoom<320?3:4):
-                        parent.width<194?1:parent.width<230?2:parent.width<332?3:4
-                    entries:root.room.members||[]}
-                Rectangle {
-                    id:countBadge;implicitWidth:visitorCount.implicitWidth+10;implicitHeight:22;radius:7
-                    color:foyer.backdrop>0?Qt.alpha(Theme.card,.72):"transparent"
-                    Txt {id:visitorCount;anchors.centerIn:parent;font.pixelSize:m.width<340?12:13;color:foyer.backdrop>0?Theme.ink:Theme.dim
-                        text:(root.room.members?.length||0)+(m.tiny?" 人":" 人在厅")}
-                }
-            }
-            Row {
-                id:statusLine;x:admitted.statusX;y:admitted.badgeY;spacing:5;height:26
-                Rectangle {visible:!m.tiny;anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:Theme.green}
-                Txt {objectName:"cardSyncStatus";text:m.statusText+(m.accuracy?" · "+m.accuracy:"");font.pixelSize:m.width<350?12:13
-                    anchors.verticalCenter:parent.verticalCenter;color:Theme.green;font.bold:true}
-            }
-            Btn {
-                id:copyInvite;objectName:"homeInvite";kind:"flat";fill:Qt.alpha(Theme.bubble,.94)
-                implicitHeight:m.arranged?30:29;pixels:12;ink:copied.running?Theme.green:Theme.accent;symbol:copied.running?"check":"copy";size:14
-                width:m.arranged?Math.max(viaChannel?96:118,implicitWidth):implicitWidth
-                readonly property bool viaChannel:!!root.room.mumble
-                readonly property bool shortLabel:m.copyWidth<148&&!m.tall||m.width<355&&admitted.lineInvite
-                text:root.simple&&m.squeeze?"":copied.running?"已复制":viaChannel?(shortLabel?"复制频道":"频道邀请"):
-                    root.room.inviteMark&&!shortLabel?"邀请码 ··"+root.room.inviteMark:"邀请"
-                x:m.arranged?(m.joined?filmRow.x+filmRow.width+16:filmRow.x):
-                    admitted.oneLine?Math.min(m.width-width-141,admitted.statusX+168):
-                    admitted.lineInvite?(m.tall||root.simple?m.width-m.pad-width:m.pad+169):m.pad
-                y:m.arranged?(m.joined?Math.round(m.titleCenterY-height/2):Math.round(filmRow.y+filmRow.height+16)):admitted.badgeY+(admitted.lineInvite?-2:29)
-                enabled:!viaChannel||(!root.talk.guard&&!root.talk.moving&&!!root.talk.channels?.some(c=>c.id===root.room.mumbleChannel))
-                tip:viaChannel?"复制 Mumble 频道链接，朋友进入同一频道后选择 Mumble 同步":"复制完整房间邀请链接，仅分享给受邀成员"
-                onClicked:{
-                    if(viaChannel){
-                        if(!voice.copyChannelInvite(root.room.mumbleChannel))return
-                    }else screening.copyInvite()
-                    copied.restart()
-                }
-                Timer {id:copied;interval:1550}
-                onVisibleChanged:if(!visible)copied.stop()
-            }
-        }
-        Column {
-            x:m.pad;spacing:10;visible:!root.room.online
-            // The outgoing full-height poster falls through this area.
-            opacity:foyer.replacing?foyer.ramp(.86,1.57,foyer.replacement):1
-            enabled:opacity>.5
-            width:Math.min(m.copyWidth,root.simple?420:Math.max(218,Math.min(310,m.width*.46)))
-            y:root.simple?m.height-height-13:Math.max(131,Math.min(m.height-height-15,foyer.ticketMidY-height+20))
-            Btn {
-                id:methodButton;objectName:"homeRoomMethod";width:parent.width
-                implicitHeight:root.simple?32:38;alignLeft:true;kind:"flat";fill:Qt.alpha(Theme.bubble,.80)
-                symbol:width<132?"":"settings";size:16;menu:width>115;pixels:width<202?12:13
-                enabled:!m.sending&&!m.pending&&!m.hasInvite
-                text:m.hasInvite?m.linkKind:m.methodNames[m.method]+(m.chosen||!m.previous||width<199?"":" · 上次使用")
-                onClicked:connection.edit()
-            }
-            RowLayout {width:parent.width;spacing:6
-                Field {
-                    id:invite;objectName:"homeInviteInput";placeholderText:width<155?"邀请链接":"房间邀请链接（可选）"
-                    maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
-                    Layout.fillWidth:true;Layout.minimumWidth:50;Layout.preferredHeight:40;font.pixelSize:width<195?12:13
-                    enabled:!m.pending;leftPadding:32
-                    Txt {x:11;anchors.verticalCenter:parent.verticalCenter;font.pixelSize:19;color:Theme.dim;text:"#"}
-                    onTextChanged:m.requestError=""
-                    onAccepted:if(m.hasInvite)m.submit();else if(!root.simple)foyer.focusAction();else simpleJoin.forceActiveFocus()
-                }
-                Btn {id:simpleJoin;visible:root.simple;kind:"primary";text:m.actionLabel;enabled:m.allowed;onClicked:m.submit()}
-            }
-        }
-        RowLayout {
-            x:m.contentLeft;y:parent.height-54;width:m.actionWidth;spacing:m.arranged?8:m.squeeze?3:7;visible:root.room.online
-            Btn {objectName:"homeChooseSource";visible:!root.time.ready||!root.room.canControl
-                text:m.squeeze||m.narrowJoined?"选片":root.room.leading?"选片放映":m.copyWidth<218?"选片":"选择本机片源"
-                symbol:m.lineWidth>304?"play":"";Layout.maximumWidth:Math.max(48,m.lineWidth-(m.combined?146:49));Layout.minimumWidth:0
-                kind:"primary";implicitHeight:38;onClicked:source.open()}
-            Btn {visible:root.time.ready&&!!root.room.canControl;kind:"primary";implicitHeight:38
-                symbol:root.time.playing?"pause":"play";size:16
-                text:m.combined&&m.lineWidth<252?"":root.time.playing?"暂停":"播放";tip:"同步给全厅";onClicked:screening.toggle()}
-            Btn {visible:root.time.ready&&!!root.room.canControl;symbol:"film";kind:"normal";tip:"更换片源";onClicked:source.open()}
-            Item {Layout.fillWidth:true}
-            AudioControls {visible:m.combined&&m.lineWidth>=210;spacing:m.arranged?8:5}
-            ExitButton {objectName:"homeLeaveHall";tip:m.combined?"退出选项":m.leaveLabel;menu:m.combined
-                onClicked:if(m.combined)exitMenu.popup();else root.leaveHall()
-                ActionMenu{id:exitMenu;popupType:desk.embedding.active?Popup.Window:Popup.Item
-                    MenuItem {text:"切换频道";onTriggered:root.chooseVoice()}
-                    MenuItem {text:root.talk.mic?"关闭麦克风":"打开麦克风";visible:m.lineWidth<210;height:visible?implicitHeight:0;onTriggered:if(!root.talk.guard)voice.setMic(!root.talk.mic)}
-                    MenuItem {text:root.talk.deaf?"开启耳机":"关闭耳机";visible:m.lineWidth<210;height:visible?implicitHeight:0;onTriggered:voice.setDeaf(!root.talk.deaf)}
-                    MenuItem{text:"只退出语音";onTriggered:root.leaveAudio()}
-                    MenuItem{text:root.room.host&&root.room.members?.length>1?"结束影厅，保留语音":"只退出影厅";onTriggered:root.leaveHall()}
-                    MenuItem{text:"同时退出";onTriggered:desk.roomMenu("leaveBoth")}
-                }
-            }
-        }
-        Column {
-            id:progress;objectName:"cardProgress";visible:root.room.online&&root.time.ready
-            readonly property bool stackTimes:width<110
-            x:m.contentLeft;y:parent.height-(stackTimes?110:m.arranged?104:98)
-            width:m.arranged?m.actionWidth:m.besideClock?m.copyWidth:m.lineWidth;spacing:m.arranged?6:5
-            GridLayout {
-                width:parent.width;columns:progress.stackTimes?1:2;rowSpacing:0
-                Txt {text:root.stamp(root.time.position);font.pixelSize:12;color:Theme.dim;Layout.fillWidth:true}
                 Txt {
-                    text:root.stamp(root.time.duration);font.pixelSize:12
-                    color:foyer.backdrop>0?Theme.ink:Theme.dim
-                    Rectangle {
-                        anchors.fill:parent;anchors.margins:-2;z:-1;radius:4
-                        color:Qt.alpha(Theme.card,.70*foyer.backdrop)
+                    x:m.pad;y:m.titleY+lobby.titleH+7;width:lobby.space(y+f13.height)
+                    color:m.requestError||m.invalid?Theme.dangerInk:Theme.dim;font.pixelSize:m.copyWidth<160?12:13;elide:Text.ElideRight
+                    wrapMode:Text.Wrap;maximumLineCount:Math.max(1,Math.min(2,Math.floor((m.height-108-y)/16)))
+                    text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
+                }
+                Item {
+                    x:m.pad;y:m.height-104;width:Math.min(m.copyWidth,root.simple?420:310);height:88
+                    // The outgoing full-height poster falls through this area.
+                    opacity:foyer.replacing?foyer.ramp(.86,1.57,foyer.replacement):1
+                    enabled:opacity>.5
+                    Btn {
+                        id:methodButton;objectName:"homeRoomMethod";width:parent.width
+                        height:38;alignLeft:true;kind:"flat";fill:Qt.alpha(Theme.bubble,.80)
+                        symbol:width<132?"":"settings";size:16;menu:width>100;pixels:width<160?12:13
+                        enabled:!m.sending&&!m.pending&&!m.hasInvite
+                        text:m.hasInvite?m.linkKind:m.methodNames[m.method]+(m.chosen||!m.previous||width<199?"":" · 上次使用")
+                        onClicked:connection.edit()
+                    }
+                    RowLayout {y:48;width:parent.width;spacing:6
+                        Field {
+                            id:invite;objectName:"homeInviteInput";placeholderText:width<196?"邀请链接":"房间邀请链接（可选）"
+                            maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
+                            Layout.fillWidth:true;Layout.minimumWidth:50;Layout.preferredHeight:40;font.pixelSize:width<160?12:13
+                            enabled:!m.pending;leftPadding:32
+                            Txt {x:11;anchors.verticalCenter:parent.verticalCenter;font.pixelSize:19;color:Theme.dim;text:"#"}
+                            onTextChanged:m.requestError=""
+                            onAccepted:if(m.hasInvite)m.submit();else if(!root.simple)foyer.focusAction();else simpleJoin.forceActiveFocus()
+                        }
+                        Btn {id:simpleJoin;visible:root.simple;kind:"primary";text:m.actionLabel;enabled:m.allowed;onClicked:m.submit()}
                     }
                 }
             }
-            Rectangle {height:4;radius:2;color:Theme.line;width:parent.width
-                Rectangle{radius:2;color:Theme.accent;height:4;width:parent.width*Math.max(0,Math.min(1,root.time.position/Math.max(1,root.time.duration)))}}
+            // ---- in a room
+            Item {
+                id:admitted;anchors.fill:parent;visible:root.room.online
+                Item {
+                    id:roomTop;anchors.fill:parent;enabled:root.mateR<.5||m.joined
+                    Icon {x:m.pad;y:18;name:m.joined?"network":"film";size:16;tint:Theme.dim}
+                    PageLink {
+                        id:screenLink;visible:!m.joined;objectName:"cardScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14
+                        text:m.inner-m.arrowRoom<124+root.span(f13,statusTitle.text)?"观影 ↗":"同步观影 ↗";tip:"打开同步观影";onClicked:root.shell.openPage(2)
+                    }
+                    ChannelPicker {
+                        id:fusedPicker;objectName:"mergedChannelPicker";visible:m.joined;shell:root.shell;pixels:14
+                        x:m.pad+22;y:12;height:28
+                        readonly property real space:(m.extraRow?m.width-m.arrowRoom:voicePageLink.x-16)-x
+                        width:Math.max(0,Math.min(implicitWidth,space))
+                    }
+                    Marquee {
+                        id:serverLabel;visible:m.joined&&width>40;text:root.talk.title||"";font.pixelSize:12;color:Theme.dim;height:24
+                        x:m.extraRow?m.pad:fusedPicker.x+fusedPicker.width+6;y:m.extraRow?38:14
+                        width:m.extraRow?Math.max(0,voicePageLink.x-x-8):m.tall?0:Math.max(0,Math.min(Math.ceil(implicitWidth),voicePageLink.x-x-16))
+                    }
+                    readonly property real linksEnd:m.tall?m.width-m.pad-(m.extraRow?0:m.arrowRoom):
+                        Math.max(m.pad+306,Math.min(m.pad+m.copyWidth,statusLine.x-14))
+                    PageLink {id:hallPageLink;visible:m.joined;x:roomTop.linksEnd-width;y:m.extraRow?38:14;text:"影厅 ↗";pixels:12;tip:"打开同步观影";onClicked:root.shell.openPage(2)}
+                    PageLink {id:voicePageLink;visible:m.joined;x:hallPageLink.x-width-8;y:hallPageLink.y;text:"语音 ↗";pixels:12;tip:"打开语音频道";onClicked:root.shell.openPage(3)}
+                    Row {
+                        id:statusLine;spacing:5
+                        x:m.tall?m.pad:m.width-m.pad-(deck.side?m.arrowRoom:0)-width
+                        y:m.tall?92+m.extraRow:14;height:m.tall?30:24
+                        Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:Theme.green}
+                        Txt {
+                            id:statusTitle;objectName:"cardSyncStatus";anchors.verticalCenter:parent.verticalCenter;color:Theme.green;font.pixelSize:13
+                            readonly property real space:m.plan.askX-m.pad-23
+                            // Beside its own page the row of portraits is a list: the head count moves here.
+                            readonly property string whole:m.tall&&root.span(f13,m.statusLong)>space?m.statusText:m.statusLong
+                            readonly property string most:" · "+m.members.length+" 人"
+                            readonly property bool counts:m.tall&&(root.crewV>.5&&m.listing||root.simple)
+                            text:!m.tall?(deck.side&&m.width<330?m.statusText:m.statusLong):
+                                !counts||root.span(f13,whole+most)<=space?whole:
+                                root.span(f13,m.statusText+most)<=space?m.statusText:m.members.length+" 人"
+                        }
+                        Txt {
+                            anchors.verticalCenter:parent.verticalCenter;color:Theme.dim;font.pixelSize:13
+                            visible:statusTitle.counts&&root.span(f13,m.statusText+statusTitle.most)<=statusTitle.space
+                            text:"· "+m.members.length+" 人"
+                        }
+                    }
+                    Repeater {
+                        model:m.plan.title.lines.length
+                        Marquee {
+                            required property int index
+                            objectName:index?"":"cardFilmTitle"
+                            readonly property var plan:m.plan.title
+                            x:plan.x;y:plan.y+index*plan.step
+                            width:index===plan.lines.length-1?plan.last:plan.space
+                            text:plan.lines[index]||"";font.bold:true;font.pixelSize:plan.size
+                        }
+                    }
+                    Rectangle {
+                        visible:m.plan.title.tagX>=0;x:m.plan.title.tagX;height:22;width:root.span(f12,m.episode)+14;radius:7
+                        y:m.plan.title.y+m.plan.title.tagLine*m.plan.title.step+(root.titleFace(m.plan.title.size).height-22)/2
+                        color:Qt.alpha(Theme.bubble,.94)
+                        Txt {anchors.centerIn:parent;text:m.episode;font.pixelSize:12;color:Theme.dim}
+                    }
+                    Item {
+                        id:filmRow;objectName:"cardTitleRow";x:m.plan.facesX;y:m.plan.facesY;height:28
+                        width:filmFaces.used+visitorCount.implicitWidth
+                        visible:!(root.simple&&m.tall)
+                        Faces {
+                            id:filmFaces;stage:m;objectName:"cardFilmFaces";cinema:true
+                            shown:!root.simple&&root.room.online&&!(m.listing&&root.crewV>0)
+                            readonly property real used:root.simple?0:28*maximum-5*(maximum-1)+8
+                            maximum:Math.min(m.plan.faces,m.members.length);entries:m.members
+                        }
+                        Txt {id:visitorCount;objectName:"cardVisitors";x:filmFaces.used;height:28;font.pixelSize:13;text:m.plan.label
+                            opacity:m.listing?1-foyer.ramp(0,.35,root.crewV):1}
+                    }
+                    CrewList {
+                        id:roomCrew;objectName:"roomCardCrew";visible:m.listing&&root.crewV>0
+                        x:m.pad;y:m.crewY;width:deck.slim-2*root.padding(deck.slim)
+                        room:m.listing?deck.full-(root.besideRoom||root.time.ready?116:68)-m.crewY:0
+                        talk:root.talk;motion:root.cardMotion;unfold:root.crewV;limit:8
+                        people:m.listing?m.members.map(p=>Theme.roomIdentity(p,root.room,root.talk)):[]
+                        origin:(key,i)=>{
+                            const at=people.findIndex(p=>String(p.uid??p.id)===key)
+                            return at>=0&&at<filmFaces.maximum?Qt.point(23*at,0):null
+                        }
+                    }
+                    Row {
+                        visible:m.tall&&deck.speaking&&root.merged&&opacity>0&&width-9>0&&m.inner-filmRow.width>70
+                        opacity:1-foyer.ramp(0,.35,root.crewV)
+                        x:m.width-m.pad-width;y:m.crewY;height:28;spacing:6
+                        Rectangle {anchors.verticalCenter:parent.verticalCenter;width:7;height:7;radius:3.5;color:deck.tone}
+                        Txt {
+                            anchors.verticalCenter:parent.verticalCenter;font.pixelSize:12;font.bold:true;color:deck.tone
+                            width:Math.min(Math.ceil(implicitWidth),Math.max(0,m.inner-filmRow.width-24));text:deck.speaker?deck.speaker.name+" 正在说话":""
+                        }
+                    }
+                    Btn {
+                        id:copyInvite;objectName:"homeInvite";kind:"flat";fill:Qt.alpha(Theme.bubble,.94)
+                        x:Math.round(m.plan.askX);y:m.plan.askY;height:30;width:m.inviteW(m.plan.ask)
+                        pixels:12;ink:copied.running?Theme.green:Theme.accent;symbol:copied.running?"check":"copy";size:14
+                        readonly property bool viaChannel:!!root.room.mumble
+                        text:!m.plan.ask?"":copied.running?"已复制":m.plan.ask
+                        enabled:!viaChannel||(!root.talk.guard&&!root.talk.moving&&!!root.talk.channels?.some(c=>c.id===root.room.mumbleChannel))
+                        tip:viaChannel?"复制 Mumble 频道链接，朋友进入同一频道后选择 Mumble 同步":"复制完整房间邀请链接，仅分享给受邀成员"
+                        onClicked:{
+                            if(viaChannel){
+                                if(!voice.copyChannelInvite(root.room.mumbleChannel))return
+                            }else screening.copyInvite()
+                            copied.restart()
+                        }
+                        Timer {id:copied;interval:1550}
+                        onVisibleChanged:if(!visible)copied.stop()
+                    }
+                    Item {
+                        id:progress;objectName:"cardProgress";visible:root.time.ready&&shows>0
+                        readonly property bool under:deck.side&&!(!m.tall&&!root.simple&&m.printMiddle+m.printW*.75>m.height-111)
+                        readonly property bool tiny:deck.side&&!m.tall&&deck.roomRest<246&&width<110
+                        readonly property bool stackTimes:width<110&&!tiny
+                        // On the shared line it is as wide as the wave and as thin.
+                        readonly property real shows:foyer.ramp(.2,.55,m.barShare)
+                        readonly property real reach:foyer.ramp(.1,.9,m.barShare)
+                        readonly property real thick:1.6+2.4*reach
+                        x:m.pad;width:under?m.inner:m.copyWidth;height:f12.height*(stackTimes?2:1)+10
+                        y:m.height-(stackTimes?110:104)+(m.shared?(m.lineY-2-(m.height-(stackTimes?110:104)+height-4))*(1-m.part):0)
+                        opacity:shows
+                        Txt {
+                            id:elapsedTime;text:root.stamp(root.time.position);font.pixelSize:12;height:f12.height
+                            opacity:foyer.ramp(.55,1,m.barShare)
+                        }
+                        Txt {
+                            visible:!progress.tiny;opacity:elapsedTime.opacity;height:f12.height;color:Theme.dim;font.pixelSize:12
+                            x:progress.stackTimes?0:elapsedTime.implicitWidth;y:progress.stackTimes?f12.height:0
+                            text:(progress.stackTimes?"":" / ")+root.stamp(root.time.duration)
+                        }
+                        Rectangle {
+                            x:-m.pad*(1-progress.reach);width:m.width+(parent.width-m.width)*progress.reach
+                            y:parent.height-2-height/2;height:progress.thick;radius:height/2
+                            color:Theme.mix(voiceTrace.cool,Theme.mix(Theme.card,Theme.ink,.17),progress.reach)
+                            Rectangle {
+                                radius:parent.radius;color:Theme.accent;height:parent.height
+                                width:parent.width*progress.reach*Math.max(0,Math.min(1,root.time.position/Math.max(1,root.time.duration)))
+                            }
+                        }
+                    }
+                }
+                Item {
+                    id:roomKeys;x:m.pad;y:m.height-54;width:m.lineWidth;height:38
+                    readonly property bool playable:!!root.time.ready&&!!root.room.canControl
+                    readonly property string exitText:m.combined?"退出":m.leaveLabel
+                    readonly property string chooseText:width<250||m.combined&&width<335?"选片":root.room.leading?"选片放映":"选择本机片源"
+                    readonly property real choose:playable?0:root.span(f14,chooseText)+(width>230?47:24)
+                    readonly property var bar:root.roomKeys(width-choose,width,playable,m.combined,exitText,root.time.playing?"暂停":"播放")
+                    Btn {objectName:"homeChooseSource";visible:!roomKeys.playable;text:roomKeys.chooseText
+                        symbol:roomKeys.width>230?"play":"";size:16;width:roomKeys.choose;height:38
+                        kind:"primary";onClicked:source.open()}
+                    Btn {id:playButton;objectName:"cardPlay";visible:roomKeys.playable;kind:"primary";height:38;width:roomKeys.bar.play?roomKeys.bar.playW:38
+                        symbol:root.time.playing?"pause":"play";size:16
+                        text:!roomKeys.bar.play?"":root.time.playing?"暂停":"播放";tip:"同步给全厅";onClicked:screening.toggle()}
+                    Btn {objectName:"cardSource";visible:roomKeys.playable;symbol:"film";kind:"normal";size:roomKeys.bar.source?16:18;text:roomKeys.bar.source?"换片源":"";tip:"更换片源"
+                        x:playButton.width+roomKeys.bar.next;width:roomKeys.bar.source?roomKeys.bar.sourceW:roomKeys.bar.side;height:roomKeys.bar.source?38:roomKeys.bar.side
+                        anchors.verticalCenter:parent.verticalCenter;onClicked:source.open()}
+                    CardKeys {
+                        id:roomExit;anchors.right:parent.right;talk:root.talk;shell:root.shell
+                        audio:roomKeys.bar.audio;side:roomKeys.bar.side;gap:roomKeys.bar.gap;parting:roomKeys.bar.parting
+                        words:side===38&&roomKeys.bar.need+roomKeys.choose+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=roomKeys.width
+                        exitName:"homeLeaveHall";exitTip:m.combined?"退出选项":m.leaveLabel;exitMenu:m.combined
+                        exitLabel:roomKeys.bar.named?roomKeys.exitText:""
+                        onLeave:if(m.combined)exitMenu.popup();else root.leaveHall()
+                        ActionMenu{id:exitMenu;popupType:desk.embedding.active?Popup.Window:Popup.Item
+                            MenuItem {text:"切换频道";onTriggered:root.chooseVoice()}
+                            MenuItem {text:root.talk.mic?"关闭麦克风":"打开麦克风";visible:!roomExit.audio;height:visible?implicitHeight:0;onTriggered:if(!root.talk.guard)voice.setMic(!root.talk.mic)}
+                            MenuItem {text:root.talk.deaf?"开启耳机":"关闭耳机";visible:!roomExit.audio;height:visible?implicitHeight:0;onTriggered:voice.setDeaf(!root.talk.deaf)}
+                            MenuItem{text:"只退出语音";onTriggered:root.leaveAudio()}
+                            MenuItem{text:root.room.host&&root.room.members?.length>1?"结束影厅，保留语音":"只退出影厅";onTriggered:root.leaveHall()}
+                            MenuItem{text:"同时退出";onTriggered:desk.roomMenu("leaveBoth")}
+                        }
+                    }
+                }
+            }
+        }
+        // ---- beside the watch page: the film, the invitation and how well everybody is in step
+        Item {
+            id:roomSheet;objectName:"roomCardSheet"
+            readonly property real u:m.joined?0:root.mateR
+            readonly property real k:root.easeBoth(u)
+            readonly property real late:foyer.ramp(.42,1,u)
+            readonly property real first:foyer.ramp(0,.12,u)
+            readonly property real end:m.height-62
+            // The poster stays in its corner and only changes its size.
+            readonly property real posterW:Math.round(Math.max(58,Math.min(96,(end-110)/1.5,Math.max(58,m.inner*.42))))
+            readonly property real posterH:Math.round(posterW*1.5)
+            readonly property real space:m.inner-posterW-14
+            readonly property var title:{
+                const lines=[],face=b18,all=Array.from(m.filmText);let n=1
+                if(root.span(face,m.filmText)<=space||48+2*(b18.height-2)+(m.episode?35:6)+32>end)return [m.filmText]
+                while(n<all.length&&root.span(face,all.slice(0,n+1).join(""))<=space)n++
+                return [all.slice(0,n).join("").trim(),all.slice(n).join("").trim()]
+            }
+            readonly property real under:48+title.length*(b18.height-2)+6
+            readonly property string ask:m.inviteW(copyInvite.viaChannel?"频道邀请":"邀请码 ··"+(root.room.inviteMark||""))<=space&&(copyInvite.viaChannel||root.room.inviteMark)?
+                (copyInvite.viaChannel?"频道邀请":"邀请码 ··"+root.room.inviteMark):"邀请"
+            readonly property real askY:Math.max(under+(m.episode?29:0)+2,48+posterH-30)
+            readonly property real ruleY:Math.max(48+posterH,askY+30)+13
+            x:1;y:1;width:m.width-2;height:end-1;clip:true;visible:u>0
+            Rectangle {width:parent.width;height:parent.height+20;radius:17;color:Theme.card;opacity:foyer.ramp(0,.32,parent.u)}
+            MouseArea {anchors.fill:parent;enabled:roomSheet.u>.5}
+            Item {
+                x:-1;y:-1;width:m.width;height:roomSheet.end;enabled:roomSheet.u>.5
+                Icon {x:m.pad;y:18;name:"film";size:16;tint:Theme.dim;opacity:roomSheet.late}
+                Txt {id:sheetHead;x:m.pad+23;y:14;height:24;text:"放映信息";font.pixelSize:14;font.bold:true;opacity:roomSheet.late}
+                Row {
+                    readonly property int away:root.lagging.length
+                    readonly property string whole:away?away+" 人没跟上":"全员同步"
+                    x:m.width-m.pad-m.arrowRoom-width;y:14;height:24;spacing:5;opacity:roomSheet.late
+                    Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:syncWord.color}
+                    Txt {id:syncWord;anchors.verticalCenter:parent.verticalCenter;font.pixelSize:13;color:parent.away?syncState.amber:Theme.green
+                        text:m.width-m.pad-m.arrowRoom-root.span(f13,parent.whole)-11>sheetHead.x+sheetHead.implicitWidth+8?parent.whole:parent.away?parent.away+" 人":"同步"}
+                }
+                Item {
+                    readonly property real w:m.printW+(roomSheet.posterW-m.printW)*roomSheet.k
+                    x:m.width-m.printEdge-m.printW+(m.printEdge+m.printW-m.pad-roomSheet.posterW)*roomSheet.k
+                    y:m.printMiddle-m.printH/2+(48-m.printMiddle+m.printH/2)*roomSheet.k
+                    width:w;height:w*1.5;opacity:roomSheet.first
+                    Rectangle {anchors.fill:parent;radius:7;color:foyer.ivory;border.color:foyer.passLine}
+                    Image {id:sheetPoster;anchors.fill:parent;anchors.margins:1;source:roomSheet.visible?foyer.printed.poster||"":"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:360;mipmap:true}
+                    Rectangle {anchors.fill:parent;radius:7;color:"transparent";border.width:2;border.color:foyer.ivory}
+                    Icon {visible:sheetPoster.status!==Image.Ready;anchors.centerIn:parent;name:"film";size:24;tint:Theme.accent}
+                }
+                Repeater {
+                    model:roomSheet.title.length
+                    Marquee {
+                        required property int index
+                        x:m.pad;y:48+index*(b18.height-2);width:roomSheet.space;font.pixelSize:18;font.bold:true;text:roomSheet.title[index]||""
+                        // The title already stands there; only a new line break fades.
+                        opacity:m.plan.title.lines[index]===text?roomSheet.first:roomSheet.late
+                    }
+                }
+                Rectangle {
+                    visible:!!m.episode;x:m.pad;y:roomSheet.under;height:22;width:root.span(f12,m.episode)+14;radius:7;color:Theme.bubble;opacity:roomSheet.late
+                    Txt {anchors.centerIn:parent;text:m.episode;font.pixelSize:12;color:Theme.dim}
+                }
+                Btn {
+                    x:Math.round(m.plan.askX+(m.pad-m.plan.askX)*roomSheet.k);y:m.plan.askY+(roomSheet.askY-m.plan.askY)*roomSheet.k
+                    width:m.inviteW(roomSheet.ask);height:30;kind:"flat";fill:Theme.btn;pixels:12;size:14
+                    symbol:copyInvite.symbol;ink:copyInvite.ink;text:copyInvite.symbol==="check"?"已复制":roomSheet.ask;tip:copyInvite.tip;enabled:copyInvite.enabled
+                    // It steps back while the portraits pass in front of it.
+                    opacity:roomSheet.first*(1-.75*Math.sin(Math.PI*roomSheet.k));onClicked:copyInvite.clicked()
+                }
+                Rectangle {x:m.pad;y:roomSheet.ruleY;width:m.inner;height:1;color:Theme.line;opacity:roomSheet.late;visible:syncState.visible}
+                SyncBrief {
+                    id:syncState;objectName:"cardSyncBrief";x:m.pad;y:roomSheet.ruleY+13;width:m.inner;height:roomSheet.end-y-2
+                    visible:height>=26;talk:root.talk;room:root.room;people:m.members;late:root.lagging;motion:root.cardMotion&&root.mateR===1
+                    reveal:roomSheet.late;travel:roomSheet.k
+                    origin:i=>i<filmFaces.maximum?Qt.point(m.plan.facesX+23*i-m.pad,m.plan.facesY-y):null
+                    onOpened:if(typeof root.shell.syncDetails==="function")root.shell.syncDetails()
+                }
+            }
+        }
+        Btn {
+            objectName:"foldRoomCard";visible:deck.side&&root.foldable;x:parent.width-31;y:13;width:26;height:26
+            symbol:"down";rotation:180;size:15;ink:Theme.dim;tip:"折叠卡片";onClicked:root.foldCard(root.merged?"Joint":"Room",true)
+        }
+        CardBar {
+            objectName:"roomCardBar";anchors.fill:parent;visible:deck.side&&folded>0;folded:m.joined?root.fj:root.fr
+            movie:true;both:m.joined;talk:root.talk;room:root.room;time:root.time;art:root.art;film:m.filmText+(m.episode?"  "+m.episode:"")
+            speaker:deck.speaker;tone:deck.tone;timeless:root.besideRoom
+            note:!root.besideRoom||m.joined?"":root.lagging.length?root.lagging[0].name+" "+root.lagging[0].text+(root.lagging.length>1?"，另有 "+(root.lagging.length-1)+" 人":""):m.members.length+" 人已对齐"
+            noteInk:root.lagging.length?syncState.amber:Theme.green
+            onUnfold:root.foldCard(root.merged?"Joint":"Room",false)
         }
         Grip {pair:-1;start:true}
     }
     VoiceWave {
         id:voiceTrace;objectName:"homeVoiceWave"
-        info:root.talk;visible:root.showVoice&&!root.simple
+        info:root.talk;visible:root.showVoice&&!root.simple&&shows>0&&(root.blend>.5?root.fj:root.fv)<.5
         animate:root.cardMotion&&root.showVoice&&(root.docked||root.viewportBottom>y&&root.viewportTop<y+height)
         readonly property real unison:root.blend
-        readonly property real centre:m.tall?m.height-187:Math.max(110,m.height*.49-3*m.homeArt)
-        readonly property real idleY:v.height*.5+(v.brief?-6:14)
-        width:Math.max(0,v.width+(deck.width-v.width-(m.tall?0:m.space))*unison)
-        height:Math.min(136,v.height*.44)*(1-unison)+(m.tall?92:64)*unison
+        // How much of the line is left while the merged card shares it.
+        readonly property real shows:(root.blend>.5?foyer.ramp(.2,.55,m.waveShare):1-root.mateV)
+        // Where the line rests: on the page, in the column, alone and merged.
+        readonly property real way:foyer.ramp(.3,.7,deck.t)
+        function between(a,b){return a+(b-a)*way}
+        readonly property bool roomyFilm:m.wideRow
+        property real rows:v.named?crew.rows:0
+        Behavior on rows {enabled:root.cardMotion&&root.docked&&deck.t===1;NumberAnimation{duration:180;easing.type:Easing.OutCubic}}
+        readonly property real dockTop:rows?88+36*rows:112
+        readonly property real dockFoot:v.height-(rows?58:80)
+        readonly property real pageIdle:v.height*.5+14+(root.online&&!root.simple&&!v.wide?8:0)
+        readonly property real idleY:between(pageIdle,root.online&&!root.simple?(dockTop+dockFoot)/2:v.height*.5+14)
+        readonly property real idleH:between(Math.min(136,v.height*.44),Math.min(136,v.height*.44,root.online?Math.max(30,dockFoot-dockTop):136))
+        readonly property real pageTop:roomyFilm?92:128
+        readonly property real joinedTop:m.printMiddle+m.printH/2+50
+        readonly property real centre:between((pageTop+m.height-108)/2,m.shared?m.lineY+((joinedTop+m.height-112)/2-m.lineY)*m.part:(joinedTop+m.height-112)/2)
+        readonly property real joinedH:between(Math.min(roomyFilm?84:64,m.height-102-pageTop),
+            m.shared?m.lineH+(Math.max(40,Math.min(92,m.height-112-joinedTop))-m.lineH)*m.part:Math.max(40,Math.min(92,m.height-112-joinedTop)))
+        width:Math.max(0,v.width+(deck.width-v.width-between(m.printW+m.printEdge,0))*unison)
+        height:idleH*(1-unison)+joinedH*unison
         y:idleY*(1-unison)+centre*unison-height/2
         z:unison>.42?2:0
-        opacity:(root.merged||root.room.online?1:1-unison)*Math.max(.08,1-Math.sin(Math.PI*unison))
+        opacity:(root.merged||root.room.online?1:1-unison)*Math.max(.08,1-Math.sin(Math.PI*unison))*shows
     }
     Txt {
-        objectName:"cardSpeaker";z:3;visible:deck.speaking&&!v.guard&&(root.merged||root.blend<.1)
+        objectName:"cardSpeaker";z:3;visible:deck.speaking&&!v.guard&&(root.merged||root.blend<.1)&&!(deck.side&&(m.joined||v.named))&&voiceTrace.visible
         x:voiceTrace.x+12;width:Math.max(0,voiceTrace.width-24)
-        y:voiceTrace.y+voiceTrace.height/2+(m.tall?39:m.joined?22:Math.min(56,v.height*.12))
+        y:voiceTrace.y+voiceTrace.height/2+(m.joined?22:Math.min(56,v.height*.12))
         color:deck.tone;font.pixelSize:12;font.bold:true;elide:Text.ElideRight;horizontalAlignment:Text.AlignHCenter
         text:deck.speaker?"● "+deck.speaker.name+" 正在说话":""
         opacity:voiceTrace.opacity
@@ -704,7 +1280,9 @@ Item {
             objectName:"homeCell-"+rowKey
             CardContext {cardKey:moduleCard.rowKey}
             x:root.lowerX(index);width:root.lowerWidth(index);height:root.lowerH
-            y:root.secondY+Math.floor(index/root.columns)*(height+root.gap)
+            readonly property real here:index===0?root.lowA:root.lowB
+            y:root.secondY+Math.floor(index/root.columns)*(height+root.gap)+8*(1-here)
+            opacity:here
             Loader {
                 anchors.fill:parent
                 sourceComponent:!moduleCard.entry?null:moduleCard.rowKey==="quick"?quick:moduleCard.entry.legacy?network:provided
@@ -727,7 +1305,15 @@ Item {
                             Repeater {model:3
                                 Icon {required property int index;name:"right";size:34;tint:Theme.accent;opacity:.6-index*.13}
                             }
-                            SequentialAnimation on opacity {running:root.motion&&!shortcuts.setup&&root.viewportBottom>moduleCard.y+y&&root.viewportTop<moduleCard.y+y+height;loops:Animation.Infinite;NumberAnimation{from:.55;to:1;duration:1450}NumberAnimation{to:.55;duration:1450}}
+                            property double began:0
+                            // The same triangle wave, 24 steps a second: an idle
+                            // page is not redrawn at the full refresh rate.
+                            Timer {
+                                interval:42;repeat:true
+                                running:root.motion&&!shortcuts.setup&&root.viewportBottom>moduleCard.y+parent.y&&root.viewportTop<moduleCard.y+parent.y+parent.height
+                                onRunningChanged:if(running)parent.began=Date.now()
+                                onTriggered:{const c=((Date.now()-parent.began)%2900)/1450;parent.opacity=.55+.45*(c<1?c:2-c)}
+                            }
                         }
                         Row {
                             x:shortcuts.pad;y:19;spacing:9

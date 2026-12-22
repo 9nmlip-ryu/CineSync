@@ -26,6 +26,7 @@
 #include <cmath>
 Desktop::Desktop(const QString &base):
     voice(base+"/voice.ini"),home(base), prefs(base+"/native.ini",QSettings::IniFormat) {
+    room.setChatRoot(base);
     static const int animationType=qmlRegisterType<FrozenFrame>("CineSync.Frames",1,0,"FrozenFrame");
     Q_UNUSED(animationType);
     // Capture the previous release hint before refreshing the bundled extension.
@@ -230,7 +231,12 @@ void Desktop::preference(const QString &key,bool value) {
         prefs.setValue(key,value);
         syncExtension();
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","homeSetupHidden","simpleHome"}.contains(key)) prefs.setValue(key,value);
+    if(QStringList{"interaction/danmaku","interaction/emoji","interaction/right","interaction/avoid",
+                   "interaction/subtitles","interaction/names"}.contains(key)){
+        configureInteraction(key.mid(12),value);
+        return;
+    }
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){
@@ -390,7 +396,7 @@ QVariant Desktop::invokeService(QString op,QVariantMap a){
     if(op=="media.play"){
         if(a.value("generation").toULongLong()!=room.mediaGeneration()||!opening.isEmpty())return false;
         play(a["record"].toMap(),a["announce"].toBool(),a["automatic"].toBool());
-        if(!opening.isEmpty()&&room.online()&&!a["automatic"].toBool())emit showPlayback();
+        if(!opening.isEmpty()&&(room.online()||setting("embedIdle"))&&!a["automatic"].toBool())emit showPlayback();
         return !opening.isEmpty();
     }
     if(op=="media.subtitle"){

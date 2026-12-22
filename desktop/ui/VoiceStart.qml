@@ -226,8 +226,8 @@ Flickable {
                     Layout.fillWidth:true;spacing:6
                     Txt {text:tile.server.title;Layout.fillWidth:true;elide:Text.ElideRight;font.bold:true;font.pixelSize:tile.hero?20:15}
                     Txt {Layout.fillWidth:true;color:Theme.dim;elide:Text.ElideRight
-                        text:tile.server.address+":"+tile.server.port+(tile.wide?"  ·  昵称 "+tile.server.nick+(tile.lastChannel?"  ·  上次"+(start.forSync?" ":"")+tile.lastChannel:""):"")}
-                    Txt {visible:!tile.wide;text:"昵称 "+tile.server.nick+(start.forSync&&tile.lastChannel?"  ·  上次 "+tile.lastChannel:"");Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.dim}
+                        text:tile.server.address+":"+tile.server.port+(tile.wide?"  ·  昵称 "+tile.server.nick+(tile.lastChannel?"  ·  上次 "+tile.lastChannel:""):"")}
+                    Txt {visible:!tile.wide;text:"昵称 "+tile.server.nick+(tile.lastChannel?"  ·  上次 "+tile.lastChannel:"");Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.dim}
                 }
                 Btn {objectName:start.forSync&&visible?"connectSyncCard":"";visible:tile.wide&&!tile.active;text:"连接";kind:"primary";implicitWidth:84;implicitHeight:42;enabled:!start.locked;onClicked:tile.enter()}
             }

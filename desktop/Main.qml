@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact||viewTransition.resizing?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.4.2  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v1.5.0  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -189,6 +189,26 @@ ApplicationWindow {
     readonly property bool channelsShown:compact||(!homeActive&&!theaterOnly&&!channelsFolded)
     readonly property bool sessionCardsVisible:homeActive||side.cardsVisible
     readonly property Item channelDock:side.cardSlot
+    // The side panel shows the same cards as the channel column.
+    readonly property bool cardsInMini:side.useCards
+    // Both cards folded: the list of channels takes the space below them.
+    readonly property real foldShare:homeActive?0:homeView.foldShare
+    readonly property bool cardsFolded:foldShare>0
+    readonly property real cardsEnd:homeView.cardsEnd
+    // The list of channels stands where the cards would be.
+    readonly property bool cardsUnseen:!compact&&side.directory
+    // Folding the column by hand carries the cards into the rail.
+    function cardsToTuck(){
+        return channelCommand&&initialized&&visible&&!homeActive&&!compact&&!theaterOnly&&!viewChanging&&side.useCards&&!side.directory?homeView.tuckCards():null
+    }
+    // What the voice page shows right now. The card beside it shows the rest.
+    readonly property bool voiceShowsMembers:voiceView.item?.cards??true
+    function syncDetails(){
+        const view=screeningView.item
+        if(!view)return
+        if(view.current!=="hall")view.pick("hall")
+        view.details=true
+    }
     readonly property Item flightLayer:cardFlight
     readonly property real homeScroll:homeView.contentY
     readonly property var roomStart:screeningView.item?.roomStart || null
@@ -428,8 +448,9 @@ ApplicationWindow {
             if(!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
         }
         if((n===0||n===1)&&!hasLibrary)return
-        if(settingsShown){settingsShown=false;if(!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()}
-        if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()
+        const fromHome=homeActive
+        if(settingsShown){settingsShown=false;if(!compact&&!theaterOnly&&visible&&initialized)pages.turn(false)}
+        if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pages.turn(fromHome)
         if(n!==2)theater=false
         if(compact)resizePanel()
         const downloads=n===1
@@ -474,6 +495,8 @@ ApplicationWindow {
             if(viaChannel===true)roomStart?.openRoom(true)
         }
     }
+    // Playback belongs on the watch page once its picture is embedded there.
+    function pictureEmbeds(){return Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting(room.online?"embedPlayer":"embedIdle")}
     function schedule(){if(room.online)scheduleWindow.setup()}
     // Settings: a page in the full window, its own window in the compact modes.
     property bool settingsShown:false
@@ -481,11 +504,11 @@ ApplicationWindow {
         if(compact||theaterOnly||!visible){preferencesWindow(n);return}
         if(options.visible)options.close()
         optionsPage.go(Number(n)||0)
-        if(!settingsShown&&initialized)pageTransition.restart()
+        if(!settingsShown&&initialized)pages.turn(homeActive)
         settingsShown=true
     }
     function closePreferences(){
-        if(settingsShown&&initialized)pageTransition.restart()
+        if(settingsShown&&initialized)pages.turn(false)
         settingsShown=false
     }
     function preferencesWindow(n){
@@ -503,38 +526,40 @@ ApplicationWindow {
         desk.layoutValue("hall-v4-width",360)
     }
     property var layoutBackup:null
-    readonly property var hallKeys:["NoPlayer","NoMembers","NoTimer","NoAlign","TimerFold","PlayerFold","MembersFold","MessagesFold","Align","Flip"]
+    readonly property var hallKeys:["NoPlayer","NoMembers","NoTimer","NoAlign","TimerFold","PlayerFold","MembersFold","IdleOpen","MessagesFold","Align","Flip"]
     function undoLayout(){
         const b=layoutBackup
         if(!b)return
         layoutBackup=null
         rail=b.rail;split=b.split;entryOrder=b.entries;tabOrder=b.tabs;theater=b.theater
         homeView.undoWidths(b.widths)
+        homeView.restoreFolds(b.folds)
         homeHidden=b.homeHidden
         desk.navigation("homeHidden",homeHidden.join(","))
-        for(const key of ["entries","tabs","pins"])desk.navigation(key,b.strings[key])
+        for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,b.strings[key])
         for(const key in b.layout)desk.layoutValue(key,b.layout[key])
         for(const key in b.flags)desk.preference(key,b.flags[key])
         voiceFold=b.flags.voiceFold;roomFold=b.flags.roomFold
-        if(screeningView.item)screeningView.item.restorePanel(b.tab,b.layout["hall-v4-width"])
+        if(screeningView.item)screeningView.item.restorePanel(b.tab,b.layout["hall-v4-width"],b.strings.embedPanel)
         if(lib.item&&b.list!==undefined){lib.item.savedListWidth=b.list;lib.item.listResized(b.list)}
     }
     function resetLayout(){
         const flags={voiceFold,roomFold},strings={},layout={rail:Math.round(rail),split:Math.round(split*100),
             "hall-v4-width":Number(desk.preferenceText("layout/hall-v4-width"))||360}
         for(const key of hallKeys)flags["hall"+key]=desk.setting("hall"+key)
-        for(const key of ["entries","tabs","pins"])strings[key]=desk.preferenceText("layout/"+key)
+        for(const key of ["entries","tabs","pins","hallTab","embedPanel"])strings[key]=desk.preferenceText("layout/"+key)
         for(const key of ["00","01","10","11"]){
             const pref=desk.preferenceText("layout/view-"+key)
             layout["view-"+key]=pref===""?(key==="00"?1:0):Number(pref)
         }
-        layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),homeHidden:homeHidden,
+        layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),folds:homeView.cardFolds(),homeHidden:homeHidden,
             strings,layout,flags,tab:screeningView.item?.plainTab||"hall",list:lib.item?.savedListWidth}
         rail=306;split=2/3;voiceFold=false;roomFold=false
         homeView.restoreCardWidths()
+        homeView.restoreFolds([false,false,false])
         resetHomeCards()
         entryOrder=[];tabOrder=[]
-        for(const key of ["entries","tabs","pins"])desk.navigation(key,"")
+        for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
         if(lib.item)lib.item.resetListWidth()
         desk.layoutValue("rail",306);desk.layoutValue("split",67)
@@ -555,10 +580,10 @@ ApplicationWindow {
         }
         return !item
     }
-    readonly property bool movieKeys:!settingsShown&&!compact&&mode===2&&room.online&&!!screeningView.item&&actionKeysAvailable(activeFocusItem)
+    readonly property bool movieKeys:!settingsShown&&!compact&&mode===2&&(room.online||!!screeningView.item?.allow)&&!!screeningView.item&&actionKeysAvailable(activeFocusItem)
     function volumeStep(delta){
-        const v=screening.timeline.volume
-        if(v>=0)screening.setLocalVolume(Math.max(0,Math.min(100,v+delta)))
+        const v=screeningView.item.time.volume
+        if(v>=0)screeningView.item.setVolume(Math.max(0,Math.min(100,v+delta)))
     }
     function focusSearch(){
         if((mode===3||compact)&&talk.online&&hasVoice){
@@ -570,14 +595,14 @@ ApplicationWindow {
             Qt.callLater(()=>{if(typeof lib.item?.focusSearch==="function")lib.item.focusSearch()})
         }
     }
-    Shortcut {sequence:"Ctrl+F";enabled:!win.settingsShown;onActivated:win.focusSearch()}
+    Shortcut {sequence:"Ctrl+F";enabled:!win.settingsShown&&!(win.activeFocusItem&&["voiceMessage","movieMessage"].includes(win.activeFocusItem.objectName));onActivated:win.focusSearch()}
     Shortcut {sequence:"Ctrl+1";onActivated:win.openPage(4)}
     Shortcut {sequence:"Ctrl+2";enabled:win.hasVoice;onActivated:win.openPage(3)}
     Shortcut {sequence:"Ctrl+3";enabled:win.hasSync;onActivated:win.openPage(2)}
     Shortcut {sequence:"Ctrl+4";enabled:win.hasLibrary;onActivated:win.openPage(0)}
-    Shortcut {sequence:"Space";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.toggle()}
-    Shortcut {sequence:"Left";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.seek(Math.max(0,screening.timeline.position-10))}
-    Shortcut {sequence:"Right";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screening.seek(screening.timeline.position+10)}
+    Shortcut {sequence:"Space";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screeningView.item.playPause()}
+    Shortcut {sequence:"Left";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screeningView.item.seek(Math.max(0,screeningView.item.time.position-10))}
+    Shortcut {sequence:"Right";enabled:win.movieKeys&&screeningView.item.allow;onActivated:screeningView.item.seek(screeningView.item.time.position+10)}
     Shortcut {sequence:"Up";enabled:win.movieKeys;onActivated:win.volumeStep(5)}
     Shortcut {sequence:"Down";enabled:win.movieKeys;onActivated:win.volumeStep(-5)}
     Shortcut {sequence:"F";enabled:win.movieKeys;onActivated:{
@@ -613,12 +638,12 @@ ApplicationWindow {
         function onShowPreferences(section){win.preferences(section)}
         function onShowPlayback(){
             if((win.mode===0||win.mode===4||side.cardsVisible&&win.homeRoomStarted)&&!win.compact&&!win.settingsShown&&
-               !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
+               !pictureEmbeds())return
             win.openPage(2)
         }
         function onShowRoom(){
             if((win.mode===4||side.cardsVisible&&win.homeRoomStarted)&&!win.compact&&!win.settingsShown&&win.room.online&&
-               !(Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting("embedPlayer")))return
+               !pictureEmbeds())return
             win.openPage(2)
         }
         function onOpenDownloads(){win.openPage(1)}
@@ -715,10 +740,10 @@ ApplicationWindow {
                 }
                 B.Btn {
                     visible:win.room.online&&!side.cardsVisible&&header.freeSpace>=115&&win.mode!==0
-                    text:"●  "+win.room.members.length+" / 8 人";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
-                    rounding:19;implicitHeight:38;implicitWidth:101;tip:"房间与连接";onClicked:win.connection()
+                    text:"●  影厅 "+win.room.members.length+" / 8";ink:B.Theme.green;fill:B.Theme.day?"#e1f2e9":"#192d26"
+                    rounding:19;implicitHeight:38;implicitWidth:112;tip:"房间与连接";onClicked:win.connection()
                 }
-                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0;text:webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:B.Theme.textSmall;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
+                B.Btn {visible:win.room.online&&header.freeSpace>=215&&win.mode!==0&&win.mode!==2;text:webPlayer.selected?"浏览器":(Qt.platform.os==="osx"?"本地播放":"PotPlayer");kind:"normal";rounding:19;implicitHeight:38;pixels:B.Theme.textSmall;ink:B.Theme.dim;onClicked:desk.roomMenu("tools")}
                 B.Btn {
                     objectName:"scheduleBadge";visible:win.showSchedule
                     symbol:"clock";size:17;rounding:19;implicitHeight:38
@@ -773,7 +798,7 @@ ApplicationWindow {
     // moving edge at every frame, including when a gesture reverses.
     Item {
         x:viewTransition.railEdge;y:61;width:viewTransition.column;height:parent.height-y
-        clip:true;visible:width>0
+        clip:true;visible:width>0||win.channelsShown
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
@@ -822,64 +847,72 @@ ApplicationWindow {
         readonly property bool pinnedPicture:win.mode===2&&!win.settingsShown&&!!desk.embedding?.active
         property real rise:0
         property real fade:1
-        opacity:pinnedPicture?1:fade*viewTransition.pageAlpha
-        transform:Translate {y:pages.pinnedPicture?0:pages.rise}
+        opacity:pinnedPicture?1:viewTransition.pageAlpha
+        // A page that follows the home page starts from nothing: the cards of
+        // the home page are still leaving.
+        function turn(fromHome){fadeIn.from=B.Theme.still?1:fromHome?0:.6;pageTransition.restart()}
         ParallelAnimation {
             id:pageTransition
-            NumberAnimation {target:pages;property:"fade";from:B.Theme.still?1:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+            NumberAnimation {id:fadeIn;target:pages;property:"fade";from:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
             NumberAnimation {target:pages;property:"rise";from:B.Theme.still?0:8;to:0;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
         }
         clip:true;visible:!win.compact||win.viewChanging;enabled:!win.compact
         x:viewTransition.pageEdge;y:61
         width:viewTransition.resizing?viewTransition.pageWidth:Math.max(0,parent.width-x)
         height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
-        Page {
-            id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
-            readonly property bool keep:desk.workspace?.runMode==="resident"
-            property bool cached:false
-            property var snapshot:null
-            readonly property bool evictable:!!item&&typeof item.saveView==="function"&&typeof item.restoreView==="function"
-            active:win.hasLibrary&&(selected||keep||cached)
-            onLoaded:{
-                cached=true
-                if(snapshot&&typeof item.restoreView==="function")item.restoreView(snapshot)
-                snapshot=null
-            }
-            function releaseView(){
-                if(keep||selected||!item||!evictable||item.canReleaseView===false)return
-                snapshot=item.saveView()
-                cached=false
-            }
-            Timer {
-                interval:60000
-                running:lib.cached&&!lib.keep&&!lib.selected&&lib.evictable&&lib.item?.canReleaseView!==false
-                onTriggered:lib.releaseView()
-            }
-        }
-        Page {
-            id:screeningView;page:2;source:desk.modulePage("sync")
-            onLoaded:item.shell=win
-            Connections {
-                target:screeningView.item;ignoreUnknownSignals:true
-                function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
-                function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
-            }
-        }
-        Page {page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
+        // Everything but the home page, which has a way of its own to come and go.
         Item {
-            id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
-            Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)
-            readonly property var themeTokens:win.paletteTokens
+            id:stage;anchors.fill:parent
+            opacity:pages.pinnedPicture?1:pages.fade
+            transform:Translate {y:pages.pinnedPicture?0:Math.round(pages.rise*Screen.devicePixelRatio)/Screen.devicePixelRatio}
+            Page {
+                id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
+                readonly property bool keep:desk.workspace?.runMode==="resident"
+                property bool cached:false
+                property var snapshot:null
+                readonly property bool evictable:!!item&&typeof item.saveView==="function"&&typeof item.restoreView==="function"
+                active:win.hasLibrary&&(selected||keep||cached)
+                onLoaded:{
+                    cached=true
+                    if(snapshot&&typeof item.restoreView==="function")item.restoreView(snapshot)
+                    snapshot=null
+                }
+                function releaseView(){
+                    if(keep||selected||!item||!evictable||item.canReleaseView===false)return
+                    snapshot=item.saveView()
+                    cached=false
+                }
+                Timer {
+                    interval:60000
+                    running:lib.cached&&!lib.keep&&!lib.selected&&lib.evictable&&lib.item?.canReleaseView!==false
+                    onTriggered:lib.releaseView()
+                }
+            }
+            Page {
+                id:screeningView;page:2;source:desk.modulePage("sync")
+                onLoaded:item.shell=win
+                Connections {
+                    target:screeningView.item;ignoreUnknownSignals:true
+                    function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
+                    function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
+                }
+            }
+            Page {id:voiceView;page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
+            Item {
+                id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
+                Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)
+                readonly property var themeTokens:win.paletteTokens
+            }
+            // Covers the current page while open; any rail entry returns to a page.
+            B.Preferences {
+                id:optionsPage;shell:win;z:2
+                anchors.fill:parent;visible:win.settingsShown;enabled:visible
+                onDone:win.closePreferences()
+            }
         }
         B.Home {
             id:homeView;objectName:"homeView";shell:win;fullViewport:pages.parent.height-pages.y
-            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown;enabled:visible
-        }
-        // Covers the current page while open; any rail entry returns to a page.
-        B.Preferences {
-            id:optionsPage;shell:win;z:2
-            anchors.fill:parent;visible:win.settingsShown;enabled:visible
-            onDone:win.closePreferences()
+            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown||!win.compact&&(cardsHere||lingering);enabled:win.homeActive||cardsHere&&!lingering
         }
     }
     // While the room plays but its page is not shown, a bar under the page

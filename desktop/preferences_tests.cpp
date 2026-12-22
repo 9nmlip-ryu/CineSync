@@ -592,7 +592,9 @@ struct VoiceChecks {
         v.speaking={2,3};emit v.changed();feed(0,69,61,0,5);
         CHECK(count()==2);capture("duo");
         QTest::qWait(680);CHECK(count()==0);
-        const auto quiet=w->property("phase");QTest::qWait(120);CHECK(quiet==w->property("phase"));
+        // A quiet line only breathes, with a few pictures a second.
+        const auto quiet=w->property("phase").toReal();QTest::qWait(200);
+        const auto drift=w->property("phase").toReal()-quiet;CHECK(drift>=0&&drift<.4&&count()==0);
         capture("quiet");
         CHECK(page(3));QTest::qWait(570);
         CHECK(!w->property("live").toBool());
@@ -871,7 +873,7 @@ struct VoiceChecks {
         const auto center=tab->mapToScene(tab->boundingRect().center()).toPoint();
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
         v.speaking.insert(3);v.unread[-1]=7;v.mic=false;emit v.changed();
-        CHECK(tab->property("count")==7&&tab->property("pulse").toBool()&&get("railMicMuted"));
+        CHECK(tab->property("count")==7&&!tab->property("pulse").toBool()&&!get("railWave")&&get("railMicMuted"));
         QTest::mouseMove(win,center);QTest::qWait(460);
         CHECK(!card->property("visible").toBool());
         QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,center);QTest::qWait(100);
@@ -884,7 +886,10 @@ struct VoiceChecks {
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(460);
         CHECK(get("channelCards")&&get("homeVoiceCard")&&get("homeRoomCard"));
+        CHECK(!get("railWave"));
         CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(300);
+        // Out of sight, the card leaves its line in the rail.
+        CHECK(get("railWave"));
         QTest::mouseMove(win,center);QTest::qWait(520);
         CHECK(card->property("visible").toBool());
         if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(qEnvironmentVariable("CINESYNC_VOICE_SHOT"));
@@ -976,9 +981,16 @@ struct VoiceChecks {
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(350);
         CHECK(get("roomLobby")&&!get("channelRoomBanner")&&get("createRoomNow")&&get("joinRoomNow"));
-        CHECK(get("roomStrip")&&get("connectTab")&&get("connectTab")->isEnabled());
-        CHECK(get("seatsTab")&&!get("seatsTab")->isEnabled()&&get("timeTab")&&!get("timeTab")->isEnabled());
-        CHECK(get("playbackCard")&&!get("playbackCard")->isEnabled());
+        // Without a room the form has the main card, so the strip has no 连接.
+        CHECK(get("roomStrip")&&!get("connectTab")&&!get("chatTab"));
+        CHECK(get("seatsTab")&&get("seatsTab")->isEnabled()&&get("timeTab")&&!get("timeTab")->isEnabled());
+        CHECK(!get("roomPanel")&&!get("emptySeats"));
+        CHECK(get("playbackCard")&&get("togglePlay")&&!get("togglePlay")->isEnabled()&&!get("movieProgress")->isEnabled());
+        // The panel is folded at first; opening it is remembered.
+        QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("seatsTab")));QTest::qWait(320);
+        CHECK(get("emptySeats")&&get("roomLobby")&&desk.setting("hallIdleOpen"));
+        QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("seatsTab")));QTest::qWait(320);
+        CHECK(!get("emptySeats")&&!get("roomPanel")&&!desk.setting("hallIdleOpen"));
         CHECK(!get("syncHost")&&get("roomMethod"));
         snapshot("room-offline");
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
@@ -1318,6 +1330,26 @@ static bool checkCards(const QString &path,bool restart,bool snapshot){
 }
 
 // Exercise the live timer and the actual room controls, including interrupted transitions.
+struct SoloChecks {
+    static bool pending(Desktop &desk){
+        desk.soloWatch(true);
+        QPromise<Transport> gate;
+        gate.start();
+        auto &s=desk.alone;
+        s.poll.setFuture(gate.future());
+        s.reading=desk.playbackEpoch->load();
+        const auto before=s.reading;
+        s.state={true,true,10.,300.,40};
+        desk.soloSeek(120);desk.soloToggle();desk.soloVolume(65);
+        const bool kept=s.next.active&&s.next.intent==PotIntent::Position&&!s.next.playing&&
+                         qAbs(s.next.position-120)<.1&&s.volume==65;
+        desk.soloWatch(false);
+        const bool cancelled=desk.playbackEpoch->load()!=before&&!s.next.active&&!s.state.valid&&s.volume<0;
+        gate.addResult(Transport{});gate.finish();
+        qInfo()<<"queued seek + toggle"<<kept<<"cancel in-flight"<<cancelled;
+        return kept&&cancelled;
+    }
+};
 static bool checkMotion(const QString &path){
     Desktop desk(path);
     desk.preference("homeSetupHidden",true);
@@ -1345,6 +1377,43 @@ static bool checkMotion(const QString &path){
     QTest::qWait(350);
     auto home=find("homeView");
     CHECK(home&&find("homeVoiceCard")&&find("homeRoomCard"));
+    if(qApp->arguments().contains("--audit")){
+        const bool commands=SoloChecks::pending(desk);
+        auto wave=home->findChild<QObject*>("homeVoiceWave");
+        CHECK(wave);
+        const auto shots=qEnvironmentVariable("CINESYNC_AUDIT_DIR");
+        if(!shots.isEmpty()){
+            for(QSize size:{QSize(790,520),QSize(1200,560),QSize(1236,736),QSize(900,1000),QSize(1920,1080)}){
+                win->resize(size);QTest::qWait(300);
+                qInfo()<<"requested"<<size<<"got"<<win->size();
+                CHECK(win->grabWindow().save(shots+"/home-"+QString::number(size.width())+".png"));
+                CHECK(page(2));QTest::qWait(420);
+                CHECK(win->grabWindow().save(shots+"/offline-"+QString::number(size.width())+".png"));
+                CHECK(page(4));QTest::qWait(350);
+            }
+        }
+        for(int delay:{100,400,800,1400}){
+            wave->setProperty("info",QVariantMap{{"online",true},{"channel",1}});
+            QTest::qWait(delay);
+            wave->setProperty("info",QVariantMap{{"online",false}});
+            QTest::qWait(110);win->grabWindow();
+            qInfo()<<"exit"<<delay<<"ms"<<wave->property("transitionKind")<<wave->property("live");
+            QTest::qWait(400);
+        }
+        QQuickItem *cards=nullptr;
+        for(auto child:home->findChildren<QQuickItem*>())if(child->metaObject()->indexOfProperty("foldJoint")>=0){cards=child;break;}
+        CHECK(cards);
+        for(auto key:{"Voice","Room","Joint"})
+            CHECK(QMetaObject::invokeMethod(cards,"foldCard",Q_ARG(QVariant,QVariant(key)),Q_ARG(QVariant,QVariant(true))));
+        CHECK(QMetaObject::invokeMethod(win,"resetLayout"));QTest::qWait(100);
+        bool reset=true,undo=true;
+        for(auto key:{"Voice","Room","Joint"}) reset&=!desk.setting(QString("cardFold")+key)&&!cards->property(qPrintable(QString("fold")+key)).toBool();
+        CHECK(QMetaObject::invokeMethod(win,"undoLayout"));QTest::qWait(100);
+        for(auto key:{"Voice","Room","Joint"}) undo&=desk.setting(QString("cardFold")+key)&&cards->property(qPrintable(QString("fold")+key)).toBool();
+        qInfo()<<"reset"<<reset<<"undo"<<undo<<"warnings"<<warnings.size()<<warnings.value(0);
+        CHECK(commands&&reset&&undo&&warnings.isEmpty());
+        return true;
+    }
     const auto frames=qEnvironmentVariable("CINESYNC_MOTION_FIXTURE");
     if(!frames.isEmpty()){
         // Real dashboard with a local model only. No provider is loaded.

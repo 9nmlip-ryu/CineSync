@@ -2,6 +2,7 @@
 #include "titles.h"
 #include <QJSEngine>
 #include <QMessageBox>
+#include <QCheckBox>
 #include <QPushButton>
 #include <QLocale>
 
@@ -18,6 +19,7 @@ QStringList matchingKeys(QStringList names,bool series,const QString &year){
 }
 
 bool Library::confirmVersion(const QString &title){
+    if(prefs.value("bt/keepVersions",false).toBool())return true;
     if((library.isEmpty()&&tasks.isEmpty())||title=="磁力任务")return true;
     QFile script(":/Releases.js");if(!script.open(QIODevice::ReadOnly))return true;
     QJSEngine engine;
@@ -85,6 +87,10 @@ bool Library::confirmVersion(const QString &title){
     auto keep=ask.addButton("保留并下载",QMessageBox::AcceptRole);
     auto cancel=ask.addButton("取消下载",QMessageBox::RejectRole);
     ask.setDefaultButton(cancel);ask.setEscapeButton(cancel);
+    auto remember=new QCheckBox("记住选择，以后保留已有版本并下载");
+    ask.setCheckBox(remember);
     ask.exec();
-    return ask.clickedButton()==keep;
+    if(ask.clickedButton()!=keep)return false;
+    if(remember->isChecked())prefs.setValue("bt/keepVersions",true);
+    return true;
 }

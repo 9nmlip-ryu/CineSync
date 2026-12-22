@@ -24,21 +24,22 @@ Item {
     property real posterWidth: 0
     property real rightInset: -1
     property real posterCenterY: -1
-    property real headerClearance: 0
+    property real ticketCenterY: -1
     signal joinRequested()
     function focusAction(){stub.forceActiveFocus()}
 
     // Measure against the unresized row. The ticket, poster and door jambs
     // share one fixed right-hand anchor, so dragging crops the left leaf.
-    readonly property real pw: Math.round(posterWidth>0 ? posterWidth : Math.max(86, Math.min(132, (height-69)/1.5,
+    readonly property real pw: posterWidth>0 ? posterWidth : Math.round(Math.max(86, Math.min(132, (height-69)/1.5,
                                                  Math.max(baseWidth<370?86:105,baseWidth*.245))))
-    readonly property real paperH: Math.round(pw*1.5)
+    property real posterHeight: -1
+    readonly property real paperH: posterHeight>0 ? posterHeight : Math.round(pw*1.5)
     readonly property real stubH: 40
-    readonly property real margin: Math.round(rightInset>=0 ? rightInset : Math.max(13, Math.min(38,baseWidth*.061)))
+    readonly property real margin: rightInset>=0 ? rightInset : Math.round(Math.max(13, Math.min(38,baseWidth*.061)))
     readonly property real occupied: pw+margin
-    readonly property real centerY: Math.max(headerClearance+paperH*.5,posterCenterY>=0 ? posterCenterY : height*.5)
-    readonly property real ticketMidY: Math.max(headerClearance+paperH+stubH/2,
-        Math.min(height-42, Math.round((height+paperH)*.5)+12))
+    readonly property real centerY: posterCenterY>=0 ? posterCenterY : height*.5
+    readonly property real ticketMidY: ticketCenterY>=0 ? ticketCenterY :
+        Math.max(paperH+stubH/2,Math.min(height-42, Math.round((height+paperH)*.5)+12))
     readonly property color ivory: Theme.mix(Theme.card,Theme.brand,.065)
     readonly property color passLine: Theme.mix(Theme.card,Theme.brand,.32)
     readonly property color metalLight: Theme.day?"#fffdf7":"#c2e8ff"
@@ -82,6 +83,8 @@ Item {
         if(replacing)return
         admit.stop()
         if(!inside){
+            // A stub that is already coming down finishes its own fall.
+            if(stage>.045&&stage<.695){stubStage=stage;stubFall.duration=Math.min(390,Math.round(695*(.695-stage)));stubFall.start()}
             departureDoor=door
             departureLight=backdrop
             departureVeil=veil
@@ -100,6 +103,12 @@ Item {
     onShowingChanged: {if(inside)updatePass();Qt.callLater(refreshPrint)}
     onMotionChanged: if(initialized&&!motion)settle()
     NumberAnimation {id:admit;target:foyer;property:"stage"}
+    property real stubStage:-1
+    readonly property bool stubAlone:stubFall.running
+    readonly property real tear:stubAlone?stubStage:stage
+    readonly property real tearPeel:ramp(.045,.305,tear)
+    readonly property real tearFall:Math.max(0,Math.min(1,(tear-.287)/.415))
+    NumberAnimation {id:stubFall;target:foyer;property:"stubStage";to:.695}
     SequentialAnimation {
         id: exchange
         NumberAnimation {target:foyer;property:"replacement";from:0;to:1;duration:390}
@@ -144,10 +153,16 @@ Item {
     // The lighting follows the doors, not the last few frames of the fall.
     // Hold the edge mask until the picture itself has nearly disappeared.
     readonly property real light: replacing ? departureLight*(1-ramp(.04,1.68,replacement)) : ramp(1.085,1.89,stage)
-    readonly property real backdrop: banner.status===Image.Ready?light:0
+    // A picture that comes in after the lights are up fades in instead of
+    // popping. One that is there in time never touches this.
+    property real arrived: 1
+    NumberAnimation {id:arrive;target:foyer;property:"arrived";from:0;to:1;duration:180}
+    readonly property bool bannerReady: banner.status===Image.Ready
+    onBannerReadyChanged: {arrive.stop();if(bannerReady&&light>0&&motion&&!replacing)arrive.start();else arrived=1}
+    readonly property real backdrop: bannerReady?light*ramp(0,1,arrived):0
     // Cover the outer image bounds before the artwork starts fading in.
     readonly property real veil: replacing ? departureVeil*(1-ramp(.62,1.94,replacement)) :
-        banner.status===Image.Ready?ramp(1.025,1.085,stage):0
+        bannerReady?ramp(1.025,1.085,stage)*ramp(0,.3,arrived):0
 
     // Clip the hall in its own coordinate system. A single horizon is used
     // for both the corridor and the two foreshortened door pulls.
@@ -317,7 +332,7 @@ Item {
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
         sourceSize.width: 1450
-        opacity: foyer.light*(Theme.day?.76:.86)
+        opacity: foyer.backdrop*(Theme.day?.76:.86)
         source:foyer.printed.banner||""
     }
     Rectangle {
@@ -365,18 +380,25 @@ Item {
         // Keep the flip inside the throw. The reverse side must not mirror
         // the top-right pivot or reverse the direction in screen space.
         Item {
-            anchors.fill: parent
+            id: sheetLayer
+            // Room for the shadow and for one row of clear pixels around it.
+            readonly property int rim: 12
+            anchors.fill: parent;anchors.margins: -rim
+            layer.enabled: foyer.moving
+            layer.smooth: true
         transform: [
             Rotation {
-                origin.x: pass.width/2; origin.y: pass.height/2
+                origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
                 axis {x:0;y:1;z:0}
                 angle: -180*foyer.flip
             },
             Rotation {
-                origin.x: pass.width/2; origin.y: pass.height/2
+                origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
                 angle: .8*Math.sin(Math.PI*foyer.peel)-.72*Math.sin(Math.PI*foyer.shift)-1.2*Math.sin(Math.PI*foyer.flip)
             }
         ]
+        Item {
+            anchors.fill: parent;anchors.margins: sheetLayer.rim
         Repeater {
             model: 4
             Rectangle {
@@ -573,6 +595,7 @@ Item {
                     anchors.fill:parent;anchors.margins:-2
                     fillMode:Image.PreserveAspectCrop;asynchronous:true
                     sourceSize.width: 360
+                    mipmap: true
                     objectName:"homePrintedPoster"
                     source:foyer.printed.poster||""
                 }
@@ -609,19 +632,26 @@ Item {
             }
         }
         }
+        }
     }
+    readonly property bool moving: motion&&(replacing||admit.running)
+    readonly property bool settled: !replacing&&!admit.running
     Btn {
         id: stub
         objectName: "homeTicketJoin"
         implicitWidth: foyer.pw
-        x: pass.x+foyer.drift(foyer.fall)
-        y: foyer.stubTop+3.2*Math.sin(Math.PI*foyer.peel)
-             +Math.max(foyer.drop(foyer.stubTop,foyer.fall),foyer.fall*foyer.fall*122*width/132)
-             +foyer.ticketOffset
+        x: (foyer.stubAlone?foyer.width-foyer.occupied:pass.x)+foyer.drift(foyer.tearFall)
+        y: foyer.stubTop+3.2*Math.sin(Math.PI*foyer.tearPeel)
+             +Math.max(foyer.drop(foyer.stubTop,foyer.tearFall),foyer.tearFall*foyer.tearFall*122*width/132)
+             +(foyer.stubAlone?0:foyer.ticketOffset)
         width: foyer.pw; height: foyer.stubH
+        // Three clear pixels around the drawing: its turning edge is blended
+        // by the picture itself. The button keeps its size.
+        leftInset: -3; rightInset: -3; topInset: -3; bottomInset: -3
         transformOrigin: Item.TopRight
-        rotation: -12*foyer.peel+foyer.tumble(foyer.fall)
-        opacity: foyer.retiring?0:foyer.ticketOpacity*(1-foyer.ramp(.52,.695,foyer.stage))
+        rotation: -12*foyer.tearPeel+foyer.tumble(foyer.tearFall)
+        opacity: foyer.stubAlone?1-foyer.ramp(.52,.695,foyer.tear):
+            foyer.retiring?0:foyer.ticketOpacity*(1-foyer.ramp(.52,.695,foyer.stage))
         visible: opacity>0
         enabled: !foyer.inside&&foyer.available&&!foyer.replacing&&foyer.stage<.01
         Accessible.description: [foyer.ticketKind,foyer.ticketName,foyer.ticketDetail].filter(Boolean).join(" · ")
@@ -638,7 +668,7 @@ Item {
             onVisibleChanged: if(visible)requestPaint()
             onPaint: {
                 const c=getContext("2d")
-                c.reset();c.save();c.scale(width/132,height/43)
+                c.reset();c.save();c.translate(3,3);c.scale((width-6)/132,(height-6)/43)
                 c.fillStyle=tint;c.strokeStyle=border;c.lineWidth=stub.visualFocus?3:1
                 c.beginPath();c.moveTo(10,1);c.lineTo(122,1);c.quadraticCurveTo(122,8,131,9)
                 c.lineTo(131,32);c.quadraticCurveTo(131,42,120,42);c.lineTo(12,42)
@@ -647,6 +677,8 @@ Item {
             }
         }
         contentItem: Item {
+            layer.enabled: foyer.moving||foyer.stubAlone
+            layer.smooth: true
             Row {
                 anchors.centerIn:parent;spacing:4
                 Txt {text:stub.text;color:stub.ink;font.pixelSize:stub.pixels;font.bold:true}

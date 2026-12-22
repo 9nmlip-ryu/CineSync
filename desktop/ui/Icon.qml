@@ -1,6 +1,7 @@
 import QtQuick
 Image {
     id: glyph
+    retainWhileLoading: true
     property string name
     property color tint: Theme.ink
     property int size: 18

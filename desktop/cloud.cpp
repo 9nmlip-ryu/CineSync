@@ -50,7 +50,7 @@ void Room::cloud(const QString &name,const QString &server,const QString &invite
 void Room::connectCloud(){
     auto id=link.section('#',1).section('.',0,0),secret=link.section('.',-1);
     QUrl url(originUrl+"/ws/"+id);url.setScheme(url.scheme()=="https"?"wss":"ws");
-    QUrlQuery q;q.addQueryItem("pc","1");q.addQueryItem("n",nickname);
+    QUrlQuery q;q.addQueryItem("pc","1");q.addQueryItem("chatV1","1");q.addQueryItem("n",nickname);
     q.addQueryItem("tz",QString::number(QDateTime::currentDateTime().offsetFromUtc()/60));
     url.setQuery(q);
     QWebSocketHandshakeOptions options;options.setSubprotocols({"cinesync",secret,token});
@@ -101,6 +101,7 @@ void Room::fromCloud(QJsonObject o){
     auto t=o["t"].toString();
     if(t=="error")return stop(o["text"].toString().left(150));
     if(t=="welcome"&&!welcomed){
+        chatService=o["chatV1"].toBool();
         uid=o["id"].toString();
         if(uid.isEmpty())return stop("服务器未返回身份");
         welcomed=true;write({{"t","profile"},{"src","PotPlayer"},{"offset",0},{"offset_on",false}});return;
