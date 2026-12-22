@@ -371,12 +371,19 @@ Item {
                             id:memberTile
                             required property string rowKey
                             required property int index
-                            SequentialAnimation on opacity {
+                            // Card by card: each one grows while it fades in. Only a
+                            // new card grows, a return to this tab just fades.
+                            property bool grown:false
+                            SequentialAnimation {
                                 running:!B.Theme.still&&voiceCards.visible
-                                PropertyAction {value:0}
+                                PropertyAction {target:memberTile;property:"opacity";value:0}
+                                PropertyAction {target:memberTile;property:"scale";value:memberTile.grown?1:.74}
                                 PauseAnimation {duration:60+Math.min(7,Math.max(0,index))*50}
-                                NumberAnimation {to:1;duration:185;easing.type:Easing.OutCubic}
-                                onStopped:memberTile.opacity=1
+                                ParallelAnimation {
+                                    NumberAnimation {target:memberTile;property:"opacity";to:1;duration:185;easing.type:Easing.OutCubic}
+                                    NumberAnimation {target:memberTile;property:"scale";to:1;duration:430;easing.type:Easing.OutBack}
+                                }
+                                onStopped:{memberTile.opacity=1;memberTile.scale=1;memberTile.grown=true}
                             }
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
                             info:page.stateInfo;shell:page.shell;compact:voiceCards.compact

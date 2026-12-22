@@ -326,29 +326,25 @@ Item {
                 const cut=opening ? .5-.058*out(part/.076)+.028*bell((part-.302)/.076):0
                 const inkTension=1-(1-focus)*(1-gather*.76)*fanOut
                 const spasm=transitionKind===-2?1.17:1
-                // Track the actual tip on this side as the idle arcs drift.
-                const limit=trail?sat((trail.x+(reach-.808)*ease(trail.blend))/reach):1
-                const spreadBack=trail?ramp(.015,.45,trail.sinceCross):1
+                // How much of the strand can be seen, from the edge inwards.
+                let limit=1
                 // Terms that depend only on the position along the strand are worked
                 // out once per side; terms that depend only on the strand number
                 // once per strand. Thirteen strands then cost eight multiply-adds
                 // per point. This is an algebraic regrouping, not an approximation.
                 const q0=kick*(1-ramp(.065,.368,part)),span0=reach+.017*focus+.018*wait*flex
                 const U=span0*(1-q0)+cut*q0,free0=1-gather
-                const separate=trail?ramp(0,.286,trail.sinceCross):1
                 const upFront=u>0?ramp(0,.065,u):0
                 let R0,R1,R2,R3,R4,R5,R6,R7,R8,R9,px=0,py=0
                 function row(r){
                     const spread=ramp(.37,.99,r),fan=r*r*spread
-                    const wake=trail?1-(1-spreadBack)*ramp(limit-.175,limit,r):1
                     const fall=r*r/(1+inflect*(1-r)),bend=(config.curve+1.4*sin(phase+1.7*r))*fall
                     const hump=sin(r*PI)
                     let P,Q,R
                     const flowBand=wait?ramp(0,.43,r)*(.9+.5*cos(r*5-t*4.1)):0
                     const preload=wait?wait*(flowBand*(1.7+1.26*sin(8.6*r-t*4.4))+fall*(2.2*swish-3.3*charge)):0
-                    if(trail){P=separate*bend;Q=separate*wake*free0;R=separate*preload}
-                    else{
-                        P=bend;Q=free0;R=preload
+                    P=bend;Q=free0;R=preload
+                    if(!trail){
                         if(u>0){
                             const z=(u-(.109+.63*r**.89))/.135,keep=1-ramp(-.68,.67,z)
                             const bendWave=8.9*bell((z+.9)*1.39)-config.force*bell((z-.59)*1.72)+3.35*bell((z-1.29)*2.5)
@@ -363,11 +359,12 @@ Item {
                         }
                     }
                     const m=r*Q,a=phase*2+r*8,b=r*15-phase
-                    R0=P+R;R1=wake*P;R2=(.82+1.7*hump*hump+fan*11.2)*Q/6
+                    R0=P+R;R1=P;R2=(.82+1.7*hump*hump+fan*11.2)*Q/6
                     R3=.67*sin(a)*m;R4=.67*cos(a)*m;R5=.36*cos(b)*m;R6=.36*sin(b)*m;R7=1.38*fan*Q
-                    R8=r*U;R9=r*spread*wake*(1-q0)
+                    R8=r*U;R9=r*spread*(1-q0)
                 }
                 const twist=1-focus,lean=.058*widthFactor
+                const settle=seam&&!trail?1-ramp(0,.14,elapsed):0
                 // One free point: particles, tips and glows.
                 function put(r,k){
                     row(r)
@@ -384,18 +381,108 @@ Item {
                     }
                     return [px,py]
                 }
+                if(trail){
+                    // Which point of the strand is that far from the edge? The
+                    // light is in the middle exactly at the crossing and at the
+                    // very tip at the end.
+                    const lean0=lean*sin(phase*.34),far=r=>r*(U+lean0*ramp(.37,.99,r))
+                    const goal=trail.x<.5?trail.x:mix(.5,far(1),trail.blend)
+                    if(trail.blend<1){
+                        let lo=0
+                        for(let i=0;i<24;i++){const m=(lo+limit)/2;if(far(m)<goal)lo=m;else limit=m}
+                    }
+                }
                 const n=Math.max(24,Math.min(480,Math.ceil(reach*w*unit*limit/((u>0||kick>0||trail?3:6)*(background?1.5:1)))))
                 if(!wave.grid||wave.grid.length<10*(n+1))wave.grid=new Float64Array(10*(n+1))
                 const G=wave.grid
-                for(let i=0,o=0;i<=n;i++,o+=10){
+                if(!trail?.probe)for(let i=0,o=0;i<=n;i++,o+=10){
                     row(limit*i/n)
                     G[o]=R0;G[o+1]=R1;G[o+2]=R2;G[o+3]=R3;G[o+4]=R4;G[o+5]=R5;G[o+6]=R6;G[o+7]=R7;G[o+8]=R8;G[o+9]=R9
                 }
+                // Leaving: the strands lie where they rest from the first frame on
+                // and are only uncovered. What moves is the light, on a path of its
+                // own: along the strand, off it to meet the other light in the
+                // middle, and back onto it.
+                function lift0(x){
+                    const d=abs(x-start)/w
+                    return d<.5?1-ease((d-.26)/.24):1-(1-sat((d-.5)/.2))**2
+                }
+                function path(r){put(r,0);return [px,cy+(py-cy)*lift0(px)]}
+                function uncover(){
+                    const [x,y]=path(limit),off=1-lift0(x)
+                    trail.tips.push([x,y])
+                    if(trail.probe)return
+                    const rest=ease(trail.blend),done=trail.blend>=1
+                    // The open end is soft: short on the strand, longer while the
+                    // light is off it.
+                    const soft=.05+.11*off
+                    function trace(k,stop){
+                        const T=twist*(.022*sin((k*.668+phase)*2.67)+.014*cos(k*3.71+phase))
+                        const c1=cos(.48*k),s1=sin(.48*k),c2=cos(.57*k),s2=sin(.57*k),s3=sin(k*2.1-phase),X=lean*sin(.57*k+phase*.34)
+                        g.beginPath()
+                        for(let i=0,o=0;i<=n&&limit*(i-1)/n<stop;i++,o+=10){
+                            const x=start+dir*(G[o+8]+X*G[o+9])*w
+                            const y=cy+side*(G[o]+T*G[o+1]+k*G[o+2]+c1*G[o+3]+s1*G[o+4]+c2*G[o+5]-s2*G[o+6]+s3*G[o+7])
+                            if(i)g.lineTo(x,y);else g.moveTo(x,y)
+                        }
+                    }
+                    for(let k=-6;k<=6;k++){
+                        const main=k===0,bold=abs(k)===2,tail=.69+.024*cos(k*2.12+phase)
+                        const stop=limit-.045*off*ramp(.2,.4,limit)-.1*(1-rest)*abs(k)/6
+                        const from=max(0,stop-soft-(main?0:.06*(1-rest)))
+                        if(stop<.002)continue
+                        const stops=[[0,.94],[.42,1],[tail,.84+.15*inkTension],[.855,.52+.47*inkTension],[1,.93*inkTension]]
+                        const tone=r=>{
+                            let i=1
+                            while(i<4&&r>stops[i][0])i++
+                            const a=stops[i-1],b=stops[i]
+                            return mix(a[1],b[1],(r-a[0])/(b[0]-a[0]))
+                        }
+                        put(1,k)
+                        const ink=g.createLinearGradient(start,0,px,0)
+                        for(const [r,a] of stops)if(done||r<from)ink.addColorStop(r,translucent(c,a))
+                        if(!done)for(let i=0;i<=4;i++){
+                            const r=mix(from,stop,i/4)
+                            ink.addColorStop(sat(r),translucent(c,tone(r)*(1-ease(i/4))))
+                        }
+                        trace(k,stop)
+                        line(ink,main?1.65:bold?1.21:.77,(main ? .84:bold ? .55:.27)*opacity)
+                    }
+                    if(trail.heat>.002){
+                        trace(0,limit)
+                        for(const [color,wide,a] of [[C.beacon,8,.11],[C.beacon,3.4,.74],[C.spark,1.42,.93]]){
+                            const ink=g.createLinearGradient(start,0,x,0)
+                            ink.addColorStop(0,color);ink.addColorStop(sat(1-soft/limit),color)
+                            ink.addColorStop(sat(1-.045*off/limit),translucent(color,0))
+                            line(ink,wide,trail.heat*a)
+                        }
+                    }
+                    const power=trail.light*mix(1,.6,ramp(.012,.2,trail.sinceCross))*(1-ramp(.4,.92,trail.age))
+                    if(power>=.002){
+                        const length=min(.052+.102*trail.speed,limit)
+                        g.beginPath()
+                        for(let i=0;i<=48;i++){
+                            const [xx,yy]=path(limit-length*(1-i/48))
+                            if(i)g.lineTo(xx,yy);else g.moveTo(xx,yy)
+                        }
+                        const glare=g.createLinearGradient(x-dir*length*reach*w,y,x,y)
+                        glare.addColorStop(0,translucent(C.beacon,0))
+                        glare.addColorStop(.69,translucent(C.beacon,.42))
+                        glare.addColorStop(1,C.beacon)
+                        line(glare,2.05,power)
+                        glow(x,y,15+13*trail.speed,10,C.beacon,.31*power)
+                        glow(x,y,9.2,8.8,C.beacon,.61*power)
+                        dot(x,y,3.32,C.beacon,power)
+                        dot(x,y,1.38,C.hot,.94*power)
+                    }
+                    if(trail.sinceCross>0&&trail.sinceCross<.91)sparks()
+                }
+                if(trail){uncover();if(trail.probe)return}
                 // While waiting, remember where the strands are. A failure starts
                 // from there and lets the difference fade within .14 s.
-                const keep=waiting&&!trail,settle=seam&&!trail?1-ramp(0,.14,elapsed):0
+                const keep=waiting&&!trail
                 if(keep&&!wave.shape)wave.shape=new Float32Array(26*65*2)
-                for(let k=-6;k<=6;k++){
+                if(!trail)for(let k=-6;k<=6;k++){
                     const main=k===0,bold=abs(k)===2,slot=((left?0:13)+k+6)*130
                     const T=twist*(.022*sin((k*.668+phase)*2.67)+.014*cos(k*3.71+phase))
                     const c1=cos(.48*k),s1=sin(.48*k),c2=cos(.57*k),s2=sin(.57*k),s3=sin(k*2.1-phase),X=lean*sin(.57*k+phase*.34)
@@ -422,10 +509,7 @@ Item {
                     }
                     const ink=g.createLinearGradient(start,0,x,0)
                     const tail=.69+.024*cos(k*2.12+phase)
-                    if(trail&&left&&trail.sinceCross<.268){
-                        const restored=ramp(0,.268,trail.sinceCross)
-                        ink.addColorStop(0,C.cool);ink.addColorStop(.79*(1-restored),C.cool);ink.addColorStop(.79*(1-restored),c);ink.addColorStop(.84,translucent(c,.96-.37*spreadBack))
-                    }else if(opening&&left&&part<.265){
+                    if(opening&&left&&part<.265){
                         const marker=1-out(part/.265)
                         ink.addColorStop(0,C.cool);ink.addColorStop(marker,C.cool);ink.addColorStop(marker,c)
                     }else{
@@ -433,9 +517,9 @@ Item {
                         ink.addColorStop(tail,translucent(c,.84+.15*inkTension))
                         ink.addColorStop(.855,translucent(c,.52+.47*inkTension))
                     }
-                    ink.addColorStop(1,translucent(c,trail ? .91*(1-spreadBack):.93*inkTension))
+                    ink.addColorStop(1,translucent(c,.93*inkTension))
                     const amplitude=(main ? .84:bold ? .55:.27)*(1-.56*focus)
-                    const alpha=amplitude*opacity*(main?1:1-.77*kick*(1-fanOut))*(trail&&!main?ramp(.038,.327,trail.sinceCross):1)
+                    const alpha=amplitude*opacity*(main?1:1-.77*kick*(1-fanOut))
                     line(ink,(main?1.65:bold?1.21:.77)+focus*.36,alpha)
                     if(main&&error>.005)line(C.bad,1.72,error*.83)
                 }
@@ -447,7 +531,7 @@ Item {
                         const [x,y]=sample(location,5.7*sin(i*3.799+phase*.07))
                         const drift=(3.2+7*r)*(1-.76*wait),alpha=sin(PI*r)**1.32*free*fanOut*opacity*ramp(0,.63,wait)
                         dot(x+dir*drift*sin(1.98*i),y+drift*cos(3.3*i),.46+.73*(.5+.5*sin(2.64*i)),c,
-                            alpha*(.27+.39*(i%4)/3)*ramp(59,49,abs(y-cy))*(trail?mix(ramp(.005,.16,limit-location),1,spreadBack):1))
+                            alpha*(.27+.39*(i%4)/3)*ramp(59,49,abs(y-cy))*(trail?mix(ramp(.005,.16,limit-location),1,ease(trail.blend)):1))
                     }
                 }
                 if(wait>.008&&!calm()){
@@ -462,26 +546,7 @@ Item {
                     const front=ramp(.21,.84,u),[x,y]=sample(min(.99,front),0)
                     glow(x,y,36,11,c,.15*sin(PI*front)*opacity)
                 }
-                if(trail&&trail.light>.002){
-                    const power=trail.light*(1-ramp(.012,.113,trail.sinceCross))
-                    const [x,y]=sample(limit,0)
-                    trail.tips.push([x,y])
-                    g.beginPath();const length=min(.052+.102*trail.speed,limit)
-                    for(let i=0;i<=30;i++){
-                        const [xx,yy]=sample(limit-length*(1-i/30),0)
-                        if(i)g.lineTo(xx,yy);else g.moveTo(xx,yy)
-                    }
-                    const tail=g.createLinearGradient(x-dir*length*reach*w,y,x,y)
-                    tail.addColorStop(0,translucent(C.beacon,0))
-                    tail.addColorStop(.69,translucent(C.beacon,.42))
-                    tail.addColorStop(1,C.beacon)
-                    line(tail,2.05,power)
-                    glow(x,y,15+13*trail.speed,10,C.beacon,.31*power)
-                    glow(x,y,9.2,8.8,C.beacon,.61*power)
-                    dot(x,y,3.32,C.beacon,power)
-                    dot(x,y,1.38,C.hot,.94*power)
-                }
-                if(trail&&!calm()&&trail.sinceCross>0&&trail.sinceCross<.91){
+                function sparks(){
                     const age=trail.sinceCross,origin=.5/reach
                     const spread=out(age/.58)
                     const plume=ramp(.003,.088,age)
@@ -495,7 +560,7 @@ Item {
                         if(opacity<.002)continue
                         const lane=bright ? .85+.24*speed:.46+.60*speed
                         const r=mix(origin,limit,lane)
-                        const [x0,y0]=sample(min(1,r),0)
+                        const [x0,y0]=path(min(1,r))
                         const angle=k*2.39996323+age*.35
                         const ahead=spread*(bright?5:12)*cos(angle)
                         const fan=spread*(bright?7:14)*sin(angle)*(.4+.6*frac(k*.32471796))
@@ -504,7 +569,7 @@ Item {
                         const radius=(bright?1.24+.41*seed:.56+.63*seed)*(.72+.28*opacity)
                         if(bright){
                             const lag=min(r-origin,.0025+.0085*(1-sat(age/.45)))
-                            const [xx,yy]=sample(r-lag,0);g.beginPath()
+                            const [xx,yy]=path(r-lag);g.beginPath()
                             g.moveTo(xx+dir*ahead,yy+side*fan*.93);g.lineTo(x,y)
                             line(C.beacon,radius*.92,alpha*.58)
                             glow(x,y,4.7,3.9,C.beacon,alpha*.25)
@@ -532,10 +597,21 @@ Item {
                 const distance=sinceCross<0 ? .5*u*(launch+(1-launch)*u):.5+.308*blend
                 const speed=sinceCross<0?(launch+2*(1-launch)*u)/(2-launch):
                     mix(2*(1-v),exponent*(1-v)**(exponent-1),impulse)*.308/(travel*peak)
-                const trail={age,x:distance,blend,sinceCross,speed,tips:[],gain,light:ramp(0,.035,age)*(1-ramp(.72,.94,age))*gain}
+                const trail={age,x:distance,blend,sinceCross,speed,tips:[],gain,heat:flare(sinceCross)*gain,
+                    light:ramp(0,.035,age)*(1-ramp(.72,.94,age))*gain}
+                let tilt=0
+                if(distance<.5&&u>.0001){
+                    // The rest of the line hangs between the two lights.
+                    trail.probe=true;strand(-1,base,t,1,trail);strand(1,base,t,1,trail);trail.probe=false
+                    const [[x1,y1],[x2,y2]]=trail.tips.splice(0)
+                    tilt=x2-x1>1?(y2-y1)/(x2-x1):0
+                }
                 if(distance<.5){
                     g.save()
                     g.beginPath();g.rect(w*distance,0,w*(1-2*distance),h);g.clip()
+                    // Context2D.transform() multiplies in the wrong order once the
+                    // context is scaled, so the whole matrix is written out.
+                    if(tilt)g.setTransform(unit,unit*tilt,0,unit,-sheet.x,-sheet.y-unit*tilt*w/2)
                     if(link){
                         // The impulse that was still closing goes on closing
                         // between the two lights, straight before they meet.
@@ -546,21 +622,27 @@ Item {
                         flash(link.age+age-contact,C.glow,null,1-ramp(0,.12,age))
                     }else if(tail)speaking(t,1,tail)
                     else bar(0,w,C.cool,1.52,.88)
+                    if(trail.heat>0)streak(C.beacon,trail.heat)
                     g.restore()
                 }
                 if(u>.0001){
                     strand(-1,base,t,1,trail);strand(1,base,t,1,trail)
                 }
-                flash(sinceCross,C.beacon,trail.tips,gain)
+                flash(sinceCross,C.beacon,trail.tips,gain,true)
             }
-            function flash(at,color,tips,gain=1){
-                const level=ramp(-.041,.006,at)*(1-ramp(.057,finish-contact,at))*gain
-                if(level<=.001)return
-                const amount=sat(at/.18),s=.158+.342*(1-(1-amount)**2)
-                glow(.5*w,cy,.8*w,29,color,level*.23)
+            function flare(at){return ramp(-.041,.006,at)*(1-ramp(.057,finish-contact,at))}
+            function streak(color,level){
                 bar(0,w,color,8,level*.11)
                 bar(0,w,color,3.4,level*.74)
                 bar(0,w,C.spark,1.42,level*.93)
+            }
+            // `apart`: the hot line is drawn with the strands it follows.
+            function flash(at,color,tips,gain=1,apart=false){
+                const level=flare(at)*gain
+                if(level<=.001)return
+                const amount=sat(at/.18),s=.158+.342*(1-(1-amount)**2)
+                glow(.5*w,cy,.8*w,29,color,level*.23)
+                if(!apart)streak(color,level)
                 for(const [x,y] of tips||[[w*s,cy],[w*(1-s),cy]]){
                     glow(x,y,.15*w,16,color,level*.67)
                     glow(x,y,.09*w,3.8,C.spark,level)

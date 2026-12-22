@@ -190,6 +190,10 @@ Item {
         // The card the row stands on. A departing portrait stays where it was
         // even though the row itself collapses in the same frame.
         required property Item stage
+        // Portraits enter when somebody joins or the row itself appears. A card
+        // that only travels between the page and the column keeps them.
+        property bool shown:true
+        visible:shown
         spacing:-5
         Component {
             id:exitFace
@@ -207,11 +211,11 @@ Item {
         }
         Repeater {
             onItemRemoved:(idx,item)=>{
-                if(!root.cardMotion||!item||deck.flying||!faceRow.visible||item.opacity<=.5)return
+                if(!root.cardMotion||!item||deck.flying||!faceRow.visible||!item.visible||item.opacity<=.5)return
                 const at=item.mapToItem(faceRow.stage,0,0)
                 exitFace.createObject(faceRow.stage,{x:at.x,y:at.y,z:3,color:item.color,letter:item.letter})
             }
-            model:StableRows {id:faces;entries:!root.simple?faceRow.entries.slice(0,faceRow.maximum).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
+            model:StableRows {id:faces;entries:!root.simple?faceRow.entries.slice(0,4).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
             Rectangle {
                 id:portrait
                 required property string rowKey
@@ -219,6 +223,8 @@ Item {
                 property var person:faces.byKey[rowKey]||({})
                 property var member:faceRow.cinema?Theme.roomIdentity(person,root.room,root.talk):person
                 property string letter:Theme.avatarText(member,root.talk)
+                // Hidden, not removed, where the row is too narrow for everybody.
+                visible:index<faceRow.maximum
                 width:28;height:28;radius:14;color:Theme.avatarColor(member,root.talk)
                 property real glow:member.talking?1:0
                 Behavior on glow {enabled:root.cardMotion&&faceRow.visible;NumberAnimation{duration:portrait.member.talking?65:300}}
@@ -228,8 +234,11 @@ Item {
                 Txt {anchors.centerIn:parent;color:"#fff";text:portrait.letter;font.pixelSize:text.length>1?11:14;visible:portraitPhoto.status!==Image.Ready}
                 Image {id:portraitPhoto;anchors.centerIn:parent;width:20;height:20;visible:status===Image.Ready;sourceSize.width:48
                     source:portrait.member.avatar?"data:image/jpeg;base64,"+portrait.member.avatar:""}
+                function enter(){if(root.cardMotion&&faceRow.shown)entrance.restart()}
+                Component.onCompleted:enter()
+                Connections {target:faceRow;function onShownChanged(){if(faceRow.shown)portrait.enter();else entrance.stop()}}
                 SequentialAnimation {
-                    running:root.cardMotion&&faceRow.visible&&!deck.flying
+                    id:entrance
                     PropertyAction {target:portrait;property:"opacity";value:0}
                     PauseAnimation{duration:180+index*50}
                     ParallelAnimation {
@@ -346,13 +355,24 @@ Item {
         RowLayout {
             x:v.pad;y:root.online?(v.brief?42:65):80;width:v.width-v.pad*2;spacing:6
             Behavior on y {enabled:root.cardMotion;NumberAnimation{duration:290;easing.type:Easing.OutCubic}}
-            Txt {visible:!root.online;text:root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
-                font.pixelSize:14;color:Theme.dim;Layout.fillWidth:true;elide:Text.ElideRight}
+            // The row moves down over the title it came from. Its new text waits
+            // until it is clear of that title.
+            Txt {id:lastVisit;visible:!root.online;text:root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
+                font.pixelSize:14;color:Theme.dim;Layout.fillWidth:true;elide:Text.ElideRight
+                SequentialAnimation {
+                    id:lateText
+                    PropertyAction {target:lastVisit;property:"opacity";value:0}
+                    PauseAnimation {duration:130}
+                    NumberAnimation {target:lastVisit;property:"opacity";to:1;duration:160;easing.type:Easing.BezierSpline;easing.bezierCurve:[1/3,0,2/3,1,1,1]}
+                    onStopped:lastVisit.opacity=1
+                }
+                Connections {target:root;function onOnlineChanged(){if(!root.online&&root.cardMotion)lateText.restart();else lateText.stop()}}
+            }
             ChannelPicker {id:channelButton;visible:root.online;shell:root.shell;pixels:v.width<365?19:24
                 Layout.minimumWidth:0;Layout.maximumWidth:Math.max(58,parent.width-61-(speakers.visible?speakers.implicitWidth:0))}
             Item {visible:root.online;Layout.fillWidth:true}
             Faces {
-                id:speakers;stage:v;visible:!root.simple&&v.width>215&&(root.online||linger.running)
+                id:speakers;stage:v;shown:!root.simple&&v.width>215&&root.blend<1&&(root.online||linger.running)
                 maximum:v.width<263?2:v.width<345?3:4
                 entries:root.online?(root.talk.members||[]):[]
                 Timer {id:linger;interval:260}
@@ -602,7 +622,7 @@ Item {
                     ToolTip.visible:titlePoint.hovered&&truncated;ToolTip.text:text;ToolTip.delay:350
                     HoverHandler {id:titlePoint}
                 }
-                Faces {id:filmFaces;stage:m;objectName:"cardFilmFaces";cinema:true;visible:!root.simple
+                Faces {id:filmFaces;stage:m;objectName:"cardFilmFaces";cinema:true;shown:!root.simple&&root.room.online
                     maximum:m.arranged?(admitted.titleRoom<270?2:admitted.titleRoom<320?3:4):
                         parent.width<194?1:parent.width<230?2:parent.width<332?3:4
                     entries:root.room.members||[]}

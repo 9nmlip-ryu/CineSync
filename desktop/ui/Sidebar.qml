@@ -243,17 +243,35 @@ Rectangle {
                 // Never replace the ListView model on a ping or a speaking change.
                 // Only structural edits touch the keys, preserving delegates and the viewport.
                 model:StableRows {id:treeKeys;entries:rail.tree();keyField:"key"}
+                // When each row joined the list. Rows that only scroll into view
+                // are there at once.
+                property var births:new Map()
+                property double shownAt:Date.now()
+                onVisibleChanged:if(visible)shownAt=Date.now()
+                function fresh(key){return !Theme.still&&Date.now()-Math.max(shownAt,births.get(key)||0)<250}
+                Connections {
+                    target:treeKeys
+                    function onRowsInserted(parent,first,last){
+                        const now=Date.now()
+                        for(let i=first;i<=last;i++)treeView.births.set(treeKeys.get(i).rowKey,now)
+                    }
+                    function onRowsAboutToBeRemoved(parent,first,last){
+                        for(let i=first;i<=last;i++)treeView.births.delete(treeKeys.get(i).rowKey)
+                    }
+                }
                 ScrollBar.vertical:Scroll {interactive:true}
                 delegate:Rectangle {
                     required property string rowKey
                     required property int index
+                    property bool arriving:false
+                    Component.onCompleted:arriving=treeView.fresh(rowKey)
                     SequentialAnimation on opacity {
-                        running:!Theme.still
+                        running:arriving
                         PropertyAction {value:0}
                         PauseAnimation {duration:Math.max(0,Math.min(9,index))*45}
                         NumberAnimation {from:0;to:1;duration:230}
                     }
-                    NumberAnimation on scale {from:row.person?.65:1;to:1;duration:Theme.still?0:430;easing.type:Easing.OutBack}
+                    NumberAnimation on scale {running:arriving;from:row.person?.65:1;to:1;duration:430;easing.type:Easing.OutBack}
                     readonly property var row:treeKeys.byKey[rowKey]||{level:0,name:""}
                     objectName:row.channel?"voiceChannelRow"+row.id:row.person?"voiceMemberRow"+row.id:""
                     readonly property bool current:!!row.channel&&row.id===rail.talk.channel
