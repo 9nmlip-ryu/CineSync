@@ -203,8 +203,10 @@ test('聊天只转发不保存；状态文件不含昵称和聊天，重启后�
     const a = connect(s.base, link, token, 'pc=1&n=秘密昵称');
     const b = connect(s.base, link, hex(), 'pc=1&n=乙');
     await until(() => a.inbox.some(m => m.t === 'welcome') && b.inbox.some(m => m.t === 'welcome'));
-    a.send(JSON.stringify({t: 'chat', text: '只给朋友看的话', img: 'data'.repeat(10)}));
+    const cine = {id:'0123456789abcdef0123456789abcdef',film:'测试片',at:12};
+    a.send(JSON.stringify({t: 'chat', text: '只给朋友看的话', img: 'data'.repeat(10), cine}));
     await until(() => b.inbox.some(m => m.t === 'chat' && m.text === '只给朋友看的话'));
+    assert.deepEqual(b.inbox.find(m=>m.t==='chat'&&m.text==='只给朋友看的话').cine,cine);
     a.send(JSON.stringify({t: 'page', url: 'https://www.bilibili.com/video/BV1xx411c7mD?p=2&spm=abc'}));
     await until(() => b.inbox.some(m => m.t === 'room' && m.page?.id === 'bili:BV1xx411c7mD:p2'));
     await new Promise(r => setTimeout(r, 2300));

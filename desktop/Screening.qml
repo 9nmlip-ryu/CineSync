@@ -30,36 +30,32 @@ Item {
     readonly property alias roomStart:connectionForm
     readonly property bool inRoom:!!info.online
     property bool managing:false
-    // What the side panel shows is a habit: beside the chat, over the embedded
-    // picture, and without a room each keep their own choice.
+    // Keep the in-room panel choices when leaving or playing locally.
     property string plainTab:desk.preferenceText("layout/hallTab")==="timer"?"timer":"hall"
     // "talk" is the chat in a room and the form without one.
     property string panel:{
         const last=desk.preferenceText("layout/embedPanel")
         return ["talk","hall","timer"].includes(last)?last:""
     }
-    // Empty seats opened in a window too narrow for both cover the form: only for now.
-    property bool narrowHall:false
     property bool details:false
-    readonly property bool idleHall:stage.narrow?narrowHall:saved("hallIdleOpen")
-    readonly property string current:managing?"connect":
-        embedded?(panel==="talk"?(inRoom?"chat":"connect"):panel==="timer"&&!inRoom?"":panel):
-        inRoom?(saved("hallMembersFold")?"":plainTab):idleHall?"hall":""
+    readonly property string current:!inRoom?(embedded&&panel==="talk"?"connect":""):
+        managing?"connect":embedded?(panel==="talk"?"chat":panel):
+        saved("hallMembersFold")?"":plainTab
     onInRoomChanged:{
         managing=false
         if(!inRoom)carried=saved("embedIdle")
     }
     function setPanel(key){panel=key;desk.navigation("embedPanel",key)}
-    function setIdleHall(open){if(stage.narrow)narrowHall=open;else desk.preference("hallIdleOpen",open)}
+    function canPick(key){return inRoom||key==="connect"}
     function showConnection(){
         preview.dismiss()
         managing=inRoom
         if(inRoom)return
         if(embedded)setPanel("talk")
-        else if(stage.narrow)narrowHall=false
         roomLobby.contentY=0
     }
     function pick(key){
+        if(!canPick(key)||(!inRoom&&!embedded))return
         preview.dismiss()
         if(key==="connect"&&inRoom){managing=!managing;return}
         if(managing){
@@ -70,33 +66,43 @@ Item {
             const want=key==="chat"||key==="connect"?"talk":key
             setPanel(panel===want?"":want)
         }
-        else if(!inRoom)setIdleHall(key==="hall"&&current!=="hall")
         else if(key==="chat"){desk.preference("hallMembersFold",true);return}
         else if(current===key)desk.preference("hallMembersFold",true)
         else{plainTab=key;desk.navigation("hallTab",key);desk.preference("hallMembersFold",false)}
     }
-    // A data-only Mumble transport carries no voice text messages.
-    readonly property bool viaChannel:!!info.mumble && !!voice.info.online && !voice.info.syncOnly
-    readonly property string chatLabel:viaChannel?"频道聊天":"房间聊天"
-    readonly property string chatKey:viaChannel?voice.info.channelTarget:"room/"+(info.me||"")
+    readonly property string chatLabel:"房间聊天"
+    readonly property bool chatReconnecting:!inRoom&&(!!info.retrying||!!info.connecting&&info.reconnects>0)
+    readonly property string chatKey:inRoom||chatReconnecting?"room/"+(info.me||""):""
+    readonly property bool localMovie:Qt.platform.os==="windows"&&inRoom&&!webPlayer.selected&&!!time.ready&&!!screening.interactionReady
+    readonly property var options:desk.interaction
+    readonly property bool interactive:localMovie&&(options.danmaku||options.emoji)
+    property string replyLine:""
+    property string replyQuote:""
+    property bool floatLine:true
+    function submitLine(){
+        if(!chatDraft.trim()||!screening.sendLine(chatDraft,replyLine,replyQuote,interactive&&options.danmaku&&floatLine))return false
+        chatDraft="";replyLine="";replyQuote=""
+        return true
+    }
+    function reply(row,text){
+        replyLine=row.lineId;replyQuote=(row.name+" · "+text).replace(/\s+/g," ").slice(0,140)
+    }
+    Loader {
+        id:interactionLayer
+        active:roomPage.interactive
+        sourceComponent:Component {B.VideoChat {page:roomPage}}
+    }
     readonly property bool readingChat:visible&&enabled&&Window.active&&info.online&&!shell?.settingsShown&&!shell?.compact&&chatMode
     onReadingChatChanged:if(readingChat)unread=0
-    readonly property bool readingChannel:viaChannel&&readingChat
-    onReadingChannelChanged:voice.readingChannel(readingChannel)
-
-    readonly property var feed:viaChannel?voice.channelMessages:screening.messages
+    readonly property var feed:screening.messages
     property var bubbles:({})
     readonly property string newestBubble:"@"+((screening.messages[screening.messages.length-1]||{}).sender||"")
     Connections {
         target:screening
-        function onChatChanged(){
-            if(roomPage.viaChannel)return
-            const rows=screening.messages
-            if(!rows.length){roomPage.bubbles={};return}
-            let msg=rows[rows.length-1]
+        function onLiveLine(msg){
             if(roomPage.readingChat)roomPage.unread=0
             else if(!msg.mine)roomPage.unread++
-            if(!msg.sender||desk.setting("noBubbles"))return
+            if(!msg.sender||desk.setting("noBubbles")||(msg.live&&roomPage.localMovie&&roomPage.options.danmaku))return
             const text=msg.text || "［图片］"
             const min=Number(desk.preferenceText("bubbleMin"))||4,max=Number(desk.preferenceText("bubbleMax"))||12
             let next=Object.assign({},roomPage.bubbles)
@@ -133,9 +139,26 @@ Item {
     }
     readonly property var embedState:desk.embedding
     property string chatDraft:""
-    onChatKeyChanged:chatDraft=""
+    function exclusiveNotice(){exclusiveTip.help=false;exclusiveExpire.restart()}
+    Timer {id:exclusiveExpire;interval:8500}
+    Rectangle {
+        id:exclusiveTip;z:70;property bool help:false
+        visible:exclusiveExpire.running
+        anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:12
+        width:Math.min(parent.width-18,542);height:Math.max(44,detail.implicitHeight+16);radius:10
+        color:B.Theme.card;border.color:B.Theme.edge
+        B.Txt {
+            id:detail;x:10;width:parent.width-100;anchors.verticalCenter:parent.verticalCenter;wrapMode:Text.Wrap
+            text:exclusiveTip.help?"在 PotPlayer 的视频渲染设置里关闭独占全屏，再重新进入全屏。":"PotPlayer 用了独占全屏，弹幕和互动刚才显示不出来"
+        }
+        B.Btn {
+            x:parent.width-82;anchors.verticalCenter:parent.verticalCenter;text:exclusiveTip.help?"知道了":"怎么改"
+            onClicked:if(exclusiveTip.help)exclusiveExpire.stop();else {exclusiveTip.help=true;exclusiveExpire.restart()}
+        }
+    }
+    onChatKeyChanged:{chatDraft="";replyLine="";replyQuote="";bubbles={};unread=0}
     onEmbeddedChanged:if(!embedded)desk.releasePlayer()
-    Component.onDestruction:{desk.soloWatch(false);desk.releasePlayer();if(typeof voice!=="undefined"&&voice)voice.readingChannel(false)}
+    Component.onDestruction:{desk.soloWatch(false);desk.releasePlayer()}
     readonly property bool allow:!!time.ready&&(!inRoom||info.canControl)
     readonly property bool request:info.members.some(m=>m.uid===info.me&&m.requesting)
     readonly property string status:info.demo?"演示模式":info.online?(info.route||"已连接"):info.connecting?"正在连接":"未连接"
@@ -159,7 +182,7 @@ Item {
         managing=false
         for(let key of ["NoPlayer","NoMembers","NoTimer","NoAlign","TimerFold","PlayerFold","MembersFold","IdleOpen","MessagesFold","Align","Flip"])
             desk.preference("hall"+key,false)
-        plainTab="hall";desk.navigation("hallTab","");setPanel("");narrowHall=false
+        plainTab="hall";desk.navigation("hallTab","");setPanel("")
         stage.desired=360;desk.layoutValue("hall-v4-width",360)
     }
     function layoutMenu(){layoutPopup.popup(roomPage,Math.max(0,width-246),3)}
@@ -432,9 +455,16 @@ Item {
             RowLayout {
                 x:16;y:9;height:32;width:parent.width-28;spacing:roomPage.small?4:8
                 Badge {label:player.statusText;implicitHeight:22}
-                B.Marquee {
-                    objectName:"playerTitle";Layout.fillWidth:true;Layout.minimumWidth:0
-                    text:player.titleText;font.pixelSize:roomPage.small?15:17
+                Item {
+                    id:titleSlot;Layout.fillWidth:true;Layout.minimumWidth:0;implicitHeight:32
+                    implicitWidth:title.implicitWidth
+                    readonly property bool preview:roomPage.folded&&roomPage.time.ready&&roomPage.time.duration>0&&
+                        (titleHover.hovered||progress.pressed)
+                    HoverHandler {id:titleHover;enabled:roomPage.folded;blocking:false}
+                    B.Marquee {
+                        id:title;objectName:"playerTitle";anchors.fill:parent;visible:!titleSlot.preview
+                        text:player.titleText;font.pixelSize:roomPage.small?15:17
+                    }
                 }
                 // The library opens the module, or a file dialog when it is not installed.
                 B.Btn {
@@ -455,23 +485,41 @@ Item {
                 B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与房间操作";onClicked:playOptions.popup()}
                 B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:roomPage.toggle("hallPlayerFold")}
             }
-            Item {
-                visible:!roomPage.folded;x:18;y:46;width:parent.width-36;height:100
-                // Row 2: progress with elapsed and total time.
-                RowLayout {
-                    width:parent.width;height:26;spacing:10
-                    B.Txt {text:roomPage.stamp(progress.pressed?progress.value:roomPage.time.position);font.pixelSize:B.Theme.textSmall;font.features:{"tnum":1}}
-                    B.RangeBar {
-                        id:progress;objectName:"movieProgress";Layout.fillWidth:true
-                        enabled:roomPage.allow&&roomPage.time.duration>0
-                        from:0;to:Math.max(1,roomPage.time.duration);value:roomPage.time.position
-                        onPressedChanged:if(!pressed&&enabled)roomPage.seek(value)
-                        Keys.onLeftPressed:roomPage.seek(value-10)
-                        Keys.onRightPressed:roomPage.seek(value+10)
-                        ToolTip.visible:pressed;ToolTip.text:roomPage.stamp(value)
-                    }
-                    B.Txt {text:roomPage.stamp(roomPage.time.duration);color:B.Theme.dim;font.pixelSize:B.Theme.textSmall;font.features:{"tnum":1}}
+            // The same scrubber moves into the title slot when the controls are folded.
+            RowLayout {
+                parent:roomPage.folded?titleSlot:transport
+                visible:!roomPage.folded||titleSlot.preview
+                width:parent.width;height:roomPage.folded?parent.height:26;spacing:10
+                B.Txt {
+                    visible:!roomPage.folded||parent.width>=178
+                    text:roomPage.stamp(progress.pressed?progress.value:roomPage.time.position)
+                    font.pixelSize:B.Theme.textSmall;font.features:{"tnum":1}
                 }
+                B.RangeBar {
+                    id:progress;objectName:"movieProgress";Layout.fillWidth:true;Layout.minimumWidth:0
+                    Layout.fillHeight:roomPage.folded
+                    enabled:roomPage.allow&&roomPage.time.duration>0
+                    from:0;to:Math.max(1,roomPage.time.duration)
+                    // A time update during a drag must not move the handle back under the pointer.
+                    Binding on value {when:!progress.pressed;value:roomPage.time.position;delayed:true;restoreMode:Binding.RestoreNone}
+                    readonly property string sourceKey:roomPage.inRoom?"room/"+roomPage.info.me+"/"+roomPage.info.mediaPath:"solo/"+roomPage.time.name
+                    property string pressedSource:""
+                    onPressedChanged:{
+                        if(pressed)pressedSource=sourceKey
+                        else if(enabled&&player.visible&&pressedSource===sourceKey)roomPage.seek(value)
+                    }
+                    Keys.onLeftPressed:roomPage.seek(value-10)
+                    Keys.onRightPressed:roomPage.seek(value+10)
+                    ToolTip.visible:pressed;ToolTip.text:roomPage.stamp(value)
+                }
+                B.Txt {
+                    visible:!roomPage.folded||parent.width>=278
+                    text:roomPage.stamp(roomPage.time.duration);color:B.Theme.dim
+                    font.pixelSize:B.Theme.textSmall;font.features:{"tnum":1}
+                }
+            }
+            Item {
+                id:transport;visible:!roomPage.folded;x:18;y:46;width:parent.width-36;height:100
                 // Row 3: source on the left, transport in the middle, local volume on the right.
                 Row {
                     y:38;height:52;spacing:roomPage.small?4:8
@@ -591,14 +639,15 @@ Item {
                         x:18;y:8;height:34;objectName:"roomChatTab";text:roomPage.chatLabel;font.pixelSize:B.Theme.textTitle
                         MouseArea {anchors.fill:parent;onClicked:roomPage.setChat(true)}
                     }
+                    B.Btn {x:parent.width-52;y:8;symbol:"chatFind";tip:"查找聊天记录";onClicked:mainComposer.showHistory()}
                     B.Messages {
-                        id:roomChat;x:17;y:48;width:parent.width-34;height:parent.height-y-62
-                        entries:roomPage.feed;conversation:roomPage.chatKey
+                        id:roomChat;x:17;y:48;width:parent.width-34;height:Math.max(0,mainComposer.y-y-8)
+                        entries:roomPage.feed;conversation:roomPage.chatKey;room:roomPage
                     }
                     B.Composer {
-                        channelOnly:roomPage.viaChannel;enabled:!channelOnly||!voice.info.guard
-                        x:18;y:parent.height-52;width:parent.width-36
-                        placeholder:roomPage.viaChannel?"发送到当前频道…":"发送消息…";targetKey:roomPage.info.online&&!roomPage.embedded?roomPage.chatKey:""
+                        id:mainComposer;room:roomPage;feed:roomChat
+                        x:18;y:parent.height-height-12;width:parent.width-36
+                        placeholder:roomPage.info.chatCompatible===false?"请升级旧版成员或服务以启用互动":"发送消息…";targetKey:roomPage.info.online&&!roomPage.embedded?roomPage.chatKey:""
                         onSubmitted:roomChat.positionViewAtEnd()
                     }
                 }
@@ -667,8 +716,8 @@ Item {
             // Holds the form alone (it has cards of its own) or one card with a page.
             Item {
                 id:sidePanel;objectName:"roomPanel"
-                readonly property string targetKey:!roomPage.current?"":roomPage.inRoom?roomPage.current:roomPage.current==="connect"?"form":"seats"
-                function rankOf(key){return key==="hall"||key==="seats"?0:key==="timer"?2:1}
+                readonly property string targetKey:roomPage.inRoom?roomPage.current:roomPage.current==="connect"?"form":""
+                function rankOf(key){return key==="hall"?0:key==="timer"?2:1}
                 // Two holders take turns, so the old page stays while it steps
                 // out, and through the exit of the panel. Never animate the
                 // native video rectangle or intercept clicks while closing.
@@ -709,14 +758,13 @@ Item {
                             anchors.fill:parent;visible:holder.key!==""&&holder.key!=="form"
                             B.Txt {
                                 x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle
-                                text:({connect:"房间连接",hall:"影厅",seats:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[holder.key]||""
+                                text:({connect:"房间连接",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[holder.key]||""
                             }
                             Loader {
-                                readonly property bool seats:holder.key==="seats"
-                                y:seats?2:48;width:parent.width;height:parent.height-y-(seats?2:0)
+                                y:48;width:parent.width;height:parent.height-y
                                 active:holder.shown&&(stage.open||sidePanel.reveal>0)&&parent.visible&&
-                                       (seats||roomPage.inRoom&&(holder.key!=="connect"||roomPage.managing))
-                                sourceComponent:seats?emptyScreen:holder.key==="connect"?connectionPanel:holder.key==="chat"?chatPanel:holder.key==="timer"?timerPanel:hallPanel
+                                       roomPage.inRoom&&(holder.key!=="connect"||roomPage.managing)
+                                sourceComponent:holder.key==="connect"?connectionPanel:holder.key==="chat"?chatPanel:holder.key==="timer"?timerPanel:hallPanel
                             }
                         }
                     }
@@ -786,7 +834,7 @@ Item {
                             Behavior on born {enabled:stripEntry.present&&roomPage.visible&&!roomPage.still;NumberAnimation {duration:160}}
                             y:Math.round((strip.entryHeight+4)*place)
                             visible:present
-                            enabled:roomPage.inRoom||modelData.key!=="timer"
+                            enabled:roomPage.canPick(modelData.key)
                             opacity:born*(enabled?1:.4)
                             objectName:modelData.name
                             width:strip.width;height:strip.entryHeight;tight:strip.compact
@@ -794,7 +842,7 @@ Item {
                             selected:roomPage.current===modelData.key||strip.mainKey===modelData.key||(preview.visible&&preview.key===modelData.key)
                             quiet:!stage.open
                             onHoveredChanged:if(hovered)preview.hover(stripEntry);else preview.leave(stripEntry)
-                            count:roomPage.inRoom&&modelData.key==="chat"?(roomPage.viaChannel?voice.info.channelBadge:roomPage.unread):0
+                            count:roomPage.inRoom&&modelData.key==="chat"?roomPage.unread:0
                             barRight:!stage.flip
                             MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.pick(stripEntry.modelData.key)}
                             Accessible.onPressAction:roomPage.pick(modelData.key)
@@ -952,79 +1000,6 @@ Item {
         }
     }
     Component {
-        id:emptyScreen
-        Item {
-            objectName:"emptySeats"
-            // A quiet version of the auditorium, with no interactive seats
-            // or player surface until the user actually joins a room.
-            Canvas {
-                id: auditorium
-                anchors.horizontalCenter: parent.horizontalCenter
-                width:Math.max(0,Math.min(parent.width-24,(parent.height-44)*1.65,800))
-                height:width/1.65
-                y:Math.round((parent.height-height)/2+12)
-                property color tint:B.Theme.screenColor
-                property color base:B.Theme.card
-                property color edge:B.Theme.mix(B.Theme.dim,tint,.44)
-                property bool day:B.Theme.day
-                onTintChanged:requestPaint()
-                onBaseChanged:requestPaint()
-                onEdgeChanged:requestPaint()
-                onDayChanged:requestPaint()
-                onWidthChanged:requestPaint()
-                onHeightChanged:requestPaint()
-                onPaint:{
-                    if(width<32||height<24)return
-                    const c=getContext("2d")
-                    c.reset();c.save();c.scale(width/594,height/360)
-                    c.lineCap="round"
-                    // Reflected light fades to the card surface at the edges.
-                    const glow=c.createRadialGradient(297,61,0,297,61,243)
-                    glow.addColorStop(0,Qt.alpha(tint,day?.13:.18))
-                    glow.addColorStop(.55,Qt.alpha(tint,day?.05:.075))
-                    glow.addColorStop(1,Qt.alpha(tint,0))
-                    c.beginPath();c.moveTo(88,69);c.quadraticCurveTo(297,38,506,69)
-                    c.lineTo(581,322);c.lineTo(13,322);c.closePath()
-                    c.fillStyle=glow;c.fill()
-                    const rim=c.createLinearGradient(88,0,506,0)
-                    for(const stop of [0,.18,.5,.82,1])
-                        rim.addColorStop(stop,Qt.alpha(tint,stop===.5?.9:stop===0||stop===1?.18:.64))
-                    c.strokeStyle=rim;c.lineWidth=3
-                    c.beginPath();c.moveTo(88,69);c.quadraticCurveTo(297,38,506,69);c.stroke()
-                    // Four gently bowed rows, with a narrow centre aisle.
-                    for(let row=0;row<4;row++){
-                        const pitch=34+row*5, count=row<2?5:4
-                        for(let side of [-1,1])for(let i=0;i<count;i++){
-                            const dx=side*(pitch*(i+.94))
-                            const fade=(1-Math.pow(Math.abs(dx)/241,3))*(1-.17*row)
-                            c.save()
-                            c.translate(297+dx,193+row*30+row*row*2-dx*dx*.00052)
-                            c.rotate(-dx*.00104)
-                            c.scale(pitch/40,pitch/40)
-                            c.fillStyle=B.Theme.mix(base,edge,fade*.175)
-                            c.strokeStyle=Qt.alpha(edge,fade*.65)
-                            c.lineWidth=1.35
-                            c.beginPath();c.roundedRect(-15,-10,30,20,5,5);c.fill();c.stroke()
-                            c.beginPath();c.moveTo(-11,6);c.lineTo(11,6)
-                            c.strokeStyle=Qt.alpha(edge,fade*.34);c.stroke()
-                            c.restore()
-                        }
-                    }
-                    c.restore()
-                }
-                B.Txt {
-                    anchors.horizontalCenter:parent.horizontalCenter
-                    y:Math.round(parent.height*.325-height/2)
-                    visible:parent.width>195
-                    text:roomPage.info.connecting?"正在入场":"等待入场"
-                    font.pixelSize:Math.max(13,Math.min(19,Math.round(parent.width*.031)))
-                    font.letterSpacing:2
-                    color:B.Theme.mix(B.Theme.dim,B.Theme.ink,.48)
-                }
-            }
-        }
-    }
-    Component {
         id:connectionPanel
         Flickable {
             id:connectionView;objectName:"roomConnection"
@@ -1103,17 +1078,13 @@ Item {
         id:chatPanel
         Item {
             readonly property bool typing:composer.input.activeFocus
-            B.Messages {id:panelChat;x:12;y:0;width:parent.width-24;height:parent.height-64;entries:roomPage.feed;conversation:roomPage.chatKey}
+            B.Btn {x:parent.width-50;y:-39;symbol:"chatFind";tip:"查找聊天记录";onClicked:composer.showHistory()}
+            B.Messages {id:panelChat;x:12;y:0;width:parent.width-24;height:Math.max(0,composer.y-8);entries:roomPage.feed;conversation:roomPage.chatKey;room:roomPage}
             B.Composer {
                 id:composer
-                Component.onCompleted:input.text=roomPage.chatDraft
-                Connections {
-                    target:composer.input
-                    function onTextEdited(){roomPage.chatDraft=composer.input.text}
-                }
-                channelOnly:roomPage.viaChannel;enabled:!channelOnly||!voice.info.guard
-                x:14;y:parent.height-56;width:parent.width-28
-                placeholder:roomPage.viaChannel?"发送到当前频道…":"发送消息…";targetKey:roomPage.info.online?roomPage.chatKey:""
+                room:roomPage;feed:panelChat
+                x:14;y:parent.height-height-12;width:parent.width-28
+                placeholder:roomPage.info.chatCompatible===false?"请升级旧版成员或服务以启用互动":"发送消息…";targetKey:roomPage.info.online?roomPage.chatKey:""
                 onSubmitted:{roomPage.chatDraft="";panelChat.positionViewAtEnd()}
             }
         }

@@ -117,7 +117,7 @@ Item {
             // A soft radial wash needs very few texels. Move the texture with
             // the trace and repaint it only on a colour or connection change.
             Canvas {
-                id:mist
+                id:mist;opacity:pageWave.opacity/.64;visible:opacity>0
                 width:320;height:160;smooth:true
                 property color leftColor:linked?pageWave.tone:pageWave.warm
                 property color rightColor:pageWave.cool
@@ -128,12 +128,13 @@ Item {
                     xScale:backdrop.width*(mist.linked?1.5:1)/mist.width
                     yScale:backdrop.height/mist.height
                 }
-                onLeftColorChanged:if(backdrop.awake)requestPaint()
-                onRightColorChanged:if(backdrop.awake)requestPaint()
-                onLinkedChanged:if(backdrop.awake)requestPaint()
+                onVisibleChanged:if(visible)requestPaint()
+                onLeftColorChanged:if(backdrop.awake&&visible)requestPaint()
+                onRightColorChanged:if(backdrop.awake&&visible)requestPaint()
+                onLinkedChanged:if(backdrop.awake&&visible)requestPaint()
                 Connections {
                     target:backdrop
-                    function onAwakeChanged(){if(backdrop.awake)mist.requestPaint()}
+                    function onAwakeChanged(){if(backdrop.awake&&mist.visible)mist.requestPaint()}
                 }
                 onPaint:{
                     const ctx=getContext("2d")
@@ -155,10 +156,11 @@ Item {
                 id:pageWave
                 objectName:"voicePageWave";background:true;info:page.stateInfo
                 width:parent.width;height:Math.min(parent.height*.78,Math.min(436,Math.max(242,width*.59)))
-                y:backdrop.mid-height*.5;focusX:backdrop.bias;animate:backdrop.awake
+                y:backdrop.mid-height*.5;focusX:backdrop.bias;animate:backdrop.awake&&(opacity>0||!online||!msgs.visible)
                 layoutGain:Math.min(1,.76*Math.min(backdrop.mid,parent.height-backdrop.mid)/Math.max(1,.37*height))
                 // The channel stays connected when changing between chat and members.
-                opacity:msgs.visible ? .34 : .64
+                opacity:msgs.visible&&online&&elapsed>=1.21?0:.64
+                Behavior on opacity {enabled:pageWave.online;NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}}
             }
         }
         ColumnLayout {
@@ -176,6 +178,7 @@ Item {
                         text:page.here.length+" 人"+(page.stateInfo.jitter>=0?" · 抖动 "+page.stateInfo.jitter+" ms":"")
                     }
                 }
+                B.Btn {visible:page.stateInfo.online&&!page.cards;symbol:"chatFind";tip:"查找聊天记录";onClicked:compose.showHistory()}
                 B.Segmented {
                     objectName:"voiceView"
                     model:["成员","聊天"];currentIndex:page.cards?0:1
@@ -451,10 +454,10 @@ Item {
             }
             B.Messages {id:msgs;objectName:"voiceFeed";visible:page.stateInfo.online&&!page.cards;Layout.fillWidth:true;Layout.fillHeight:true
                 Layout.leftMargin:22;Layout.rightMargin:18;Layout.topMargin:12
-                entries:voice.messages;conversation:page.stateInfo.destination}
+                entries:voice.conversationFeed??voice.messages;conversation:page.stateInfo.destination}
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:B.Theme.line;visible:compose.visible}
             B.Composer {
-                id:compose;visible:page.stateInfo.online&&!page.cards&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
+                id:compose;feed:msgs;visible:page.stateInfo.online&&!page.cards&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 targetKey:page.stateInfo.online?page.stateInfo.destination:""
                 placeholder:"发送到"+page.stateInfo.recipient

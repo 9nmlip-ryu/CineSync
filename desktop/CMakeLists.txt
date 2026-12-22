@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
-project(CineSyncDesktop VERSION 1.4.2 LANGUAGES C CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/version.h")
+file(STRINGS "version.h" version_line REGEX "^#define CINESYNC_VERSION ")
+string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+" host_version "${version_line}")
+project(CineSyncDesktop VERSION ${host_version} LANGUAGES C CXX)
 include(voice_deps.cmake)
 option(CINESYNC_BETA "Enable solo lab" OFF)
 set(CMAKE_CXX_STANDARD 20)
@@ -50,7 +53,7 @@ target_sources(cinesyncObjects PRIVATE updates.cpp voice_speech.cpp)
 target_sources(cinesyncObjects PRIVATE mumble_source.cpp mumble_import.cpp mumble_dialog.cpp)
 target_link_libraries(cinesyncObjects PUBLIC crypt32 bcrypt winmm sapi shell32 ole32 gdi32 uuid mfuuid)
 endif()
-target_sources(cinesyncObjects PRIVATE spatial.cpp embed.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp solo.cpp chat.cpp webplayer.cpp webplayer.h)
+target_sources(cinesyncObjects PRIVATE spatial.cpp embed.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp solo.cpp chat.cpp chat_view.cpp video_chat.cpp webplayer.cpp webplayer.h)
 target_link_libraries(cinesyncObjects PUBLIC Qt6::WebSockets)
 target_sources(cinesyncObjects PRIVATE theme.cpp extension.cpp)
 include(extension.cmake)
@@ -74,7 +77,7 @@ set(shell_ui
     ui/NavRail.qml ui/RailEntry.qml ui/RailWave.qml ui/CardTuck.qml ui/SideStep.qml ui/SourceChips.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Portrait.qml ui/CrewList.qml ui/VoiceBars.qml ui/CardKeys.qml ui/CardBar.qml ui/CardChat.qml ui/SyncBrief.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
     ui/ChannelPicker.qml ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/Spring.qml ui/SwitchBar.qml
-    ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/Composer.qml ui/Split.qml
+    ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/ChannelNotice.qml ui/Composer.qml ui/ChatSearch.qml ui/ReactionStrip.qml ui/VideoChat.qml ui/FloatingMark.qml ui/EmojiGrid.qml ui/ChatPopup.qml ui/ActivityGroup.qml ui/HandlePosition.qml ui/HandleSheet.qml ui/QuickMarks.qml ui/StylePanel.qml ui/VideoPanel.qml ui/InteractionOptions.qml ui/Split.qml
     ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
     ui/Sheet.qml ui/Schedule.qml ui/VoiceStart.qml ui/RoomStart.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
 )
@@ -96,7 +99,7 @@ set_tests_properties(voice-link PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=
 if(WIN32)
   # Optional hardware test. Never attach to an arbitrary running player.
   add_executable(CineSyncWindowTests EXCLUDE_FROM_ALL window_tests.cpp dialogs.cpp)
-  target_link_libraries(CineSyncWindowTests PRIVATE cinesyncObjects Qt6::Test)
+  target_link_libraries(CineSyncWindowTests PRIVATE cinesyncObjects Qt6::Test psapi)
 endif()
 add_executable(CineSyncPreferencesTests preferences_tests.cpp)
 target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test)
@@ -110,6 +113,8 @@ set_tests_properties(home-ticket docked-ticket PROPERTIES ENVIRONMENT "QT_QPA_PL
 add_test(NAME member-cards COMMAND CineSyncPreferencesTests --members)
 add_test(NAME voice-layers COMMAND CineSyncPreferencesTests --voice-layers)
 set_tests_properties(voice-layers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 35)
+add_test(NAME ui-handoff COMMAND CineSyncPreferencesTests --motion --audit)
+set_tests_properties(ui-handoff PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_test(NAME room-motion COMMAND CineSyncPreferencesTests --motion)
 add_test(NAME view-transitions COMMAND CineSyncPreferencesTests --views)
 set_tests_properties(settings-modules home-cards voice-sidebar sync-form member-cards room-motion view-transitions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
@@ -180,6 +185,8 @@ add_executable(CineSyncMumbleTests mumble_tests.cpp)
 target_link_libraries(CineSyncMumbleTests PRIVATE synchronization)
 add_test(NAME mumble-sync COMMAND CineSyncMumbleTests)
 set_tests_properties(mumble-sync PROPERTIES TIMEOUT 90)
+add_test(NAME chat-regression COMMAND CineSyncDesktopTests --chat-regression)
+set_tests_properties(chat-regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 35)
 add_test(NAME native-smoke COMMAND CineSyncNative --smoke)
 set_tests_properties(native-smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 30)
 

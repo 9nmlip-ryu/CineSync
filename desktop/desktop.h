@@ -1,5 +1,6 @@
 #pragma once
 #include "../sdk/deferred_dialog.h"
+#include "version.h"
 #include <QObject>
 #include <QUrl>
 #include <QNetworkAccessManager>
@@ -41,6 +42,8 @@ class Desktop final : public QObject {
 public:
     explicit Desktop(const QString &directory);
     ~Desktop() override;
+    Q_PROPERTY(QString clientVersion READ clientVersion CONSTANT)
+    QString clientVersion()const{return QStringLiteral(CINESYNC_VERSION);}
     double continueAt() const {return lastPosition;}
     QString diagnosis() const {return playerReading;}
     bool betaBuild() const;
@@ -73,6 +76,7 @@ public:
     // Ask the bound PotPlayer to toggle its own fullscreen.
     Q_INVOKABLE void playerFullscreen();
     QVariantMap solo() const;
+    void playbackKey(int code);
     Q_INVOKABLE void soloWatch(bool on);
     Q_INVOKABLE void soloToggle();
     Q_INVOKABLE void soloSeek(double seconds);
@@ -116,6 +120,32 @@ public:
             prefs.setValue("layout/"+key,value);
     }
     Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
+    Q_PROPERTY(QVariantMap interaction READ interaction NOTIFY interactionChanged)
+    QVariantMap interaction()const;
+    Q_INVOKABLE void configureInteraction(QString key,QVariant value);
+    Q_INVOKABLE QVariantMap videoArea()const;
+    Q_INVOKABLE int findChat(bool movie,QString archive,QString text,QString user,QString date,QString film,int limit);
+    Q_INVOKABLE bool removeLocalLine(bool movie,QString id);
+    Q_INVOKABLE QString chatUsage()const;
+    Q_INVOKABLE bool chatUnreadable(bool movie)const;
+    Q_INVOKABLE int pendingDelete(bool movie,QString id,QString archive={});
+    Q_INVOKABLE bool finishDelete(int token,bool undo);
+    Q_INVOKABLE void chatPolicy(QString action,int days=0);
+    Q_INVOKABLE QString lastUpdateCheck()const;
+    Q_SIGNAL void historyReset();
+    Q_SIGNAL void historyOptionsChanged();
+    Q_SIGNAL void updateOptionsChanged();
+    struct PendingDelete {QString path,id;bool movie=false;};
+    QHash<int,PendingDelete> removals;
+    int chatRequest=0,deleteSerial=0,chatGeneration=0;
+    bool changeChatFile(const QString &path,const QString &id,qint64 before=0);
+    void expireHistory(int days);
+    void finishDeletes();
+    Q_INVOKABLE void videoKeys(int mode);
+    Q_INVOKABLE void releaseMovieSurface(QWindow *window);
+    Q_INVOKABLE void videoInput(QWindow *panel,bool editing);
+    Q_PROPERTY(bool interactionConflict MEMBER interactionConflict NOTIFY interactionChanged)
+    bool interactionConflict=false;
     Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge").toBool();}
     Room room;
     WebPlayer web{room};
@@ -136,7 +166,11 @@ signals:
     void showPreferences(int section);
     void embeddingChanged();
     void soloChanged();
+    void interactionChanged();
+    void interactionKey(int key);
+    void foundChat(int request,QVariantMap result);
 private:
+    friend struct SoloChecks;
     DeferredDialog dialog;
     void openRoomMenu(QString op);
     struct Snap {

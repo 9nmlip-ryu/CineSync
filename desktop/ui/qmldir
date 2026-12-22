@@ -1,4 +1,17 @@
 singleton Theme 1.0 Theme.qml
+ChatSearch 1.0 ChatSearch.qml
+ReactionStrip 1.0 ReactionStrip.qml
+VideoChat 1.0 VideoChat.qml
+FloatingMark 1.0 FloatingMark.qml
+EmojiGrid 1.0 EmojiGrid.qml
+ChatPopup 1.0 ChatPopup.qml
+ActivityGroup 1.0 ActivityGroup.qml
+HandlePosition 1.0 HandlePosition.qml
+HandleSheet 1.0 HandleSheet.qml
+QuickMarks 1.0 QuickMarks.qml
+StylePanel 1.0 StylePanel.qml
+VideoPanel 1.0 VideoPanel.qml
+InteractionOptions 1.0 InteractionOptions.qml
 NavRail 1.0 NavRail.qml
 RailWave 1.0 RailWave.qml
 CardTuck 1.0 CardTuck.qml
@@ -32,6 +45,7 @@ Card 1.0 Card.qml
 Combo 1.0 Combo.qml
 ActionMenu 1.0 ActionMenu.qml
 Messages 1.0 Messages.qml
+ChannelNotice 1.0 ChannelNotice.qml
 StableRows 1.0 StableRows.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml

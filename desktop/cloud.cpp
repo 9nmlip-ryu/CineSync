@@ -50,7 +50,7 @@ void Room::cloud(const QString &name,const QString &server,const QString &invite
 void Room::connectCloud(){
     auto id=link.section('#',1).section('.',0,0),secret=link.section('.',-1);
     QUrl url(originUrl+"/ws/"+id);url.setScheme(url.scheme()=="https"?"wss":"ws");
-    QUrlQuery q;q.addQueryItem("pc","1");q.addQueryItem("n",nickname);
+    QUrlQuery q;q.addQueryItem("pc","1");q.addQueryItem("chatV1","1");q.addQueryItem("n",nickname);
     q.addQueryItem("tz",QString::number(QDateTime::currentDateTime().offsetFromUtc()/60));
     url.setQuery(q);
     QWebSocketHandshakeOptions options;options.setSubprotocols({"cinesync",secret,token});
@@ -86,7 +86,8 @@ void Room::toCloud(QJsonObject o){
             o["seq"]=snapshot["seq"];o["rev"]=snapshot["revision"];o["pageId"]=current;
             o["action"]=o["reason"].toString();
         }
-        o["rate"]=1;
+        const double rate=o["rate"].toDouble(1.);
+        o["rate"]=browser&&qIsFinite(rate)&&rate>=.25&&rate<=4.?rate:1.;
     }else if(t=="control")o["all"]=o["mode"]=="all";
     else if(t=="hold")o["rev"]=snapshot["revision"];
     else if(t=="page"){
@@ -101,13 +102,14 @@ void Room::fromCloud(QJsonObject o){
     auto t=o["t"].toString();
     if(t=="error")return stop(o["text"].toString().left(150));
     if(t=="welcome"&&!welcomed){
+        chatService=o["chatV1"].toBool();
         uid=o["id"].toString();
         if(uid.isEmpty())return stop("服务器未返回身份");
         welcomed=true;write({{"t","profile"},{"src","PotPlayer"},{"offset",0},{"offset_on",false}});return;
     }
     if(!welcomed)return;
     if(t=="room"){
-        auto previous=snapshot;snapshot=o;attempts=0;
+        auto previous=snapshot;snapshot=o;attempts=0;joinedBefore=true;
         QJsonArray roster;QJsonObject hold;
         for(auto v:o["members"].toArray()){
             auto m=v.toObject();m["uid"]=m["id"].toString();m["requesting"]=m["request"].toBool();

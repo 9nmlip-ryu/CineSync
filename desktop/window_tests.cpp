@@ -9,10 +9,13 @@
 #include <QVBoxLayout>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QPainter>
 #include <windows.h>
+#include <psapi.h>
 
 extern void setupDialogs(QApplication &);
 
@@ -33,6 +36,293 @@ public:
     }
 };
 #define REQUIRE(x) do {if(!(x)){qWarning()<<"FAIL"<<__LINE__<<#x;return 1;}}while(false)
+struct SoloChecks {
+    // The harness owns the process and verifies both its PID and film before binding.
+    static int run(Desktop &desk,QQuickWindow *win,HWND h,const QFileInfo &video){
+        desk.room.discoverPlayers=false;
+        desk.preference("embedIdle",true);
+        REQUIRE(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+        QTest::qWait(350);
+        REQUIRE(!desk.room.online()&&desk.alone.on);
+        desk.watching={quintptr(h),video.absoluteFilePath()};
+        ++*desk.playbackEpoch;
+        emit desk.serviceEvent("media.opened",{});
+        REQUIRE(QTest::qWaitFor([&]{return desk.solo()["ready"].toBool();},3500));
+        REQUIRE(QTest::qWaitFor([&]{return desk.embedding()["shown"].toBool();},3500));
+        auto query=[&](unsigned op){
+            DWORD_PTR result=0;
+            if(!SendMessageTimeoutW(h,WM_USER,op,0,SMTO_ABORTIFHUNG,500,&result))return -1;
+            return int(result);
+        };
+        if(query(0x5006)==1)desk.soloToggle();
+        REQUIRE(QTest::qWaitFor([&]{return query(0x5006)==2;},2400));
+        qInfo()<<"before seek"<<desk.solo()<<query(0x5004);
+        desk.soloSeek(4);desk.soloToggle();QTest::qWait(550);
+        qInfo()<<"after seek"<<desk.solo()<<query(0x5004)<<query(0x5006);
+        REQUIRE(QTest::qWaitFor([&]{return query(0x5006)==1&&qAbs(query(0x5004)-4000)<750;},2500));
+        win->requestActivate();QTest::qWait(150);
+        for(int attempt=0;attempt<4;attempt++){
+        if(attempt)QTest::qWait(460);
+        QTest::keyClick(win,Qt::Key_Right);
+        REQUIRE(QTest::qWaitFor([&]{return qAbs(query(0x5004)-14000)<900;},2500));
+        qInfo()<<"Right observed"<<desk.solo()<<query(0x5004);
+        QTest::keyClick(win,Qt::Key_Left);
+        qInfo()<<"Left requested"<<desk.solo()<<query(0x5004);
+        const bool back=QTest::qWaitFor([&]{return qAbs(query(0x5004)-4000)<900;},2500);
+        qInfo()<<"Left observed"<<desk.solo()<<query(0x5004);
+        REQUIRE(back);
+        }
+        desk.soloVolume(0);
+        REQUIRE(QTest::qWaitFor([&]{return query(0x5000)==0;},2000));
+        QTest::keyClick(win,Qt::Key_Space);
+        REQUIRE(QTest::qWaitFor([&]{return query(0x5006)==2;},2200));
+        qInfo()<<"SOLO CHECK seek + pause, arrows, volume, space and native frame OK";
+        return 0;
+    }
+};
+// Only the test-created player and the three Qt windows are recorded. This
+// runs on a noninteractive desktop and never moves the workstation cursor.
+static int checkHud(Desktop &desk,QQuickWindow *win,HWND pot,QObject *hud){
+    const auto thread=GetWindowThreadProcessId(pot,nullptr);
+    const auto me=GetCurrentThreadId();
+    const bool attach=!GetForegroundWindow()&&AttachThreadInput(me,thread,TRUE);
+    auto release=qScopeGuard([&]{if(attach)AttachThreadInput(me,thread,FALSE);});
+    auto poll=hud->findChild<QObject*>("overlayPoll");REQUIRE(poll);
+    auto find=[](QString name)->QQuickWindow*{
+        for(auto w:QGuiApplication::allWindows())if(w->objectName()==name)return qobject_cast<QQuickWindow*>(w);
+        return nullptr;
+    };
+    const auto main=reinterpret_cast<HWND>(win->winId());
+    auto page=hud->property("page").value<QObject*>();REQUIRE(page);
+    int frames=0;
+    auto folder=QString("../evidence-design/playback-%1").arg(win->devicePixelRatio());
+    QDir().mkpath(folder);
+    for(int state=0;state<4;++state){
+        if(state==2){
+            desk.playerFullscreen();QTest::qWait(1300);
+            REQUIRE(QMetaObject::invokeMethod(page,"toggleEmbed"));
+            QTest::qWait(800);
+        }else if(state%2){
+            desk.playerFullscreen();QTest::qWait(1400);
+        }
+        if(attach)SetActiveWindow(state?pot:main);
+        QTest::qWait(260);
+        auto a=desk.videoArea();
+        qInfo()<<"WATCH"<<state<<desk.embedding()<<a<<"local pot"<<(GetActiveWindow()==pot);
+        REQUIRE(a["w"].toInt()&&a["full"].toBool()==bool(state%2));
+        REQUIRE(a["embedded"].toBool()==(state<2));
+        REQUIRE(hud->property("usable").toBool());
+        poll->setProperty("running",false);
+        const int w=a["w"].toInt(),h=a["h"].toInt();
+        if(state%2){
+            for(auto level:{.15,.80}){
+                desk.configureInteraction("level",level);
+                REQUIRE(QMetaObject::invokeMethod(hud,"openPanel",Q_ARG(QVariant,false)));
+                QTest::qWait(300);
+                auto knob=find("movieHandle"),panel=find("moviePanel");
+                REQUIRE(knob&&panel&&panel->isVisible());
+                const int origin=a["y"].toInt();
+                for(auto part:{knob,panel}){
+                    REQUIRE(part->y()>=origin+a["top"].toInt());
+                    REQUIRE(part->y()+part->height()<=origin+h-a["bottom"].toInt());
+                }
+                REQUIRE(QMetaObject::invokeMethod(hud,"closePanel",Q_ARG(QVariant,true)));
+            }
+            qInfo()<<"Both extreme heights inside fullscreen safety insets";
+        }
+        QPoint at(a["x"].toInt(),a["y"].toInt());
+        auto point=[&](int x,int y){return QMetaObject::invokeMethod(hud,"sample",Q_ARG(QVariant,x),Q_ARG(QVariant,y),Q_ARG(QVariant,false));};
+        QImage background;
+        RECT box{};
+        auto playerFrame=[&]{
+            if(!GetWindowRect(pot,&box)||win->devicePixelRatio()>=1.1)return;
+            auto dc=GetDC(pot);auto mem=CreateCompatibleDC(dc);
+            auto bmp=CreateCompatibleBitmap(dc,box.right-box.left,box.bottom-box.top);
+            auto old=SelectObject(mem,bmp);
+            if(PrintWindow(pot,mem,2))background=QImage::fromHBITMAP(bmp);
+            SelectObject(mem,old);DeleteObject(bmp);DeleteDC(mem);ReleaseDC(pot,dc);
+        };
+        playerFrame();
+        auto capture=[&](int delay){
+            QElapsedTimer t;t.start();
+            do{
+                QElapsedTimer frame;frame.start();
+                QTest::qWait(12);
+                if(win->devicePixelRatio()<1.1){
+                    // Sample only the bound film. Do not capture the monitor
+                    // or any unrelated application, even on the test desktop.
+                    if(frames%3==1)playerFrame();
+                    QImage image(960,540,QImage::Format_RGB32);image.fill(QColor(20,25,35));
+                    QPainter painter(&image);
+                    const double r=qMin(960./w,540./h);
+                    painter.translate((960-r*w)/2,(540-r*h)/2);painter.scale(r,r);
+                    painter.setClipRect(0,0,w,h);
+                    painter.drawImage(QPoint(box.left,box.top)-at,background);
+                    for(auto name:{"moviePaint","movieHandle","moviePanel"}){
+                        auto wrap=find(name);
+                        if(wrap&&wrap->isVisible())painter.drawImage(wrap->position()-at,wrap->grabWindow());
+                    }
+                    painter.resetTransform();painter.setClipping(false);
+                    painter.setPen(Qt::white);painter.drawText(12,22,QStringList{"Embedded","Embedded fullscreen","Detached","Detached fullscreen"}[state]);
+                    painter.end();
+                    image.save(folder+QString("/%1.jpg").arg(frames++,5,10,QChar('0')),"JPG",87);
+                }
+                QTest::qWait(qMax(1,83-int(frame.elapsed())));
+            }while(t.elapsed()<delay);
+            QTest::qWait(28);
+        };
+        if(state==0){
+            REQUIRE(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,QVariant())));
+            QTest::qWait(200);
+            auto layers=[&](QString text,int author,bool emoji){
+                emit desk.room.playbackMessage(text,QString("P%1").arg(author),emoji,QString::number(author),author==1);
+            };
+            for(int i=0;i<20;i++)layers(i%2?"这是一条较长的弹幕 · "+QString::number(i):QString::number(i),i+1,false);
+            for(int i=1;i<=4;i++)layers("🍿",i,true);
+            capture(140);
+            qInfo()<<"Burst"<<hud->property("tracks")<<hud->property("count")<<hud->property("waiting").value<QJSValue>().property("length").toInt();
+            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+4);
+            layers("🍿",1,true);layers("🍿",1,true);
+            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+6);
+            REQUIRE(hud->property("waiting").value<QJSValue>().property("length").toInt()==12);
+            capture(1100);
+            REQUIRE(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,true)));
+            QTest::qWait(190);
+            for(int i=0;i<4;i++)layers(QStringList{"😂","🍅","👏","🍿"}[i],i+1,true);
+            capture(1350);
+            REQUIRE(hud->property("count").toInt()>=4);
+            REQUIRE(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,QVariant())));
+            QTest::qWait(120);
+        }
+        // Cross the sensor faster than its dwell time.
+        REQUIRE(point(40,h/2));QTest::qWait(35);REQUIRE(point(w/2,h/2));QTest::qWait(135);
+        REQUIRE(!hud->property("opened").toBool()&&!hud->property("button").toBool());
+        for(int side=0;side<2;++side)for(double v:{.26,.5,.70}){
+            desk.configureInteraction("right",bool(side));desk.configureInteraction("level",v);
+            qInfo()<<"Anchor"<<state<<side<<v<<hud->property("opened");
+            const int x=side?w-40:40,y=qRound(h*v);
+            REQUIRE(point(w/2,h/2));QTest::qWait(30);
+            REQUIRE(point(x,y));QTest::qWait(180);
+            REQUIRE(!hud->property("opened").toBool());
+            REQUIRE(QTest::qWaitFor([&]{return find("movieHandle")&&find("movieHandle")->isVisible();},250));
+            auto knob=find("movieHandle");
+            REQUIRE((GetWindowLongPtrW(HWND(knob->winId()),GWL_EXSTYLE)&WS_EX_NOACTIVATE)!=0);
+            if(v!=.5)QTest::mouseClick(knob,Qt::LeftButton,{},QPoint(20,20));
+            capture(v==.5?620:240);
+            auto panel=find("moviePanel");REQUIRE(QTest::qWaitFor([&]{return panel&&panel->isVisible();},400));
+            REQUIRE(hud->property("opened").toBool());
+            REQUIRE(panel->x()>=at.x()&&panel->x()+panel->width()<=at.x()+w);
+            REQUIRE(panel->y()>=at.y()+a["top"].toInt());
+            REQUIRE(panel->y()+panel->height()<=at.y()+h-a["bottom"].toInt());
+            if(!side&&v==.5&&state==0){
+                auto before=desk.room.messages().size();
+                REQUIRE(QMetaObject::invokeMethod(panel,"key",Q_ARG(QVariant,1)));
+                capture(350);
+                REQUIRE(QMetaObject::invokeMethod(panel,"key",Q_ARG(QVariant,1)));
+                capture(380);REQUIRE(hud->property("opened").toBool());
+                REQUIRE(QMetaObject::invokeMethod(panel,"change",Q_ARG(QVariant,1)));capture(480);
+                REQUIRE(QMetaObject::invokeMethod(panel,"change",Q_ARG(QVariant,2)));capture(460);
+                REQUIRE(QMetaObject::invokeMethod(panel,"change",Q_ARG(QVariant,0)));capture(300);
+                auto input=panel->findChild<QQuickItem*>("panelInput");REQUIRE(input);
+                QTest::mouseClick(panel,Qt::LeftButton,{},input->mapToScene(QPointF(50,16)).toPoint());
+                QTest::qWait(180);
+                qInfo()<<"Panel input focus"<<panel->isActive()<<input->hasActiveFocus()<<panel->property("editing");
+                REQUIRE(input->hasActiveFocus()&&panel->property("editing").toBool());
+                REQUIRE(input->setProperty("text","HUD message"));
+                QTest::keyClick(panel,Qt::Key_Return);
+                QTest::keyClick(panel,Qt::Key_Return);
+                capture(650);
+                qInfo()<<"Panel send"<<before<<desk.room.messages().size()<<hud->property("opened")<<panel->property("draft");
+                REQUIRE(desk.room.messages().size()==before+1&&!hud->property("opened").toBool());
+                REQUIRE(!desk.embedding()["fullscreen"].toBool());
+                qInfo()<<"Panel subpages, repeat emoji and double Enter OK";
+            }
+            REQUIRE(QMetaObject::invokeMethod(hud,"closePanel",Q_ARG(QVariant,false)));
+            capture(140);QTest::qWait(410);
+        }
+        REQUIRE(point(w-40,qRound(h*.7)));QTest::qWait(210);
+        REQUIRE(QTest::qWaitFor([&]{return find("movieHandle")&&find("movieHandle")->isVisible();},250));
+        auto knob=find("movieHandle");
+        QTest::mousePress(knob,Qt::LeftButton,{},QPoint(20,20));
+        QTest::mouseMove(knob,QPoint(20-w/2-8,20-qRound(.2*h)));capture(200);
+        QTest::mouseRelease(knob,Qt::LeftButton,{},QPoint(20,20));capture(280);
+        qInfo()<<"Drag"<<state<<desk.interaction()["right"]<<desk.interaction()["level"];
+        REQUIRE(!desk.interaction()["right"].toBool()&&!hud->property("opened").toBool());
+        REQUIRE(qAbs(desk.interaction()["level"].toDouble()-.5)<.01);
+        poll->setProperty("running",true);
+    }
+    PostMessageW(pot,WM_COMMAND,10013,0);QTest::qWait(1400);
+    if(attach)SetActiveWindow(main);
+    REQUIRE(QMetaObject::invokeMethod(page,"toggleEmbed"));QTest::qWait(1100);
+    qInfo()<<"Re-embed"<<desk.embedding()<<page->property("embedded");
+    qInfo()<<"OVERLAY 24 anchors + drag OK, frames"<<frames;
+    REQUIRE(desk.embedding()["shown"].toBool());
+    REQUIRE(QMetaObject::invokeMethod(page,"setPanel",Q_ARG(QVariant,QString("talk"))));
+    QTest::qWait(850);
+    auto findItem=[&](QString name)->QQuickItem*{
+        std::function<QQuickItem*(QQuickItem*)> scan=[&](QQuickItem *v)->QQuickItem*{
+            if(!v->isVisible())return nullptr;
+            if(v->objectName()==name)return v;
+            for(auto i:v->childItems())if(auto r=scan(i))return r;
+            return nullptr;
+        };
+        return scan(win->contentItem());
+    };
+    auto entry=findItem("movieMessage");
+    REQUIRE(entry);
+    auto script=[](QObject *obj,const QString &code){
+        QQmlExpression e(qmlContext(obj),obj,code);
+        auto result=e.evaluate();
+        if(e.hasError())qWarning()<<e.error();
+        return result;
+    };
+    auto feed=script(entry,"box.feed").value<QObject*>();REQUIRE(feed);
+    auto root=feed->findChild<QQuickItem*>("lineActions");REQUIRE(root);
+    auto bubble=findItem("messageBubble");REQUIRE(bubble);
+    const auto clip=desk.videoArea();
+    auto stillShowing=[&](){
+        QTest::qWait(320);
+        auto a=desk.videoArea();
+        return desk.embedding()["shown"].toBool()&&a["w"].toInt()>0&&a["w"]==clip["w"];
+    };
+    QTest::mouseClick(win,Qt::RightButton,{},bubble->mapToScene(QPointF(bubble->width()/2,12)).toPoint());
+    REQUIRE(stillShowing()&&script(root,"menu.visible").toBool());
+    script(root,"menu.close()");
+    script(entry,"ordinary.present(box.width,box.feed.height)");
+    REQUIRE(stillShowing()&&script(entry,"ordinary.visible").toBool());
+    script(entry,"ordinary.close();box.showHistory()");
+    REQUIRE(stillShowing()&&script(root,"search.visible").toBool());
+    auto query=findItem("historyQuery");REQUIRE(query);
+    script(query,"filters.type=1;filters.present(search.width/2,68)");
+    REQUIRE(stillShowing()&&script(query,"filters.visible").toBool());
+    qInfo()<<"Embedded popup crop stable"<<clip["w"]<<clip["h"]<<"chat width"<<feed->property("width");
+    script(root,"search.reset()");
+    REQUIRE(QMetaObject::invokeMethod(page,"setPanel",Q_ARG(QVariant,QString())));
+    QTest::qWait(800);
+    auto original=win->geometry();
+    for(auto screen:QGuiApplication::screens()){
+        auto available=screen->availableGeometry();
+        if(screen!=win->screen()){
+            win->setGeometry(QRect(available.topLeft()+QPoint(25,25),QSize(950,630).boundedTo(available.size())));
+            QTest::qWait(1300);
+        }
+        auto a=desk.videoArea();
+        qInfo()<<"Display"<<available<<"scale"<<win->devicePixelRatio()<<"HUD"<<a;
+        REQUIRE(win->screen()==screen&&a["w"].toInt()>0);
+        REQUIRE(QMetaObject::invokeMethod(hud,"openPanel",Q_ARG(QVariant,false)));
+        QTest::qWait(360);
+        auto knob=find("movieHandle");
+        REQUIRE(knob&&knob->isVisible());
+        REQUIRE(qAbs(knob->x()+20-a["x"].toInt()-40)<=2);
+        REQUIRE(qAbs(knob->y()+20-a["y"].toInt()-a["h"].toInt()/2)<=2);
+        REQUIRE(QMetaObject::invokeMethod(hud,"closePanel",Q_ARG(QVariant,true)));
+    }
+    win->setGeometry(original);
+    QTest::qWait(1300);
+    return 0;
+
+}
+
 // The compact fixture below tests native operations. Exercise the real shell
 // separately so its page translation and sync strip participate in layout.
 static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
@@ -48,8 +338,12 @@ static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
     engine.load(QUrl("qrc:/Main.qml"));REQUIRE(!engine.rootObjects().isEmpty());
     auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());REQUIRE(win);
     desk.shell(win);win->setGeometry(60,50,1180,810);win->show();
+    if(qEnvironmentVariableIsSet("CINESYNC_SOLO_TEST")){
+        REQUIRE(SoloChecks::run(desk,win,h,video)==0);
+    }
     desk.room.host("Test","127.0.0.1",0);
     REQUIRE(QTest::qWaitFor([&]{return desk.room.online();},2500));
+    REQUIRE(!desk.solo()["ready"].toBool());
     DWORD owner=0;GetWindowThreadProcessId(h,&owner);REQUIRE(owner==pid);
     desk.room.opened(desk.room.beginOpen(),{{"path",video.absoluteFilePath()},{"bytes",video.size()}},quintptr(h),false);
     desk.preference("embedPlayer",true);
@@ -64,6 +358,63 @@ static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
     };
     REQUIRE(QTest::qWaitFor([&]{return desk.embedding()["shown"].toBool()&&picture->isVisible();},2400));
     QTest::qWait(350);
+    if(qEnvironmentVariableIsSet("CINESYNC_SOLO_TEST")){
+        SetActiveWindow(reinterpret_cast<HWND>(win->winId()));
+        QTest::qWait(250);
+        qInfo()<<"Foreground"<<bool(GetForegroundWindow())<<"local active"<<bool(GetActiveWindow())<<"main"<<(GetActiveWindow()==reinterpret_cast<HWND>(win->winId()));
+        auto layer=win->findChild<QObject*>("videoChatOverlay");
+        qInfo()<<"Native interaction test"<<desk.room.timeline()<<desk.room.interactionReady()<<bool(layer)<<desk.videoArea();
+        REQUIRE(QTest::qWaitFor([&]{return win->findChild<QObject*>("videoChatOverlay")!=nullptr;},2800));
+        auto hud=win->findChild<QObject*>("videoChatOverlay");
+        qInfo()<<"Video area and readiness"<<desk.videoArea()<<hud->property("usable");
+        if(desk.room.timeline()["playing"].toBool())desk.room.toggle();
+        REQUIRE(QTest::qWaitFor([&]{return desk.room.timeline()["ready"].toBool()&&!desk.room.timeline()["playing"].toBool();},2300));
+        REQUIRE(desk.room.sendLine("local fixture"));
+        REQUIRE(QTest::qWaitFor([&]{return desk.room.messages().size()==1;},2000));
+        REQUIRE(hud->property("usable").toBool());
+        REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==1;},1200));
+        if(hud->property("usable").toBool()){
+            for(int i=0;i<3;++i){REQUIRE(desk.room.interact("🍿"));QTest::qWait(100);}
+            REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==4;},1200));
+            QTest::qWait(300);
+            REQUIRE(!desk.room.timeline()["playing"].toBool());
+            qInfo()<<"Paused: one scrolling message and three independent emoji"<<hud->property("count");
+            for(auto top:QGuiApplication::topLevelWindows()){
+                auto item=qobject_cast<QQuickWindow*>(top);
+                if(item&&item->isVisible()&&item->flags().testFlag(Qt::WindowTransparentForInput)){
+                    REQUIRE(item->flags().testFlag(Qt::WindowDoesNotAcceptFocus));
+                    item->grabWindow().save("interaction-"+QString::number(win->devicePixelRatio())+".png");
+                    qInfo()<<"Overlay click-through, focus and size"<<item->geometry();
+                }
+            }
+        }
+        desk.room.toggle();
+        REQUIRE(QTest::qWaitFor([&]{return desk.room.timeline()["playing"].toBool();},2300));
+        REQUIRE(hud->property("count").toInt()==4);
+        if(qEnvironmentVariableIsSet("CINESYNC_HUD_RUN"))REQUIRE(checkHud(desk,win,h,hud)==0);
+        const auto historyCount=desk.room.messages().size();
+        auto sampleCpu=[&](QString tag){
+            auto seconds=[]{
+                FILETIME a,b,c,d;
+                GetProcessTimes(GetCurrentProcess(),&a,&b,&c,&d);
+                auto t=[](FILETIME v){return (v.dwHighDateTime*4294967296.+v.dwLowDateTime)/1e7;};
+                return t(c)+t(d);
+            };
+            QTest::qWait(700);
+            const double begin=seconds();QElapsedTimer elapsed;elapsed.start();
+            QTest::qWait(4000);
+            PROCESS_MEMORY_COUNTERS used{};
+            GetProcessMemoryInfo(GetCurrentProcess(),&used,sizeof used);
+            qInfo()<<"Bench"<<tag<<"single core %"<<100000.*(seconds()-begin)/elapsed.elapsed()<<"working set MiB"<<used.WorkingSetSize/1048576.;
+        };
+        if(qEnvironmentVariableIsSet("CINESYNC_HUD_RUN"))sampleCpu("idle on");
+        desk.configureInteraction("danmaku",false);desk.configureInteraction("emoji",false);
+        if(qEnvironmentVariableIsSet("CINESYNC_HUD_RUN"))sampleCpu("idle off");
+        REQUIRE(QTest::qWaitFor([&]{return !win->findChild<QObject*>("videoChatOverlay");},1600));
+        REQUIRE(desk.room.messages().size()==historyCount);
+        desk.configureInteraction("danmaku",true);desk.configureInteraction("emoji",true);
+        QTest::qWait(240);
+    }
     const auto crop=nativeCrop();
     const auto pos=picture->mapToScene(QPointF());
     REQUIRE(!crop.isEmpty());
@@ -241,6 +592,7 @@ ApplicationWindow {
     property string nickname:"test"
     property int mode:2
     property bool settingsShown:false
+    property bool compact:false
     property bool previewChat:false
     property bool theater:false
     property real roomTime:0

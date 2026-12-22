@@ -21,6 +21,15 @@ double Desktop::soloPosition() const {
     if(alone.state.playing&&alone.state.sampled>0)at+=qBound(qint64(0),monotonic()-alone.state.sampled,qint64(3*pollMs))/1000.;
     return qBound(0.,at,alone.state.duration>0?alone.state.duration:1e7);
 }
+void Desktop::playbackKey(int code){
+    if(code<0||code>2)return;
+    const auto offset=code==1?-10.:10.;
+    if(room.online()){
+        if(!code)room.toggle();else room.seek(room.timeline()["position"].toDouble()+offset);
+    }else if(alone.on&&alone.state.valid&&watching.window&&watching.path==alone.path&&opening.isEmpty()){
+        if(!code)soloToggle();else soloSeek(soloPosition()+offset);
+    }
+}
 void Desktop::soloWatch(bool on){
     if(alone.on==on)return;
     alone.on=on;
@@ -31,7 +40,14 @@ void Desktop::soloWatch(bool on){
         connect(&alone.poll,&QFutureWatcher<Transport>::finished,this,&Desktop::soloRead);
     }
     if(on){alone.timer->start();soloRun();}
-    else{alone.timer->stop();soloClear();}
+    else{
+        alone.timer->stop();
+        // exchangePlayer checks this generation before each native operation.
+        // Never invalidate a newer film that is already being opened.
+        if(alone.poll.isRunning()&&alone.reading==playbackEpoch->load()&&opening.isEmpty())
+            ++*playbackEpoch;
+        soloClear();
+    }
 }
 void Desktop::soloClear(){
     alone.next={};alone.volume=-1;alone.failures=0;
@@ -44,6 +60,10 @@ void Desktop::soloRun(){
     if(room.online()||!watching.window||!opening.isEmpty()){soloClear();return;}
     auto command=alone.next;
     alone.next={};
+    // PotPlayer accepts a seek before the first new frame is visible. A timer
+    // tick in that interval would replace the next relative seek’s base with
+    // the previous frame. Give each command a full poll interval to settle.
+    if(command.active&&alone.timer)alone.timer->start();
     command.localVolume=alone.volume;alone.volume=-1;
     alone.reading=playbackEpoch->load();
     alone.poll.setFuture(QtConcurrent::run(exchangePlayer,watching,command,playbackEpoch,alone.reading));
@@ -65,10 +85,12 @@ void Desktop::soloRead(){
 }
 void Desktop::soloSend(bool playing,double position,bool toggle){
     if(room.online()||!alone.state.valid)return;
+    // A toggle after a queued seek must retain the requested position.
+    const bool seeking=alone.next.active&&alone.next.intent==PotIntent::Position;
     alone.next={};
     alone.next.active=true;alone.next.playing=playing;alone.next.position=position;
     alone.next.issued=monotonic();
-    if(toggle){
+    if(toggle&&!seeking){
         // Pausing and resuming stays where the player is, however old the last reading.
         alone.next.intent=PotIntent::Toggle;alone.next.tolerance=1e9;
     }

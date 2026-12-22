@@ -31,11 +31,14 @@ struct ScanResult {
     QStringList directories;
     QVariantList raw;
     int retained=0;
+    QStringList offline;
 };
 ScanResult indexMovies(const QString &database, const QStringList &roots,
                        const std::shared_ptr<std::atomic_bool> &stop);
 ScanResult indexChanged(const QString &database,const QStringList &roots,const std::shared_ptr<std::atomic_bool> &stop,
                         const QStringList &changes,const QVariantList &raw,const QStringList &dirs);
+ScanResult scanProgress(const QString &database,const QStringList &roots,const std::shared_ptr<std::atomic_bool> &stop,
+                        const QStringList &changes,const QVariantList &raw,const QStringList &dirs,const std::shared_ptr<std::atomic_int> &progress);
 ScanResult scanForImport(const QString &source,bool recursive,const std::shared_ptr<std::atomic_bool> &stop);
 class Tracker;
 class Captions;
@@ -257,6 +260,7 @@ private:
     QString note, category="全部影片", query, taskQuery;
     QVariantList library,visible,homeCatalogue;
     QFutureWatcher<ScanResult> watcher;
+    QTimer progressTick;
     QVariantMap opening;
     // Bind positions to the row selected at open time, never to a later
     // occupant of the same filesystem path.
@@ -294,7 +298,8 @@ private:
     void render();
     void filmMenu(int id,QString scope="version",QString group={});
     void play(QVariantMap item,bool announce=false,bool automatic=false);
-    void publishCatalogue();
+    bool hasDownloadSpace(int id,qint64 total)const;
+    void updatePlaybackRows(const QString &path);
     void loadJobs();
     void addJob(bool magnet,QString source={},QString title={},QString episodeKey={},QString fallbackMagnet={},int searchTicket=-1);
     bool setMediaRoot(const QString &path, const QString &watch);

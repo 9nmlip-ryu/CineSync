@@ -24,7 +24,8 @@ public:
     void record(const QVariantMap &row,double position,double duration,bool done);
     void clearLog();
     // Opening episode N marks N-1 as watched when 70% of it was seen (skipped credits).
-    void opened(const QVariantMap &row);
+    void invalidateIndex(){indexValid=false;}
+    bool opened(const QVariantMap &row);
     // Web events record a viewing, never automatic completion.
     bool webDone(int id,int order,QString source={})const;
     void recordWeb(int id,int season,int episode,bool manual=true,QString source={});
@@ -77,5 +78,8 @@ private:
     void lookup(const QVariantMap &s,QString source);
     void resolve(const QVariantMap &s,QStringList order,bool hadError=false);
     void finish(const QVariantMap &s,bool ok,bool network);
-    void bump(){++serial;lastBump=QDateTime::currentSecsSinceEpoch();emit changed();}
+    mutable QHash<QString,QVariantMap> cachedIndex;
+    mutable bool indexValid=false;
+    QHash<QString,QVariantMap> episodeIndex()const;
+    void bump(){invalidateIndex();++serial;lastBump=QDateTime::currentSecsSinceEpoch();emit changed();}
 };

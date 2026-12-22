@@ -115,6 +115,10 @@ void Library::refreshPictures(){
             }
         }
         auto &current=representatives[key];
+        if(!current.isEmpty()&&current.value("offline").toBool()!=r.value("offline").toBool()){
+            if(!r.value("offline").toBool())current=r;
+            continue;
+        }
         if(current.isEmpty()||r["ep"].toString()<current["ep"].toString()||
             (r["ep"]==current["ep"]&&r["bytes"].toLongLong()>current["bytes"].toLongLong()))current=r;
     }
@@ -163,6 +167,7 @@ void Library::refreshPictures(){
             if(!url.isEmpty())entry[kind]=url;
         }
         pictures[key]=entry;
+        if(r.value("offline").toBool())continue;
         if(!entry.contains("thumb")&&!entry.contains("banner")&&r["bytes"].toLongLong()>1024&&!lookedUp.contains("thumb/"+key)&&count++<120){
             lookedUp<<"thumb/"+key;
             auto w=new QFutureWatcher<QByteArray>(this);
@@ -195,7 +200,13 @@ void Library::artMenu(const QString &key,int id){
     menu.addAction("选择透明标题 Logo…")->setData("logo");
     auto bg=menu.addAction("在 Bangumi 查找封面…");bg->setVisible(installed("art"));
     auto tm=menu.addAction("在 TMDB 查找海报、横幅和 Logo…");tm->setVisible(installed("art"));
+    const QString dir=home+"/art/"+pathKey(key)+"/";
+    const QStringList types{"poster","banner","logo"};
     auto reset=menu.addAction("恢复自动图片");
+    auto undo=menu.addAction("撤销恢复自动图片");
+    bool backed=false;
+    for(const auto &type:types)backed|=QFileInfo::exists(dir+type+"-user.undo");
+    undo->setVisible(backed);
     auto a=menu.exec(QCursor::pos());if(!a)return;
     if(a==rename){
         auto field="work/"+pathKey(key)+"/displayName";bool accepted=false;
@@ -207,9 +218,23 @@ void Library::artMenu(const QString &key,int id){
         }
         return;
     }
-    if(a==reset){
-        for(QString type:{"poster","banner","logo"})QFile::remove(home+"/art/"+pathKey(key)+"/"+type+"-user.png");
-        refreshPictures();return;
+    if(a==reset||a==undo){
+        bool failed=false,changed=false;
+        for(const auto &type:types){
+            const auto image=dir+type+"-user.png",backup=dir+type+"-user.undo";
+            if(a==undo){
+                if(!QFileInfo::exists(backup))continue;
+                if(QFileInfo::exists(image)||!QFile::rename(backup,image))failed=true;
+                else changed=true;
+            }else if(QFileInfo::exists(image)){
+                if(QFileInfo::exists(backup)&&!QFile::remove(backup)){failed=true;continue;}
+                if(!QFile::rename(image,backup))failed=true;else changed=true;
+            }
+        }
+        if(changed)refreshPictures();
+        if(failed)notify("部分图片未能切换，已保留现有图片");
+        else if(changed&&a==reset)notify("已恢复自动图片，可在图片菜单中撤销");
+        return;
     }
     if(a==bg||a==tm){
         if(a==tm&&apiToken.isEmpty()){imageSettings();if(apiToken.isEmpty())return;}

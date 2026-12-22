@@ -79,7 +79,7 @@ export class Room {
       revision, waiting, expires, at: this.now(),
       members: this.peers().map(w => {
         const {id, name, hold, request, pc, seat, src, tz, offset, offset_on} = this.member(w);
-        return {id, name, hold, request, pc, seat, src, tz, offset, offset_on, voice: false};
+        return {id, name, hold, request, pc, seat, src, tz, offset, offset_on, voice: false, chatV1: !!this.member(w).chatV1};
       })};
   }
 
@@ -123,13 +123,13 @@ export class Room {
     const occupied = new Set(peers.map(p => this.member(p).seat));
     const seat = SEATS.find(s => !occupied.has(s));
     const tz = Math.max(-720, Math.min(840, parseInt(params.get('tz')) || 0));
-    this.members.set(w, {id, name, pc, seat, tz, src: pc ? '桌面' : '网页', hold: null, request: false,
+    this.members.set(w, {id, name, pc, seat, tz, chatV1: params.get('chatV1') === '1', src: pc ? '桌面' : '网页', hold: null, request: false,
       seen: now, window: now, count: 0, offset: 0, offset_on: false});
     if (!this.peers().some(p => this.member(p).id === r.leader))
       r.leader = this.peers().some(p => this.member(p).id === r.host) ? r.host : id;
     delete r.emptySince;
     this.updateWaiting();
-    send(w, {t: 'welcome', id});
+    send(w, {t: 'welcome', id, chatV1: true});
     this.save();
   }
 
@@ -182,7 +182,9 @@ export class Room {
         case 'chat': {
           // 只转发，不保存
           const img = typeof m.img === 'string' && m.img.length <= 4000000 ? m.img : undefined;
-          this.desktop({t: 'chat', kind: 'chat', from: a.id, name: a.name, seat: a.seat, ts: now / 1000,
+          const cine = m.cine && typeof m.cine === 'object' && !Array.isArray(m.cine) &&
+            Buffer.byteLength(JSON.stringify(m.cine)) <= 1600 ? m.cine : undefined;
+          this.desktop({t: 'chat', kind: 'chat', cine, from: a.id, name: a.name, seat: a.seat, ts: now / 1000,
             text: text(m.text, 500), at: validPos(m.at) ? m.at : null, img, mime: 'image/jpeg'});
           return;
         }

@@ -1,3 +1,4 @@
+#include "version.h"
 #include "room.h"
 #include "sync_health.h"
 #include <QJsonDocument>
@@ -232,10 +233,10 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
             if (!available(seat)) seat=preferred;
         auto name=o["name"].toString().simplified().left(20);
         p.uid=uid; p.token=token; p.ready=true;
-        p.profile={{"uid",uid},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
+        p.profile={{"uid",uid},{"chatV1",o["chatV1"].toBool()},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
                    {"tz",qBound(-720,o["tz"].toInt(),840)},{"src",o["src"].toString().left(20)},
                    {"offset",0},{"offset_on",false},{"requesting",false}};
-        send(s,{{"t","welcome"},{"you",uid},{"host",host},{"version","1.4.2"}});
+        send(s,{{"t","welcome"},{"chatV1",true},{"you",uid},{"host",host},{"version",CINESYNC_VERSION}});
         publish();
         if(!page.isEmpty()&&uid!=leader)send(s,{{"t","page"},{"from",leader},{"page",page}});
         if (!media.isEmpty() && uid!=leader) send(s,{{"t","media"},{"from",leader},{"data",media}});
@@ -337,8 +338,10 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
         auto text=o["text"].toString().trimmed().left(500);
         auto image=o["img"].toString();
         if(image.size()>2100000)return;
-        if (!text.isEmpty()||!image.isEmpty())
-            sendAll({{"t","chat"},{"img",image},{"kind","chat"},{"from",p.uid},{"seat",p.profile["seat"]},
+        auto meta=o["cine"].toObject();
+        if(QJsonDocument(meta).toJson(QJsonDocument::Compact).size()>1600)return;
+        if (!text.isEmpty()||!image.isEmpty()||meta["op"]=="emoji"||meta["op"]=="reaction")
+            sendAll({{"t","chat"},{"cine",meta},{"img",image},{"kind","chat"},{"from",p.uid},{"seat",p.profile["seat"]},
                      {"name",p.profile["name"]},{"text",text},{"ts",QDateTime::currentMSecsSinceEpoch()/1000.}});
         return;
     }

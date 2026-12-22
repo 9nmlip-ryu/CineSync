@@ -1,3 +1,4 @@
+#include "version.h"
 // Room transport over Mumble PluginDataTransmission.
 //
 // The Mumble server only forwards plugin data, so the room authority (the same
@@ -45,6 +46,7 @@ QJsonObject compactRoom(QJsonObject o){
     for(auto value:o["members"].toArray()){
         auto m=value.toObject();
         QJsonObject slim{{"uid",m["uid"]},{"seat",m["seat"]}};
+        if(m["chatV1"].toBool())slim["v"]=1;
         if(m["offset_on"].toBool())slim["offset_on"]=true;
         if(m["offset"].toDouble()!=0)slim["offset"]=m["offset"];
         if(m["requesting"].toBool())slim["requesting"]=true;
@@ -65,6 +67,7 @@ QJsonObject expandRoom(QJsonObject o,const MumbleBus *bus){
             auto name=bus&&session>=0?bus->name(session).simplified().left(20):QString();
             m["name"]=name.isEmpty()?QString("朋友"):name;
         }
+        if(m["v"]==1)m["chatV1"]=true;
         if(!m.contains("offset"))m["offset"]=0;
         if(!m.contains("offset_on"))m["offset_on"]=false;
         if(!m.contains("requesting"))m["requesting"]=false;
@@ -102,7 +105,7 @@ void Room::mumble(const QString &name){
     routeLabel="Mumble 插件数据";
     joinedChannel=bus->channel();
     welcomed=false;authority=-1;term=0;localSeq=0;lastSeq=-1;electedAt=-1;
-    knocking.clear();lastRoom={};outbox.clear();limiter.reset();
+    knocking.clear();chatKnocks.clear();lastRoom={};outbox.clear();limiter.reset();
     joinedAt=clock.elapsed();
     notice="正在 Mumble 频道中寻找房间…";
     sayHello();
@@ -129,7 +132,7 @@ void Room::sayHello(){
     QList<int> to;
     if(authority>=0&&authority!=bus->self())to<<authority;
     else to=bus->peers().keys();
-    queueMumble(to,{{"t","hello"},{"proto",5},{"version","1.4.2"},{"name",nickname},{"src","PotPlayer"},
+    queueMumble(to,{{"t","hello"},{"proto",5},{"chatV1",true},{"version",CINESYNC_VERSION},{"name",nickname},{"src","PotPlayer"},
                      {"tz",QDateTime::currentDateTime().offsetFromUtc()/60}});
 }
 void Room::queueMumble(const QList<int> &to,const QJsonObject &o){
@@ -143,7 +146,7 @@ void Room::queueMumble(const QList<int> &to,const QJsonObject &o){
     else if(t=="leader_deny")key+=":"+o["to"].toString();
     else if(t.startsWith("align_"))key+=":"+QString::number(to.first())+":"+o["run"].toString();
     else if(t=="calib_start"||t=="calib_cancel")key="calib";
-    if(!outbox.push(key,priorityOf(t),to,o,clock.elapsed())){
+    if(!outbox.push(key,o["cine"].toObject()["op"]=="emoji"?3:priorityOf(t),to,o,clock.elapsed())){
         if(QJsonDocument(o).toJson(QJsonDocument::Compact).size()<=1000){
             if(t!="hb"&&t!="ping"&&t!="pong")dialogMessage("同步队列已满，请稍后重试");
             return;
@@ -163,6 +166,7 @@ void Room::flushMumble(){
     const auto now=clock.elapsed();
     // Keep one send available for an immediate goodbye even at sustained load.
     if(!limiter.ready(now,1))return;
+    outbox.filterChat(roomSessions(),now);
     auto batch=outbox.take(now,presentSessions(),[](QJsonObject &body,const PluginItem &item,qint64 at){
         if((body["t"]=="state"||body["t"]=="hb")&&body["playing"].toBool()){
             body["pos"]=body["pos"].toDouble()+body["rate"].toDouble(1)*(at-item.queued)/1000.;
@@ -200,10 +204,11 @@ void Room::toMumble(QJsonObject o){
     if(t=="hb"||t=="state"){queueMumble(others,o);return;}
     if(t=="chat"){
         QJsonObject line{{"t","chat"},{"text",o["text"].toString()}};
+        if(o.contains("cine"))line["cine"]=o["cine"];
         const auto before=outbox.size();
         queueMumble(others,line);
         if(!others.isEmpty()&&outbox.size()==before)return;
-        deliverLocal({{"t","chat"},{"text",line["text"]}});
+        deliverLocal(line);
         return;
     }
     if(!upstream().contains(t))return;
@@ -242,10 +247,10 @@ void Room::becomeAuthority(const QJsonObject &snapshot,qint64 nextTerm,int depar
     relay->lead(uid,nextTerm);
     authority=me;term=nextTerm;heardAuthority=clock.elapsed();electedAt=-1;
     if(snapshot.isEmpty()){
-        authorityInput(me,{{"t","hello"},{"proto",5},{"name",nickname}});
+        authorityInput(me,{{"t","hello"},{"proto",5},{"chatV1",true},{"name",nickname}});
         const auto present=presentSessions();
         for(auto it=knocking.cbegin();it!=knocking.cend();++it)
-            if(present.contains(it.key()))authorityInput(it.key(),{{"t","hello"},{"proto",5}});
+            if(present.contains(it.key()))authorityInput(it.key(),{{"t","hello"},{"proto",5},{"chatV1",chatKnocks.contains(it.key())}});
         knocking.clear();
     }else{
         auto present=presentSessions();
@@ -291,7 +296,13 @@ void Room::mumbleItem(int sender,QJsonObject o,bool local){
     const auto now=clock.elapsed();
     if(!local&&sender==authority)heardAuthority=now;
     if(!local&&relay->authority()&&upstream().contains(t)){authorityInput(sender,o);return;}
-    if(t=="hello"){if(!welcomed&&!local)knocking[sender]=now;return;}
+    if(t=="hello"){
+        if(!welcomed&&!local){
+            knocking[sender]=now;
+            if(o["chatV1"].toBool())chatKnocks.insert(sender);else chatKnocks.remove(sender);
+        }
+        return;
+    }
     if(t=="beacon")return;
     if(t=="bye"){
         if(local)return;
@@ -413,6 +424,7 @@ void Room::mumbleTick(){
     const auto now=clock.elapsed();
     const int me=bus->self();
     knocking.removeIf([&](auto it){return now-it.value()>8000;});
+    chatKnocks.removeIf([&](int id){return !knocking.contains(id);});
     if(!welcomed){
         if(authority<0&&now-joinedAt>=1800){
             int best=me;

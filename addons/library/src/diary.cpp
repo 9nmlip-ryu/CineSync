@@ -64,7 +64,10 @@ QString Diary::hash(const QString &key){
 QVariantMap Diary::air(const QString &key)const{return lib->prefs.value(airPrefix+hash(key)).toMap();}
 
 void Diary::record(const QVariantMap &row,double position,double duration,bool done){
-    const auto markSeen=[&]{if(done)lib->prefs.setValue("items/"+row["ident"].toString()+"/seen",true);};
+    const auto markSeen=[&]{if(done){
+        const QString key="items/"+row["ident"].toString()+"/seen";
+        if(!lib->prefs.value(key).toBool()){lib->prefs.setValue(key,true);invalidateIndex();}
+    }};
     if(row.contains("extraKind")||(position<60&&!done)){markSeen();return;}
     const auto now=QDateTime::currentDateTime();
     const auto key=logPrefix+now.toString("yyyy-MM");
@@ -111,9 +114,13 @@ bool Diary::finished(double position,double duration,double runtime,bool web){
     if(web)return false;
     return length-position<=qMin(600.,length*.15);
 }
-void Diary::opened(const QVariantMap &row){
+bool Diary::opened(const QVariantMap &row){
     const auto [season,n]=episodeOf(row["ep"].toString());
-    if(n<=1||row.contains("extraKind"))return;
+    if(n<=1||row.contains("extraKind"))return false;
+    const auto today=QDate::currentDate();
+    // A fresh library has no episode to auto-complete.
+    if(!lib->prefs.contains(logPrefix+today.toString("yyyy-MM"))&&
+       !lib->prefs.contains(logPrefix+today.addMonths(-1).toString("yyyy-MM")))return false;
     int previous=0;
     for(const auto &v:std::as_const(lib->library)){
         const auto r=v.toMap();
@@ -121,22 +128,22 @@ void Diary::opened(const QVariantMap &row){
         const auto d=lib->decorate(r);
         if(d["groupId"]==row["groupId"]&&episodeOf(d["ep"].toString())==qMakePair(season,n-1)&&!d.contains("extraKind")){previous=d["ident"].toInt();break;}
     }
-    if(!previous||lib->prefs.value("items/"+QString::number(previous)+"/seen").toBool())return;
-    const auto today=QDate::currentDate();
+    if(!previous||lib->prefs.value("items/"+QString::number(previous)+"/seen").toBool())return false;
     for(int back=0;back<2;++back){
         const auto key=logPrefix+today.addMonths(-back).toString("yyyy-MM");
         auto list=lib->prefs.value(key).toList();
         for(int i=list.size()-1;i>=0;--i){
             auto e=list[i].toMap();
             if(e["id"].toInt()!=previous)continue;
-            if(e["manualDone"].toBool()||e["done"].toBool()||e["dur"].toInt()<=0||e["pos"].toDouble()<e["dur"].toDouble()*.7)return;
+            if(e["manualDone"].toBool()||e["done"].toBool()||e["dur"].toInt()<=0||e["pos"].toDouble()<e["dur"].toDouble()*.7)return false;
             e["done"]=true;list[i]=e;
             lib->prefs.setValue(key,list);
             lib->prefs.setValue("items/"+QString::number(previous)+"/seen",true);
             lib->prefs.setValue("items/"+QString::number(previous)+"/position",0);
-            bump();return;
+            bump();return true;
         }
     }
+    return false;
 }
 namespace {
 QString watchPart(int order,const QString &source){
@@ -217,6 +224,14 @@ static QHash<QString,QVariantMap> libraryIndex(QSettings &prefs,
         entry["eps"]=eps;
     }
     return out;
+}
+
+QHash<QString,QVariantMap> Diary::episodeIndex()const{
+    if(!indexValid){
+        cachedIndex=libraryIndex(lib->prefs,[this](QVariantMap r){return lib->decorate(r);},lib->library);
+        indexValid=true;
+    }
+    return cachedIndex;
 }
 
 QList<QVariantMap> Diary::subjects()const{
@@ -484,7 +499,7 @@ QVariantMap Diary::month(int year,int month)const{
     const QDate first(year,month,1);
     if(!first.isValid())return {};
     const auto today=QDate::currentDate();
-    const auto index=libraryIndex(lib->prefs,[this](QVariantMap r){return lib->decorate(r);},lib->library);
+    const auto index=episodeIndex();
     QMap<int,QVariantMap> days;
     auto push=[&](int day,const QString &list,const QVariantMap &item){
         auto &d=days[day];
@@ -595,7 +610,7 @@ QVariantList Diary::recent(int count)const{
     count=qBound(1,count,24);
     QHash<int,QVariantMap> files;
     for(const auto &v:std::as_const(lib->library))files.insert(v.toMap()["ident"].toInt(),v.toMap());
-    const auto index=libraryIndex(lib->prefs,[this](QVariantMap r){return lib->decorate(r);},lib->library);
+    const auto index=episodeIndex();
     QVariantList out;QSet<QString> works;
     const auto today=QDate::currentDate();
     for(int back=0;back<4&&out.size()<count;++back){

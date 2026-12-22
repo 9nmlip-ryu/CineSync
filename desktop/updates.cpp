@@ -1,3 +1,4 @@
+#include "version.h"
 #include "desktop.h"
 #include <QApplication>
 #include <QPushButton>
@@ -25,7 +26,7 @@
 #include <openssl/evp.h>
 
 namespace {
-constexpr auto version="1.4.2";
+constexpr auto version=CINESYNC_VERSION;
 constexpr auto feed="https://raw.githubusercontent.com/9nmlip-ryu/CineSync/updates/win-x64/";
 constexpr auto releasePublicKey="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=";
 constexpr qint64 maxBytes=400ll*1024*1024;
@@ -307,6 +308,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         auto outcome=d.exec();if(!outcome)return;
         channel=choice->currentIndex()==0?"beta":"stable";
         prefs.remove("updates/url");prefs.setValue("updates/channel",channel);prefs.setValue("updates/auto",autoCheck->isChecked());
+        emit desk->updateOptionsChanged();
         if(outcome==2)return;
     }else if(!prefs.value("updates/auto").toBool()||!updateDue(QDateTime::currentSecsSinceEpoch(),prefs.value("updates/next/"+channel).toLongLong(),
                             prefs.value("updates/attempt/"+channel).toLongLong()))return;
@@ -321,7 +323,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         const bool transient=m.value("error").toString()==retryableFailure;
         const int failures=transient?qBound(1,prefs.value(errors).toInt()+1,6):0;
         prefs.setValue(errors,failures);
-        if(!m.contains("error"))prefs.setValue("updates/last/"+channel,now);
+        if(!m.contains("error")){prefs.setValue("updates/last/"+channel,now);emit desk->updateOptionsChanged();}
         prefs.setValue("updates/next/"+channel,now+nextDelay(transient,failures));
         if(automatic&&(!prefs.value("updates/auto").toBool()||prefs.value("updates/channel",desk->betaBuild()?"beta":"stable").toString()!=channel))return;
         if(m.contains("error")||!hasUpdate(m["version"].toString(),desk->betaBuild(),channel,m["revision"].toInt())){

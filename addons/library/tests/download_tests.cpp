@@ -890,8 +890,72 @@ static int residualCacheTest(bool recycle=false){
 #include "extras_cases.h"
 #include "tracker_cases.h"
 #include "diary_cases.h"
+static int caseTitleTest(){
+    QQmlEngine engine;
+    TestShell shell(nullptr);shell.colors["ink"]="#07192e";
+    engine.rootContext()->setContextProperty("desk",&shell);
+    engine.rootContext()->setContextProperty("screening",QVariantMap{{"info",QVariantMap{}}});
+    QQmlComponent component(&engine,QUrl("qrc:/addons/library/home/LibraryCard.qml"));
+    if(component.isError())qWarning()<<component.errors();
+    CHECK(component.isReady());
+    QQuickWindow win;win.setColor(QColor("#161a22"));win.resize(440,260);
+    const auto name=QStringLiteral("风过赤砂");
+    const auto sample=[&](const QString &title,const QString &url){
+        return QVariantMap{{"homeRows",QVariantList{QVariantMap{{"ident",2},{"homeTitle",title},{"title","Other"},{"poster",url}}}}};
+    };
+    std::unique_ptr<QObject> card(component.createWithInitialProperties({{"provider",sample(name,{})},{"simple",false},{"awake",false}}));
+    auto item=qobject_cast<QQuickItem*>(card.get());CHECK(item);
+    item->setParentItem(win.contentItem());item->setSize(win.size());win.show();QTest::qWait(220);
+    std::function<QQuickItem*(QQuickItem*)> label=[&](QQuickItem *node)->QQuickItem*{
+        if(node->isVisible()&&node->objectName()=="homeCaseTitle")return node;
+        for(auto child:node->childItems())if(auto found=label(child))return found;
+        return nullptr;
+    };
+    auto text=label(item);CHECK(text&&text->property("text")==name);
+    if(qEnvironmentVariableIsSet("CINESYNC_CASE_IMAGE"))CHECK(win.grabWindow().save(qEnvironmentVariable("CINESYNC_CASE_IMAGE")));
+    item->setWidth(276);item->setProperty("provider",sample(name.repeated(8),{}));QTest::qWait(80);
+    CHECK(label(item)&&label(item)->property("paintedHeight").toReal()<=label(item)->height()+1);
+    QTemporaryDir temp;CHECK(temp.isValid());
+    auto png=temp.filePath("custom.png");QImage local(100,150,QImage::Format_RGB32);local.fill(Qt::green);CHECK(local.save(png));
+    item->setProperty("provider",sample(name,QUrl::fromLocalFile(png).toString()));
+    CHECK(QTest::qWaitFor([&]{return !label(item);},1500));
+    item->setProperty("provider",QVariantMap{{"homeRows",QVariantList{}}});QTest::qWait(60);
+    CHECK(!label(item));
+    return 0;
+}
+static int inventoryTest(){
+    QTemporaryDir dir;CHECK(dir.isValid());
+    const QString root=dir.filePath("drive"),db=dir.filePath("db.sqlite");
+    CHECK(QDir().mkpath(root));
+    const auto first=root+"/Film 1.mp4",second=root+"/Film 2.mp4";
+    CHECK(writeFile(first,"one")&&writeFile(second,"two"));
+    auto stop=std::make_shared<std::atomic_bool>(false);
+    auto progress=std::make_shared<std::atomic_int>(0);
+    auto initial=scanProgress(db,{root},stop,{},{},{},progress);
+    CHECK(initial.error.isEmpty()&&initial.rows.size()==2&&progress->load()==2);
+    CHECK(QFile::remove(second));
+    auto next=indexMovies(db,{root},stop);
+    CHECK(next.rows.size()==1&&next.reused==1);
+    const auto id=next.rows.first().toMap()["ident"];
+    CHECK(QDir().rename(root,root+"-offline"));
+    auto offline=indexMovies(db,{root},stop);
+    CHECK(offline.rows.size()==1&&offline.rows.first().toMap()["offline"].toBool());
+    CHECK(offline.rows.first().toMap()["ident"]==id&&offline.offline.contains(root));
+    CHECK(QDir().rename(root+"-offline",root));
+    auto restored=indexMovies(db,{root},stop);
+    CHECK(restored.rows.size()==1&&!restored.rows.first().toMap()["offline"].toBool()&&restored.reused==1);
+    CHECK(QFile::remove(first));
+    CHECK(indexMovies(db,{root},stop).rows.isEmpty());
+    CHECK(QDir().rename(root,root+"-offline")&&indexMovies(db,{root},stop).rows.isEmpty());
+    return 0;
+}
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    if(app.arguments().contains("--case-title")){
+        QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
+        return caseTitleTest();
+    }
+    if(app.arguments().contains("--inventory"))return inventoryTest();
     const bool online = app.arguments().contains("--online-search");
 #ifdef Q_OS_WIN
     if(app.arguments().contains("--public-art")||app.arguments().contains("--film-art")||app.arguments().contains("--films")||app.arguments().contains("--history-preview")||app.arguments().contains("--queue")||app.arguments().contains("--tracking")){

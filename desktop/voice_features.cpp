@@ -125,16 +125,34 @@ void Voice::receiveText(int id,const Packet &p){
         }
         if(!tags.isEmpty())from="["+tags.mid(0,4).join("、")+"] "+from;
     }
-    const auto body=p.text(5);
+    auto body=p.text(5);
+    const auto actor=chatActor(id);
+    if(!p.n.contains(1)&&hideWelcome()){
+        const auto shown=plain(body).trimmed();
+        static const QRegularExpression greeting(QStringLiteral("^(welcome\\b|欢迎(?:来到|加入|进入|使用|你|您))"),QRegularExpression::CaseInsensitiveOption);
+        if((!welcome.isEmpty()&&shown==plain(welcome).trimmed())||greeting.match(shown).hasMatch())return;
+    }
+    QString line,reference,quote;
+    if(html&&users.contains(id)){
+        static const QRegularExpression marker("^<!--cs1:([a-f0-9]{32}):([a-f0-9]{32})?-->");
+        auto m=marker.match(body);
+        if(m.hasMatch()){
+            line=m.captured(1);reference=m.captured(2);body.remove(0,m.capturedLength());
+            if(body.startsWith("↪ ")&&body.contains("<br/>")){
+                quote=plain(body.section("<br/>",0,0).mid(2)).left(140);
+                body=body.section("<br/>",1);
+            }
+        }
+    }
     if(!direct&&id!=session&&p.n.value(3,quint64(-1))==quint64(current())&&!p.n.contains(4)
         &&!body.contains("<img",Qt::CaseInsensitive)&&settings.value("speakText").toBool()&&!mic&&!deaf&&!simulated&&!previewing)
         readAloud((html?plain(body):body).left(160));
-    if(!html){post(from,body,peer);return;}
+    if(!html){post(from,body,peer,{},false,{},actor);return;}
     static const QRegularExpression tag(R"(<img\b[^>]*>)",QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression src(R"(\bsrc\s*=\s*['"]?data:image/(?:png|jpe?g|bmp|gif|webp);base64,([A-Za-z0-9+/=]+))",QRegularExpression::CaseInsensitiveOption);
     qsizetype pos=0;
     int count=0;
-    auto textPart=[&](QString s){auto t=plain(s);if(!t.isEmpty())post(from,t,peer);};
+    auto textPart=[&](QString s){auto t=plain(s);if(!t.isEmpty()){post(from,t,peer,{},false,line,actor,reference,quote);line.clear();}};
     auto matches=tag.globalMatch(body);
     while(matches.hasNext()){
         auto m=matches.next();textPart(body.mid(pos,m.capturedStart()-pos));

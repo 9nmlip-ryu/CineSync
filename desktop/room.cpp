@@ -1,4 +1,6 @@
+#include "version.h"
 #include "room.h"
+#include "chatlog.h"
 #include <QUuid>
 #include "sync_health.h"
 #include "routes.h"
@@ -108,11 +110,11 @@ QVariantMap Room::info() const {
     const auto marker=online()&&!viaMumble?link.section('#',1).right(4):QString{};
     return {{"inviteMark",marker},{"health",details},{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
         {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
-        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},{"attempt",qBound(1,attempts+1,4)},
+        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},{"attempt",qBound(1,attempts+1,attemptLimit())},{"attemptLimit",attemptLimit()},
         {"manualHold",manualHold},{"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
         {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumbleChannel",viaMumble?joinedChannel:-1},{"mediaPath",historySource()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
-        {"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
+        {"chatCompatible",chatCapable},{"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
         {"local",local.value("title").toString()},{"selected",!target.path.isEmpty()},{"channelRoom",nearbyRoom()},{"correctionDelayed",correct&&pot.delayed()}};
 }
 QVariantMap Room::timeline() const {
@@ -207,11 +209,10 @@ void Room::dial() {
         racing.clear();
         if(!s){
             if(mismatch)return stop("房间密钥不匹配，请重新获取邀请");
-            if(++attempts>=4)return stop("邀请中的地址均不可达，请确认房间或网络");
             return lost();
         }
         emit event(routes.size()>1?"已通过双地址探测并选定线路":"直连验证通过");
-        attempts=0;activeAddress=address;
+        activeAddress=address;
         routeLabel=tailAddress(QHostAddress(address))?"Tailscale":"TCP 直连";
         attachSocket(s);
     });
@@ -224,9 +225,14 @@ bool Room::adopt(Room &c){
     if(c.ws&&c.ws->state()!=QAbstractSocket::ConnectedState)return false;
     stop({});
     relay.swap(c.relay);
+    chatFile=c.chatFile;chatCapable=c.chatCapable;chatService=c.chatService;
     uid=c.uid;token=c.token;nickname=c.nickname;link=c.link;key=c.key;leader=c.leader;
     members=c.members;chat=c.chat;originUrl=c.originUrl;routes=c.routes;port=c.port;
-    welcomed=c.welcomed;lastSeq=c.lastSeq;locked=c.locked;notice=c.notice;
+    if(chatFile.isEmpty()&&!chatRoot.isEmpty()){
+        startArchive();
+        for(auto &entry:chat){auto row=entry.toMap();if(!saveChat){row["sessionOnly"]=true;entry=row;}ChatLog::store(chatFile,row);}
+    }
+    joinedBefore=c.joinedBefore;welcomed=c.welcomed;lastSeq=c.lastSeq;locked=c.locked;notice=c.notice;
     snapshot=c.snapshot;schedule=c.schedule;scheduled=c.scheduled;deltaUtc=c.deltaUtc;clockSamples=c.clockSamples;
     page=c.page;remoteId=c.remoteId;hint=c.hint;work=c.work;probe=c.probe;remote=c.remote;
     remoteTime=clock.elapsed()-(c.clock.elapsed()-c.remoteTime);remoteTransit=c.remoteTransit;
@@ -258,7 +264,7 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
     connect(s,&QTcpSocket::disconnected,this,&Room::lost);
     if(!handshake)return;
-    write({{"t","hello"},{"proto",5},{"version","1.4.2"},{"uid",uid},{"token",token},
+    write({{"t","hello"},{"proto",5},{"chatV1",true},{"version",CINESYNC_VERSION},{"uid",uid},{"token",token},
                    {"key",key},{"name",nickname},{"src","PotPlayer"},{"tz",QDateTime::currentDateTime().offsetFromUtc()/60},
                    {"caps",QJsonArray{"media","text"}}});
     emit changed();
@@ -270,11 +276,11 @@ void Room::lost() {
     invalidate();
     members.clear(); leader.clear();
     if (link.isEmpty()) return;
-    if(!originUrl.isEmpty()){
-        if(++attempts>=4)return stop("无法连接网页房间，请检查同步服务器或使用直连");
-    }else route=(route+1)%routes.size();
+    if(++attempts>=attemptLimit())return stop(originUrl.isEmpty()?"邀请中的地址均不可达，请确认房间或网络":"无法连接网页房间，请检查同步服务器或使用直连");
+    if(originUrl.isEmpty()&&!routes.isEmpty())route=(route+1)%routes.size();
     notice="连接中断，正在重试…";
-    retry.start(route?250:3000);
+    // Allow an established room to survive a temporary network switch.
+    retry.start(joinedBefore?qMin(15000,2000*attempts):route?250:3000);
     emit changed();
 }
 void Room::stop(const QString &why) {
@@ -287,8 +293,10 @@ void Room::stop(const QString &why) {
     relay->stop();
     uid=roomId();token=roomId();
     invalidate();
+    chatFile.clear();chatCapable=chatService=false;chatKnocks.clear();recentEffects.clear();nextEmoji.clear();
     members.clear(); chat.clear(); leader.clear(); routes.clear();
     playOwner.clear();playClock=0;
+    joinedBefore=false;
     locked=welcomed=calibrating=waiting=resume=simulated=false;
     scheduledWake.stop();scheduled=deltaUtc=0;holdReason.clear();originUrl.clear();snapshot={};schedule={};page={};attempts=route=0;
     rtt=jitter=deltaUtc=0;clockSynced=false;clockSamples.clear();reconnects=0;peerState.clear();
@@ -303,9 +311,7 @@ void Room::copyInvite() {
     if (online()&&viaMumble) {notice="Mumble 同步无需邀请：请成员进入同一语音频道后选择「Mumble 频道」";emit changed();return;}
     if (online()) { QGuiApplication::clipboard()->setText(link); notice="已复制观影邀请，请只发给受邀成员";emit changed(); }
 }
-void Room::sendChat(const QString &text) {
-    if (online() && !text.trimmed().isEmpty()) write({{"t","chat"},{"text",text.trimmed().left(500)}});
-}
+#include "room_chat.inc"
 void Room::chooseSeat(const QString &seat) {if (online()) write({{"t","seat"},{"seat",seat}});}
 void Room::deny(const QString &id){if(leading())write({{"t","leader_deny"},{"to",id}});}
 void Room::give(const QString &id) {if (leading()) write({{"t","leader_give"},{"to",id}});}
@@ -339,7 +345,7 @@ void Room::process(const QJsonObject &o) {
     const QString type=o["t"].toString(),sender=o["from"].toString();
     if (type=="error") return stop(o["text"].toString().left(140));
     if (!welcomed) {
-        if (type=="welcome" && o["you"]==uid) {welcomed=true;return;}
+        if (type=="welcome" && o["you"]==uid) {chatService=viaMumble||o["chatV1"].toBool();welcomed=true;return;}
         return stop("房间验证异常");
     }
     if(type=="snapshot"&&!viaMumble&&leading()){lastBeat=-100000;return;}
@@ -373,6 +379,13 @@ void Room::process(const QJsonObject &o) {
             for(auto r:roster)if(r.toMap()["uid"].toString()==p.first)return false;
             return true;
         });
+        joinedBefore=true;attempts=0;
+        if(entering)startArchive();
+        chatCapable=viaMumble||chatService;
+        for(const auto &value:next){
+            const auto m=value.toObject();
+            if(m["uid"]!=uid&&!m["chatV1"].toBool())chatCapable=false;
+        }
         members=roster;
         roomFlags(o);
         locked=o["control"]=="leader";
@@ -414,16 +427,7 @@ void Room::process(const QJsonObject &o) {
         if(stamp>0&&!schedule.isEmpty())armSchedule();
         if (sample>=0 && sample<15) {if(rtt)jitter=.75*jitter+.25*qAbs(sample-rtt);rtt=rtt?rtt*.7+sample*.3:sample;emit changed();}
     } else if (type=="chat") {
-        auto text=o["text"].toString().left(500);
-        auto image=o["img"].toString();
-        if(!image.isEmpty())image=checkedImage(image);
-        if (!text.isEmpty()||!image.isEmpty()) {
-            chat.append(QVariantMap{{"lineId",QUuid::createUuid().toString(QUuid::Id128)},{"stamp",QTime::currentTime().toString("HH:mm")},{"sender",sender},{"name",o["name"].toString().left(20)},{"text",text},{"image",image},{"mine",sender==uid}});
-            int total=0;
-            for(auto &v:chat)total+=v.toMap()["image"].toString().size();
-            while(chat.size()>150||total>18000000){total-=chat.first().toMap()["image"].toString().size();chat.removeFirst();}
-            emit chatChanged();
-        }
+        chatReceived(o);
     } else if (type=="media" && sender==leader && !leading()) {
         auto raw=o["data"].toString();
         if (raw.size()>2048) return;

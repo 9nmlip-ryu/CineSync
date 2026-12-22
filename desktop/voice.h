@@ -65,6 +65,7 @@ class Voice final:public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap info READ viewInfo NOTIFY viewChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY textChanged)
+    Q_PROPERTY(QVariantList conversationFeed READ conversationFeed NOTIFY feedChanged)
     Q_PROPERTY(QVariantList channelMessages READ channelMessages NOTIFY textChanged)
 public:
     explicit Voice(const QString &path,bool simulation=false);
@@ -72,6 +73,30 @@ public:
     QVariantMap info() const;
     QVariantMap viewInfo() const;
     QVariantList messages() const;
+    QVariantList conversationFeed() const;
+    Q_INVOKABLE QVariantList searchMessages(QString query)const;
+    bool saveChat=true;
+    void clearChatMemory(bool all){
+        if(all){chat.clear();restoredChats.clear();unread.clear();}
+        else {chat.removeIf([&](auto r){return r.toMap()["peer"].toInt()==peerId;});restoredChats.remove(peerId);unread.remove(peerId);}
+        emit textChanged();emit changed();
+    }
+    void forgetStoredLine(const QString &path,const QString &id){
+        if(path.isEmpty())return;
+        chat.removeIf([&](auto v){auto r=v.toMap();return r["lineId"]==id&&restoredChats.value(r["peer"].toInt())==path;});
+        emit textChanged();
+    }
+    void expireChat(qint64 t){chat.removeIf([=](auto v){auto ms=v.toMap()["sentAt"].toLongLong();return ms>0&&ms<t;});emit textChanged();}
+    QString currentChatFile()const{return chatPath(peerId);}
+    void forgetChatLine(QString id){
+        chat.removeIf([&](auto v){const auto r=v.toMap();return r["lineId"]==id&&r["peer"].toInt()==peerId;});
+        emit textChanged();
+    }
+    Q_INVOKABLE bool react(QString line,QString emoji,bool add);
+    Q_INVOKABLE bool replyTo(QString text,QString line,QString excerpt);
+    Q_PROPERTY(bool hideWelcome READ hideWelcome WRITE setHideWelcome NOTIFY textChanged)
+    bool hideWelcome()const{return config.value("chat/hideWelcome",false).toBool();}
+    void setHideWelcome(bool hide){config.setValue("chat/hideWelcome",hide);emit textChanged();}
     QVariantList channelMessages() const;
     QString channelTarget() const;
     Q_INVOKABLE void readingChannel(bool active);
@@ -151,6 +176,7 @@ signals:
     void viewChanged();
     void administrativeReply(int type,QByteArray data);
     void textChanged();
+    void feedChanged();
     void audioChanged();
     void profilesChanged();
     void syncServerRequested(QString profile,QString address,int port,QString nick,QVariantMap channel,QObject *owner);
@@ -254,6 +280,7 @@ private:
     QTimer routeTimer;
     void publishRoute();
     int jitterMs(const LinkStats &net)const{return net.active?net.jitter:tunnelPing.jitter();}
+    bool exhausted=false;
     int target=-1,peerId=-1,imageBytes=131072,messageBytes=5000,failures=0;
     quint64 generation=0;
     quint64 channelEpoch=0,moveRequest=0;
@@ -286,6 +313,11 @@ private:
     quint64 ticket=0;
     bool mic=false,deaf=false,authenticated=false,simulated;
     QVariantList chat;
+    // Display-only rows, scoped to this voice connection and never serialized.
+    QVariantList channelActivity;
+    void addActivity(int channel,int who,QString icon,QString action);
+    void memberActivity(int who,const User &before,bool existed);
+    void localActivity(bool previousMic,bool previousDeaf);
     int current() const;
     bool matchesProfile(const QString &id,const QString &address,int p,const QString &name) const;
     static QString credentialPath(QString endpoint,QString nick,QString pin,const QSslCertificate &identity,
@@ -299,7 +331,14 @@ private:
     void selfUpdate();
     void send(int type,const QByteArray &data);
     void dispatch(int type,const QByteArray &data);
-    void post(const QString &name,const QString &text,int peer=-1,QString image={},bool mine=false);
+    void post(const QString &name,const QString &text,int peer=-1,QString image={},bool mine=false,
+              QString line={},QString actor={},QString reference={},QString quote={});
+    QString chatPath(int peer)const;
+    QString chatActor(int id)const;
+    void loadChat(int peer);
+    void receiveReaction(int from,const QByteArray &payload);
+    QHash<int,QString> restoredChats;
+    QString replyLine,replyExcerpt;
     void read();
     MumbleBus pluginBus;
     void publishSync();

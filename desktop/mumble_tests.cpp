@@ -2,6 +2,7 @@
 // stands in for murmur: it forwards plugin data like Server::msgPluginDataTransmission,
 // enforcing the 1000 byte limit and the default 4/s, burst 15 leaky bucket.
 #include "room.h"
+#include <QTemporaryDir>
 #include "mumble_wire.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -32,6 +33,7 @@ static QVariantMap film(){
 struct Hub : QObject {
     struct Client {std::unique_ptr<MumbleBus> bus;int channel=0;QString name;PluginLimiter bucket{4,15};};
     std::map<int,Client> clients;
+    bool leak=false;
     int next=1,dropped=0,oversize=0,forwarded=0,latency=20;
     int skipPart=-1,skipped=0,parts=0;
     QElapsedTimer clock;
@@ -57,6 +59,7 @@ struct Hub : QObject {
         auto raw=mumble::pluginData(QList<quint32>(to.begin(),to.end()),MumbleBus::dataId(),data);
         mumble::PluginMessage parsed;
         if(!mumble::parsePluginData(raw,parsed))return;
+        if(data.contains("hi over mumble")&&parsed.receivers.contains(4))leak=true;
         for(auto target:parsed.receivers){
             const int t=int(target);
             ++forwarded;
@@ -159,6 +162,10 @@ static int election(){
     // Two clients entering at the same moment agree on one authority.
     auto *busA=hub.join("Alpha"),*busB=hub.join("Beta");
     Room a,b;
+    QTemporaryDir histories;
+    CHECK(histories.isValid());
+    busA->historyScope=QString(64,'a');
+    a.setChatRoot(histories.path());
     a.useMumble(busA);b.useMumble(busB);
     busA->unconfirmedMove=true;a.mumble("ignored");CHECK(!a.online()&&!a.info()["connecting"].toBool());
     busA->unconfirmedMove=false;
@@ -202,9 +209,42 @@ static int election(){
     CHECK(until([&]{return c.timeline()["playing"].toBool()&&b.timeline()["playing"].toBool();}));
 
     // Chat text goes peer to peer; pictures are refused over plugin data.
+    auto *voiceOnly=hub.join("Voice only");
+    int rendered=0,popcorn=0;
+    QObject::connect(&a,&Room::videoEffect,[&](QString text,QString,bool emoji){
+        if((text=="hi over mumble"||text=="while paused")&&!emoji)++rendered;
+        if(text=="🍿"&&emoji)++popcorn;
+    });
     b.sendChat("hi over mumble");
     CHECK(until([&]{return !a.messages().isEmpty()&&!c.messages().isEmpty()&&!b.messages().isEmpty();}));
     CHECK(a.messages().last().toMap()["name"]=="Beta");
+    const auto id=a.messages().last().toMap()["lineId"].toString();
+    CHECK(!hub.leak&&rendered==1&&b.messages().last().toMap()["lineId"]==id&&c.messages().last().toMap()["lineId"]==id);
+    CHECK(b.interact("🍿"));
+    CHECK(until([&]{return popcorn==1;}));
+    CHECK(a.messages().size()==1&&b.messages().size()==1);
+    CHECK(c.react(id,"👍",true));
+    CHECK(until([&]{return !a.messages().first().toMap()["reactions"].toMap().isEmpty();}));
+    CHECK(c.react(id,"👍",false));
+    CHECK(until([&]{return a.messages().first().toMap()["reactions"].toMap().isEmpty();}));
+    CHECK(a.sendLine("quoted",id,"Beta · hi"));
+    CHECK(until([&]{return b.messages().size()==2&&b.messages().last().toMap()["reference"]==id;}));
+    CHECK(rendered==1&&popcorn==1);
+    a.toggle();
+    CHECK(until([&]{return !a.timeline()["playing"].toBool()&&!b.timeline()["playing"].toBool();}));
+    CHECK(b.interact("🍿")&&b.interact("🍿")&&b.interact("🍿"));
+    CHECK(until([&]{return popcorn==4;}));
+    CHECK(a.messages().size()==2&&b.messages().size()==2&&!a.timeline()["playing"].toBool());
+    CHECK(b.sendLine("while paused"));
+    CHECK(until([&]{return rendered==2&&a.messages().size()==3&&c.messages().size()==3;}));
+    CHECK(!a.timeline()["playing"].toBool()&&a.messages().last().toMap()["overlay"].toBool());
+    a.toggle();
+    CHECK(until([&]{return a.timeline()["playing"].toBool()&&b.timeline()["playing"].toBool();}));
+    CHECK(rendered==2&&popcorn==4);
+    CHECK(a.searchMessages("hi").size()>=1);
+    CHECK(a.chatArchives().isEmpty());
+    CHECK(a.searchArchive("../outside","hi").isEmpty());
+    hub.leave(voiceOnly);
     b.sendPicture("abcd");
     CHECK(b.info()["status"].toString().contains("不支持"));
 

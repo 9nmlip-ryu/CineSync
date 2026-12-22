@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include "titles.h"
 #include "caption_io.h"
 #include "platform_paths.h"
@@ -114,7 +115,7 @@ QVariantMap oneMovie(const QString &path){
 }
 static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                                     const std::shared_ptr<std::atomic_bool> &stop,bool importing=false,bool recursive=true,
-                                    const QStringList &changes={},const QVariantList &previous={},const QStringList &priorDirs={}) {
+                                    const QStringList &changes={},const QVariantList &previous={},const QStringList &priorDirs={},const std::shared_ptr<std::atomic_int> &progress={}) {
     QJSEngine engine;
     QFile script(":/Series.js");
     if (!script.open(QIODevice::ReadOnly)) return {{},"无法加载命名规则"};
@@ -132,6 +133,37 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
     if(!lookup.prepare("SELECT id,bytes,modified,record FROM media WHERE path=?"))return {{},lookup.lastError().text()};
     if(!db.transaction())return {{},db.lastError().text()};
 
+    // Checkpoint probes separately from the last complete inventory. A cancelled
+    // scan may supply validated cache hits but must never imply removals.
+    if(!importing&&!db.tables().contains("scan_inventory")){
+        if(!q.exec("CREATE TABLE scan_inventory(id INTEGER PRIMARY KEY)")||
+           !q.exec("INSERT INTO scan_inventory SELECT id FROM media WHERE path NOT LIKE 'retired://%'"))
+            return {{},q.lastError().text()};
+    }
+    int pendingRows=0;
+    QElapsedTimer checkpoint;checkpoint.start();
+    auto unavailable=[](const QString &path){
+        QFileInfo info(path);
+        return !info.exists()||!info.isReadable()||info.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0;
+    };
+    for(const auto &root:roots)if(!importing&&unavailable(root))result.offline<<root;
+    auto offlinePath=[&](const QString &path){
+        for(const auto &dir:std::as_const(result.offline))
+            if(!path.compare(dir,Qt::CaseInsensitive)||path.startsWith(dir.endsWith('/')?dir:dir+"/",Qt::CaseInsensitive))return true;
+        return false;
+    };
+    if(!result.offline.isEmpty()){
+        if(!q.exec("SELECT id,path,modified,record FROM media JOIN scan_inventory USING(id)"))return {{},q.lastError().text()};
+        while(q.next()){
+            const auto path=q.value(1).toString();
+            if(!offlinePath(path))continue;
+            auto row=QJsonDocument::fromJson(q.value(3).toByteArray()).object().toVariantMap();
+            if(row.isEmpty())continue;
+            row["offline"]=true;row["ident"]=q.value(0).toInt();row["path"]=path;row["modified"]=q.value(2);
+            rows<<row;seen.insert(path);
+        }
+        q.finish();
+    }
     // A change to a directory may affect sidecars, exclusion markers and
     // descendant folders. Do not enumerate or stat videos in unrelated roots.
     auto dirty=[&](const QString &path){
@@ -142,12 +174,13 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
     if(!changes.isEmpty()){
         for(const auto &v:previous){
             auto path=v.toMap()["path"].toString();
-            if(!dirty(path)){rows<<v;seen.insert(path);++result.retained;}
+            if(!dirty(path)&&!offlinePath(path)){rows<<v;seen.insert(path);++result.retained;}
         }
         for(const auto &dir:priorDirs)if(!dirty(dir))folders.insert(dir);
     }
     const auto &targets=changes.isEmpty()?roots:changes;
     for (const auto &root : targets) {
+        if(offlinePath(root))continue;
         const QFileInfo base(root);
         const bool single=!importing&&base.isFile()&&base.isReadable();
         if ((!single&&!base.isDir()) || base.canonicalFilePath().compare(root,Qt::CaseInsensitive)!=0) continue;
@@ -157,7 +190,10 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             entries=std::make_unique<QDirIterator>(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks|QDir::Readable,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
         }
         for(bool one=single;one||(entries&&entries->hasNext());one=false) {
-            if (stop->load()) return {};
+            if(stop->load()){
+                if(!importing&&!db.commit())return {{},db.lastError().text()};
+                return {};
+            }
             const auto path=one?root:entries->next();
             auto fi=one?base:entries->fileInfo();
             if(fi.isDir()){
@@ -250,6 +286,21 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             row["modified"]=mtime;
             row["path"]=path;
             rows<<row;
+            if(progress)progress->store(rows.size());
+            if(!importing&&(++pendingRows>=24||checkpoint.elapsed()>=800)){
+                if(!db.commit()||!db.transaction())return {{},db.lastError().text()};
+                pendingRows=0;checkpoint.restart();
+            }
+        }
+    }
+    if(!importing&&!stop->load()){
+        for(const auto &root:roots)if(!result.offline.contains(root)&&unavailable(root))
+            return {{},"扫描期间目录已断开，保留上次的清单"};
+        if(!q.exec("DELETE FROM scan_inventory")||!q.prepare("INSERT OR IGNORE INTO scan_inventory VALUES(?)"))
+            return {{},q.lastError().text()};
+        for(const auto &entry:std::as_const(rows)){
+            q.bindValue(0,entry.toMap()["ident"]);
+            if(!q.exec())return {{},q.lastError().text()};
         }
     }
     if(!db.commit())return {{},db.lastError().text()};
@@ -268,10 +319,14 @@ ScanResult indexMovies(const QString &database,const QStringList &roots,const st
 }
 ScanResult indexChanged(const QString &database,const QStringList &roots,const std::shared_ptr<std::atomic_bool> &stop,
                         const QStringList &changes,const QVariantList &raw,const QStringList &dirs){
+    return scanProgress(database,roots,stop,changes,raw,dirs,{});
+}
+ScanResult scanProgress(const QString &database,const QStringList &roots,const std::shared_ptr<std::atomic_bool> &stop,
+                        const QStringList &changes,const QVariantList &raw,const QStringList &dirs,const std::shared_ptr<std::atomic_int> &progress){
     auto name=QUuid::createUuid().toString();
     auto db=QSqlDatabase::addDatabase("QSQLITE",name);
     db.setDatabaseName(database);
-    auto result=indexOnConnection(db,roots,stop,false,true,changes,raw,dirs);
+    auto result=indexOnConnection(db,roots,stop,false,true,changes,raw,dirs,progress);
     db.close();
     db=QSqlDatabase();
     QSqlDatabase::removeDatabase(name);

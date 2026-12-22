@@ -19,6 +19,8 @@
 #include <QDesktopServices>
 #include <QTemporaryDir>
 #include <QLockFile>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QDir>
 #include <QStandardPaths>
 #include <QTimer>
@@ -94,7 +96,7 @@ static int interfaceScale(int argc,char **argv){
     for(int i=1;i<argc;++i)if(QByteArray(argv[i]).startsWith("--smoke")||QByteArray(argv[i])=="--demo")return 100;
     QCoreApplication::setOrganizationName("CineSync");
 #ifdef CINESYNC_ISOLATED
-    QCoreApplication::setApplicationName("CineSync UI6");
+    QCoreApplication::setApplicationName(QStringLiteral("CineSync Lab ")+QStringLiteral(CINESYNC_ISOLATED).left(10));
 #else
     QCoreApplication::setApplicationName("CineSync Native");
 #endif
@@ -160,8 +162,9 @@ int main(int argc,char **argv) {
 static int runClient(QApplication &app){
     QQuickStyle::setStyle("Basic");
 #ifdef CINESYNC_ISOLATED
-    app.setApplicationName("CineSync UI6");
+    app.setApplicationName(QStringLiteral("CineSync Lab ")+QStringLiteral(CINESYNC_ISOLATED).left(10));
     app.setProperty("privateEdition",true);
+    app.setProperty("localLab",true);
 #else
     app.setApplicationName("CineSync Native");
 #endif // Keep the existing AppLocalDataLocation.
@@ -184,9 +187,17 @@ static int runClient(QApplication &app){
     if(temp&&!temp->isValid())return 2;
     QString base=temp?temp->path():QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if(base.isEmpty()||!QDir().mkpath(base))return 2;
+    const auto instanceName=QStringLiteral("CineSync-")+QString::fromLatin1(QCryptographicHash::hash(
+        QDir(base).canonicalPath().toUtf8(),QCryptographicHash::Sha256).toHex());
+    QLocalServer activator;
+    activator.setSocketOptions(QLocalServer::UserAccessOption);
     QLockFile lock(base+"/desktop.lock");
     lock.setStaleLockTime(0);
     if(!lock.tryLock(2500)){
+        if(!temp&&lock.error()==QLockFile::LockFailedError){
+            QLocalSocket wake;wake.connectToServer(instanceName);
+            if(wake.waitForConnected(600)&&wake.waitForReadyRead(1000)&&wake.readAll()=="shown")return 0;
+        }
         if(!temp)QMessageBox::information(nullptr,"CineSync","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
         return 2;
     }
@@ -194,6 +205,14 @@ static int runClient(QApplication &app){
     // After test QML objects are destroyed, unlock the temporary DLL before
     // QTemporaryDir removes the profile. Resident providers stay loaded in production.
     auto releaseTestImage=qScopeGuard([]{AddonManager::releaseTestImage();});
+#endif
+#ifdef CINESYNC_ISOLATED
+    // Separate beta profile: never attach to a running player or contend with the
+    // installed browser bridge on first launch. Explicit later preferences win.
+    if(!temp){
+        QSettings testPrefs(base+"/native.ini",QSettings::IniFormat);
+        for(auto key:{"sync/discover","webBridge"})if(!testPrefs.contains(key))testPrefs.setValue(key,false);
+    }
 #endif
     Desktop desktop(base);
 #ifdef CINESYNC_ISOLATED
@@ -224,6 +243,17 @@ static int runClient(QApplication &app){
     auto mainWindow=qobject_cast<QWindow*>(qml.rootObjects().first());
     if(!mainWindow)return 3;
     desktop.shell(mainWindow);
+    if(!temp){
+        QObject::connect(&activator,&QLocalServer::newConnection,mainWindow,[&]{
+            while(auto peer=activator.nextPendingConnection()){
+                if(mainWindow->windowState()==Qt::WindowMinimized)
+                    mainWindow->setWindowStates(mainWindow->windowStates()&~Qt::WindowMinimized);
+                mainWindow->show();mainWindow->raise();mainWindow->requestActivate();
+                peer->write("shown");peer->disconnectFromServer();peer->deleteLater();
+            }
+        });
+        activator.listen(instanceName);
+    }
     if(mainWindow->property("startMaximized").toBool())mainWindow->showMaximized();else mainWindow->show();
 #ifdef CINESYNC_LOCAL_ADDON
     if(!temp || (smoke && app.arguments().contains("--smoke-addon"))){

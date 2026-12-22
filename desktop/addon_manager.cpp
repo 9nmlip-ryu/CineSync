@@ -8,6 +8,14 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileDialog>
+#include <QCheckBox>
+#include <QDesktopServices>
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#include <QGridLayout>
+#include <QVBoxLayout>
+#include <QScopedValueRollback>
+#include <io.h>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -256,6 +264,10 @@ void AddonManager::attach(QWindow *win,QSystemTrayIcon *icon){
     refreshOffers();
     if(isolated){emit changed();return;}
     restore();
+    if(!inbox.isEmpty()){
+        QTimer::singleShot(0,this,[this]{finishLocal();scanInbox();});
+        connect(this,&AddonManager::providersChanged,this,&AddonManager::finishLocal,Qt::QueuedConnection);
+    }
     QTimer::singleShot(10000,this,&AddonManager::checkBackground);
     auto timer=new QTimer(this);
     connect(timer,&QTimer::timeout,this,&AddonManager::checkBackground);
@@ -457,11 +469,7 @@ int AddonManager::check(QApplication &app,const QString &path){
     const auto first=live.first();
     return first.verify(first.plugin,&app);
 }
-void AddonManager::openFile(){
-    if(working||isolated)return;
-    const auto path=QFileDialog::getOpenFileName(nullptr,"加载本地模组",{},"CineSync 模组 (*.csaddon)");
-    if(!path.isEmpty())importFile(path);
-}
+#include "local_install.inc"
 void AddonManager::unsubscribe(QString id){
     if(working||isolated||!sources.contains(id))return;
     if(QMessageBox::question(nullptr,"取消订阅","停止检查此模组的更新？已安装的版本和个人配置将保留。")!=QMessageBox::Yes)return;

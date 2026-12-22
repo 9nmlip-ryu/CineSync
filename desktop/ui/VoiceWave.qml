@@ -646,8 +646,8 @@ Item {
                     if(link){
                         // The impulse that was still closing goes on closing
                         // between the two lights, straight before they meet.
-                        const lock=mix(link.lock,1,out(age/.2)),merge=ramp(.886,.982,lock),rest=1-ramp(0,.1,age)
-                        const q={lock,pull:link.pull*rest,charge:link.charge*rest,part:-1}
+                        const lock=mix(link.lock,1,out(age/.2)),merge=ramp(.886,.982,lock),remaining=1-ramp(0,.1,age)
+                        const q={lock,pull:link.pull*remaining,charge:link.charge*remaining,part:-1}
                         if(merge<1){strand(-1,q,t,1-merge);strand(1,q,t,1-merge)}
                         if(tail)speaking(t,merge,tail);else rest(.88*merge)
                         flash(link.age+age-contact,C.glow,null,1-ramp(0,.12,age))

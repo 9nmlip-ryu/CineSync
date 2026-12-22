@@ -154,7 +154,7 @@ Item {
     // ---- beside its own page a card shows what the page does not show. It
     // takes that form once every flight, fusion and connection has ended.
     readonly property bool settled:docked&&!shell.compact&&!shell.settingsShown&&!simple&&deck.t===1&&(blend===0||blend===1)
-    readonly property bool besideVoice:settled&&shell.mode===3&&online&&!talk.guard&&voiceTrace.elapsed>=1.21
+    readonly property bool besideVoice:settled&&shell.mode===3&&shell.voiceShowsMembers!==false&&online&&!talk.guard&&voiceTrace.elapsed>=1.21
     readonly property bool besideRoom:settled&&shell.mode===2&&room.online&&m.showing&&foyer.settled
     property real mateV:besideVoice?1:0
     property real mateR:besideRoom?1:0
@@ -622,45 +622,21 @@ Item {
             }
             Item {
                 id:sheetSwap;x:v.pad-1;y:13;width:v.inner;height:parent.height-13-9
-                // 0 members, 1 messages. They change places sideways.
-                readonly property bool messages:root.shell.voiceShowsMembers!==false
-                property bool showing:messages
-                property real age:230
-                NumberAnimation {id:sheetTurn;target:sheetSwap;property:"age";from:0;to:230;duration:230}
-                onMessagesChanged:{showing=messages;if(root.cardMotion&&root.mateV===1)sheetTurn.restart();else{sheetTurn.stop();age=230}}
-                readonly property real gone:Math.max(0,1-age/95)
-                readonly property real here:1-Math.pow(1-Math.max(0,Math.min(1,(age-45)/185)),3)
-                readonly property int way:showing?1:-1
                 readonly property real late:foyer.ramp(.42,1,root.mateV)
                 component Side:Item {
-                    property bool front
                     property string glyph
                     property string title
                     property string extra
-                    width:sheetSwap.width;height:sheetSwap.height;visible:opacity>0;enabled:front&&v.beside
-                    opacity:sheetSwap.age>=230?front?1:0:front?sheetSwap.here:sheetSwap.gone
-                    x:sheetSwap.age>=230?0:front?sheetSwap.way*18*(1-sheetSwap.here):-sheetSwap.way*12*(1-sheetSwap.gone)
+                    width:sheetSwap.width;height:sheetSwap.height;enabled:v.beside
                     Icon {y:4;name:parent.glyph;size:16;tint:Theme.dim;opacity:sheetSwap.late}
                     Txt {id:sideTitle;x:23;height:24;font.pixelSize:14;font.bold:true;text:parent.title;opacity:sheetSwap.late;width:Math.min(implicitWidth,sheetSwap.width-120)}
                     Txt {x:sideTitle.x+sideTitle.width+7;height:24;font.pixelSize:13;color:Theme.dim;text:parent.extra;opacity:sheetSwap.late}
                 }
                 Side {
-                    front:!sheetSwap.showing;glyph:"users";title:"成员";extra:v.people.length
-                    CrewList {
-                        objectName:"voiceSheetCrew";y:34;width:v.inner;room:parent.height-34;meters:true
-                        talk:root.talk;people:v.people;motion:root.cardMotion;shown:false
-                        unfold:root.mateV;named:v.named
-                        origin:(key,i)=>{
-                            const p=v.named?crew.placeOf(key):i<v.faces?Qt.point(speakers.x+23*i,0):null
-                            return p?Qt.point(v.named?p.x:p.x-v.pad,p.y+(v.named?crew.y:speakers.y)-48):null
-                        }
-                    }
-                }
-                Side {
-                    front:sheetSwap.showing;glyph:"chat";title:(root.talk.peer??-1)<0?"聊天":root.talk.recipient||"聊天"
+                    glyph:"chat";title:(root.talk.peer??-1)<0?"聊天":root.talk.recipient||"聊天"
                     Loader {
                         active:root.besideVoice||root.mateV>0;y:34+10*(1-sheetSwap.late);width:parent.width;height:parent.height-34;opacity:sheetSwap.late
-                        sourceComponent:CardChat {talk:root.talk;entries:parent.parent.front?voice.messages:[]}
+                        sourceComponent:CardChat {talk:root.talk;entries:voice.conversationFeed??voice.messages}
                     }
                 }
             }

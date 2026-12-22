@@ -150,6 +150,22 @@ public:
     Q_INVOKABLE void leave();
     Q_INVOKABLE void copyInvite();
     Q_INVOKABLE void sendChat(const QString &text);
+    bool saveChat=true;
+    void expireChat(qint64 t){chat.removeIf([=](auto v){auto ms=v.toMap()["sentAt"].toLongLong();return ms>0&&ms<t;});emit chatChanged();}
+    void clearChatMemory(){chat.clear();emit chatChanged();}
+    void setChatRoot(QString root){chatRoot=root;}
+    Q_INVOKABLE bool sendLine(QString text,QString reference={},QString quote={},bool overlay=true);
+    QString currentChatFile()const{return online()?chatFile:QString();}
+    void forgetChatLine(QString id){chat.removeIf([&](auto v){return v.toMap()["lineId"]==id;});emit chatChanged();}
+    Q_INVOKABLE bool react(QString line,QString mark,bool add);
+    Q_INVOKABLE bool interact(QString mark);
+    Q_INVOKABLE void cancelEmoji(){outbox.filterChat(roomSessions(),clock.elapsed(),true);}
+    Q_INVOKABLE QVariantList searchMessages(QString query) const;
+    Q_INVOKABLE QVariantList chatArchives() const;
+    Q_INVOKABLE QVariantList searchArchive(QString id,QString query) const;
+    Q_PROPERTY(bool interactionReady READ interactionReady NOTIFY changed)
+    Q_INVOKABLE int messageBudget(QString text,QString reference,QString quote,bool overlay)const;
+    bool interactionReady()const{return online()&&!browser&&chatCapable;}
     Q_INVOKABLE void chooseSeat(const QString &seat);
     Q_INVOKABLE void give(const QString &id);
     Q_INVOKABLE void requestLead(bool on);
@@ -220,9 +236,23 @@ signals:
     void changed();
     void timeChanged();
     void chatChanged();
+    void liveLine(QVariantMap row);
+    void playbackMessage(QString text,QString name,bool emoji,QString actor,bool mine);
+    void videoEffect(QString text,QString name,bool emoji);
     void openLocal(int id,bool automatic);
     void receivedState();
 private:
+    friend struct ChatChecks;
+    bool joinedBefore=false;
+    int attemptLimit()const{return joinedBefore?12:4;}
+    void startArchive();
+    QString chatRoot,chatFile;
+    bool chatCapable=false,chatService=false;
+    QStringList recentEffects;
+    QHash<QString,qint64> nextEmoji;
+    QJsonObject chatPacket(const QString &text,QJsonObject meta,bool overlay)const;
+    bool sendEvent(QString text,QJsonObject extras,bool overlay=true);
+    void chatReceived(const QJsonObject &packet);
     QList<Room*> companions;
     double rememberedOffset=0,jitter=0;
     int reconnects=0;
@@ -268,6 +298,7 @@ private:
     bool flushQueued=false;
     qint64 term=0,localSeq=0,joinedAt=0,helloAt=0,heardAuthority=0,electedAt=-1;
     QHash<int,qint64> knocking,nudged;
+    QSet<int> chatKnocks;
     // A room in our voice channel that we have not joined, learned from its silent beacon.
     struct Nearby {int session=-1,channel=-1,count=0;QString film;qint64 at=-1;} nearby;
     qint64 beaconAt=-100000;

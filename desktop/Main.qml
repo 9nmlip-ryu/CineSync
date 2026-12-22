@@ -5,11 +5,11 @@ import "qrc:/ui" as B
 
 ApplicationWindow {
     id: win
-    width: 1180; height: 810
+    width: 1240; height: 810
     minimumWidth: compact||viewTransition.resizing?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v1.4.2  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "CineSync v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -270,7 +270,7 @@ ApplicationWindow {
     }
     onViewingWorkspaceChanged:syncWorkspace()
     property bool compact:false
-    property int fullWidth:1180
+    property int fullWidth:1240
     property int sideWidth:315
     property int mode:4
     property int rail:Math.min(520,Math.max(205,Number(desk.preferenceText("layout/rail"))||330))
@@ -334,7 +334,7 @@ ApplicationWindow {
         if(!voiceSession)voiceOpen=mode===3
         if(!movieSession)roomOpen=mode===2
         if((mode===0||mode>=5)&&!compact)return
-        let narrow=preference===""?scene==="view-00":preference==="1"
+        let narrow=preference==="1"
         if(narrow!==compact)resizeKeepingPosition(false)
         setTheater(preference==="2"&&room.online&&mode===2)
     }
@@ -533,6 +533,7 @@ ApplicationWindow {
         layoutBackup=null
         rail=b.rail;split=b.split;entryOrder=b.entries;tabOrder=b.tabs;theater=b.theater
         homeView.undoWidths(b.widths)
+        homeView.restoreFolds(b.folds)
         homeHidden=b.homeHidden
         desk.navigation("homeHidden",homeHidden.join(","))
         for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,b.strings[key])
@@ -549,19 +550,20 @@ ApplicationWindow {
         for(const key of ["entries","tabs","pins","hallTab","embedPanel"])strings[key]=desk.preferenceText("layout/"+key)
         for(const key of ["00","01","10","11"]){
             const pref=desk.preferenceText("layout/view-"+key)
-            layout["view-"+key]=pref===""?(key==="00"?1:0):Number(pref)
+            layout["view-"+key]=Number(pref||0)
         }
-        layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),homeHidden:homeHidden,
+        layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),folds:homeView.cardFolds(),homeHidden:homeHidden,
             strings,layout,flags,tab:screeningView.item?.plainTab||"hall",list:lib.item?.savedListWidth}
         rail=306;split=2/3;voiceFold=false;roomFold=false
         homeView.restoreCardWidths()
+        homeView.restoreFolds([false,false,false])
         resetHomeCards()
         entryOrder=[];tabOrder=[]
         for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
         if(lib.item)lib.item.resetListWidth()
         desk.layoutValue("rail",306);desk.layoutValue("split",67)
-        for(const key of ["00","01","10","11"])desk.layoutValue("view-"+key,key==="00"?1:0)
+        for(const key of ["00","01","10","11"])desk.layoutValue("view-"+key,0)
         theater=false
         resetHallLayout()
     }
@@ -593,7 +595,19 @@ ApplicationWindow {
             Qt.callLater(()=>{if(typeof lib.item?.focusSearch==="function")lib.item.focusSearch()})
         }
     }
-    Shortcut {sequence:"Ctrl+F";enabled:!win.settingsShown;onActivated:win.focusSearch()}
+    // Only one shortcut per window. A visible composer owns chat search.
+    property var chatSearchOwners:[]
+    readonly property bool chatSearching:chatSearchOwners.some(v=>v&&v.visible&&v.feed?.searching)
+    function registerSearch(owner,on){
+        const rest=chatSearchOwners.filter(v=>v&&v!==owner)
+        chatSearchOwners=on?rest.concat([owner]):rest
+    }
+    Shortcut {sequence:"Ctrl+F";enabled:!win.settingsShown;onActivated:{
+        const owners=win.chatSearchOwners.filter(v=>v&&v.visible&&v.enabled)
+        const owner=owners.find(v=>v.activeFocus)||owners[owners.length-1]
+        if(owner)owner.showHistory()
+        else win.focusSearch()
+    }}
     Shortcut {sequence:"Ctrl+1";onActivated:win.openPage(4)}
     Shortcut {sequence:"Ctrl+2";enabled:win.hasVoice;onActivated:win.openPage(3)}
     Shortcut {sequence:"Ctrl+3";enabled:win.hasSync;onActivated:win.openPage(2)}
@@ -619,9 +633,9 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
     readonly property bool canCancelJoin:sessionCardsVisible&&!settingsShown&&!compact&&!theaterOnly&&homeView.cancelable
-    Shortcut {sequence:"Escape";enabled:win.canCancelJoin;onActivated:homeView.cancelJoin()}
-    Shortcut {sequence:"Escape";enabled:!win.homeActive&&!win.canCancelJoin&&win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
-    Shortcut {sequence:"Escape";enabled:win.theaterOnly;onActivated:win.setView(0)}
+    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&win.canCancelJoin;onActivated:homeView.cancelJoin()}
+    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&!win.settingsShown&&!win.homeActive&&!win.canCancelJoin&&win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
+    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&!win.settingsShown&&win.theaterOnly;onActivated:win.setView(0)}
     Shortcut {sequence:"Ctrl+B";enabled:!win.homeActive&&!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     // Mouse back button anywhere in the window.
     TapHandler {acceptedButtons:Qt.BackButton;gesturePolicy:TapHandler.WithinBounds;onTapped:if(win.canGoBack&&!win.compact)win.goBack()}
@@ -1012,24 +1026,26 @@ ApplicationWindow {
         }
         Timer {id:handoverReset;interval:8000;onTriggered:alertBar.handover=""}
         readonly property var issue:
+            win.talk.exhausted&&!win.talk.online?{tone:"bad",icon:"network",text:win.compact?"语音已断开":win.talk.notice,action:"重新连接",run:()=>voice.retryNow()}:
             win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"network",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
-            win.room.retrying&&!win.room.online?{tone:win.movieSession?"bad":"",icon:"network",text:win.movieSession?"和影厅的连接断开，正在重连":"正在联系影厅 · 第 "+(win.room.attempt||1)+" 次尝试，共 4 次",action:"",run:null}:
+            win.room.retrying&&!win.room.online?{tone:win.movieSession?"bad":"",icon:"network",text:win.movieSession?"和影厅的连接断开，正在重连":"正在联系影厅 · 第 "+(win.room.attempt||1)+" 次尝试，共 "+(win.room.attemptLimit||4)+" 次",action:"",run:null}:
             win.room.online&&(webPlayer.selected||webPlayer.interrupted)&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
             win.room.online&&!webPlayer.selected&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:win.hasLibrary?"打开影视库":"选择片源",run:()=>win.hasLibrary?win.openPage(0):desk.action("manual")}:
             win.room.online&&win.room.correctionDelayed?{tone:"warn",icon:"clock",text:"进度暂未对齐，将自动重试",action:"重新同步",run:()=>screening.resync(false)}:
             win.talk.online&&!micOk?{tone:"warn",icon:"mic",text:"找不到麦克风，别人听不到你",action:"选择麦克风",run:()=>win.preferences(3)}:
             handover?{tone:"info",icon:"info",text:handover,action:"",run:null}:null
         readonly property color ink:!issue?B.Theme.ink:issue.tone==="bad"?(B.Theme.day?"#b5323e":"#ff9386"):issue.tone==="warn"?(B.Theme.day?"#9a5410":"#f2b56b"):(B.Theme.day?"#1f6fd1":"#7db9ff")
-        visible:!!issue&&!win.compact&&issueKey!==dismissed
-        z:12;x:pages.x+(pages.width-width)/2;y:pages.y+8
-        width:Math.min(pages.width-24,alertRow.implicitWidth+22);height:40;radius:12
+        visible:!!issue&&(!win.compact||issue.tone==="bad")&&issueKey!==dismissed
+        readonly property real span:win.compact?win.width:pages.width
+        z:12;x:(win.compact?0:pages.x)+(span-width)/2;y:pages.y+8
+        width:Math.max(0,Math.min(span-(win.compact?12:24),alertRow.implicitWidth+22));height:40;radius:12
         color:!issue?"transparent":issue.tone==="bad"?(B.Theme.day?"#fbe5e3":"#3a1f22"):issue.tone==="warn"?(B.Theme.day?"#fdf0e1":"#3a2c1c"):(B.Theme.day?"#e3eefc":"#1c2a40")
         border.color:Qt.rgba(ink.r,ink.g,ink.b,.35)
         RowLayout {
-            id:alertRow;anchors.verticalCenter:parent.verticalCenter;x:14;spacing:10
-            B.Icon {name:alertBar.issue?.icon||"info";size:16;tint:alertBar.ink}
+            id:alertRow;anchors.verticalCenter:parent.verticalCenter;x:win.compact?8:14;spacing:win.compact?5:10
+            B.Icon {visible:!win.compact;name:alertBar.issue?.icon||"info";size:16;tint:alertBar.ink}
             B.Txt {text:alertBar.issue?.text||"";color:alertBar.ink;font.pixelSize:B.Theme.textSmall;elide:Text.ElideRight
-                Layout.maximumWidth:pages.width-236}
+                Layout.maximumWidth:Math.max(0,alertBar.span-(win.compact?162:236))}
             B.Btn {visible:!!alertBar.issue?.action;text:alertBar.issue?.action||"";kind:"normal";implicitHeight:28;pixels:B.Theme.textSmall
                 onClicked:alertBar.issue.run()}
             B.Btn {objectName:"alertClose";symbol:"close";size:14;implicitWidth:28;implicitHeight:28;ink:alertBar.ink;tip:"关闭"

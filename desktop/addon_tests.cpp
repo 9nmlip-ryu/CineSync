@@ -78,6 +78,43 @@ public:
     }
 };
 static QQuickItem *panel(QObject *p){return p->property("panel").value<QQuickItem*>();}
+struct LocalPackageChecks {
+    static int run(Catalog &net,QString root,bool drop,bool clean,bool restart){
+        QDir().mkpath(root+"/profile");QDir().mkpath(root+"/app/addons");QDir().mkpath(root+"/Addons-Inbox");
+        Desktop desk(root+"/profile");QQmlApplicationEngine qml;
+        AddonManager manager(root+"/profile",qml,false,&net);
+        auto c=qml.rootContext();
+        c->setContextProperty("desk",&desk);c->setContextProperty("screening",&desk.room);
+        c->setContextProperty("webPlayer",&desk.web);c->setContextProperty("voice",&desk.voice);
+        c->setContextProperty("addonManager",&manager);
+        const auto source=root+(drop?"/Addons-Inbox/share.csaddon":"/chosen.csaddon");
+        const auto dest=root+"/app/addons/alpha.csaddon";
+        manager.setInboxAuto(true);manager.setCleanInbox(clean);
+        manager.bootstrap(&desk,root+"/app/addons");
+        qml.load(QUrl("qrc:/Main.qml"));CHECK(!qml.rootObjects().isEmpty());
+        auto w=qobject_cast<QQuickWindow*>(qml.rootObjects().first());CHECK(w);
+        desk.shell(w);manager.attach(w,nullptr);
+        if(!restart){
+            QFile f(source);CHECK(f.open(QFile::NewOnly|QFile::WriteOnly));
+            const auto bytes=net.files["alpha.csaddon"];
+            CHECK(f.write(bytes)==bytes.size());f.close();
+            if(drop)manager.scanInbox();
+            else CHECK(manager.installLocal(source,net.files["alpha.json"],clean));
+        }
+        CHECK(QFileInfo::exists(dest));
+        manager.scanInbox();manager.finishLocal();
+        qInfo()<<"local package"<<drop<<clean<<restart<<manager.status();
+        CHECK(manager.find("alpha")&&manager.providers().size()==1);
+        QFile copy(dest);CHECK(copy.open(QFile::ReadOnly)&&copy.readAll()==net.files["alpha.csaddon"]);
+        CHECK(QFileInfo::exists(source)==!clean);
+        if(!restart){
+            QFile bad(root+"/Addons-Inbox/incomplete.csaddon");CHECK(bad.open(QFile::WriteOnly));
+            bad.write(net.files["bravo.csaddon"].chopped(12));bad.close();
+            manager.scanInbox();CHECK(!manager.find("bravo")&&bad.exists());
+        }
+        return 0;
+    }
+};
 static int run(QApplication &app,QString dir,Catalog &net,int stage){
     Desktop desk(dir);
     QQmlApplicationEngine qml;
@@ -589,6 +626,11 @@ int main(int argc,char **argv){
     net.package(key,lib,"alpha");net.package(key,lib,"bravo");
     for(int n=0;n<8;++n)net.package(key,lib,"lazy"+QString::number(n));
     EVP_PKEY_free(key);
+    for(bool drop:{false,true})for(bool clean:{false,true}){
+        auto dir=root.path()+QString("/local-%1-%2").arg(drop).arg(clean);
+        CHECK(!LocalPackageChecks::run(net,dir,drop,clean,false));
+        CHECK(!LocalPackageChecks::run(net,dir,drop,clean,true));
+    }
     int result=run(app,root.path(),net,0);
     if(!result)result=run(app,root.path(),net,1);
     AddonManager::releaseTestImage();

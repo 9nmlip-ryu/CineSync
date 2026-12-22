@@ -15,6 +15,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QScopeGuard>
 #include <QPointer>
 #include <QSslKey>
 #include <QTemporaryDir>
@@ -976,6 +977,8 @@ struct VoiceChecks {
         QTest::qWait(260);
         CHECK(get("voiceTree")&&get("movieSection")&&qAbs(tree->height()-normalHeight)<1);
         CHECK(refresh(desk,win));
+        // v1.5.0 could remember an open empty auditorium outside a room.
+        desk.preference("hallIdleOpen",true);
         desk.room.leave();
         win->resize(1280,760);
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
@@ -983,14 +986,13 @@ struct VoiceChecks {
         CHECK(get("roomLobby")&&!get("channelRoomBanner")&&get("createRoomNow")&&get("joinRoomNow"));
         // Without a room the form has the main card, so the strip has no 连接.
         CHECK(get("roomStrip")&&!get("connectTab")&&!get("chatTab"));
-        CHECK(get("seatsTab")&&get("seatsTab")->isEnabled()&&get("timeTab")&&!get("timeTab")->isEnabled());
-        CHECK(!get("roomPanel")&&!get("emptySeats"));
+        CHECK(get("seatsTab")&&!get("seatsTab")->isEnabled()&&get("timeTab")&&!get("timeTab")->isEnabled());
+        CHECK(!get("roomPanel"));
         CHECK(get("playbackCard")&&get("togglePlay")&&!get("togglePlay")->isEnabled()&&!get("movieProgress")->isEnabled());
-        // The panel is folded at first; opening it is remembered.
+        QTest::mouseMove(win,itemCenter(get("seatsTab")));QTest::qWait(470);
+        CHECK(!get("roomPreview"));
         QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("seatsTab")));QTest::qWait(320);
-        CHECK(get("emptySeats")&&get("roomLobby")&&desk.setting("hallIdleOpen"));
-        QTest::mouseClick(win,Qt::LeftButton,{},itemCenter(get("seatsTab")));QTest::qWait(320);
-        CHECK(!get("emptySeats")&&!get("roomPanel")&&!desk.setting("hallIdleOpen"));
+        CHECK(get("roomLobby")&&!get("roomPanel"));
         CHECK(!get("syncHost")&&get("roomMethod"));
         snapshot("room-offline");
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
@@ -1330,6 +1332,63 @@ static bool checkCards(const QString &path,bool restart,bool snapshot){
 }
 
 // Exercise the live timer and the actual room controls, including interrupted transitions.
+struct SoloChecks {
+    static bool folded(Desktop &desk,QQuickWindow *win){
+        auto find=[&](const QString &n){return findVisible(win->contentItem(),n);};
+        desk.preference("hallPlayerFold",true);
+        QTest::qWait(270);
+        QPromise<Transport> gate;
+        gate.start();
+        auto &s=desk.alone;
+        s.poll.setFuture(gate.future());
+        auto cleanup=qScopeGuard([&]{
+            desk.preference("hallPlayerFold",false);
+            desk.soloWatch(false);
+            gate.addResult(Transport{});gate.finish();
+        });
+        CHECK(s.on&&find("playerTitle")&&!find("movieProgress"));
+        s.state={true,false,10.,300.,40};
+        s.path="sample-"+QString(160,'x')+".mp4";
+        emit desk.soloChanged();
+        QTest::qWait(80);
+        auto title=find("playerTitle");CHECK(title);
+        auto point=title->mapToScene(title->boundingRect().center()).toPoint();
+        QTest::mouseMove(win,point);
+        CHECK(QTest::qWaitFor([&]{return find("movieProgress")&&!find("playerTitle");},500));
+        auto bar=find("movieProgress");CHECK(bar&&bar->isEnabled()&&bar->width()>70);
+        auto at=[&](double f){return bar->mapToScene(QPointF(bar->width()*f,bar->height()/2)).toPoint();};
+        QTest::mousePress(win,Qt::LeftButton,{},at(.3));
+        const auto outside=at(.75)-QPoint(0,48);
+        QTest::mouseMove(win,outside);
+        s.state.position=12;emit desk.soloChanged();QTest::qWait(45);
+        CHECK(bar->isVisible()&&bar->property("pressed").toBool()&&!s.next.active);
+        CHECK(qAbs(bar->property("value").toDouble()-225)<12);
+        QTest::mouseRelease(win,Qt::LeftButton,{},outside);
+        CHECK(s.next.active&&!s.next.playing&&qAbs(s.next.position-225)<12);
+        CHECK(QTest::qWaitFor([&]{return find("playerTitle")&&!find("movieProgress");},500));
+        desk.preference("hallPlayerFold",false);QTest::qWait(270);
+        CHECK(find("movieProgress")==bar&&find("playerTitle"));
+        return true;
+    }
+    static bool pending(Desktop &desk){
+        desk.soloWatch(true);
+        QPromise<Transport> gate;
+        gate.start();
+        auto &s=desk.alone;
+        s.poll.setFuture(gate.future());
+        s.reading=desk.playbackEpoch->load();
+        const auto before=s.reading;
+        s.state={true,true,10.,300.,40};
+        desk.soloSeek(120);desk.soloToggle();desk.soloVolume(65);
+        const bool kept=s.next.active&&s.next.intent==PotIntent::Position&&!s.next.playing&&
+                         qAbs(s.next.position-120)<.1&&s.volume==65;
+        desk.soloWatch(false);
+        const bool cancelled=desk.playbackEpoch->load()!=before&&!s.next.active&&!s.state.valid&&s.volume<0;
+        gate.addResult(Transport{});gate.finish();
+        qInfo()<<"queued seek + toggle"<<kept<<"cancel in-flight"<<cancelled;
+        return kept&&cancelled;
+    }
+};
 static bool checkMotion(const QString &path){
     Desktop desk(path);
     desk.preference("homeSetupHidden",true);
@@ -1357,6 +1416,46 @@ static bool checkMotion(const QString &path){
     QTest::qWait(350);
     auto home=find("homeView");
     CHECK(home&&find("homeVoiceCard")&&find("homeRoomCard"));
+    if(qApp->arguments().contains("--audit")){
+        const bool commands=SoloChecks::pending(desk);
+        CHECK(page(2));QTest::qWait(400);
+        CHECK(SoloChecks::folded(desk,win));
+        CHECK(page(4));QTest::qWait(360);
+        auto wave=home->findChild<QObject*>("homeVoiceWave");
+        CHECK(wave);
+        const auto shots=qEnvironmentVariable("CINESYNC_AUDIT_DIR");
+        if(!shots.isEmpty()){
+            for(QSize size:{QSize(790,520),QSize(1200,560),QSize(1236,736),QSize(900,1000),QSize(1920,1080)}){
+                win->resize(size);QTest::qWait(300);
+                qInfo()<<"requested"<<size<<"got"<<win->size();
+                CHECK(win->grabWindow().save(shots+"/home-"+QString::number(size.width())+".png"));
+                CHECK(page(2));QTest::qWait(420);
+                CHECK(win->grabWindow().save(shots+"/offline-"+QString::number(size.width())+".png"));
+                CHECK(page(4));QTest::qWait(350);
+            }
+        }
+        for(int delay:{100,400,800,1400}){
+            wave->setProperty("info",QVariantMap{{"online",true},{"channel",1}});
+            QTest::qWait(delay);
+            wave->setProperty("info",QVariantMap{{"online",false}});
+            QTest::qWait(110);win->grabWindow();
+            qInfo()<<"exit"<<delay<<"ms"<<wave->property("transitionKind")<<wave->property("live");
+            QTest::qWait(400);
+        }
+        QQuickItem *cards=nullptr;
+        for(auto child:home->findChildren<QQuickItem*>())if(child->metaObject()->indexOfProperty("foldJoint")>=0){cards=child;break;}
+        CHECK(cards);
+        for(auto key:{"Voice","Room","Joint"})
+            CHECK(QMetaObject::invokeMethod(cards,"foldCard",Q_ARG(QVariant,QVariant(key)),Q_ARG(QVariant,QVariant(true))));
+        CHECK(QMetaObject::invokeMethod(win,"resetLayout"));QTest::qWait(100);
+        bool reset=true,undo=true;
+        for(auto key:{"Voice","Room","Joint"}) reset&=!desk.setting(QString("cardFold")+key)&&!cards->property(qPrintable(QString("fold")+key)).toBool();
+        CHECK(QMetaObject::invokeMethod(win,"undoLayout"));QTest::qWait(100);
+        for(auto key:{"Voice","Room","Joint"}) undo&=desk.setting(QString("cardFold")+key)&&cards->property(qPrintable(QString("fold")+key)).toBool();
+        qInfo()<<"reset"<<reset<<"undo"<<undo<<"warnings"<<warnings.size()<<warnings.value(0);
+        CHECK(commands&&reset&&undo&&warnings.isEmpty());
+        return true;
+    }
     const auto frames=qEnvironmentVariable("CINESYNC_MOTION_FIXTURE");
     if(!frames.isEmpty()){
         // Real dashboard with a local model only. No provider is loaded.
@@ -1449,7 +1548,7 @@ Window {
     auto seats=find("seatsTab"),timer=find("timeTab");
     auto panel=win->findChild<QQuickItem*>("roomPanel");
     auto preview=win->findChild<QObject*>("roomPreview");
-    CHECK(seats&&timer&&panel&&preview&&!panel->isVisible());
+    CHECK(seats&&seats->isEnabled()&&timer&&timer->isEnabled()&&panel&&preview&&!panel->isVisible());
     auto connectionTab=find("connectTab");
     CHECK(connectionTab&&connectionTab->isEnabled());
     click(connectionTab);
@@ -1478,6 +1577,20 @@ Window {
     CHECK(wave->property("phase")==pausedPhase);
     CHECK(page(4));
     if(!still)CHECK(QTest::qWaitFor([&]{return wave->property("phase")!=pausedPhase;},1300));
+#ifdef Q_OS_WIN
+    // A pinned hall stays available on rejoin but cannot cover solo playback.
+    CHECK(page(2));QTest::qWait(420);
+    CHECK(find("embedToggle"));
+    click(find("embedToggle"));QTest::qWait(320);
+    desk.preference("embedIdle",true);
+    click(seats);
+    CHECK(QTest::qWaitFor([&]{return panel->isVisible()&&panel->property("shownKey")=="hall"&&panel->opacity()==1;},1300));
+    desk.room.leave();
+    CHECK(QTest::qWaitFor([&]{return !panel->isVisible()&&!seats->isEnabled()&&!timer->isEnabled();},1300));
+    CHECK(find("connectTab")&&find("connectTab")->isEnabled()&&desk.preferenceText("layout/embedPanel")=="hall");
+    desk.room.demo(3);
+    CHECK(QTest::qWaitFor([&]{return seats->isEnabled()&&timer->isEnabled()&&panel->isVisible()&&panel->property("shownKey")=="hall";},3000));
+#endif
     if(!warnings.isEmpty())qWarning()<<warnings;
     CHECK(warnings.isEmpty());
     qInfo()<<"PASS home clock, dock transfer, folded pause, room hover, pin, reversal and resume; reduced motion"<<still;
