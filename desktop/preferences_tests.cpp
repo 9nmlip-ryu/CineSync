@@ -740,6 +740,14 @@ struct VoiceChecks {
             CHECK(deck->property("touched").toBool());QTest::qWait(700);
             QTest::mouseMove(win,spot);QTest::qWait(30);
             CHECK(!deck->property("touched").toBool());
+            // The made up pointer may stay on the card: it counts once it leaves.
+            QTest::touchEvent(win,screen.get()).press(0,spot,win);QTest::qWait(40);
+            QTest::touchEvent(win,screen.get()).release(0,spot,win);
+            QTest::mouseMove(win,spot+QPoint(1,0));QTest::qWait(1000);
+            CHECK(deck->property("touched").toBool());
+            QTest::mouseMove(win,spot+QPoint(12,5));QTest::qWait(30);
+            QTest::mouseMove(win,QPoint(5,5));QTest::qWait(60);
+            CHECK(!deck->property("touched").toBool());
         }
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());

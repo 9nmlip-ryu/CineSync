@@ -599,7 +599,7 @@ Item {
     component Presence:HoverHandler {
         acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad|PointerDevice.Stylus
         // A finger is followed by a made up pointer at the same place.
-        onHoveredChanged:if(hovered&&!finger.active&&!afterTouch.running)root.touched=false
+        onHoveredChanged:if(!finger.active&&!afterTouch.running)root.touched=false
     }
     component HeadKey:Btn {
         property bool waits:true

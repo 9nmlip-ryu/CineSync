@@ -273,6 +273,8 @@ ColumnLayout {
         Label {text:"连接方式"}
         Combo {
             id:method;objectName:"roomMethod";implicitHeight:dialog.fieldH
+            // The word that matters fits the narrowest card.
+            displayText:currentIndex===5&&width<128?"Mumble":currentText;tight:width<100
             Layout.fillWidth:true;Layout.minimumWidth:0
             model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]
             enabled:!dialog.busy
@@ -372,7 +374,7 @@ ColumnLayout {
                     visible:!dialog.inlineView||dialog.leadJoin&&dialog.viaServer;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
                     text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
                 Field {id:invitation;Layout.row:3;Layout.columnSpan:dialog.joinBeside?1:2
-                    objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:"粘贴房间邀请链接"
+                    objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:width<150?"粘贴邀请":"粘贴房间邀请链接"
                     maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
                     enabled:!dialog.busy;onAccepted:dialog.start(true);onTextChanged:if(dialog.inlineView)dialog.join=!!text}
                 Item {

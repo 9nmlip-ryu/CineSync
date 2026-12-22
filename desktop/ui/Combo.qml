@@ -4,10 +4,11 @@ ComboBox {
     id: combo
     implicitHeight:34;implicitWidth:210
     property int limit:260                     // the tallest list
-    leftPadding:12;rightPadding:25;hoverEnabled:true
+    property bool tight:false                  // very little room: keep it for the words
+    leftPadding:tight?8:12;rightPadding:tight?19:25;hoverEnabled:true
     contentItem:Txt {text:combo.displayText}
     background:Rectangle{color:combo.hovered?Theme.hover:Theme.btn;border.color:combo.visualFocus?Theme.accent:Theme.edge;radius:10}
-    indicator: Icon {name:"down";size:14;tint:Theme.dim;x:combo.width-23;anchors.verticalCenter:parent.verticalCenter}
+    indicator: Icon {name:"down";size:14;tint:Theme.dim;x:combo.width-(combo.tight?17:23);anchors.verticalCenter:parent.verticalCenter}
     delegate:ItemDelegate {
         required property int index
         width:combo.width-10;height:33

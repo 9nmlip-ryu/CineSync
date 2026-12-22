@@ -107,7 +107,12 @@ GridLayout {
     }
     // Flat: the way to connect stands beside the server.
     readonly property alias first:firstCell
-    ColumnLayout {id:firstCell;visible:pick.flat;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1}
+    // It keeps room for its one word.
+    ColumnLayout {
+        id:firstCell;visible:pick.flat
+        readonly property real part:Math.max(90,Math.floor((pick.width-pick.columnSpacing)/2))
+        Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:part;Layout.maximumWidth:part
+    }
     component Label:Txt {Layout.preferredWidth:60;visible:!pick.flat;color:Theme.dim}
     component Line:RowLayout {spacing:8;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.columnSpan:pick.flat?1:2}
 
@@ -123,7 +128,7 @@ GridLayout {
             onHereChanged:currentIndex=here
             onModelChanged:currentIndex=here
             Component.onCompleted:currentIndex=here
-            displayText:pick.current?.title||"临时连接"
+            displayText:pick.current?.title||"临时连接";tight:width<100
             onActivated:index=>{const e=entries[index];currentIndex=here;pick.choose(e)}
             // The arrows open the list. They must not open a window by passing 添加服务器.
             Keys.onPressed:event=>{
