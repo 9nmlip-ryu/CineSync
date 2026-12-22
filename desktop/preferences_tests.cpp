@@ -592,7 +592,9 @@ struct VoiceChecks {
         v.speaking={2,3};emit v.changed();feed(0,69,61,0,5);
         CHECK(count()==2);capture("duo");
         QTest::qWait(680);CHECK(count()==0);
-        const auto quiet=w->property("phase");QTest::qWait(120);CHECK(quiet==w->property("phase"));
+        // A quiet line only breathes, with a few pictures a second.
+        const auto quiet=w->property("phase").toReal();QTest::qWait(200);
+        const auto drift=w->property("phase").toReal()-quiet;CHECK(drift>=0&&drift<.4&&count()==0);
         capture("quiet");
         CHECK(page(3));QTest::qWait(570);
         CHECK(!w->property("live").toBool());
@@ -871,7 +873,7 @@ struct VoiceChecks {
         const auto center=tab->mapToScene(tab->boundingRect().center()).toPoint();
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
         v.speaking.insert(3);v.unread[-1]=7;v.mic=false;emit v.changed();
-        CHECK(tab->property("count")==7&&tab->property("pulse").toBool()&&get("railMicMuted"));
+        CHECK(tab->property("count")==7&&!tab->property("pulse").toBool()&&!get("railWave")&&get("railMicMuted"));
         QTest::mouseMove(win,center);QTest::qWait(460);
         CHECK(!card->property("visible").toBool());
         QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,center);QTest::qWait(100);
@@ -884,7 +886,10 @@ struct VoiceChecks {
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(460);
         CHECK(get("channelCards")&&get("homeVoiceCard")&&get("homeRoomCard"));
+        CHECK(!get("railWave"));
         CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(300);
+        // Out of sight, the card leaves its line in the rail.
+        CHECK(get("railWave"));
         QTest::mouseMove(win,center);QTest::qWait(520);
         CHECK(card->property("visible").toBool());
         if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(qEnvironmentVariable("CINESYNC_VOICE_SHOT"));

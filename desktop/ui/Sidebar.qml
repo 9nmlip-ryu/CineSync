@@ -4,13 +4,27 @@ import QtQuick.Controls.Basic
 Rectangle {
     id: rail
     property bool directory:false
-    readonly property bool useCards:!shell.compact&&!directory&&!!(shell.hasVoice||shell.hasSync)
+    readonly property bool useCards:!directory&&!!(shell.hasVoice||shell.hasSync)
     readonly property bool cardsVisible:useCards&&visible&&shell.channelsShown
     readonly property alias cardSlot:slot
+    // Cards and list change places sideways: the old one steps out first.
+    property real age:230
+    NumberAnimation {id:swapMove;target:rail;property:"age";from:0;to:230;duration:230}
+    onDirectoryChanged:{
+        if(visible&&shell.initialized&&!Theme.still&&!shell.viewChanging)swapMove.restart()
+        else{swapMove.stop();age=230}
+    }
+    readonly property bool parting:age<95
+    readonly property real partShare:{const x=1-Math.min(1,age/95);return x*x*(3-2*x)}
+    readonly property real comeShare:1-Math.pow(1-Math.max(0,Math.min(1,(age-45)/185)),3)
+    readonly property int way:directory?1:-1
+    function slideX(leaving){return leaving?-way*12*Math.min(1,age/95):way*18*(1-comeShare)}
     Flickable {
-        id:stack;objectName:"channelCards";anchors.fill:parent;anchors.margins:rail.width<260?7:11
-        clip:true;visible:rail.useCards;boundsBehavior:Flickable.StopAtBounds
+        id:stack;objectName:"channelCards";anchors.fill:parent;anchors.bottomMargin:foot.tools?60:anchors.margins;anchors.margins:rail.width<260?7:11
+        clip:true;visible:rail.useCards||rail.directory&&rail.parting;enabled:rail.useCards;boundsBehavior:Flickable.StopAtBounds
         contentHeight:Math.max(height,slot.childrenRect.height)
+        opacity:rail.directory?rail.partShare:rail.comeShare
+        transform:Translate {x:rail.slideX(rail.directory)}
         ScrollBar.vertical:Scroll {}
         Item {id:slot;width:stack.width;height:stack.height;readonly property real scroll:stack.contentY}
     }
@@ -24,7 +38,10 @@ Rectangle {
     readonly property var talk:shell.talk
     readonly property var room:shell.room
     readonly property bool connected:talk.online||room.online
-    readonly property bool both:shell.hasVoice&&shell.hasSync
+    // Folding every card brings the list of channels up below them.
+    readonly property bool treeBelow:useCards&&shell.cardsFolded&&talk.online
+    readonly property bool both:shell.hasVoice&&shell.hasSync&&!treeBelow
+    readonly property bool treeShut:!treeBelow&&!!shell.voiceFold
     readonly property int available:sections.height-(both?16:0)
     property bool serverFold:false
     property var hiddenChannels:({})
@@ -210,23 +227,26 @@ Rectangle {
         MenuItem {text:"移除";onTriggered:voice.server("remove",rail.profile)}
     }
     Item {
-        id:sections;visible:!rail.useCards
-        anchors {top:parent.top;topMargin:10;left:parent.left;right:parent.right;margins:12;bottom:foot.top;bottomMargin:3}
+        id:sections;visible:!rail.useCards||rail.treeBelow||!rail.directory&&rail.parting
+        readonly property bool leaving:!rail.directory&&!rail.treeBelow
+        opacity:leaving?rail.partShare:rail.comeShare*(rail.treeBelow?rail.shell.foldShare:1)
+        transform:Translate {x:rail.slideX(sections.leaving)}
+        anchors {top:parent.top;topMargin:rail.treeBelow?rail.shell.cardsEnd+24:10;left:parent.left;right:parent.right;margins:12;bottom:foot.top;bottomMargin:3}
         Item {
             id:voices
             width:parent.width;visible:rail.shell.hasVoice;clip:true
             height:sectionSize.value
             FoldMotion {
                 id:sectionSize
-                goal:!rail.shell.hasVoice?0:rail.shell.voiceFold?36:!rail.both?rail.available:rail.shell.roomFold?rail.available-36:
+                goal:!rail.shell.hasVoice?0:rail.treeShut?36:!rail.both?rail.available:rail.shell.roomFold?rail.available-36:
                      Math.max(84,Math.min(rail.available-(rail.room.online?96:88),rail.available*rail.shell.split))
                 immediate:divider.pressed
                 duration:Theme.layoutMotion
             }
-            Section {id:voiceHeading;width:parent.width;chat:true}
+            Section {id:voiceHeading;width:parent.width;chat:true;visible:!rail.treeBelow;height:visible?36:0}
             Field {
                 id:search;objectName:"voiceTreeSearch";anchors.top:voiceHeading.bottom;width:parent.width-(showHidden.visible?45:0)
-                visible:rail.talk.online&&!rail.shell.voiceFold&&voices.height>136
+                visible:rail.talk.online&&!rail.treeShut&&voices.height>136
                 height:visible?32:0;placeholderText:"查找频道或成员"
                 onVisibleChanged:if(!visible)clear()
             }
@@ -239,7 +259,7 @@ Rectangle {
             ListView {
                 id:treeView;objectName:"voiceTree"
                 anchors {top:search.bottom;topMargin:7;bottom:parent.bottom;left:parent.left;right:parent.right}
-                visible:!rail.shell.voiceFold;clip:true
+                visible:!rail.treeShut;clip:true
                 // Never replace the ListView model on a ping or a speaking change.
                 // Only structural edits touch the keys, preserving delegates and the viewport.
                 model:StableRows {id:treeKeys;entries:rail.tree();keyField:"key"}
@@ -386,7 +406,7 @@ Rectangle {
             onReset:{rail.shell.split=2/3;desk.layoutValue("split",67)}
         }
         Column {
-            y:divider.y+divider.height;width:parent.width;spacing:8;visible:rail.shell.hasSync
+            y:divider.y+divider.height;width:parent.width;spacing:8;visible:rail.shell.hasSync&&!rail.treeBelow
             Section {width:parent.width}
             Btn {
                 id:roomCard;objectName:"roomCard"
@@ -455,22 +475,23 @@ Rectangle {
         }
     }
     Item {
-        id:foot;visible:!rail.useCards
-        readonly property int links:(rail.talk.online?1:0)+(rail.room.online?1:0)
+        id:foot;visible:!rail.useCards||tools
+        readonly property int links:rail.treeBelow||rail.useCards&&tools?0:(rail.talk.online?1:0)+(rail.room.online?1:0)
         readonly property bool tools:!rail.shell.navSize
         height:(links?10+links*46:0)+(tools?46:0)+(links||tools?6:0)
         anchors.bottom:parent.bottom;width:parent.width
         Rectangle {visible:foot.height>0;width:parent.width;height:1;color:Theme.line}
         Column {
             x:12;y:6;width:parent.width-22
-            Link {visible:rail.talk.online}
-            Rectangle {visible:rail.talk.online&&rail.room.online;width:parent.width;height:1;color:Theme.line}
-            Link {visible:rail.room.online;movie:true}
+            Link {visible:rail.talk.online&&!rail.useCards}
+            Rectangle {visible:rail.talk.online&&rail.room.online&&!rail.useCards;width:parent.width;height:1;color:Theme.line}
+            Link {visible:rail.room.online&&!rail.useCards;movie:true}
             // Side panel only window: no navigation rail, so mic, headphone
             // and settings stay here.
             RowLayout {
                 visible:foot.tools;width:parent.width;height:46;spacing:4
                 Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname}
+                Btn {objectName:"panelDirectory";symbol:rail.directory?"layout":"users";tip:rail.directory?"返回频道卡片":"频道列表与成员管理";onClicked:rail.directory=!rail.directory}
                 GainButton {objectName:"panelGainInput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice;input:true}
                 GainButton {objectName:"panelGainOutput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice}
                 Btn {symbol:"settings";objectName:"panelSettings";tip:"设置";onClicked:rail.shell.preferences(0)}

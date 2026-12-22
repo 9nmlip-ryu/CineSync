@@ -8,6 +8,11 @@ Flickable {
     id:home
     required property var shell
     readonly property bool cardsHere:cards.cardsHere
+    // Still in sight for a moment after another page has opened.
+    readonly property bool lingering:cards.lingering
+    function tuckCards(){return cards.tuckCards()}
+    readonly property real foldShare:cards.docked?cards.foldShare:0
+    readonly property real cardsEnd:cards.deckEnd
     readonly property bool waveActive:visible&&cards.waveActive
     readonly property var talk:shell.talk
     readonly property int columns:width>=1040?3:width>=660?2:1
@@ -79,7 +84,8 @@ Flickable {
 
         // Continue watching.
         ColumnLayout {
-            objectName:"homeRecent";visible:home.recent.length>0
+            objectName:"homeRecent";visible:home.recent.length>0;opacity:cards.lowB
+            transform:Translate {y:8*(1-cards.lowB)}
             TapHandler {acceptedButtons:Qt.RightButton;onTapped:point=>home.cardMenu("recent",parent,point.position)}
             Layout.fillWidth:true;spacing:12
             RowLayout {
@@ -132,7 +138,8 @@ Flickable {
 
         // Modules and extensions.
         Flow {
-            objectName:"homeModules";Layout.fillWidth:true;spacing:8
+            objectName:"homeModules";Layout.fillWidth:true;spacing:8;opacity:cards.lowB
+            transform:Translate {y:8*(1-cards.lowB)}
             visible:modules.count>0
             Caption {text:"模组与扩展";height:30;verticalAlignment:Text.AlignVCenter;font.pixelSize:Theme.textSmall}
             Repeater {
@@ -154,6 +161,8 @@ Flickable {
             }
         }
         ColumnLayout {
+            opacity:cards.lowB
+            transform:Translate {y:8*(1-cards.lowB)}
             Layout.alignment:home.empty?Qt.AlignHCenter:Qt.AlignRight
             Layout.topMargin:home.empty?Math.max(48,(home.height-190)/2):0
             spacing:14

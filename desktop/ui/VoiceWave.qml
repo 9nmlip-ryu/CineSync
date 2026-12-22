@@ -149,7 +149,7 @@ Item {
     }
     function ramp(a,b,t){const x=Math.max(0,Math.min(1,(t-a)/(b-a)));return x*x*(3-2*x)}
     onLiveChanged:{
-        if(!live){transitionKind=0;elapsed=10;release()}
+        if(!live){transitionKind=0;elapsed=10;hush=0;release()}
         roster();requestPaint()
     }
     onInfoChanged:if(ready&&live&&(online||activeCount))roster()
@@ -180,12 +180,35 @@ Item {
         }
     }
     readonly property bool voiced:online&&elapsed>=1.21&&activeCount>0
+    // Connected and nobody talking: the line breathes a little. A few pictures
+    // a second do, and none while another window is in front.
+    property real hush:0
+    function breathe(dt){
+        const to=online&&elapsed>=1.21?1:0
+        hush+=(to-hush)*(1-Math.exp(-dt/(to?.7:.045)))
+    }
+    function swell(x,t){
+        const tau=2*Math.PI,e=Math.min(1,Math.min(x,1-x)/.24)
+        return e*e*(3-2*e)*(.64*Math.sin(tau*(1.15*x-t/3.6))+.36*Math.sin(tau*(2.2*x+t/5.1)))
+    }
+    Timer {
+        interval:42;repeat:true
+        running:wave.live&&wave.online&&wave.elapsed>=1.21&&!wave.activeCount&&wave.Window.active
+        property double last:0
+        onRunningChanged:last=Date.now()
+        onTriggered:{
+            const now=Date.now(),dt=Math.max(.001,Math.min(.1,(now-last)/1000))
+            last=now;wave.phase+=dt;wave.breathe(dt)
+            wave.requestPaint()
+        }
+    }
     FrameAnimation {
         running:wave.live&&(wave.joining||wave.elapsed<1.21||wave.voiced)
         property int waited:0
         onTriggered:{
             const dt=Math.min(frameTime,.1)
             wave.phase+=dt
+            wave.breathe(dt)
             if(wave.voiced){
                 // Real frame time, an even pace: every refresh up to 75 Hz,
                 // every second one up to 165 Hz, every third one at 240 Hz.
@@ -292,6 +315,14 @@ Item {
             function line(paint,thick,alpha=1){
                 if(alpha<.002)return
                 g.strokeStyle=paint;g.globalAlpha=sat(alpha);g.lineWidth=thick*strokeScale;g.stroke();g.globalAlpha=1
+            }
+            // A connected line with nobody talking.
+            function rest(a){
+                if(wave.hush<.002)return bar(0,w,C.cool,1.52,a)
+                const A=wave.hush*(background?1.15:1.7)
+                g.beginPath();g.moveTo(0,cy)
+                for(let i=1;i<=72;i++)g.lineTo(w*i/72,cy+A*wave.swell(i/72,phase))
+                line(C.cool,1.52,a)
             }
             function bar(x1,x2,c,thick,a=1){
                 g.beginPath();g.moveTo(x1,cy);g.lineTo(x2,cy);line(c,thick,a)
@@ -618,10 +649,10 @@ Item {
                         const lock=mix(link.lock,1,out(age/.2)),merge=ramp(.886,.982,lock),rest=1-ramp(0,.1,age)
                         const q={lock,pull:link.pull*rest,charge:link.charge*rest,part:-1}
                         if(merge<1){strand(-1,q,t,1-merge);strand(1,q,t,1-merge)}
-                        if(tail)speaking(t,merge,tail);else bar(0,w,C.cool,1.52,.88*merge)
+                        if(tail)speaking(t,merge,tail);else rest(.88*merge)
                         flash(link.age+age-contact,C.glow,null,1-ramp(0,.12,age))
                     }else if(tail)speaking(t,1,tail)
-                    else bar(0,w,C.cool,1.52,.88)
+                    else rest(.88)
                     if(trail.heat>0)streak(C.beacon,trail.heat)
                     g.restore()
                 }
@@ -657,7 +688,7 @@ Item {
                 const count=ringing?ringing.length:online?activeCount:0
                 let peak=0
                 for(let i=0;i<count;i++)peak=max(peak,tracks[i].level)
-                if(!bare)bar(0,w,C.cool,1.52,.88*(1-ramp(.01,.24,peak))*spread)
+                if(!bare)rest(.88*(1-ramp(.01,.24,peak))*spread)
                 if(peak<.003)return
                 if(!basis)basis=curveTable()
                 const data=basis,shift=background?max(-.24,min(.24,focusX-.5)):0

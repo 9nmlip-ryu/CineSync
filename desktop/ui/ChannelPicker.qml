@@ -28,7 +28,7 @@ AbstractButton {
         border.color:picker.visualFocus?Theme.accent:"transparent"
     }
     contentItem:Item {
-        Txt {
+        Marquee {
             id:title
             width:Math.max(0,Math.min(implicitWidth,parent.width-(picker.available?23:0)))
             height:parent.height;text:picker.text;font.bold:true;font.pixelSize:picker.pixels;color:picker.ink

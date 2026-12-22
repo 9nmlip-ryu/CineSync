@@ -189,6 +189,26 @@ ApplicationWindow {
     readonly property bool channelsShown:compact||(!homeActive&&!theaterOnly&&!channelsFolded)
     readonly property bool sessionCardsVisible:homeActive||side.cardsVisible
     readonly property Item channelDock:side.cardSlot
+    // The side panel shows the same cards as the channel column.
+    readonly property bool cardsInMini:side.useCards
+    // Both cards folded: the list of channels takes the space below them.
+    readonly property real foldShare:homeActive?0:homeView.foldShare
+    readonly property bool cardsFolded:foldShare>0
+    readonly property real cardsEnd:homeView.cardsEnd
+    // The list of channels stands where the cards would be.
+    readonly property bool cardsUnseen:!compact&&side.directory
+    // Folding the column by hand carries the cards into the rail.
+    function cardsToTuck(){
+        return channelCommand&&initialized&&visible&&!homeActive&&!compact&&!theaterOnly&&!viewChanging&&side.useCards&&!side.directory?homeView.tuckCards():null
+    }
+    // What the voice page shows right now. The card beside it shows the rest.
+    readonly property bool voiceShowsMembers:voiceView.item?.cards??true
+    function syncDetails(){
+        const view=screeningView.item
+        if(!view)return
+        if(view.current!=="hall")view.pick("hall")
+        view.details=true
+    }
     readonly property Item flightLayer:cardFlight
     readonly property real homeScroll:homeView.contentY
     readonly property var roomStart:screeningView.item?.roomStart || null
@@ -428,8 +448,9 @@ ApplicationWindow {
             if(!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
         }
         if((n===0||n===1)&&!hasLibrary)return
-        if(settingsShown){settingsShown=false;if(!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()}
-        if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pageTransition.restart()
+        const fromHome=homeActive
+        if(settingsShown){settingsShown=false;if(!compact&&!theaterOnly&&visible&&initialized)pages.turn(false)}
+        if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pages.turn(fromHome)
         if(n!==2)theater=false
         if(compact)resizePanel()
         const downloads=n===1
@@ -481,11 +502,11 @@ ApplicationWindow {
         if(compact||theaterOnly||!visible){preferencesWindow(n);return}
         if(options.visible)options.close()
         optionsPage.go(Number(n)||0)
-        if(!settingsShown&&initialized)pageTransition.restart()
+        if(!settingsShown&&initialized)pages.turn(homeActive)
         settingsShown=true
     }
     function closePreferences(){
-        if(settingsShown&&initialized)pageTransition.restart()
+        if(settingsShown&&initialized)pages.turn(false)
         settingsShown=false
     }
     function preferencesWindow(n){
@@ -822,64 +843,72 @@ ApplicationWindow {
         readonly property bool pinnedPicture:win.mode===2&&!win.settingsShown&&!!desk.embedding?.active
         property real rise:0
         property real fade:1
-        opacity:pinnedPicture?1:fade*viewTransition.pageAlpha
-        transform:Translate {y:pages.pinnedPicture?0:Math.round(pages.rise*Screen.devicePixelRatio)/Screen.devicePixelRatio}
+        opacity:pinnedPicture?1:viewTransition.pageAlpha
+        // A page that follows the home page starts from nothing: the cards of
+        // the home page are still leaving.
+        function turn(fromHome){fadeIn.from=B.Theme.still?1:fromHome?0:.6;pageTransition.restart()}
         ParallelAnimation {
             id:pageTransition
-            NumberAnimation {target:pages;property:"fade";from:B.Theme.still?1:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+            NumberAnimation {id:fadeIn;target:pages;property:"fade";from:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
             NumberAnimation {target:pages;property:"rise";from:B.Theme.still?0:8;to:0;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
         }
         clip:true;visible:!win.compact||win.viewChanging;enabled:!win.compact
         x:viewTransition.pageEdge;y:61
         width:viewTransition.resizing?viewTransition.pageWidth:Math.max(0,parent.width-x)
         height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
-        Page {
-            id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
-            readonly property bool keep:desk.workspace?.runMode==="resident"
-            property bool cached:false
-            property var snapshot:null
-            readonly property bool evictable:!!item&&typeof item.saveView==="function"&&typeof item.restoreView==="function"
-            active:win.hasLibrary&&(selected||keep||cached)
-            onLoaded:{
-                cached=true
-                if(snapshot&&typeof item.restoreView==="function")item.restoreView(snapshot)
-                snapshot=null
-            }
-            function releaseView(){
-                if(keep||selected||!item||!evictable||item.canReleaseView===false)return
-                snapshot=item.saveView()
-                cached=false
-            }
-            Timer {
-                interval:60000
-                running:lib.cached&&!lib.keep&&!lib.selected&&lib.evictable&&lib.item?.canReleaseView!==false
-                onTriggered:lib.releaseView()
-            }
-        }
-        Page {
-            id:screeningView;page:2;source:desk.modulePage("sync")
-            onLoaded:item.shell=win
-            Connections {
-                target:screeningView.item;ignoreUnknownSignals:true
-                function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
-                function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
-            }
-        }
-        Page {page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
+        // Everything but the home page, which has a way of its own to come and go.
         Item {
-            id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
-            Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)
-            readonly property var themeTokens:win.paletteTokens
+            id:stage;anchors.fill:parent
+            opacity:pages.pinnedPicture?1:pages.fade
+            transform:Translate {y:pages.pinnedPicture?0:Math.round(pages.rise*Screen.devicePixelRatio)/Screen.devicePixelRatio}
+            Page {
+                id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
+                readonly property bool keep:desk.workspace?.runMode==="resident"
+                property bool cached:false
+                property var snapshot:null
+                readonly property bool evictable:!!item&&typeof item.saveView==="function"&&typeof item.restoreView==="function"
+                active:win.hasLibrary&&(selected||keep||cached)
+                onLoaded:{
+                    cached=true
+                    if(snapshot&&typeof item.restoreView==="function")item.restoreView(snapshot)
+                    snapshot=null
+                }
+                function releaseView(){
+                    if(keep||selected||!item||!evictable||item.canReleaseView===false)return
+                    snapshot=item.saveView()
+                    cached=false
+                }
+                Timer {
+                    interval:60000
+                    running:lib.cached&&!lib.keep&&!lib.selected&&lib.evictable&&lib.item?.canReleaseView!==false
+                    onTriggered:lib.releaseView()
+                }
+            }
+            Page {
+                id:screeningView;page:2;source:desk.modulePage("sync")
+                onLoaded:item.shell=win
+                Connections {
+                    target:screeningView.item;ignoreUnknownSignals:true
+                    function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
+                    function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
+                }
+            }
+            Page {id:voiceView;page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
+            Item {
+                id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
+                Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)
+                readonly property var themeTokens:win.paletteTokens
+            }
+            // Covers the current page while open; any rail entry returns to a page.
+            B.Preferences {
+                id:optionsPage;shell:win;z:2
+                anchors.fill:parent;visible:win.settingsShown;enabled:visible
+                onDone:win.closePreferences()
+            }
         }
         B.Home {
             id:homeView;objectName:"homeView";shell:win;fullViewport:pages.parent.height-pages.y
-            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown||!win.compact&&cardsHere;enabled:visible
-        }
-        // Covers the current page while open; any rail entry returns to a page.
-        B.Preferences {
-            id:optionsPage;shell:win;z:2
-            anchors.fill:parent;visible:win.settingsShown;enabled:visible
-            onDone:win.closePreferences()
+            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown||!win.compact&&(cardsHere||lingering);enabled:win.homeActive||cardsHere&&!lingering
         }
     }
     // While the room plays but its page is not shown, a bar under the page

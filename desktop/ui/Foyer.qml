@@ -24,7 +24,7 @@ Item {
     property real posterWidth: 0
     property real rightInset: -1
     property real posterCenterY: -1
-    property real headerClearance: 0
+    property real ticketCenterY: -1
     signal joinRequested()
     function focusAction(){stub.forceActiveFocus()}
 
@@ -37,9 +37,9 @@ Item {
     readonly property real stubH: 40
     readonly property real margin: rightInset>=0 ? rightInset : Math.round(Math.max(13, Math.min(38,baseWidth*.061)))
     readonly property real occupied: pw+margin
-    readonly property real centerY: Math.max(headerClearance+paperH*.5,posterCenterY>=0 ? posterCenterY : height*.5)
-    readonly property real ticketMidY: Math.max(headerClearance+paperH+stubH/2,
-        Math.min(height-42, Math.round((height+paperH)*.5)+12))
+    readonly property real centerY: posterCenterY>=0 ? posterCenterY : height*.5
+    readonly property real ticketMidY: ticketCenterY>=0 ? ticketCenterY :
+        Math.max(paperH+stubH/2,Math.min(height-42, Math.round((height+paperH)*.5)+12))
     readonly property color ivory: Theme.mix(Theme.card,Theme.brand,.065)
     readonly property color passLine: Theme.mix(Theme.card,Theme.brand,.32)
     readonly property color metalLight: Theme.day?"#fffdf7":"#c2e8ff"
@@ -635,6 +635,7 @@ Item {
         }
     }
     readonly property bool moving: motion&&(replacing||admit.running)
+    readonly property bool settled: !replacing&&!admit.running
     Btn {
         id: stub
         objectName: "homeTicketJoin"

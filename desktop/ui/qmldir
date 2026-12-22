@@ -1,5 +1,7 @@
 singleton Theme 1.0 Theme.qml
 NavRail 1.0 NavRail.qml
+RailWave 1.0 RailWave.qml
+CardTuck 1.0 CardTuck.qml
 RailEntry 1.0 RailEntry.qml
 GainButton 1.0 GainButton.qml
 Home 1.0 Home.qml
@@ -48,3 +50,10 @@ Decision 1.0 Decision.qml
 LogBook 1.0 LogBook.qml
 Notice 1.0 Notice.qml
 Spring 1.0 Spring.qml
+Portrait 1.0 Portrait.qml
+CrewList 1.0 CrewList.qml
+VoiceBars 1.0 VoiceBars.qml
+CardKeys 1.0 CardKeys.qml
+CardBar 1.0 CardBar.qml
+CardChat 1.0 CardChat.qml
+SyncBrief 1.0 SyncBrief.qml
