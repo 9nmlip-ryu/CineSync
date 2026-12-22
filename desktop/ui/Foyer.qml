@@ -27,6 +27,7 @@ Item {
     property real ticketCenterY: -1
     // The hall and the picture on the wall, without the paper in front of them.
     property real wall: 1
+    property real calm: 0
     signal joinRequested()
     function focusAction(){stub.forceActiveFocus()}
 
@@ -371,6 +372,12 @@ Item {
             GradientStop {position:.93;color:Qt.alpha(Theme.card,.79+.17*foyer.backdrop)}
             GradientStop {position:.97;color:Theme.card}
         }
+    }
+    // The light of the wall falls beside a poster at the edge. Behind one in the
+    // middle, with names below, it steps back.
+    Rectangle {
+        anchors.fill: parent; anchors.margins: 1; radius: 17
+        visible: foyer.calm>0; opacity: foyer.calm*(Theme.day?.9:.84); color: Theme.card
     }
     }
 

@@ -24,7 +24,7 @@ Item {
     function ramp(a,b,n){const r=Math.max(0,Math.min(1,(n-a)/(b-a)));return r*r*(3-2*r)}
     function keyOf(p){return String(p.uid??p.id)}
     signal opened()
-    readonly property color amber:Theme.day?"#a96915":"#ffc066"
+    readonly property color amber:Theme.day?"#8a5200":"#ffc066"
     MouseArea {anchors.fill:parent;anchors.margins:-6;cursorShape:Qt.PointingHandCursor;onClicked:brief.opened()}
     Repeater {
         model:StableRows {id:faces;keyField:"faceKey";entries:brief.people.slice(0,8).map(p=>Object.assign({},p,{faceKey:brief.keyOf(p)}))}

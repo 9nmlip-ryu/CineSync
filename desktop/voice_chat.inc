@@ -119,10 +119,10 @@ QVariantList Voice::searchMessages(QString query)const{
     if(query.trimmed().isEmpty()||path.isEmpty())return {};
     return ChatLog::read(path,query.trimmed());
 }
-bool Voice::replyTo(QString text,QString line,QString excerpt){
-    if(text.trimmed().isEmpty()||excerpt.isEmpty()||!ChatLog::has(messages(),line))return false;
+bool Voice::replyTo(QString text,QString line,QString excerpt,bool channelOnly){
+    if(text.trimmed().isEmpty()||excerpt.isEmpty()||!ChatLog::has(channelOnly?channelMessages():messages(),line))return false;
     replyLine=line;replyExcerpt=excerpt.simplified().left(140);
-    const bool ok=submit("↪ "+replyExcerpt+"\n"+text.trimmed());
+    const bool ok=submit("↪ "+replyExcerpt+"\n"+text.trimmed(),channelOnly);
     replyLine.clear();replyExcerpt.clear();
     return ok;
 }

@@ -190,7 +190,9 @@ struct VoiceChecks {
             CHECK(!wrongChannel&&desk.room.overMumble()&&!v.mic&&v.syncOnly());
             CHECK(win->property("mode")==originPage);
             QTest::qWait(900);
-            CHECK(paper->size()==ticketSize);
+            // In the column the poster stands in the middle and follows the height of the card.
+            if(originPage==4)CHECK(paper->size()==ticketSize);
+            else CHECK(paper->height()>=148);
             if(snapshots)CHECK(win->grabWindow().save("home-admitted.png"));
             if(qApp->platformName()=="offscreen"){
                 CHECK(click("homeInvite"));
@@ -530,6 +532,79 @@ struct VoiceChecks {
         qInfo()<<"PASS disconnect retains room, voice, theatre and mini layouts";
         CHECK(warnings.isEmpty());
         qInfo()<<"PASS full, compact, right edge, reversal, theatre and Escape";
+        return true;
+    }
+    // The chats of the cards and of the watch page, in the real window. All data is
+    // made up and nothing is connected: what would be sent is only written down.
+    static bool cardTalk(const QString &path){
+        Desktop desk(path);
+        auto &v=desk.voice;auto &r=desk.room;
+        r.discoverPlayers=false;v.preview();
+        v.users[1].name="小九";v.channels[0]="周末闲聊";
+        v.users[2].name="Yuki";v.users[2].channel=v.users[1].channel;v.speaking.clear();
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+        auto ctx=engine.rootContext();
+        ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&v);
+        ctx->setContextProperty("screening",&r);ctx->setContextProperty("webPlayer",&desk.web);
+        engine.load(QUrl("qrc:/Main.qml"));
+        CHECK(!engine.rootObjects().isEmpty());
+        auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());CHECK(win);
+        win->resize(1360,810);win->show();win->requestActivate();
+        auto page=[&](int n){return QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(n)));};
+        auto get=[&](const char *name){return findVisible(win->contentItem(),name);};
+        auto click=[&](const char *name){
+            auto b=get(name);if(!b)return false;
+            QTest::mouseClick(win,Qt::LeftButton,{},b->mapToScene(b->boundingRect().center()).toPoint());return true;
+        };
+        // Fields one could type into, over the whole window.
+        std::function<int(QQuickItem*)> fields=[&](QQuickItem *item){
+            if(!item->isVisible()||!item->isEnabled()||item->opacity()<.01)return 0;
+            int n=item->objectName()=="voiceMessage"||item->objectName()=="movieMessage";
+            for(auto c:item->childItems())n+=fields(c);
+            return n;
+        };
+        auto shown=[&]{return fields(win->contentItem());};
+        auto sent=[&](int peer){QStringList out;for(auto &m:v.chat)if(m.toMap()["mine"].toBool()&&m.toMap()["peer"].toInt()==peer)out<<m.toMap()["body"].toString();return out;};
+        auto text=[&](const char *field){auto f=get(field);return f?f->property("text").toString():QString("-");};
+        auto type=[&](const char *field,const QString &line){auto f=get(field);if(f)f->setProperty("text",line);return bool(f);};
+        auto enter=[&](const char *field){auto f=get(field);if(!f)return false;f->forceActiveFocus();QTest::keyClick(win,Qt::Key_Return);return true;};
+        CHECK(page(2));QTest::qWait(900);
+        // The watch page without a room has no chat of its own.
+        CHECK(click("foldRoomCard"));QTest::qWait(600);
+        // With the other one folded the voice card is tall enough for its chat, which starts open.
+        CHECK(get("voiceCardTalk")&&shown()==1&&text("voiceMessage").isEmpty());
+        CHECK(type("voiceMessage","给频道的草稿"));
+        // The draft belongs to the conversation, on whichever page it is.
+        CHECK(page(3));QTest::qWait(900);
+        CHECK(shown()==1&&text("voiceMessage")=="给频道的草稿");
+        v.privateChat(2);QTest::qWait(60);
+        CHECK(text("voiceMessage").isEmpty()&&type("voiceMessage","给 Yuki 的草稿"));
+        CHECK(page(2));QTest::qWait(900);
+        CHECK(shown()==1&&text("voiceMessage")=="给 Yuki 的草稿");
+        CHECK(enter("voiceMessage"));QTest::qWait(60);
+        CHECK(sent(2)==QStringList{"给 Yuki 的草稿"}&&sent(-1).isEmpty()&&text("voiceMessage").isEmpty());
+        v.privateChat(-1);QTest::qWait(60);
+        CHECK(text("voiceMessage")=="给频道的草稿");
+        // Put away it stays away, also when something new arrives.
+        CHECK(click("voiceTalkKey"));QTest::qWait(500);
+        CHECK(shown()==0&&desk.setting("cardTalkOffVoice"));
+        v.post("Yuki","在吗",-1);QTest::qWait(300);
+        CHECK(shown()==0&&v.unread.value(-1)==1);
+        CHECK(click("voiceTalkKey"));QTest::qWait(500);
+        CHECK(shown()==1&&!desk.setting("cardTalkOffVoice")&&!v.unread.value(-1));
+        // With a private chat open, a line for the channel goes to the channel. So
+        // does an answer, and neither is taken for the private one.
+        v.privateChat(2);
+        const auto line=v.channelMessages().last().toMap()["lineId"].toString();
+        CHECK(v.submit("只给频道",true)&&v.replyTo("回答频道",line,"Yuki · 在吗",true));
+        CHECK(sent(-1)==(QStringList{"只给频道","回答频道"})&&sent(2).size()==1);
+        CHECK(!v.replyTo("不该发出",line,"Yuki · 在吗")&&sent(2).size()==1);
+        v.privateChat(-1);
+        if(!warnings.isEmpty())qWarning()<<warnings;
+        CHECK(warnings.isEmpty());
+        qInfo()<<"PASS one chat at a time, drafts by conversation, channel text never in a private chat";
         return true;
     }
     static bool voiceLayers(const QString &path,bool snapshots){
@@ -1643,7 +1718,12 @@ Window {
     property var entryPages:[]
     property var homeEntries:[]
     function homeShows(key){return key!=="quick"}
-    Item {id:dock;x:20;y:60;width:300;height:700;property real scroll:0}
+    property int dockHeight:700
+    property string pageChat:""
+    readonly property var voiceDrafts:({})
+    B.RoomTalk {id:talkLine}
+    readonly property alias roomTalk:talkLine
+    Item {id:dock;x:20;y:60;width:300;height:view.dockHeight;property real scroll:0}
     B.Dashboard {id:board;objectName:"fixture";x:340;y:60;width:640;height:implicitHeight;shell:view;firstUse:false
         time:({position:60,duration:600,ready:view.inRoom,playing:true})}
     Item {id:layer;anchors.fill:parent}
@@ -1661,7 +1741,7 @@ Window {
     CHECK(is("mergeable"));
     if(restart){
         // Kept over a restart, both sets apart.
-        CHECK(is("merged")&&board->property("seam").toDouble()==1&&!find("homeVoiceCard"));
+        CHECK(is("merged")&&is("talkOffJoint")&&board->property("seam").toDouble()==1&&!find("homeVoiceCard"));
         view->setProperty("compact",true);
         CHECK(!is("merged")&&is("foldVoice"));
         CHECK(warnings.isEmpty());
@@ -1709,17 +1789,50 @@ Window {
     view->setProperty("compact",true);
     CHECK(!is("merged")&&is("foldVoice")&&board->property("seam").toDouble()==0);
     view->setProperty("compact",false);
+    // The merged card holds two conversations, each with its own field, and shows one.
+    std::function<int(QQuickItem*)> fields=[&](QQuickItem *item){
+        if(!item->isVisible()||!item->isEnabled()||item->opacity()<.01)return 0;
+        int n=item->objectName()=="voiceMessage"||item->objectName()=="movieMessage";
+        for(auto c:item->childItems())n+=fields(c);
+        return n;
+    };
+    auto shown=[&]{return fields(view->contentItem());};
+    CHECK(QTest::qWaitFor([&]{return shown()==1&&find("movieMessage")&&!find("voiceMessage");},1500));
+    CHECK(is("showsRoomChat")&&!is("showsChannelChat")&&find("movieMessage")->setProperty("text","影厅草稿"));
+    CHECK(QTest::qWaitFor([&]{return board->property("tj").toDouble()==1;},1500));
+    QTest::qWait(80); // One frame, so that the row of the field has its places.
+    CHECK(press("chatAim"));
+    CHECK(is("showsChannelChat")&&!is("showsRoomChat")&&desk.setting("cardJointVoice"));
+    CHECK(QTest::qWaitFor([&]{return shown()==1&&find("voiceMessage")&&!find("movieMessage");},1500));
+    CHECK(find("voiceMessage")->property("text").toString().isEmpty());
+    CHECK(press("chatAim")&&QTest::qWaitFor([&]{return shown()==1&&find("movieMessage");},1500));
+    CHECK(find("movieMessage")->property("text")=="影厅草稿");
+    // The page has the room's chat: the card shows none and has no key for it.
+    view->setProperty("pageChat","room");
+    CHECK(QTest::qWaitFor([&]{return !shown();},1500)&&!find("roomTalkKey")&&!is("showsRoomChat"));
+    view->setProperty("pageChat","voice");
+    CHECK(QTest::qWaitFor([&]{return shown()==1&&find("movieMessage")&&!find("chatAim");},1500));
+    view->setProperty("pageChat","");
+    CHECK(press("roomTalkKey")&&desk.setting("cardTalkOffJoint")&&!desk.setting("miniCardTalkOffJoint"));
+    CHECK(QTest::qWaitFor([&]{return !shown();},1500)&&find("roomCardCrew"));
+    // Two cards that are both tall enough: only the one opened last.
+    view->resize(1000,1420);view->setProperty("dockHeight",1300);
+    CHECK(press("cardRings")&&at(0));QTest::qWait(500);
+    CHECK(is("canTalkV")&&is("canTalkR")&&is("chatV")&&!is("chatR")&&shown()==1);
+    CHECK(press("roomTalkKey")&&QTest::qWaitFor([&]{return shown()==1&&is("chatR")&&!is("chatV");},1500));
+    view->setProperty("dockHeight",700);view->resize(1000,820);
+    CHECK(QTest::qWaitFor([&]{return !shown();},1500)&&press("cardRings")&&at(1));
     // Reset and undo carry both sets.
     QVariant saved;
     CHECK(QMetaObject::invokeMethod(board,"habits",Q_RETURN_ARG(QVariant,saved)));
     CHECK(QMetaObject::invokeMethod(board,"restoreHabits",Q_ARG(QVariant,QVariant(QVariantMap{}))));
-    for(auto key:{"cardJoined","cardFoldVoice","miniCardJoined","miniCardFoldVoice","miniCardsReady"})CHECK(!desk.setting(key));
+    for(auto key:{"cardJoined","cardFoldVoice","miniCardJoined","miniCardFoldVoice","miniCardsReady","cardTalkOffJoint","cardJointVoice"})CHECK(!desk.setting(key));
     CHECK(!is("merged")&&at(0));
     CHECK(QMetaObject::invokeMethod(board,"restoreHabits",Q_ARG(QVariant,saved)));
-    CHECK(is("merged")&&desk.setting("miniCardsReady")&&desk.setting("miniCardFoldVoice")&&!desk.setting("miniCardJoined")&&at(1));
+    CHECK(is("merged")&&desk.setting("cardTalkOffJoint")&&desk.setting("miniCardsReady")&&desk.setting("miniCardFoldVoice")&&!desk.setting("miniCardJoined")&&at(1));
     if(!warnings.isEmpty())qWarning()<<warnings;
     CHECK(warnings.isEmpty());
-    qInfo()<<"PASS joined by choice, own habits for each window, reset and undo";
+    qInfo()<<"PASS joined by choice, one chat for two conversations, own habits for each window, reset and undo";
     return true;
 }
 
@@ -1869,6 +1982,10 @@ int main(int argc,char **argv){
     if(app.arguments().contains("--views")){
         QTemporaryDir profile;
         return profile.isValid()&&VoiceChecks::views(profile.path(),app.arguments().contains("--snapshot"))?0:1;
+    }
+    if(app.arguments().contains("--card-chat")){
+        QTemporaryDir profile;
+        return profile.isValid()&&VoiceChecks::cardTalk(profile.path())?0:1;
     }
     if(app.arguments().contains("--voice-layers")){
         QTemporaryDir profile;

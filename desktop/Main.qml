@@ -209,6 +209,20 @@ ApplicationWindow {
         if(view.current!=="hall")view.pick("hall")
         view.details=true
     }
+    // One draft for each conversation, wherever its field is shown.
+    readonly property alias roomTalk:roomLine
+    readonly property var voiceDrafts:({})
+    B.RoomTalk {
+        id:roomLine
+        reading:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide||win.active&&homeView.showsRoomChat
+    }
+    readonly property bool readsChannel:!!screeningView.item?.readingVoice||win.active&&homeView.showsChannelChat
+    onReadsChannelChanged:voice.readingChannel(readsChannel)
+    readonly property bool cardReadsVoice:win.active&&homeView.showsVoiceChat
+    // Which conversation the page itself shows. The cards leave that one out.
+    readonly property string pageChat:compact||settingsShown?"":
+        mode===2&&screeningView.item?.chatOpen?"room":
+        mode===3&&talk.online&&!voiceShowsMembers?"voice":""
     readonly property Item flightLayer:cardFlight
     readonly property real homeScroll:homeView.contentY
     readonly property var roomStart:screeningView.item?.roomStart || null

@@ -97,15 +97,20 @@ ListView {
     function latest(){
         historical=null;follow=true;unread=0;positionViewAtEnd()
     }
+    // Reply, reactions and deletion work on the open conversation. Off for a feed
+    // that shows another one.
+    property bool acts:true
+    onActsChanged:if(!acts){menu.close();picker.close();hideActions()}
     function hideActions(){appear.stop();actions.shown=false;if(!menu.visible&&!picker.visible)target=null}
     function showActions(item,selected){
+        if(!acts)return
         if(moving||search.visible||menu.visible||picker.visible||!item||item.row.welcome||item.row.peer===-2||item.row.failed)return
         target=item;selection=selected
         if(selected)actions.shown=true
         else appear.restart()
     }
     function openMenu(item){
-        if(!item||item.row.welcome||item.row.peer===-2)return
+        if(!acts||!item||item.row.welcome||item.row.peer===-2)return
         target=item;actions.shown=false;appear.stop()
         menu.present(actions.x+actions.width/2,actions.y+20)
     }

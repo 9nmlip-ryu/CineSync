@@ -45,6 +45,9 @@ Flickable {
     }
     function restoreCardWidths(){cards.restoreWidths()}
     function widths(){return [cards.topSize,cards.first,cards.last]}
+    readonly property bool showsRoomChat:cards.showsRoomChat
+    readonly property bool showsChannelChat:cards.showsChannelChat
+    readonly property bool showsVoiceChat:cards.showsVoiceChat
     function cardHabits(){return cards.habits()}
     function restoreHabits(all){cards.restoreHabits(all)}
     function undoWidths(w){cards.topSize=w[0];cards.first=w[1];cards.last=w[2];cards.persist()}

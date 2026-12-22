@@ -74,7 +74,7 @@ set_source_files_properties(../assets/icon.ico PROPERTIES QT_RESOURCE_ALIAS icon
 set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS icon64.png)
 set(shell_ui
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
-    ui/NavRail.qml ui/RailEntry.qml ui/RailWave.qml ui/CardTuck.qml ui/SideStep.qml ui/SourceChips.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Portrait.qml ui/CrewList.qml ui/VoiceBars.qml ui/CardKeys.qml ui/CardBar.qml ui/CardMelt.qml ui/RingKey.qml ui/CardChat.qml ui/SyncBrief.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
+    ui/NavRail.qml ui/RailEntry.qml ui/RailWave.qml ui/CardTuck.qml ui/SideStep.qml ui/SourceChips.qml ui/GainButton.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Portrait.qml ui/CrewList.qml ui/VoiceBars.qml ui/CardKeys.qml ui/CardBar.qml ui/CardMelt.qml ui/RingKey.qml ui/RoomTalk.qml ui/AimKey.qml ui/HallChat.qml ui/CardChat.qml ui/SyncBrief.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml
     ui/ChannelPicker.qml ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
     ui/Theme.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/Spring.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/ChannelNotice.qml ui/Composer.qml ui/ChatSearch.qml ui/ReactionStrip.qml ui/VideoChat.qml ui/FloatingMark.qml ui/EmojiGrid.qml ui/ChatPopup.qml ui/ActivityGroup.qml ui/HandlePosition.qml ui/HandleSheet.qml ui/QuickMarks.qml ui/StylePanel.qml ui/VideoPanel.qml ui/InteractionOptions.qml ui/Split.qml
@@ -106,6 +106,7 @@ target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test
 add_test(NAME settings-modules COMMAND CineSyncPreferencesTests)
 add_test(NAME home-cards COMMAND CineSyncPreferencesTests --home-cards)
 add_test(NAME joined-cards COMMAND CineSyncPreferencesTests --joining)
+add_test(NAME card-chat COMMAND CineSyncPreferencesTests --card-chat)
 add_test(NAME voice-sidebar COMMAND CineSyncPreferencesTests --sidebar)
 add_test(NAME sync-form COMMAND CineSyncPreferencesTests --sync-form)
 add_test(NAME home-ticket COMMAND CineSyncPreferencesTests --sync-form --home-ticket)
@@ -118,7 +119,7 @@ add_test(NAME ui-handoff COMMAND CineSyncPreferencesTests --motion --audit)
 set_tests_properties(ui-handoff PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_test(NAME room-motion COMMAND CineSyncPreferencesTests --motion)
 add_test(NAME view-transitions COMMAND CineSyncPreferencesTests --views)
-set_tests_properties(settings-modules home-cards joined-cards voice-sidebar sync-form member-cards room-motion view-transitions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
+set_tests_properties(settings-modules home-cards joined-cards card-chat voice-sidebar sync-form member-cards room-motion view-transitions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
 if(APPLE)
   include(mac/bundle.cmake)
   return()

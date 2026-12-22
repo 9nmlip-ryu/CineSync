@@ -71,37 +71,32 @@ Item {
         else{plainTab=key;desk.navigation("hallTab",key);desk.preference("hallMembersFold",false)}
     }
     readonly property string chatLabel:"房间聊天"
-    readonly property bool chatReconnecting:!inRoom&&(!!info.retrying||!!info.connecting&&info.reconnects>0)
-    readonly property string chatKey:inRoom||chatReconnecting?"room/"+(info.me||""):""
+    // Draft, quote and unread count belong to the window. Alone, the page has its own.
+    B.RoomTalk {id:ownLine}
+    readonly property var line:shell?.roomTalk??ownLine
+    readonly property bool chatReconnecting:line.reconnecting
+    readonly property string chatKey:line.chatKey
     readonly property bool localMovie:Qt.platform.os==="windows"&&inRoom&&!webPlayer.selected&&!!time.ready&&!!screening.interactionReady
     readonly property var options:desk.interaction
     readonly property bool interactive:localMovie&&(options.danmaku||options.emoji)
-    property string replyLine:""
-    property string replyQuote:""
-    property bool floatLine:true
-    function submitLine(){
-        if(!chatDraft.trim()||!screening.sendLine(chatDraft,replyLine,replyQuote,interactive&&options.danmaku&&floatLine))return false
-        chatDraft="";replyLine="";replyQuote=""
-        return true
-    }
-    function reply(row,text){
-        replyLine=row.lineId;replyQuote=(row.name+" · "+text).replace(/\s+/g," ").slice(0,140)
-    }
     Loader {
         id:interactionLayer
         active:roomPage.interactive
         sourceComponent:Component {B.VideoChat {page:roomPage}}
     }
     readonly property bool readingChat:visible&&enabled&&Window.active&&info.online&&!shell?.settingsShown&&!shell?.compact&&chatMode
-    onReadingChatChanged:if(readingChat)unread=0
-    readonly property var feed:screening.messages
+    // The chat stands on the page, whichever of the two conversations it shows.
+    readonly property bool chatOpen:chatMode&&inRoom
+    readonly property var chatNow:embedded?panelChat:mainChat
+    property var panelChat:null
+    readonly property bool voiceSide:chatOpen&&!!chatNow?.aimed
+    readonly property bool readingVoice:readingChat&&voiceSide
+    Binding {target:ownLine;property:"reading";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}
     property var bubbles:({})
     readonly property string newestBubble:"@"+((screening.messages[screening.messages.length-1]||{}).sender||"")
     Connections {
         target:screening
         function onLiveLine(msg){
-            if(roomPage.readingChat)roomPage.unread=0
-            else if(!msg.mine)roomPage.unread++
             if(!msg.sender||desk.setting("noBubbles")||(msg.live&&roomPage.localMovie&&roomPage.options.danmaku))return
             const text=msg.text || "［图片］"
             const min=Number(desk.preferenceText("bubbleMin"))||4,max=Number(desk.preferenceText("bubbleMax"))||12
@@ -118,7 +113,7 @@ Item {
             if(changed)roomPage.bubbles=next
         }
     }
-    property int unread:0
+    readonly property int unread:line.unread
     property int revision:0
     readonly property real tick:shell?shell.roomTime:Date.now()/1000
     readonly property string remaining:!info.utc?"--:--:--":info.utc<=tick?"已开播":stamp(Math.ceil(info.utc-tick))
@@ -138,7 +133,6 @@ Item {
         carried=false
     }
     readonly property var embedState:desk.embedding
-    property string chatDraft:""
     function exclusiveNotice(){exclusiveTip.help=false;exclusiveExpire.restart()}
     Timer {id:exclusiveExpire;interval:8500}
     Rectangle {
@@ -156,7 +150,7 @@ Item {
             onClicked:if(exclusiveTip.help)exclusiveExpire.stop();else {exclusiveTip.help=true;exclusiveExpire.restart()}
         }
     }
-    onChatKeyChanged:{chatDraft="";replyLine="";replyQuote="";bubbles={};unread=0}
+    onChatKeyChanged:bubbles={}
     onEmbeddedChanged:if(!embedded)desk.releasePlayer()
     Component.onDestruction:{desk.soloWatch(false);desk.releasePlayer()}
     readonly property bool allow:!!time.ready&&(!inRoom||info.canControl)
@@ -164,7 +158,6 @@ Item {
     readonly property string status:info.demo?"演示模式":info.online?(info.route||"已连接"):info.connecting?"正在连接":"未连接"
     Connections {target:desk;function onUpdated(){roomPage.revision++}}
     Connections {target:roomPage.shell||null;function onPreviewChatChanged(){roomPage.setChat(true)}}
-    onInfoChanged:if(!info.online)unread=0
     function saved(key){const r=revision;return desk.setting(key)}
     function toggle(key){desk.preference(key,!desk.setting(key))}
     function stamp(value){
@@ -639,16 +632,10 @@ Item {
                         x:18;y:8;height:34;objectName:"roomChatTab";text:roomPage.chatLabel;font.pixelSize:B.Theme.textTitle
                         MouseArea {anchors.fill:parent;onClicked:roomPage.setChat(true)}
                     }
-                    B.Btn {x:parent.width-52;y:8;symbol:"chatFind";tip:"查找聊天记录";onClicked:mainComposer.showHistory()}
-                    B.Messages {
-                        id:roomChat;x:17;y:48;width:parent.width-34;height:Math.max(0,mainComposer.y-y-8)
-                        entries:roomPage.feed;conversation:roomPage.chatKey;room:roomPage
-                    }
-                    B.Composer {
-                        id:mainComposer;room:roomPage;feed:roomChat
-                        x:18;y:parent.height-height-12;width:parent.width-36
-                        placeholder:roomPage.info.chatCompatible===false?"请升级旧版成员或服务以启用互动":"发送消息…";targetKey:roomPage.info.online&&!roomPage.embedded?roomPage.chatKey:""
-                        onSubmitted:roomChat.positionViewAtEnd()
+                    B.HallChat {
+                        id:mainChat;y:48;width:parent.width;height:parent.height-48;side:18;headY:-40
+                        line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null
+                        targetKey:roomPage.info.online&&!roomPage.embedded?roomPage.chatKey:""
                     }
                 }
                 // Only this black card fades. The native picture is never animated.
@@ -1077,15 +1064,13 @@ Item {
     Component {
         id:chatPanel
         Item {
-            readonly property bool typing:composer.input.activeFocus
-            B.Btn {x:parent.width-50;y:-39;symbol:"chatFind";tip:"查找聊天记录";onClicked:composer.showHistory()}
-            B.Messages {id:panelChat;x:12;y:0;width:parent.width-24;height:Math.max(0,composer.y-8);entries:roomPage.feed;conversation:roomPage.chatKey;room:roomPage}
-            B.Composer {
-                id:composer
-                room:roomPage;feed:panelChat
-                x:14;y:parent.height-height-12;width:parent.width-28
-                placeholder:roomPage.info.chatCompatible===false?"请升级旧版成员或服务以启用互动":"发送消息…";targetKey:roomPage.info.online?roomPage.chatKey:""
-                onSubmitted:{roomPage.chatDraft="";panelChat.positionViewAtEnd()}
+            readonly property bool typing:hallChat.typing
+            B.HallChat {
+                id:hallChat;anchors.fill:parent;line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null
+                // The chat of the panel, not the one of its preview.
+                onVisibleChanged:if(visible&&enabled)roomPage.panelChat=hallChat
+                Component.onCompleted:if(enabled)roomPage.panelChat=hallChat
+                Component.onDestruction:if(roomPage.panelChat===hallChat)roomPage.panelChat=null
             }
         }
     }

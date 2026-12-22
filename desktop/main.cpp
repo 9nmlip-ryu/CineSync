@@ -246,7 +246,9 @@ void Desktop::preference(const QString &key,bool value) {
         return;
     }
     if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
-                   "miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardJoined","miniCardsReady"}.contains(key)) prefs.setValue(key,value);
+                   "miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardJoined","miniCardsReady",
+                   "cardTalkOffVoice","cardTalkOffRoom","cardTalkOffJoint","cardJointVoice",
+                   "miniCardTalkOffVoice","miniCardTalkOffRoom","miniCardTalkOffJoint","miniCardJointVoice"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){

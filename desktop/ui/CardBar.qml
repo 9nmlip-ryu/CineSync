@@ -43,8 +43,8 @@ Rectangle {
             Btn {visible:(!bar.movie||bar.both)&&!!bar.talk.online;width:32;height:32;kind:bar.talk.mic?"normal":"danger"
                 symbol:bar.talk.mic?"mic":"mute";tip:bar.talk.mic?"关闭麦克风":"打开麦克风"
                 onClicked:if(bar.talk.guard)bar.unfold();else voice.setMic(!bar.talk.mic)}
-            Btn {visible:!bar.movie&&!!bar.talk.online;width:32;height:32;kind:bar.talk.deaf?"danger":"normal"
-                symbol:bar.talk.deaf?"deaf":"head";tip:bar.talk.deaf?"开启耳机":"关闭耳机";onClicked:voice.setDeaf(!bar.talk.deaf)}
+            Btn {visible:(!bar.movie||bar.both)&&!!bar.talk.online;width:32;height:32;kind:bar.talk.deaf?"danger":"normal"
+                symbol:bar.talk.deaf?"deaf":"head";tip:bar.talk.deaf?"开启耳机":"关闭耳机";onClicked:if(bar.talk.guard)bar.unfold();else voice.setDeaf(!bar.talk.deaf)}
             Btn {width:20;height:32;symbol:"down";size:16;ink:Theme.dim;tip:"展开卡片";onClicked:bar.unfold()}
         }
         Marquee {

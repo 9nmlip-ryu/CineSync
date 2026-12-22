@@ -11,7 +11,8 @@ Item {
         objectName:"voicePagePicker"
         shell:page.shell||({talk:page.stateInfo,room:screening.info})
     }
-    readonly property bool readingNow:visible&&enabled&&Window.active
+    // The card in the column may show the same conversation on another page.
+    readonly property bool readingNow:visible&&enabled&&Window.active||!!shell?.cardReadsVoice
     onReadingNowChanged:voice.reading(readingNow)
     Component.onCompleted:voice.reading(readingNow)
     // Conversations shown as tabs: the channel, read-only offline messages,
@@ -459,7 +460,8 @@ Item {
             B.Composer {
                 id:compose;feed:msgs;visible:page.stateInfo.online&&!page.cards&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
-                targetKey:page.stateInfo.online?page.stateInfo.destination:""
+                store:page.shell?.voiceDrafts??null
+                targetKey:page.stateInfo.online?(page.stateInfo.peer??-1)<0?page.stateInfo.channelTarget:page.stateInfo.destination:""
                 placeholder:"发送到"+page.stateInfo.recipient
                 onSubmitted:msgs.positionViewAtEnd()
             }

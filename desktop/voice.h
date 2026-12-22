@@ -93,7 +93,7 @@ public:
         emit textChanged();
     }
     Q_INVOKABLE bool react(QString line,QString emoji,bool add);
-    Q_INVOKABLE bool replyTo(QString text,QString line,QString excerpt);
+    Q_INVOKABLE bool replyTo(QString text,QString line,QString excerpt,bool channelOnly=false);
     Q_PROPERTY(bool hideWelcome READ hideWelcome WRITE setHideWelcome NOTIFY textChanged)
     bool hideWelcome()const{return config.value("chat/hideWelcome",false).toBool();}
     void setHideWelcome(bool hide){config.setValue("chat/hideWelcome",hide);emit textChanged();}

@@ -7,11 +7,28 @@ Item {
     id:chat
     required property var talk
     property var entries:[]
-    readonly property alias typing:entry.activeFocus
+    property var line:null           // RoomTalk, when it is the room's chat
+    property bool channelOnly:false  // the voice channel, whatever conversation is open
+    property var drafts:null
+    property bool twoWay:false
+    property bool news:false
+    property string hint:"回复…"
+    property color ground:Theme.card
+    property Item sheet:chat         // the card, for the pickers
+    signal turned()
+    readonly property bool typing:entry.input.activeFocus||entry.popping
+    function type(){entry.input.forceActiveFocus()}
+    // What the field expects of the list it belongs to.
+    property var composer:null
+    property var failed:null
+    property bool follow:true
+    function positionViewAtEnd(){feed.positionViewAtBeginning()}
+    function searchHistory(){}
     ActivityGroup {id:grouped;entries:chat.entries}
     ListView {
         id:feed
         anchors {left:parent.left;right:parent.right;top:parent.top;bottom:entry.top;bottomMargin:10}
+        readonly property real veil:Math.min(76,.26*height)
         clip:true;boundsBehavior:Flickable.StopAtBounds;spacing:0
         // The newest stands at the bottom, right above the field.
         verticalLayoutDirection:ListView.BottomToTop
@@ -33,6 +50,9 @@ Item {
             readonly property var person:chat.talk.all?.find(u=>u.name===words.name)||words
             readonly property int head:joined?4:29
             width:ListView.view.width
+            // The older ones step back towards the top.
+            readonly property real low:y+height-feed.contentY
+            opacity:Math.max(0,Math.min(1,(low-8)/Math.max(1,feed.veil-8)))
             sourceComponent: line.words.system ? statusRow : messageRow
             Component {
                 id:statusRow
@@ -64,25 +84,21 @@ Item {
         }
     }
     Rectangle {
-        anchors.top:feed.top;x:-6;width:parent.width+12;height:22;visible:feed.contentHeight>feed.height
-        gradient:Gradient {GradientStop {position:0;color:Theme.card}GradientStop {position:1;color:Qt.alpha(Theme.card,0)}}
+        anchors.top:feed.top;x:-6;width:parent.width+12;height:Math.min(34,feed.veil);visible:feed.contentHeight>feed.height
+        gradient:Gradient {GradientStop {position:0;color:chat.ground}GradientStop {position:1;color:Qt.alpha(chat.ground,0)}}
     }
-    Field {
-        id:entry;objectName:"cardMessage";anchors.bottom:parent.bottom;width:parent.width;height:36;rightPadding:over?84:38
-        readonly property bool over:length>1000
-        font.pixelSize:13;placeholderText:"回复…";enabled:chat.talk.peer!==-2
-        // One draft per conversation: a reply must not end up somewhere else.
-        property var drafts:({})
-        property string target:""
-        readonly property string goal:chat.talk.online?chat.talk.destination||"":""
-        onGoalChanged:{
-            if(target)drafts[target]=text
-            if(!goal)drafts={}
-            target=goal;text=drafts[goal]||""
-        }
-        function send(){if(!over&&!inputMethodComposing&&text.trim()&&voice.submit(text))clear()}
-        onAccepted:send()
-        Txt {anchors.right:parent.right;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter;visible:entry.over;text:"限 1000 字";font.pixelSize:12;color:Theme.dangerInk}
-        Btn {visible:!entry.over;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;anchors.rightMargin:2;width:34;height:32;symbol:"send";size:18;ink:Theme.accent;tip:"发送";onClicked:entry.send()}
+    Rectangle {
+        visible:!!chat.failed;anchors.bottom:entry.top;anchors.bottomMargin:4;width:parent.width;height:26;radius:8;color:Theme.btn
+        Txt {x:10;height:26;width:parent.width-64;text:"没发出去，内容还在";font.pixelSize:12;color:Theme.dangerInk}
+        Btn {anchors.right:parent.right;height:26;text:"重发";pixels:12;ink:Theme.accent;onClicked:entry.send()}
+    }
+    Composer {
+        id:entry;objectName:"cardMessage";sheet:chat.sheet;anchors.bottom:parent.bottom;width:parent.width
+        least:36;shy:true;searchable:false;feed:chat;room:chat.line;channel:!chat.line;channelOnly:chat.channelOnly
+        enabled:!!chat.line||chat.channelOnly||chat.talk.peer!==-2
+        twoWay:chat.twoWay;voiceSide:!chat.line;news:chat.news;placeholder:chat.hint;store:chat.line?null:chat.drafts
+        targetKey:chat.line?(chat.line.inRoom?chat.line.chatKey:""):!chat.talk.online?"":
+            chat.channelOnly||(chat.talk.peer??-1)<0?chat.talk.channelTarget||"":chat.talk.destination||""
+        onTurned:chat.turned()
     }
 }

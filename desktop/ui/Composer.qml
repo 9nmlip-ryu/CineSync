@@ -12,6 +12,36 @@ Rectangle {
     readonly property bool danmaku:local&&desk.interaction.danmaku
     readonly property bool emoji:local&&desk.interaction.emoji
     property bool channelOnly:false
+    // A field that serves two conversations has a key for the other one.
+    property bool twoWay:false
+    property bool voiceSide:false
+    property bool news:false
+    signal turned()
+    // On a card the tools come with the pointer, the focus or some text.
+    property bool shy:false
+    readonly property bool popping:ordinary.visible||interactMenu.visible||editMenu.visible||options.visible
+    readonly property bool tools:!shy||over.hovered||entry.activeFocus||hasText||popping
+    HoverHandler {id:over}
+    // What the pickers open over: the messages, or on a card the whole card, whose
+    // list may be lower than they are.
+    property Item sheet:feed
+    function lift(layer,x){
+        if(sheet===feed)layer.present(x,feed.height)
+        else {const at=box.mapToItem(sheet,x,0);layer.present(at.x,at.y)}
+    }
+    // Ctrl+F of the window finds this conversation.
+    property bool searchable:true
+    // Drafts shared with the same conversation elsewhere: {key:[text,refId,quote]}.
+    property var store:null
+    property bool restoring:false
+    function keep(){if(store&&targetKey&&!room&&!restoring)store[targetKey]=[entry.text,refId,quote]}
+    function restore(){
+        if(!store||room)return
+        const d=targetKey?store[targetKey]:null
+        restoring=true;entry.text=d?.[0]||"";refId=d?.[1]||"";quote=d?.[2]||"";restoring=false
+    }
+    onRefIdChanged:keep()
+    onQuoteChanged:keep()
     property bool channel:channelOnly
     property string targetKey
     property var drafts:({})
@@ -26,8 +56,9 @@ Rectangle {
     readonly property bool tooLong:entry.length>limit||bytesLeft<0
     property bool unsent:false
     readonly property bool images:channel||!screening.info.mumble
+    property int least:40
     signal submitted()
-    implicitHeight:Math.max(40,Math.min(88,entry.contentHeight)+14)+quoteBar.height
+    implicitHeight:Math.max(least,Math.min(88,entry.contentHeight)+14)+quoteBar.height
     radius:10;color:Theme.field;border.color:entry.activeFocus?Theme.edge:Theme.stroke
     opacity:disconnected?.65:1
     function reply(row,text){refId=row.lineId;quote=(row.name+" · "+text).replace(/\s+/g," ").slice(0,140)}
@@ -38,7 +69,7 @@ Rectangle {
     function send(){
         if(!hasText||tooLong||disconnected||entry.inputMethodComposing)return
         if(room)room.chatDraft=entry.text
-        const ok=channel?(refId?voice.replyTo(entry.text,refId,quote):voice.submit(entry.text,channelOnly)):
+        const ok=channel?(refId?voice.replyTo(entry.text,refId,quote,channelOnly):voice.submit(entry.text,channelOnly)):
             room?room.submitLine():screening.sendLine(entry.text)
         if(!ok){
             if(feed)feed.failed={body:entry.text}
@@ -62,10 +93,12 @@ Rectangle {
         registerSearch()
         if(feed)feed.composer=box
         if(room)entry.text=room.chatDraft
+        else restore()
     }
     Connections {target:box.room;function onChatDraftChanged(){if(entry.text!==box.room.chatDraft)entry.text=box.room.chatDraft}}
     onTargetKeyChanged:{
         if(room){entry.text=room.chatDraft;return}
+        if(store){previous=targetKey;restore();return}
         if(previous)drafts[previous]=[entry.text,refId,quote]
         const d=targetKey?drafts[targetKey]:null
         previous=targetKey;entry.text=d?.[0]||"";refId=d?.[1]||"";quote=d?.[2]||""
@@ -83,20 +116,22 @@ Rectangle {
     function registerSearch(){
         if(searchHost&&searchHost!==hostWindow)searchHost.registerSearch(box,false)
         searchHost=hostWindow&&typeof hostWindow.registerSearch==="function"?hostWindow:null
-        if(searchHost)searchHost.registerSearch(box,!!feed&&visible&&enabled)
+        if(searchHost)searchHost.registerSearch(box,!!feed&&searchable&&visible&&enabled)
     }
     onFeedChanged:registerSearch()
     onHostWindowChanged:registerSearch()
-    onVisibleChanged:registerSearch()
+    onVisibleChanged:{registerSearch();if(visible)restore()}
+    onSearchableChanged:registerSearch()
+    onStoreChanged:restore()
     onEnabledChanged:registerSearch()
     Component.onDestruction:if(searchHost)searchHost.registerSearch(box,false)
-    Shortcut {sequence:"Ctrl+F";enabled:!box.searchHost&&box.visible&&box.enabled&&!!box.feed;onActivated:box.showHistory()}
+    Shortcut {sequence:"Ctrl+F";enabled:!box.searchHost&&box.searchable&&box.visible&&box.enabled&&!!box.feed;onActivated:box.showHistory()}
     EmojiGrid {
-        id:ordinary;view:box.feed
+        id:ordinary;view:box.sheet
         onSelected:m=>{entry.insert(entry.cursorPosition,m);entry.forceActiveFocus()}
     }
     ChatPopup {
-        id:interactMenu;view:box.feed;desiredWidth:384;desiredHeight:editMode?251:52
+        id:interactMenu;view:box.sheet;desiredWidth:384;desiredHeight:editMode?251:52
         property bool editMode:false
         onClosed:editMode=false
         ReactionStrip {page:box.room;visible:!interactMenu.editMode;width:parent.width;inlineEdit:true;onEdit:i=>{ed.slot=i;interactMenu.editMode=true}}
@@ -104,11 +139,11 @@ Rectangle {
             QuickMarks {id:ed;width:parent.width}}
     }
     InteractionOptions {
-        id:options;parent:box.feed||box;x:6;y:Math.max(6,parent.height-height-6)
+        id:options;parent:box.sheet||box;x:6;y:Math.max(6,parent.height-height-6)
         width:Math.max(1,Math.min(360,parent.width-12));height:Math.max(1,Math.min(360,parent.height-12))
     }
     ChatPopup {
-        id:editMenu;view:box.feed;desiredWidth:186;desiredHeight:174
+        id:editMenu;view:box.sheet;desiredWidth:186;desiredHeight:174
         Flickable {
             anchors.fill:parent;clip:true;contentHeight:tools.height
             Column {
@@ -123,8 +158,12 @@ Rectangle {
     }
     RowLayout {
         anchors.fill:parent;anchors.topMargin:quoteBar.height;anchors.leftMargin:8;anchors.rightMargin:5;spacing:2
+        AimKey {
+            visible:box.twoWay;Layout.leftMargin:-3;Layout.rightMargin:3;voice:box.voiceSide;news:box.news
+            onClicked:box.turned()
+        }
         Item {
-            visible:box.danmaku;Layout.preferredWidth:24;Layout.preferredHeight:24
+            visible:box.danmaku&&box.tools;Layout.preferredWidth:24;Layout.preferredHeight:24
             Rectangle {
                 anchors.fill:parent;radius:7;border.color:box.room?.floatLine?Theme.accent:Theme.dim
                 color:box.room?.floatLine?Theme.selected:"transparent"
@@ -144,11 +183,12 @@ Rectangle {
                 verticalAlignment:TextEdit.AlignVCenter;wrapMode:TextEdit.WrapAnywhere
                 readOnly:box.disconnected;selectByMouse:true;persistentSelection:true
                 textFormat:TextEdit.PlainText;color:Theme.ink;font.pixelSize:14;placeholderTextColor:Theme.dim;background:null
-                placeholderText:box.disconnected?"已断开，正在重连…":box.danmaku?(box.room.floatLine?"发消息，同时飘过画面":"发消息"):box.placeholder
+                placeholderText:box.disconnected?"已断开，正在重连…":box.danmaku&&!box.shy&&!box.twoWay?(box.room.floatLine?"发消息，同时飘过画面":"发消息"):box.placeholder
                 onTextChanged:{
                     if(inputMethodComposing)return
                     if(box.feed)box.feed.failed=null
                     box.unsent=false
+                    box.keep()
                     if(box.room&&activeFocus&&box.room.chatDraft!==text)box.room.chatDraft=text
                 }
                 onCursorRectangleChanged:{
@@ -168,10 +208,10 @@ Rectangle {
                     }
                     else if(e.key===Qt.Key_Escape&&box.excerpt){box.cancelQuote();e.accepted=true}
                 }
-                TapHandler {acceptedButtons:Qt.RightButton;onTapped:editMenu.present(box.width/2,box.feed.height)}
+                TapHandler {acceptedButtons:Qt.RightButton;onTapped:box.lift(editMenu,box.width/2)}
             }
         }
-        Btn {visible:box.emoji;implicitWidth:29;text:"🍿";tip:"互动表情";onClicked:interactMenu.present(box.width,box.feed.height)}
+        Btn {visible:box.emoji&&box.tools;implicitWidth:29;text:"🍿";tip:"互动表情";onClicked:box.lift(interactMenu,box.width)}
         Txt {
             visible:box.tooLong||(box.unsent&&!box.feed)||box.bytesLeft<100
             color:box.tooLong||box.unsent?Theme.dangerInk:Theme.dim
@@ -179,9 +219,9 @@ Rectangle {
             text:entry.length>box.limit?("超出 "+(entry.length-box.limit)+" 字"):box.bytesLeft<0?("超出 "+(-box.bytesLeft)+" B"):
                 box.unsent?"未发出，请重试":("剩余 "+box.bytesLeft+" B")
         }
-        Btn {implicitWidth:29;symbol:"chatSmile";tip:"插入表情";onClicked:ordinary.present(box.width,box.feed.height)}
+        Btn {visible:box.tools;implicitWidth:29;symbol:"chatSmile";tip:"插入表情";onClicked:box.lift(ordinary,box.width)}
         Btn {
-            implicitWidth:30;visible:box.images||box.hasText;enabled:!box.disconnected&&!box.tooLong
+            implicitWidth:30;visible:(box.images||box.hasText)&&box.tools;enabled:!box.disconnected&&!box.tooLong
             symbol:box.hasText?"send":"image";size:20;ink:box.hasText?Theme.accent:Theme.dim
             tip:box.hasText?"发送":"发送图片"
             onSymbolChanged:if(!Theme.still)swap.restart()
