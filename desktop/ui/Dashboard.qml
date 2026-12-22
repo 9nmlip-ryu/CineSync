@@ -352,6 +352,10 @@ Item {
     }
     Behavior on mateV {id:mateVMove;enabled:root.cardMotion;Pairing {opening:mateVMove.targetValue===1}}
     Behavior on mateR {id:mateRMove;enabled:root.cardMotion;Pairing {opening:mateRMove.targetValue===1}}
+    // A card with the microphone and the headphones on it can be seen: the rail and
+    // the foot of the mini mode need not have them too.
+    readonly property bool holdsSound:online&&!talk.guard&&(docked||viewportTop<deck.pageH-70)&&
+        (merged?docked&&foldJoint||roomExit.audio:showVoice)
     function easeBoth(u){return u<.5?4*u*u*u:1-Math.pow(2-2*u,3)/2}
     // Who is not in step with the host, the worst first. A value that only
     // brushes the limit changes nothing: it has to stay for a moment.
@@ -843,7 +847,7 @@ Item {
             }
             CardKeys {
                 visible:root.online;x:v.width-v.pad-width;y:v.height-54;quiet:v.quiet
-                talk:root.talk;shell:root.shell;audio:!v.guard;exitName:"homeLeaveVoice";exitTip:"退出语音"
+                talk:root.talk;shell:root.shell;sheet:v;audio:!v.guard;exitName:"homeLeaveVoice";exitTip:"退出语音"
                 exitLabel:v.bar?.named?"退出语音":"";side:v.bar?.side??38;gap:v.bar?.gap??8;parting:v.bar?.parting??25
                 words:!!v.bar&&v.bar.side===38&&v.bar.need+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=v.inner
                 onLeave:root.leaveAudio()
@@ -897,7 +901,7 @@ Item {
         }
         TalkKey {objectName:"voiceTalkKey";visible:deck.side&&root.canTalkV&&!v.covered;x:v.keysX-26;quiet:v.quiet;awake:v.awake;open:root.chatV;count:root.talk.unread||0;onClicked:root.turnTalk("Voice")}
         CardBar {
-            objectName:"voiceCardBar";anchors.fill:parent;bare:root.melting;visible:deck.side&&folded>0;folded:root.fv
+            objectName:"voiceCardBar";shell:root.shell;anchors.fill:parent;bare:root.melting;visible:deck.side&&folded>0;folded:root.fv
             talk:root.talk;room:root.room;time:root.time;speaker:deck.speaker;tone:deck.tone
             note:root.barNote("voice")||(root.besideVoice&&root.shell.voiceShowsMembers!==false?root.lastWords:"");noteInk:root.barNote("voice")?Theme.accent:Theme.dim
             onUnfold:root.foldCard("Voice",false)
@@ -941,6 +945,14 @@ Item {
         readonly property bool mine:!!root.room.online&&!!root.room.leading&&!root.besideRoom
         readonly property bool terse:mine&&width<(joined?236:304)
         Presence {id:nearR}
+        PrintSway {
+            id:printSway
+            readonly property bool aside:roomSheet.visible&&!root.fusing
+            on:m.showing&&foyer.settled&&!deck.flying&&!root.fusing&&!m.shifting&&(roomSheet.u===0||roomSheet.u===1)&&!(deck.side&&(m.joined?root.fj:root.fr)>0)&&!root.simple
+            hovered:nearR.hovered;at:nearR.point.position
+            box:aside?Qt.rect(m.width-m.pad-roomSheet.posterW,48,roomSheet.posterW,roomSheet.posterH):
+                Qt.rect(m.width-m.printEdge-m.printW,m.printMiddle-m.printH/2,m.printW,m.printH)
+        }
         readonly property bool pending:!!root.room.connecting||connection.working
         readonly property var offered:hasInvite?voice.offer(invite.text.trim()):({})
         readonly property bool directLink:invite.text.trim().startsWith("cinesync://")
@@ -1263,7 +1275,7 @@ Item {
             ticketKind:m.heading;ticketName:m.subject;ticketDetail:m.detail
             ticketIcon:m.hasInvite?"film":m.throughVoice?"head":m.method==="web"?"browser":m.method==="interface"||m.method==="tailscale"?"route":"network"
             inside:root.room.online;showing:m.showing
-            art:root.art;sourceName:root.room.mediaPath||"";pending:m.pending||m.sending;hasInvite:m.hasInvite
+            art:root.art;filmTitle:m.filmText;sway:printSway;sourceName:root.room.mediaPath||"";pending:m.pending||m.sending;hasInvite:m.hasInvite
             posterWidth:m.printW;posterHeight:m.printH;rightInset:m.printEdge
             posterCenterY:m.printMiddle;ticketCenterY:m.placed("ticket")
             onJoinRequested:m.submit()
@@ -1570,7 +1582,7 @@ Item {
                         x:roomKeys.glide("next")*root.easeBoth(roomKeys.plays);width:roomKeys.glide("second");height:roomKeys.glide("tall")
                         anchors.verticalCenter:parent.verticalCenter;onClicked:source.open()}
                     CardKeys {
-                        id:roomExit;anchors.right:parent.right;opacity:root.shade;visible:!m.covered;talk:root.talk;shell:root.shell
+                        id:roomExit;anchors.right:parent.right;opacity:root.shade;visible:!m.covered;talk:root.talk;shell:root.shell;sheet:m
                         audio:roomKeys.bar.audio;side:roomKeys.bar.side;gap:roomKeys.bar.gap;parting:roomKeys.bar.parting
                         words:side===38&&roomKeys.bar.need+roomKeys.choose+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=roomKeys.width
                         exitName:"homeLeaveHall";exitTip:m.combined?"退出选项":m.leaveLabel;exitMenu:m.combined
@@ -1669,10 +1681,24 @@ Item {
                     x:m.width-m.printEdge-m.printW+(m.printEdge+m.printW-m.pad-roomSheet.posterW)*roomSheet.k
                     y:m.printMiddle-m.printH/2+(48-m.printMiddle+m.printH/2)*roomSheet.k
                     width:w;height:w*1.5;opacity:roomSheet.first;visible:!root.fusing
-                    Rectangle {anchors.fill:parent;radius:7;color:foyer.ivory;border.color:foyer.passLine}
-                    Image {id:sheetPoster;anchors.fill:parent;anchors.margins:1;source:roomSheet.visible?foyer.printed.poster||"":"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:360;mipmap:true}
-                    Rectangle {anchors.fill:parent;radius:7;color:"transparent";border.width:2;border.color:foyer.ivory}
-                    Icon {visible:sheetPoster.status!==Image.Ready;anchors.centerIn:parent;name:"film";size:24;tint:Theme.accent}
+                    Item {
+                        readonly property bool leans:printSway.tilted&&printSway.aside
+                        anchors.fill:parent;anchors.margins:-2;layer.enabled:leans;layer.smooth:true;scale:leans?1+.025*printSway.k:1
+                        transform:[
+                            Rotation {origin.x:roomSheet.posterW/2+2;origin.y:roomSheet.posterH/2+2;axis {x:1;y:0;z:0}angle:-7*printSway.y_},
+                            Rotation {origin.x:roomSheet.posterW/2+2;origin.y:roomSheet.posterH/2+2;axis {x:0;y:1;z:0}angle:7*printSway.x_}
+                        ]
+                        Item {
+                            anchors.fill:parent;anchors.margins:2
+                            Rectangle {anchors.fill:parent;radius:7;color:foyer.ivory;border.color:foyer.passLine}
+                            Cover {
+                                anchors.fill:parent;anchors.margins:1;visible:roomSheet.visible
+                                poster:roomSheet.visible?foyer.printed.poster||"":"";still:roomSheet.visible?foyer.printed.banner||"":"";title:foyer.printed.title||""
+                            }
+                            PrintShine {sway:printSway}
+                            Rectangle {anchors.fill:parent;radius:7;color:"transparent";border.width:2;border.color:foyer.ivory}
+                        }
+                    }
                 }
                 Repeater {
                     model:roomSheet.title.length
@@ -1726,7 +1752,7 @@ Item {
             count:(root.shell.roomTalk?.unread||0)+(m.joined?root.talk.channelBadge||0:0);onClicked:root.turnTalk(m.joined?"Joint":"Room")
         }
         CardBar {
-            objectName:"roomCardBar";anchors.fill:parent;visible:deck.side&&folded>0;folded:m.joined?root.fj:root.fr;bare:root.melting;shade:root.shade
+            objectName:"roomCardBar";shell:root.shell;anchors.fill:parent;visible:deck.side&&folded>0;folded:m.joined?root.fj:root.fr;bare:root.melting;shade:root.shade
             movie:true;both:m.joined;talk:root.talk;room:root.room;time:root.time;art:root.art;film:m.filmText+(m.episode?"  "+m.episode:"")
             speaker:deck.speaker;tone:deck.tone;timeless:root.besideRoom
             readonly property string words:root.barNote(m.joined?"joint":"room")
@@ -1738,7 +1764,7 @@ Item {
     }
     VoiceWave {
         id:voiceTrace;objectName:"homeVoiceWave"
-        info:root.talk;visible:root.showVoice&&!root.simple&&shows>0&&(root.blend>.5?root.fj:root.fv)<.5
+        info:root.talk;visible:root.showVoice&&!root.simple&&shows>0&&(!deck.side||(root.blend>.5?root.fj:root.fv)<.5)
         animate:root.cardMotion&&root.showVoice&&(root.docked||root.viewportBottom>y&&root.viewportTop<y+height)
         readonly property real unison:root.blend
         // How much of the line is left while the merged card shares it.

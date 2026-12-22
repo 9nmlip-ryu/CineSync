@@ -7,6 +7,8 @@ Rectangle {
     required property var talk
     required property var room
     required property var time
+    required property var shell
+    property Item sheet:bar          // the level of a key may leave the bar, but not the column
     property bool movie:false        // the room card, or both in one
     property bool both:false
     property var art:({})
@@ -34,17 +36,17 @@ Rectangle {
             visible:!cover.visible;x:12;y:16;width:32;height:32;radius:10;color:bar.live?Theme.greenSoft:Theme.btn
             Icon {anchors.centerIn:parent;name:bar.movie?"film":"talk";size:18;tint:bar.live?Theme.green:Theme.dim}
         }
-        Image {id:cover;visible:bar.movie&&bar.live&&status===Image.Ready;x:12;y:8;width:32;height:48
-            source:bar.movie?bar.art?.poster||"":"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.height:144}
+        Cover {id:cover;visible:bar.movie&&bar.live&&(bar.playable||!!bar.film);x:12;y:8;width:32;height:48;poster:bar.movie?bar.art?.poster||"":"";still:bar.movie?bar.art?.banner||"":"";title:bar.film}
         Row {
             id:buttons;anchors.right:parent.right;anchors.rightMargin:8;y:16;spacing:8
             Btn {visible:bar.playable&&!bar.timeless&&!!bar.room.canControl;width:32;height:32;kind:"primary";size:15
                 symbol:bar.time.playing?"pause":"play";tip:bar.time.playing?"暂停":"播放";onClicked:screening.toggle()}
-            Btn {visible:(!bar.movie||bar.both)&&!!bar.talk.online;width:32;height:32;kind:bar.talk.mic?"normal":"danger"
-                symbol:bar.talk.mic?"mic":"mute";tip:bar.talk.mic?"关闭麦克风":"打开麦克风"
-                onClicked:if(bar.talk.guard)bar.unfold();else voice.setMic(!bar.talk.mic)}
-            Btn {visible:(!bar.movie||bar.both)&&!!bar.talk.online;width:32;height:32;kind:bar.talk.deaf?"danger":"normal"
-                symbol:bar.talk.deaf?"deaf":"head";tip:bar.talk.deaf?"开启耳机":"关闭耳机";onClicked:if(bar.talk.guard)bar.unfold();else voice.setDeaf(!bar.talk.deaf)}
+            component Key:SoundKey {
+                talk:bar.talk;shell:bar.shell;sheet:bar.sheet;guarded:!!bar.talk.guard;quiet:!bar.enabled
+                visible:(!bar.movie||bar.both)&&!!bar.talk.online;width:32;height:32
+            }
+            Key {input:true;onClicked:if(guarded)bar.unfold();else voice.setMic(!bar.talk.mic)}
+            Key {onClicked:if(guarded)bar.unfold();else voice.setDeaf(!bar.talk.deaf)}
             Btn {width:20;height:32;symbol:"down";size:16;ink:Theme.dim;tip:"展开卡片";onClicked:bar.unfold()}
         }
         Marquee {

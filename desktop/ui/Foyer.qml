@@ -8,6 +8,8 @@ Item {
     required property bool active
     required property var art
     required property string sourceName
+    property string filmTitle: ""
+    property var sway: null            // PrintSway, how the poster leans
     property bool pending: false
     property bool webSource: false
     property bool available: true
@@ -133,6 +135,7 @@ Item {
     // the paper hand-off would cut the crossfade halfway through.
     readonly property var nextPrint:({
         poster:art?.poster||"", banner:art?.banner||"",
+        title:filmTitle, web:webSource,
         label:/bilibili|b23\.tv/i.test(sourceName)?"bilibili":/youtu/i.test(sourceName)?"YouTube":webSource?"网页视频":"本地影片"
     })
     property var printed:({})
@@ -397,10 +400,15 @@ Item {
         Item {
             id: sheetLayer
             // Room for the shadow and for one row of clear pixels around it.
-            readonly property int rim: 12
+            readonly property int rim: 20
+            readonly property real leanX: foyer.sway&&foyer.flip===1?foyer.sway.x_:0
+            readonly property real leanY: foyer.sway&&foyer.flip===1?foyer.sway.y_:0
+            readonly property real leanK: foyer.sway&&foyer.flip===1?foyer.sway.k:0
+            readonly property bool leans: leanK>0||leanX!==0||leanY!==0
             anchors.fill: parent;anchors.margins: -rim
-            layer.enabled: foyer.moving
+            layer.enabled: foyer.moving||leans
             layer.smooth: true
+            scale: 1+.025*leanK
         transform: [
             Rotation {
                 origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
@@ -410,6 +418,16 @@ Item {
             Rotation {
                 origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
                 angle: .8*Math.sin(Math.PI*foyer.peel)-.72*Math.sin(Math.PI*foyer.shift)-1.2*Math.sin(Math.PI*foyer.flip)
+            },
+            Rotation {
+                origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
+                axis {x:1;y:0;z:0}
+                angle: -7*sheetLayer.leanY
+            },
+            Rotation {
+                origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
+                axis {x:0;y:1;z:0}
+                angle: 7*sheetLayer.leanX
             }
         ]
         Item {
@@ -422,6 +440,7 @@ Item {
                 anchors.topMargin: 4-index*2
                 anchors.bottomMargin: -4-index*2
                 radius: 12+index*2
+                transform: Translate {x:-6*sheetLayer.leanX;y:3*sheetLayer.leanK-4*sheetLayer.leanY}
                 color: Qt.alpha("#000000",Theme.day?.014:.036)
             }
         }
@@ -605,25 +624,13 @@ Item {
             Item {
                 // Crop under the rim, without scaling the print down to fit it.
                 anchors.fill:parent;anchors.margins:2;clip:true
-                Image {
-                    id: pic
+                Cover {
                     anchors.fill:parent;anchors.margins:-2
-                    fillMode:Image.PreserveAspectCrop;asynchronous:true
-                    sourceSize.width: 360
-                    mipmap: true
-                    objectName:"homePrintedPoster"
-                    source:foyer.printed.poster||""
+                    poster:foyer.printed.poster||"";still:foyer.printed.banner||"";title:foyer.printed.title||""
+                    source:foyer.printed.web?foyer.printed.label||"":""
                 }
             }
-            Column {
-                visible: pic.status!==Image.Ready
-                anchors.centerIn:parent;spacing:7
-                Icon {anchors.horizontalCenter:parent.horizontalCenter;name:"film";size:27;tint:Theme.accent}
-                Txt {
-                    text:foyer.printed.label||""
-                    color:Theme.accent;font.bold:true
-                }
-            }
+            PrintShine {visible:!!foyer.sway&&sheetLayer.leanK>0;sway:foyer.sway??({k:0,x_:0,y_:0})}
             Rectangle {
                 width: parent.width; height:parent.height*1.3;y:-parent.height*.15
                 x: parent.width*(1.5-2.85*foyer.flip)

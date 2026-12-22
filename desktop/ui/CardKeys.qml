@@ -19,24 +19,21 @@ Item {
     signal leave()
     implicitWidth:(audio?mic.width+gap+head.width+parting:0)+exit.width
     implicitHeight:38
-    component Key:Btn {
-        property bool off
-        property string says
-        quiet:keys.quiet;kind:off?"danger":"normal";ink:off?(hovered?"white":Theme.red):Theme.ink
-        text:off&&keys.words?says:"";pixels:13;size:18
+    property Item sheet:null         // the card
+    component Key:SoundKey {
+        talk:keys.talk;shell:keys.shell;sheet:keys.sheet;words:keys.words
+        quiet:keys.quiet;size:18
         width:text?Math.ceil(implicitWidth):keys.side;height:keys.side
         anchors.verticalCenter:parent.verticalCenter
     }
     Key {
         id:mic;objectName:"cardMic";visible:keys.audio;x:head.x-keys.gap-width
-        off:!keys.talk.mic;says:"已静音";symbol:off?"mute":"mic"
-        tip:keys.talk.guard?"请先确认当前频道":off?"打开麦克风":"关闭麦克风"
-        onClicked:if(keys.talk.guard)keys.shell.openPage(3);else voice.setMic(!keys.talk.mic)
+        input:true;guarded:!!keys.talk.guard
+        onClicked:if(guarded)keys.shell.openPage(3);else voice.setMic(!keys.talk.mic)
     }
     Key {
         id:head;objectName:"cardHeadphones";visible:keys.audio;x:exit.x-keys.parting-width
-        off:!!keys.talk.deaf;says:"听不到";symbol:off?"deaf":"head"
-        tip:off?"开启耳机":"关闭耳机";onClicked:voice.setDeaf(!keys.talk.deaf)
+        onClicked:voice.setDeaf(!keys.talk.deaf)
     }
     Rectangle {
         visible:keys.audio&&keys.parting>12;x:exit.x-Math.round(keys.parting/2)

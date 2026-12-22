@@ -492,8 +492,17 @@ Rectangle {
                 visible:foot.tools;width:parent.width;height:46;spacing:4
                 Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname}
                 Btn {objectName:"panelDirectory";symbol:rail.directory?"layout":"users";tip:rail.directory?"返回频道卡片":"频道列表与成员管理";onClicked:rail.directory=!rail.directory}
-                GainButton {objectName:"panelGainInput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice;input:true}
-                GainButton {objectName:"panelGainOutput";shell:rail.shell;popupSide:"above";visible:rail.shell.hasVoice}
+                // Away while a card has these keys.
+                Item {
+                    readonly property real share:rail.shell.ownSound??1
+                    Layout.preferredWidth:(gains.width+4)*share-4;Layout.preferredHeight:gains.height
+                    visible:rail.shell.hasVoice&&share>0;enabled:share===1;opacity:share;clip:share<1
+                    Row {
+                        id:gains;spacing:4;anchors.right:parent.right
+                        GainButton {objectName:"panelGainInput";shell:rail.shell;popupSide:"above";input:true}
+                        GainButton {objectName:"panelGainOutput";shell:rail.shell;popupSide:"above"}
+                    }
+                }
                 Btn {symbol:"settings";objectName:"panelSettings";tip:"设置";onClicked:rail.shell.preferences(0)}
             }
         }

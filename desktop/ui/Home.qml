@@ -45,6 +45,7 @@ Flickable {
     }
     function restoreCardWidths(){cards.restoreWidths()}
     function widths(){return [cards.topSize,cards.first,cards.last]}
+    readonly property bool holdsSound:cards.holdsSound
     readonly property bool showsRoomChat:cards.showsRoomChat
     function showTalk(key){return cards.showTalk(key)}
     readonly property bool showsChannelChat:cards.showsChannelChat

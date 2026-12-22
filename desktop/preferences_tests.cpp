@@ -639,6 +639,32 @@ struct VoiceChecks {
         CHECK(page(2));QTest::qWait(900);
         v.post("Yuki","别盖住电影",-1);QTest::qWait(500);
         CHECK(!get("messageNote")&&v.unread.value(-1)==1);
+        // ---- the microphone once: on the card, or in the rail when no card shows it
+        CHECK(get("gainInput")&&get("gainOutput"));
+        win->setProperty("foldedByUser",false);
+        CHECK(QTest::qWaitFor([&]{return !get("gainInput")&&!get("gainOutput")&&get("cardMic");},2000));
+        CHECK(page(4));QTest::qWait(900);
+        CHECK(!get("gainInput")&&get("cardMic")&&get("cardHeadphones"));
+        {
+            auto key=get("cardMic"),card=get("homeVoiceCard");CHECK(card);
+            const auto spot=key->mapToScene(key->boundingRect().center()).toPoint();
+            QTest::mouseMove(win,spot-QPoint(3,0));QTest::mouseMove(win,spot);
+            CHECK(QTest::qWaitFor([&]{return get("gainLevel");},1500));QTest::qWait(250);
+            auto level=get("gainLevel");
+            CHECK(card->mapRectToScene(card->boundingRect()).contains(level->mapRectToScene(level->boundingRect())));
+            const int before=v.info()["gain"].toInt();
+            QWheelEvent turn(spot,win->mapToGlobal(spot),{},QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(win,&turn);
+            CHECK(QTest::qWaitFor([&]{return v.info()["gain"].toInt()==before-5;},1000));
+            QTest::mouseMove(win,QPoint(5,5));
+            CHECK(QTest::qWaitFor([&]{return !get("gainLevel");},2000));
+            const bool mic=v.mic;
+            CHECK(click("cardMic")&&v.mic!=mic&&click("cardMic")&&v.mic==mic);
+        }
+        CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0))));
+        win->setProperty("foldedByUser",true);
+        CHECK(QTest::qWaitFor([&]{return get("gainInput")&&get("gainInput")->isEnabled();},2000));
+        CHECK(QMetaObject::invokeMethod(win,"closePreferences"));
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());
         qInfo()<<"PASS one chat at a time, drafts by conversation, channel text never in a private chat, notes for what nobody sees";
@@ -1942,6 +1968,42 @@ Window {
     return true;
 }
 
+// The poster leans only towards a pointer that is near, and rests otherwise.
+static bool checkPoster(){
+    QQmlEngine engine;
+    QQmlComponent fixture(&engine);
+    fixture.setData(R"QML(
+import QtQuick
+import "qrc:/ui" as B
+Window {
+    visible:true;width:400;height:400
+    property alias hovered:sway.hovered
+    property alias at:sway.at
+    property alias resting:sway.still
+    property alias k:sway.k
+    property alias toRight:sway.x_
+    readonly property bool quiet:B.Theme.still
+    B.PrintSway {id:sway;box:Qt.rect(200,100,100,150)}
+    B.Cover {objectName:"cover";width:100;height:150;title:"没有海报的影片"}
+})QML",QUrl("qrc:/poster.qml"));
+    if(fixture.isError())qWarning()<<fixture.errors();
+    std::unique_ptr<QObject> view(fixture.create());CHECK(view);
+    auto k=[&]{return view->property("k").toDouble();};
+    auto resting=[&]{return view->property("resting").toBool();};
+    auto cover=view->findChild<QObject*>("cover"),title=view->findChild<QObject*>("coverTitle");
+    CHECK(cover&&cover->property("painted").toBool()&&title&&title->property("text")=="没有海报的影片");
+    QTest::qWait(100);
+    view->setProperty("hovered",true);view->setProperty("at",QPointF(20,20));
+    QTest::qWait(60);CHECK(k()==0&&resting());
+    view->setProperty("at",QPointF(298,175));
+    if(view->property("quiet").toBool()){QTest::qWait(100);CHECK(k()==0&&resting());return true;}
+    CHECK(QTest::qWaitFor([&]{return k()==1&&resting();},2500)&&view->property("toRight").toDouble()>.9);
+    view->setProperty("hovered",false);
+    CHECK(QTest::qWaitFor([&]{return k()==0&&view->property("toRight").toDouble()==0&&resting();},2500));
+    qInfo()<<"PASS poster leans near the pointer only, painted cover without a poster";
+    return true;
+}
+
 // The field in every width a card can have, and what counts as read.
 static bool checkField(const QString &path){
     Desktop desk(path);
@@ -2151,7 +2213,7 @@ int main(int argc,char **argv){
     }
     if(app.arguments().contains("--field")){
         QTemporaryDir profile;
-        return profile.isValid()&&checkField(profile.path())?0:1;
+        return profile.isValid()&&checkPoster()&&checkField(profile.path())?0:1;
     }
     if(app.arguments().contains("--joining")){
         QTemporaryDir profile;

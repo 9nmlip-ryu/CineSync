@@ -188,6 +188,10 @@ ApplicationWindow {
     readonly property bool homeActive:mode===4&&!compact&&!settingsShown
     readonly property bool channelsShown:compact||(!homeActive&&!theaterOnly&&!channelsFolded)
     readonly property bool sessionCardsVisible:homeActive||side.cardsVisible
+    // One microphone key is enough: 1 while the rail has its own, 0 while a card
+    // that can be seen has them.
+    property real ownSound:sessionCardsVisible&&homeView.holdsSound?0:1
+    Behavior on ownSound {enabled:win.initialized&&!B.Theme.still;NumberAnimation {duration:205;easing.type:Easing.OutCubic}}
     readonly property Item channelDock:side.cardSlot
     // The side panel shows the same cards as the channel column.
     readonly property bool cardsInMini:side.useCards

@@ -391,16 +391,18 @@ Rectangle {
                 x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
             }
         }
-        Rectangle {width:40;height:1;color:Theme.line;anchors.horizontalCenter:parent.horizontalCenter;visible:bar.shell.hasVoice}
-        GainButton {
-            objectName:"gainInput";shell:bar.shell;input:true;visible:bar.shell.hasVoice
-            anchors.horizontalCenter:parent.horizontalCenter
-            implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
-        }
-        GainButton {
-            objectName:"gainOutput";shell:bar.shell;visible:bar.shell.hasVoice
-            anchors.horizontalCenter:parent.horizontalCenter
-            implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
+        Rectangle {width:40;height:1;color:Theme.line;anchors.horizontalCenter:parent.horizontalCenter;visible:bar.shell.hasVoice&&((bar.shell.ownSound??1)>0||bar.shell.height>=760)}
+        // Away while a card has these keys. The rest closes up behind them.
+        Item {
+            readonly property real share:bar.shell.ownSound??1
+            readonly property real full:2*Theme.controlLarge+tools.spacing
+            width:parent.width;height:(full+tools.spacing)*share-tools.spacing;visible:bar.shell.hasVoice&&share>0;enabled:share===1;opacity:share;clip:share<1
+            component Gain:GainButton {
+                shell:bar.shell;anchors.horizontalCenter:parent.horizontalCenter
+                implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
+            }
+            Gain {objectName:"gainInput";input:true}
+            Gain {objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
         }
         Btn {
             objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
