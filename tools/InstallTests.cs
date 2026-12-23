@@ -200,15 +200,18 @@ internal static class InstallTests {
         if(args.Length==2&&args[0]=="--registered")return Registration.Present(args[1])?0:1;
         area=Path.Combine(Path.GetTempPath(),"cinesync-install-"+Guid.NewGuid().ToString("N").Substring(0,8));
         Directory.CreateDirectory(area);
-        Registration.Parent=@"Software\CineSync Install Test "+Guid.NewGuid().ToString("N");
+        // Cleared by its own name only, never through the variable: that may point to Windows' list.
+        string real=Registration.Parent,own=@"Software\CineSync Install Test "+Guid.NewGuid().ToString("N");
+        Registration.Parent=own;
         try{
-            Entry();Registry.CurrentUser.DeleteSubKeyTree(Registration.Parent,false);
+            Entry();Registry.CurrentUser.DeleteSubKeyTree(own,false);
             Program();Trouble();Links();Data();
-            if(args.Length==2&&args[0]=="--tools")Update(args[1]);
+            // The helper is a program of its own and knows only the real list. It gets one entry, for this folder.
+            if(args.Length==2&&args[0]=="--tools"){Registration.Parent=real;Update(args[1]);}
             Console.WriteLine("Installed copies: "+checks+" checks passed");return 0;
         }catch(Exception ex){Console.WriteLine(ex);return 1;}
         finally{
-            Registry.CurrentUser.DeleteSubKeyTree(Registration.Parent,false);
+            Registry.CurrentUser.DeleteSubKeyTree(own,false);
             // Links first, so that clearing the area cannot follow one.
             Unlink(area);try{Directory.Delete(area,true);}catch(Exception){}
         }
