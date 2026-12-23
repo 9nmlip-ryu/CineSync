@@ -1,4 +1,5 @@
 import QtQuick
+import CineSync.Frames 1.0
 
 // Shared by the dashboard and the voice page. A handshake can take arbitrarily
 // long. Only the real change of channel state releases the joining impulse.
@@ -39,7 +40,35 @@ Item {
     property var seam:null          // after a failure: old minus new shape
     property bool seamFresh:false   // still the old shape, not yet the difference
     function release(){tail=null;link=null;exitAge=-1;seam=null}
-    function requestPaint(){sheet.redraw()}
+    // Connected and past the joining animation there is only the line itself. It
+    // has a painter of its own: one picture and one frame per update. The canvas
+    // draws everything else and gives way without a gap in either direction.
+    readonly property bool plain:online&&elapsed>=1.21
+    property bool sheeted:false     // the canvas is the one to look at
+    onPlainChanged:{if(plain)sheeted=false;requestPaint()}
+    function requestPaint(){
+        if(!plain){sheet.redraw();return}
+        let peak=0
+        for(const a of tracks)peak=Math.max(peak,a.level)
+        steady.show(live?phase:0,.88*(1-ramp(.01,.24,peak)),hush,
+                    peak<.003?[]:inked(tracks,person).map(a=>({id:a.id,at:a.at,level:a.level,share:a.share,color:shade(Theme.speakerInk(a.id,info.session))})))
+    }
+    // Keep draw cost bounded in a large channel. All envelopes participate in
+    // lead selection. The lead and up to three strongest peers get ink, the lead
+    // on top of the others.
+    function inked(voices,lead){
+        if(voices.length>4)voices.sort((a,b)=>a.id===lead?-1:b.id===lead?1:(b.share+b.mean)-(a.share+a.mean))
+        const top=voices.slice(0,4),main=top.findIndex(a=>a.id===lead)
+        if(main>=0)top.push(top.splice(main,1)[0])
+        return top
+    }
+    // Colours are held back a little where the line lies behind other things.
+    function shade(color){
+        const c=typeof color==="string"?Qt.color(color):color
+        if(!background)return c
+        const grey=.2126*c.r+.7152*c.g+.0722*c.b,mix=x=>grey+(x-grey)*.54
+        return Qt.rgba(mix(c.r),mix(c.g),mix(c.b),1)
+    }
 
     // One envelope per audible session. Keep only scalar levels here, never audio.
     property var members:new Map()
@@ -245,8 +274,17 @@ Item {
         }
         return data
     }
+    VoiceLine {
+        id:steady;objectName:"voiceLine"
+        x:sheet.x;y:sheet.y;width:sheet.width;height:sheet.height
+        visible:!wave.sheeted
+        area:Qt.size(wave.width,wave.height)
+        large:wave.background;taper:wave.taper;focusX:wave.focusX;gain:wave.layoutGain
+        calm:wave.shade(wave.cool)
+    }
     Canvas {
-        id:sheet
+        id:sheet;objectName:"voiceSheet"
+        visible:wave.sheeted
         // Whole device pixels. The curve keeps its exact place inside them, so
         // it is never resampled on its way to the screen.
         readonly property real dpr:Screen.devicePixelRatio
@@ -264,10 +302,17 @@ Item {
             if(inFlight>1&&Date.now()-asked<120){again=true;return}
             again=false;requestPaint()
         }
-        onPainted:{inFlight=Math.max(0,inFlight-1);if(again&&wave.live)redraw()}
+        property bool drawn:false
+        onPainted:{
+            inFlight=Math.max(0,inFlight-1)
+            if(again&&wave.live)redraw()
+            if(drawn&&!wave.plain)wave.sheeted=true
+        }
         onVisibleChanged:{inFlight=0;again=false}
-        onAvailableChanged:{inFlight=0;if(available)redraw()}
+        onAvailableChanged:{inFlight=0;if(available)wave.requestPaint()}
         onPaint:{
+            drawn=!wave.plain
+            if(!drawn)return
             const g=getContext("2d"),width=wave.width,height=wave.height
             g.reset()
             // At fractional scale a resize can leave a partly cleared last
@@ -304,12 +349,7 @@ Item {
                 charge:waiting?mix(originCharge,1,1-exp(-age/1.23)):originCharge*(1-ramp(0,online ? .156:.46,age)),
                 part:transitionKind===-2&&age<.71?age:-1}
             const config={curve:43,force:19,voice:39},seam=transitionKind===-2&&age<.14?wave.seam:null
-            function ink(color){
-                const c=typeof color==="string"?Qt.color(color):color
-                if(!background)return c
-                const grey=.2126*c.r+.7152*c.g+.0722*c.b
-                return Qt.rgba(mix(grey,c.r,.54),mix(grey,c.g,.54),mix(grey,c.b,.54),1)
-            }
+            const ink=wave.shade
             const translucent=(c,a)=>Qt.rgba(c.r,c.g,c.b,sat(a))
             const C={warm:ink(warm),cool:ink(cool),
                 glow:ink(Theme.day?"#009e88":"#59ffda"),spark:ink(Theme.day?"#fffef9":"#efffff"),
@@ -696,11 +736,6 @@ Item {
                 if(!basis)basis=curveTable()
                 const data=basis,shift=background?max(-.24,min(.24,focusX-.5)):0
                 const n=Math.min(480,Math.ceil(width/4))
-                // Keep draw cost bounded in a large channel. All envelopes participate
-                // in lead selection. The lead and up to three strongest peers get ink.
-                const voices=tracks
-                if(count>4)voices.sort((a,b)=>a.id===person?-1:b.id===person?1:(b.share+b.mean)-(a.share+a.mean))
-                const layers=min(count,4)
                 function draw(a){
                     const strength=a.level
                     if(strength<.003)return
@@ -735,12 +770,7 @@ Item {
                         }else line(color,.92,gain*(k===1?.29:k===2?.18:.10))
                     }
                 }
-                let main=null
-                for(let i=0;i<layers;i++){
-                    if(voices[i].id===person)main=voices[i]
-                    else draw(voices[i])
-                }
-                if(main)draw(main)
+                for(const a of wave.inked(tracks,person))draw(a)
             }
             if(transitionKind===-1&&live&&age<1.21){
                 returnToIdle(age,t,{lock:0,pull:0,charge:0,part:-1})

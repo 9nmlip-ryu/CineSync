@@ -140,6 +140,8 @@ QtObject {
     function bundledGlyph(key) {
         return key && typeof paths[key] === "string" ? key : ""
     }
+    // What the reaction menus offer before anyone has reacted.
+    readonly property var usualMarks: ["👍","❤️","😂","😮","👏","🍿"]
     readonly property var paths: ({
     "up":"M6 15L12 9L18 15",
     "undo":"M4 5v6h6 M4 11a8.5 8.5 0 1 1 1.5 6",

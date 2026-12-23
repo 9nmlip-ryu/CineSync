@@ -27,13 +27,14 @@ Rectangle {
     readonly property bool fitsSmile:spare>=31
     readonly property bool fitsFloat:spare>=(fitsSmile?31:0)+26
     readonly property bool fitsMarks:spare>=(fitsSmile?31:0)+(danmaku&&fitsFloat?26:0)+31
-    readonly property bool popping:ordinary.visible||interactMenu.visible||editMenu.visible||options.visible
+    readonly property bool popping:[ordinary,interactMenu,editMenu,options].some(l=>!!l.item?.visible)
     readonly property bool tools:!shy||over.hovered||entry.activeFocus||hasText||popping
     HoverHandler {id:over}
     // What the pickers open over: the messages, or on a card the whole card, whose
     // list may be lower than they are.
     property Item sheet:feed
-    function lift(layer,x){
+    function lift(picker,x){
+        const layer=picker.need()
         if(sheet===feed)layer.present(x,feed.height)
         else {const at=box.mapToItem(sheet,x,0);layer.present(at.x,at.y)}
     }
@@ -111,8 +112,8 @@ Rectangle {
         const d=targetKey?drafts[targetKey]:null
         previous=targetKey;entry.text=d?.[0]||"";refId=d?.[1]||"";quote=d?.[2]||""
     }
-    onEmojiChanged:if(!emoji)interactMenu.close()
-    onDanmakuChanged:if(!danmaku)options.close()
+    onEmojiChanged:if(!emoji)interactMenu.item?.close()
+    onDanmakuChanged:if(!danmaku)options.item?.close()
     Rectangle {
         id:quoteBar;width:parent.width;height:box.excerpt?34:0;clip:true;radius:8;color:Theme.btn
         Behavior on height {NumberAnimation{duration:Theme.motion;easing.type:Easing.OutCubic}}
@@ -134,33 +135,45 @@ Rectangle {
     onEnabledChanged:registerSearch()
     Component.onDestruction:if(searchHost)searchHost.registerSearch(box,false)
     Shortcut {sequence:"Ctrl+F";enabled:!box.searchHost&&box.searchable&&box.visible&&box.enabled&&!!box.feed;onActivated:box.showHistory()}
-    EmojiGrid {
-        id:ordinary;view:box.sheet
-        onSelected:m=>{entry.insert(entry.cursorPosition,m);entry.forceActiveFocus()}
+    Later {
+        id:ordinary;owner:box
+        EmojiGrid {
+            view:box.sheet
+            onSelected:m=>{entry.insert(entry.cursorPosition,m);entry.forceActiveFocus()}
+        }
     }
-    ChatPopup {
-        id:interactMenu;view:box.sheet;desiredWidth:384;desiredHeight:editMode?251:52
-        property bool editMode:false
-        onClosed:editMode=false
-        ReactionStrip {page:box.room;visible:!interactMenu.editMode;width:parent.width;inlineEdit:true;onEdit:i=>{ed.slot=i;interactMenu.editMode=true}}
-        Flickable {anchors.fill:parent;visible:interactMenu.editMode;clip:true;contentHeight:ed.height
-            QuickMarks {id:ed;width:parent.width}}
+    Later {
+        id:interactMenu;owner:box
+        ChatPopup {
+            id:interactLayer;view:box.sheet;desiredWidth:384;desiredHeight:editMode?251:52
+            property bool editMode:false
+            onClosed:editMode=false
+            ReactionStrip {page:box.room;visible:!interactLayer.editMode;width:parent.width;inlineEdit:true;onEdit:i=>{ed.slot=i;interactLayer.editMode=true}}
+            Flickable {anchors.fill:parent;visible:interactLayer.editMode;clip:true;contentHeight:ed.height
+                QuickMarks {id:ed;width:parent.width}}
+        }
     }
-    InteractionOptions {
-        id:options;parent:box.sheet||box;x:6;y:Math.max(6,parent.height-height-6)
-        width:Math.max(1,Math.min(360,parent.width-12));height:Math.max(1,Math.min(360,parent.height-12))
+    Later {
+        id:options;owner:box
+        InteractionOptions {
+            parent:box.sheet||box;x:6;y:Math.max(6,parent.height-height-6)
+            width:Math.max(1,Math.min(360,parent.width-12));height:Math.max(1,Math.min(360,parent.height-12))
+        }
     }
-    ChatPopup {
-        id:editMenu;view:box.sheet;desiredWidth:186;desiredHeight:174
-        Flickable {
-            anchors.fill:parent;clip:true;contentHeight:tools.height
-            Column {
-                id:tools;width:parent.width
-                Btn {width:parent.width;text:"撤销";enabled:entry.canUndo;onClicked:{entry.undo();editMenu.close()}}
-                Btn {width:parent.width;text:"剪切";enabled:!!entry.selectedText;onClicked:{entry.cut();editMenu.close()}}
-                Btn {width:parent.width;text:"复制";enabled:!!entry.selectedText;onClicked:{entry.copy();editMenu.close()}}
-                Btn {width:parent.width;text:"粘贴";onClicked:{if(!box.images||!desk.picture(box.channel,true,box.channelOnly))entry.paste();editMenu.close()}}
-                Btn {width:parent.width;text:"全选";onClicked:{entry.selectAll();editMenu.close()}}
+    Later {
+        id:editMenu;owner:box
+        ChatPopup {
+            id:editLayer;view:box.sheet;desiredWidth:186;desiredHeight:174
+            Flickable {
+                anchors.fill:parent;clip:true;contentHeight:editKeys.height
+                Column {
+                    id:editKeys;width:parent.width
+                    Btn {width:parent.width;text:"撤销";enabled:entry.canUndo;onClicked:{entry.undo();editLayer.close()}}
+                    Btn {width:parent.width;text:"剪切";enabled:!!entry.selectedText;onClicked:{entry.cut();editLayer.close()}}
+                    Btn {width:parent.width;text:"复制";enabled:!!entry.selectedText;onClicked:{entry.copy();editLayer.close()}}
+                    Btn {width:parent.width;text:"粘贴";onClicked:{if(!box.images||!desk.picture(box.channel,true,box.channelOnly))entry.paste();editLayer.close()}}
+                    Btn {width:parent.width;text:"全选";onClicked:{entry.selectAll();editLayer.close()}}
+                }
             }
         }
     }
@@ -178,7 +191,7 @@ Rectangle {
                 Txt {anchors.centerIn:parent;text:"弹";font.strikeout:!box.room?.floatLine;color:parent.border.color}
                 MouseArea {
                     anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
-                    onClicked:m=>{if(m.button===Qt.RightButton)options.open();else box.room.floatLine=!box.room.floatLine}
+                    onClicked:m=>{if(m.button===Qt.RightButton)options.need().open();else box.room.floatLine=!box.room.floatLine}
                 }
             }
         }

@@ -1,6 +1,7 @@
 #include "desktop.h"
 #include "mumble_wire.h"
 #include "avatar_letters.h"
+#include "dotglobe.h"
 #include "fx/layer.h"
 #include <QApplication>
 #include <QClipboard>
@@ -2814,6 +2815,214 @@ Window {
     return true;
 }
 
+// Everything that is built only when it is wanted, and what is drawn in C++.
+class FirstUse {
+public:
+    // Every popup, picker and menu that waits for its first opening can be built.
+    static bool popups(const QString &path){
+        Stage stage(path);CHECK(stage.ready());
+        auto win=stage.win;
+        for(int page:{2,3,4}){
+            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(page))));QTest::qWait(120);
+        }
+        CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0))));QTest::qWait(60);
+        QSet<QObject*> seen;
+        for(bool more=true;more;){
+            more=false;
+            for(auto object:win->findChildren<QObject*>()){
+                const auto meta=object->metaObject();
+                if(seen.contains(object)||!QByteArray(meta->className()).startsWith("Later_"))continue;
+                seen.insert(object);more=true;
+                CHECK(!object->property("item").value<QObject*>());        // nothing was built ahead of time
+                QVariant built;
+                CHECK(QMetaObject::invokeMethod(object,"need",Q_RETURN_ARG(QVariant,built)));
+                auto first=built.value<QObject*>();CHECK(first);
+                CHECK(QMetaObject::invokeMethod(object,"need",Q_RETURN_ARG(QVariant,built)));
+                CHECK(built.value<QObject*>()==first);                     // and never twice
+            }
+        }
+        QTest::qWait(60);
+        CHECK(seen.size()>=20&&stage.quiet());
+        qInfo()<<"PASS"<<seen.size()<<"popups built on demand";
+        return true;
+    }
+    static bool settings(const QString &path){
+        Stage stage(path);CHECK(stage.ready());
+        auto win=stage.win;
+        CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0))));
+        auto page=findVisible(win->contentItem(),"optionsPage");CHECK(page);
+        auto built=[&]{
+            QList<int> list;
+            for(auto item:sections(page))if(item->property("item").value<QObject*>())list<<item->property("number").toInt();
+            return list;
+        };
+        CHECK(built()==QList<int>{0});
+        auto field=findVisible(page,"settingsSearch");CHECK(field);
+        auto list=page->findChild<QQuickItem*>("settingsMatches");CHECK(list);
+        // A search right after the start finds rows of pages nobody has opened,
+        // with the same page and order as when everything is there.
+        auto found=[&]{
+            QStringList rows;
+            for(const auto &row:list->property("model").toList()){const auto m=row.toMap();rows<<m["n"].toString()+" "+m["title"].toString();}
+            return rows;
+        };
+        field->setProperty("text",QStringLiteral("聊天记录"));
+        const auto cold=found();
+        CHECK(!cold.isEmpty()&&built().size()>8);
+        field->setProperty("text","");
+        for(int n:{1,2,3,6,7,8,9,10,11})CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(n))));
+        field->setProperty("text",QStringLiteral("聊天记录"));
+        CHECK(found()==cold);
+        // The result opens the page and shows the row.
+        CHECK(QMetaObject::invokeMethod(field,"accepted"));QTest::qWait(500);
+        CHECK(field->property("text").toString().isEmpty()&&page->property("page").toString()==cold.first().section(' ',0,0));
+        CHECK(QMetaObject::invokeMethod(win,"closePreferences"));QTest::qWait(80);
+
+        // Pages that only a search needed are gone after settings closed, opened
+        // pages stay with their state.
+        Stage second(path+"/second");CHECK(second.ready());
+        CHECK(QMetaObject::invokeMethod(second.win,"preferences",Q_ARG(QVariant,QVariant(1))));
+        page=findVisible(second.win->contentItem(),"optionsPage");CHECK(page);
+        const auto shown=built();CHECK(shown==(QList<int>{0,1})||shown==QList<int>{1});
+        field=findVisible(page,"settingsSearch");CHECK(field);
+        field->forceActiveFocus();
+        CHECK(QTest::qWaitFor([&]{return built().size()>8;},4000));      // gathered while nothing is typed yet
+        CHECK(QMetaObject::invokeMethod(second.win,"closePreferences"));
+        CHECK(QTest::qWaitFor([&]{return built()==shown;},3000));
+
+        // Fast switching ends on the last page, without a frozen picture above it.
+        CHECK(QMetaObject::invokeMethod(second.win,"preferences",Q_ARG(QVariant,QVariant(0))));QTest::qWait(30);
+        for(int round=0;round<4;++round)for(int n:{0,2,8,1,11,3,10,6}){
+            CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(n))));QTest::qWait(round*7);
+        }
+        QTest::qWait(700);
+        CHECK(page->property("page")==6);
+        auto still=page->findChild<QQuickItem*>("settingsStill");CHECK(still&&!still->isVisible());
+        for(auto item:sections(page))CHECK(item->isVisible()==(item->property("number")==6));
+        CHECK(second.quiet()&&stage.quiet());
+        qInfo()<<"PASS settings pages built on demand, search complete from a cold start";
+        return true;
+    }
+    // The canvas and the painter of the connected line follow each other without
+    // an empty picture, and nothing is drawn once nothing moves.
+    static bool wave(const QString &path){
+        Stage stage(path,R"(
+            import QtQuick
+            import "qrc:/ui" as B
+            Window {
+                visible:true;width:560;height:121;color:B.Theme.card
+                property alias wave:line
+                function talk(level){line.sampleLevel(2,level)}
+                B.VoiceWave {id:line;anchors.fill:parent;info:({})}
+            })");
+        CHECK(stage.ready());
+        auto win=stage.win;auto line=win->property("wave").value<QQuickItem*>();CHECK(line);
+        auto steady=line->findChild<QQuickItem*>("voiceLine"),sheet=line->findChild<QQuickItem*>("voiceSheet");
+        CHECK(steady&&sheet);
+        const QVariantMap other{{"id",2},{"serial",1},{"mute",false},{"muted",false},{"deaf",false},{"volume",1},{"talking",true},{"amplitude",60}};
+        const QVariantMap away{{"online",false},{"busy",false},{"members",QVariantList{}},{"session",1},{"channel",1}};
+        auto joined=away;joined["online"]=true;
+        auto loud=joined;loud["members"]=QVariantList{other};
+        // Columns with ink, from the middle half of the window.
+        auto inked=[&]{
+            const auto shot=win->grabWindow().convertToFormat(QImage::Format_RGB32);
+            const auto ground=shot.pixel(0,0);int count=0;
+            for(int x=shot.width()/4;x<shot.width()*3/4;++x)for(int y=0;y<shot.height();++y)if(shot.pixel(x,y)!=ground){++count;break;}
+            return count;
+        };
+        const int wide=win->grabWindow().width()/2;
+        const bool still=stage.desk.reduceMotion();
+        line->setProperty("info",joined);QTest::qWait(still?200:1500);
+        CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide*.98);
+        // Talking uses the same painter.
+        if(!still){
+            line->setProperty("info",loud);
+            for(int i=0;i<10;++i){CHECK(QMetaObject::invokeMethod(win,"talk",Q_ARG(QVariant,QVariant(70))));QTest::qWait(30);CHECK(inked()>wide*.98);}
+            CHECK(line->property("activeCount")==1&&steady->isVisible());
+        }
+        // Leaving and coming back, also in the middle of the animations. While
+        // connected the line never misses.
+        for(int pause:{30,120,700,1500}){
+            line->setProperty("info",away);
+            for(QElapsedTimer t;!t.isValid()||t.elapsed()<pause;){if(!t.isValid())t.start();QTest::qWait(8);CHECK(inked()>wide/8);}
+            CHECK(QTest::qWaitFor([&]{return sheet->isVisible()&&!steady->isVisible();},500));
+            line->setProperty("info",joined);
+            for(QElapsedTimer t;!t.isValid()||t.elapsed()<1500;){if(!t.isValid())t.start();QTest::qWait(8);CHECK(inked()>wide/8);}
+            CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide*.98);
+        }
+        // Paused: no picture is made any more.
+        line->setProperty("animate",false);QTest::qWait(200);
+        int frames=0;QObject::connect(win,&QQuickWindow::frameSwapped,win,[&]{++frames;});
+        QTest::qWait(300);CHECK(frames==0&&inked()>wide*.98);
+        CHECK(stage.quiet());
+        qInfo()<<"PASS voice line without a gap";
+        return true;
+    }
+    static bool globe(){
+        DotGlobe globe;
+        QList<qreal> land;
+        globe.setLand(land);globe.setColor(QColor("#69d2b4"));globe.setTextEnd(120);
+        auto ink=[](const QImage &image){double sum=0;for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x)sum+=qAlpha(image.pixel(x,y));return sum;};
+        qreal left=0;
+        const auto plain=globe.picture({560,250},1,&left);
+        CHECK(!plain.isNull()&&plain.height()==250&&left>=0&&qRound(left)+plain.width()==560&&ink(plain)>10000);
+        // The same turn gives the same picture, another one does not.
+        globe.setLongitude(30);const auto turned=globe.picture({560,250},1,&left);
+        CHECK(turned!=plain);
+        globe.setLongitude(0);CHECK(globe.picture({560,250},1,&left)==plain);
+        // Weight and place do not depend on the scale of the screen.
+        for(double ratio:{1.25,1.5,2.}){
+            const auto sharp=globe.picture({560,250},ratio,&left);
+            CHECK(sharp.height()==qCeil(250*ratio)&&qAbs(ink(sharp)/ratio/ratio/ink(plain)-1)<.04);
+        }
+        CHECK(globe.picture({0,0},1,&left).isNull()&&globe.picture({560,250},0,&left).isNull());
+        qInfo()<<"PASS dotted globe";
+        return true;
+    }
+    // Closing in the middle of what is still being built or dissolved.
+    static bool leaving(const QString &path){
+        for(int moment=0;moment<6;++moment){
+            Stage stage(path+QString("/leave%1").arg(moment));CHECK(stage.ready());
+            QTest::qWait(30);
+            CHECK(QMetaObject::invokeMethod(stage.win,"preferences",Q_ARG(QVariant,QVariant(0))));
+            QTest::qWait(20);
+            auto page=findVisible(stage.win->contentItem(),"optionsPage");CHECK(page);
+            if(moment%2)CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(1))));
+            CHECK(QMetaObject::invokeMethod(page,"gather",Q_ARG(QVariant,QVariant(true))));
+            QTest::qWait(moment*4);
+            CHECK(stage.quiet());
+        }
+        qInfo()<<"PASS closed while pages were being built";
+        return true;
+    }
+private:
+    // A profile of its own with the real window, or a small one around one part.
+    struct Stage {
+        explicit Stage(const QString &path,const QByteArray &source={}):desk((QDir().mkpath(path),path)){
+            QObject::connect(&engine,&QQmlEngine::warnings,&engine,[this](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+            desk.voice.preview();
+            auto ctx=engine.rootContext();
+            ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+            ctx->setContextProperty("screening",&desk.room);ctx->setContextProperty("webPlayer",&desk.web);
+            if(source.isEmpty())engine.load(QUrl("qrc:/Main.qml"));else engine.loadData(source,QUrl("qrc:/part.qml"));
+            if(!engine.rootObjects().isEmpty())win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            if(win&&source.isEmpty())win->resize(1180,810);
+            if(win){win->show();win->requestActivate();}
+        }
+        bool ready(){return win&&QTest::qWaitForWindowExposed(win);}
+        bool quiet(){if(!warnings.isEmpty())qWarning()<<warnings;return warnings.isEmpty();}
+        Desktop desk;
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QQuickWindow *win=nullptr;
+    };
+    static QList<QQuickItem*> sections(QQuickItem *page){
+        QList<QQuickItem*> list;
+        for(auto item:page->findChildren<QQuickItem*>())if(item->property("gathered").isNull()&&item->property("number").isValid()&&item->property("opened").isValid())list<<item;
+        return list;
+    }
+};
+
 int main(int argc,char **argv){
     QApplication app(argc,argv);
     app.setProperty("offlineArtwork",true);
@@ -2852,6 +3061,11 @@ int main(int argc,char **argv){
     if(app.arguments().contains("--views")){
         QTemporaryDir profile;
         return profile.isValid()&&VoiceChecks::views(profile.path(),app.arguments().contains("--snapshot"))?0:1;
+    }
+    if(app.arguments().contains("--first-use")){
+        QTemporaryDir profile;
+        return profile.isValid()&&FirstUse::globe()&&FirstUse::wave(profile.filePath("wave"))&&FirstUse::popups(profile.filePath("popups"))&&
+               FirstUse::settings(profile.filePath("settings"))&&FirstUse::leaving(profile.filePath("leaving"))?0:1;
     }
     if(app.arguments().contains("--card-chat")){
         QTemporaryDir profile;

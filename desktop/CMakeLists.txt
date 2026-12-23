@@ -18,7 +18,7 @@ add_custom_target(refresh-icons COMMAND CineSyncIcons "${CMAKE_CURRENT_SOURCE_DI
 add_library(synchronization STATIC chat_image.cpp cloud.cpp room_tools.cpp alignment.cpp routes.cpp room.cpp diagnostics.cpp room_host.cpp room.h timeline.cpp mumble_sync.cpp mumble_sync.h mumble_room.cpp mumble_wire.h ../core/media.cpp)
 target_link_libraries(synchronization PUBLIC Qt6::WebSockets Qt6::Network Qt6::Gui Qt6::Concurrent)
 target_compile_definitions(synchronization PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-add_library(cinesyncObjects OBJECT frozenframe.h main.cpp desktop.h audio.cpp voice_quality.cpp voice_quality.h schedule.cpp legacy.cpp apm.cpp voice.cpp voice_features.cpp voice_detail.cpp voice_access.cpp voice.h modules.cpp)
+add_library(cinesyncObjects OBJECT frozenframe.h dotglobe.cpp dotglobe.h voiceline.cpp voiceline.h main.cpp desktop.h audio.cpp voice_quality.cpp voice_quality.h schedule.cpp legacy.cpp apm.cpp voice.cpp voice_features.cpp voice_detail.cpp voice_access.cpp voice.h modules.cpp)
 if(APPLE)
   include(mac/platform.cmake)
 else()
@@ -82,7 +82,7 @@ set(shell_ui
     ui/Theme.qml ui/Servers.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/Spring.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/ChannelNotice.qml ui/Composer.qml ui/ChatSearch.qml ui/ReactionStrip.qml ui/VideoChat.qml ui/FloatingMark.qml ui/EmojiGrid.qml ui/ChatPopup.qml ui/ActivityGroup.qml ui/HandlePosition.qml ui/HandleSheet.qml ui/QuickMarks.qml ui/StylePanel.qml ui/VideoPanel.qml ui/InteractionOptions.qml ui/Split.qml
     ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
-    ui/Sheet.qml ui/Schedule.qml ui/VoiceStart.qml ui/RoomStart.qml ui/SyncServer.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
+    ui/Sheet.qml ui/Schedule.qml ui/VoiceStart.qml ui/RoomStart.qml ui/SyncServer.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/Later.qml ui/LogBook.qml ui/Notice.qml
 )
 qt_add_resources(cinesyncObjects ui PREFIX "/" FILES ${shell_ui} Main.qml Screening.qml VoicePage.qml ${shared_ui} ../assets/icon.ico ../assets/icon64.png)
 qt_add_resources(cinesyncObjects keyed_rows PREFIX "/ui" BASE "../sdk" FILES ../sdk/StableRows.qml)
@@ -128,6 +128,8 @@ set_tests_properties(chat-field home-ticket docked-ticket PROPERTIES ENVIRONMENT
 add_test(NAME member-cards COMMAND CineSyncPreferencesTests --members)
 add_test(NAME voice-layers COMMAND CineSyncPreferencesTests --voice-layers)
 set_tests_properties(voice-layers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 35)
+add_test(NAME first-use COMMAND CineSyncPreferencesTests --first-use)
+set_tests_properties(first-use PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_test(NAME ui-handoff COMMAND CineSyncPreferencesTests --motion --audit)
 set_tests_properties(ui-handoff PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_test(NAME room-motion COMMAND CineSyncPreferencesTests --motion)

@@ -58,47 +58,56 @@ Rectangle {
     function roomAction(op){
         if(channelInfo.id!==undefined)voice.action(op,channelInfo.id)
     }
-    ActionMenu {
-        id:memberMenu;objectName:"voiceMemberMenu"
-        MenuItem {objectName:"voiceOpenPrivateChat";text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
-        MenuItem {text:"成员音量与座位";onTriggered:if(rail.person.id!==undefined)voice.memberVolume(rail.selectedPeer)}
-        MenuItem {text:rail.person.muted?"恢复成员音量":"本地静音";onTriggered:rail.peerAction("mute")}
-        MenuItem {text:rail.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:rail.peerAction("ignore")}
-        MenuItem {text:"切换到密语";enabled:!rail.talk.guard;onTriggered:{rail.peerAction("whisper");rail.shell.openPage(3)}}
-        MenuItem {text:"跟随加入频道";enabled:rail.person.channel!==rail.talk.channel;onTriggered:rail.peerAction("follow")}
-        MenuItem {text:"成员详情与管理…";onTriggered:rail.peerAction("person")}
-    }
-    ActionMenu {
-        id:channelMenu;objectName:"voiceChannelMenu"
-        MenuItem {text:rail.channelInfo.listening?"停止监听":"监听频道"
-            enabled:!!rail.channelInfo.listening||(rail.talk.canListen&&rail.selectedChannel!==rail.talk.channel)
-            onTriggered:rail.roomAction("listen")}
-        MenuItem {text:"监听音量…";enabled:!!rail.channelInfo.listening;onTriggered:levelPopup.open()}
-        MenuItem {text:"频道详情与管理…";onTriggered:rail.roomAction("channel")}
-        MenuItem {text:"复制频道链接";onTriggered:rail.roomAction("link")}
-        MenuItem {text:rail.channelInfo.pinned?"取消置顶":"同级置顶";onTriggered:rail.roomAction("pin")}
-        MenuItem {
-            text:rail.channelInfo.hidden?"取消隐藏":"隐藏频道"
-            enabled:rail.selectedChannel!==rail.talk.channel&&!rail.channelInfo.listening
-            onTriggered:rail.roomAction("hide")
+    Later {
+        id:memberMenu;owner:rail
+        ActionMenu {
+            objectName:"voiceMemberMenu"
+            MenuItem {objectName:"voiceOpenPrivateChat";text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
+            MenuItem {text:"成员音量与座位";onTriggered:if(rail.person.id!==undefined)voice.memberVolume(rail.selectedPeer)}
+            MenuItem {text:rail.person.muted?"恢复成员音量":"本地静音";onTriggered:rail.peerAction("mute")}
+            MenuItem {text:rail.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:rail.peerAction("ignore")}
+            MenuItem {text:"切换到密语";enabled:!rail.talk.guard;onTriggered:{rail.peerAction("whisper");rail.shell.openPage(3)}}
+            MenuItem {text:"跟随加入频道";enabled:rail.person.channel!==rail.talk.channel;onTriggered:rail.peerAction("follow")}
+            MenuItem {text:"成员详情与管理…";onTriggered:rail.peerAction("person")}
         }
-        MenuItem {text:"切换到频道喊话";enabled:!rail.talk.guard;onTriggered:{rail.roomAction("shout");rail.shell.openPage(3)}}
-        MenuItem {text:"加入频道";enabled:!rail.talk.guard;onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
     }
-    Popup {
-        id:levelPopup
-        parent:Overlay.overlay;anchors.centerIn:parent
-        modal:true;width:320;padding:18
-        background:Rectangle {color:Theme.card;radius:12;border.color:Theme.edge}
-        onOpened:listenBar.value=rail.channelInfo.factor||0
-        contentItem:ColumnLayout {
-            Txt {text:"监听音量 · "+(rail.channelInfo.name||"");Layout.fillWidth:true}
-            RowLayout {
-                RangeBar {id:listenBar;Layout.fillWidth:true;from:0;to:200;stepSize:1}
-                Txt {text:Math.round(listenBar.value)+"%"}
+    Later {
+        id:channelMenu;owner:rail
+        ActionMenu {
+            objectName:"voiceChannelMenu"
+            MenuItem {text:rail.channelInfo.listening?"停止监听":"监听频道"
+                enabled:!!rail.channelInfo.listening||(rail.talk.canListen&&rail.selectedChannel!==rail.talk.channel)
+                onTriggered:rail.roomAction("listen")}
+            MenuItem {text:"监听音量…";enabled:!!rail.channelInfo.listening;onTriggered:levelPopup.need().open()}
+            MenuItem {text:"频道详情与管理…";onTriggered:rail.roomAction("channel")}
+            MenuItem {text:"复制频道链接";onTriggered:rail.roomAction("link")}
+            MenuItem {text:rail.channelInfo.pinned?"取消置顶":"同级置顶";onTriggered:rail.roomAction("pin")}
+            MenuItem {
+                text:rail.channelInfo.hidden?"取消隐藏":"隐藏频道"
+                enabled:rail.selectedChannel!==rail.talk.channel&&!rail.channelInfo.listening
+                onTriggered:rail.roomAction("hide")
             }
-            Btn {Layout.fillWidth:true;text:"完成";kind:"primary"
-                onClicked:{voice.action("factor",rail.selectedChannel,String(Math.round(listenBar.value)));levelPopup.close()}}
+            MenuItem {text:"切换到频道喊话";enabled:!rail.talk.guard;onTriggered:{rail.roomAction("shout");rail.shell.openPage(3)}}
+            MenuItem {text:"加入频道";enabled:!rail.talk.guard;onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
+        }
+    }
+    Later {
+        id:levelPopup;owner:rail
+        Popup {
+            id:level
+            parent:Overlay.overlay;anchors.centerIn:parent
+            modal:true;width:320;padding:18
+            background:Rectangle {color:Theme.card;radius:12;border.color:Theme.edge}
+            onOpened:listenBar.value=rail.channelInfo.factor||0
+            contentItem:ColumnLayout {
+                Txt {text:"监听音量 · "+(rail.channelInfo.name||"");Layout.fillWidth:true}
+                RowLayout {
+                    RangeBar {id:listenBar;Layout.fillWidth:true;from:0;to:200;stepSize:1}
+                    Txt {text:Math.round(listenBar.value)+"%"}
+                }
+                Btn {Layout.fillWidth:true;text:"完成";kind:"primary"
+                    onClicked:{voice.action("factor",rail.selectedChannel,String(Math.round(listenBar.value)));level.close()}}
+            }
         }
     }
     color:Theme.side
@@ -212,13 +221,15 @@ Rectangle {
         }
         return list
     }
-    ActionMenu {
-        id:serverMenu
-        MenuItem {text:"连接";onTriggered:voice.server("join",rail.profile)}
-        MenuItem {text:"编辑服务器";onTriggered:voice.server("edit",rail.profile)}
-        MenuItem {text:"身份与证书";onTriggered:voice.server("identity",rail.profile)}
-        MenuItem {visible:Qt.platform.os==="windows";text:"从 Mumble 导入…";onTriggered:voice.importMumble()}
-        MenuItem {text:"移除";onTriggered:voice.server("remove",rail.profile)}
+    Later {
+        id:serverMenu;owner:rail
+        ActionMenu {
+            MenuItem {text:"连接";onTriggered:voice.server("join",rail.profile)}
+            MenuItem {text:"编辑服务器";onTriggered:voice.server("edit",rail.profile)}
+            MenuItem {text:"身份与证书";onTriggered:voice.server("identity",rail.profile)}
+            MenuItem {visible:Qt.platform.os==="windows";text:"从 Mumble 导入…";onTriggered:voice.importMumble()}
+            MenuItem {text:"移除";onTriggered:voice.server("remove",rail.profile)}
+        }
     }
     Item {
         id:sections;visible:!rail.useCards||rail.treeBelow||!rail.directory&&rail.parting
@@ -356,9 +367,9 @@ Rectangle {
                         onClicked:m=>{
                             if(m.button===Qt.RightButton){
                                 if(row.person&&row.id===rail.talk.session)rail.shell.preferences(3)
-                                else if(row.person){rail.selectedPeer=row.id;rail.memberStamp=(rail.talk.all.find(u=>u.id===row.id)||{}).serial;memberMenu.popup()}
-                                else if(row.channel){rail.selectedChannel=row.id;voice.action("permissions",row.id);channelMenu.popup()}
-                                else if(row.profile){rail.profile=row.profile;serverMenu.popup()}
+                                else if(row.person){rail.selectedPeer=row.id;rail.memberStamp=(rail.talk.all.find(u=>u.id===row.id)||{}).serial;memberMenu.need().popup()}
+                                else if(row.channel){rail.selectedChannel=row.id;voice.action("permissions",row.id);channelMenu.need().popup()}
+                                else if(row.profile){rail.profile=row.profile;serverMenu.need().popup()}
                                 else voice.options("servers")
                             }else if(row.channel&&row.id!==rail.talk.channel&&rail.talk.canListen&&m.x>width-35)voice.action("listen",row.id)
                             else if(row.active)rail.serverFold=!rail.serverFold

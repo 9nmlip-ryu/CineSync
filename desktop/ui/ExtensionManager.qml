@@ -24,6 +24,8 @@ Card {
         id: dismiss; interval: 16000
         onTriggered: { panel.message = ""; panel.waitingFor = "" }
     }
+    // It may be built on the page that is already open.
+    Component.onCompleted: if (visible) refresh()
     onVisibleChanged: {
         if (visible) refresh()
         else { expanded = false; message = ""; waitingFor = "" }
