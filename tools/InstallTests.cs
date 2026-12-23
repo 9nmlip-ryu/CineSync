@@ -166,6 +166,8 @@ internal static class InstallTests {
         InstallTree.Inventory(root);return root;
     }
     static Process Helper(string tools,string root,string stage){
+        // The real client waits for its own end by process number; the stand-in needs a moment.
+        for(int i=0;i<100&&Occupied.Running(root).Count!=0;i++)Thread.Sleep(100);
         var run=P(area,"helper-"+Guid.NewGuid().ToString("N")+".exe");File.Copy(P(tools,"Update.exe"),run);
         return Process.Start(new ProcessStartInfo(run,"\""+root+"\" \""+stage+"\" "+InstallTree.Hash(P(stage,InstallTree.Index))+" 2147483000"){UseShellExecute=false,WorkingDirectory=area});
     }
