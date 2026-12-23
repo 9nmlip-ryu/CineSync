@@ -112,13 +112,22 @@ internal static class InstallTree {
         foreach(var sub in Directory.GetDirectories(dir))Prune(sub);
         if(Directory.GetFileSystemEntries(dir).Length==0)Directory.Delete(dir);
     }
+    // Deletes what the list names and nothing else. A file that changed or was added stays.
+    static void Clear(string stage,Dictionary<string,string> listed){
+        foreach(var v in listed){
+            var f=At(stage,v.Key);
+            if(File.Exists(f)&&Hash(f)==v.Value)File.Delete(f);
+        }
+        Prune(stage);
+    }
     internal static void Apply(string root,string stage,Action verify,bool repair,bool fresh=false){
         Check(root);Check(stage);
         using(var guard=new Mutex(false,Task)){
             try { if(!guard.WaitOne(0))throw new IOException("另一个安装任务正在运行"); }
             catch(AbandonedMutexException){}
+            Dictionary<string,string> incoming=null;string index=null;
             try {
-                var incoming=Read(stage);
+                incoming=Read(stage);index=Hash(At(stage,Index));
                 foreach(var v in incoming)if(Hash(At(stage,v.Key))!=v.Value)throw new IOException("新文件校验失败");
                 if(!Directory.Exists(root)){
                     if(!repair)throw new IOException("原安装不存在");
@@ -135,7 +144,7 @@ internal static class InstallTree {
                 const string seed="app/addons/library.csaddon";
                 if(!incoming.ContainsKey(seed))owned.Remove(seed);
                 var names=new HashSet<string>(owned.Keys,Fold);names.UnionWith(incoming.Keys);
-                incoming.Add(Index,Hash(At(stage,Index)));
+                incoming.Add(Index,index);
                 if(!fresh)owned.Add(Index,Hash(At(root,Index)));
                 var list=new List<string>(names);list.Add(Index);
                 var changes=new List<string>();
@@ -170,11 +179,16 @@ internal static class InstallTree {
                     if(verify!=null)verify();
                     File.WriteAllText(At(backup,"done"),"ok");
                 }finally{Recover(root,backup);}
-                foreach(var v in incoming){
-                    var f=At(stage,v.Key);
-                    if(File.Exists(f)&&Hash(f)==v.Value)File.Delete(f);
-                }
-                Prune(stage);
+                Clear(stage,incoming);
+            }catch(Exception){
+                // The unpacked version is of no more use once the old one is whole again. While a plan
+                // is left the recovery is not finished, and everything stays for it.
+                try{
+                    if(index!=null&&Directory.Exists(stage)&&!File.Exists(At(root,".cinesync-rollback/plan"))){
+                        incoming[Index]=index;Clear(stage,incoming);
+                    }
+                }catch(Exception){}
+                throw;
             }finally{guard.ReleaseMutex();}
         }
     }

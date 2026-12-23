@@ -159,6 +159,35 @@ internal static class InstallTests {
         new PersonalData(empty).Delete(Quiet);Check(!Directory.Exists(P(empty,"CineSync")),"nothing left behind");
         new PersonalData(P(area,"never")).Delete(Quiet);
     }
+    // After a failed replacement the old version is whole and the unpacked new one is gone.
+    static string Incoming(string name){
+        var stage=P(area,name);
+        foreach(var file in Files)Put(stage,file,"new "+file);
+        Put(stage,"app/new/only.dll","new");
+        // The same in both versions, so it is never moved out of the unpacked folder.
+        Put(stage,"app/addons/library.csaddon","installed app/addons/library.csaddon");
+        InstallTree.Inventory(stage);Put(stage,"app/new/mine.txt","mine");return stage;
+    }
+    static void RolledBack(){
+        var root=Copy("rollback");
+        Action<string> whole=what=>{foreach(var file in Files)Check(File.ReadAllText(P(root,file))=="installed "+file,what+" "+file);};
+        Action<string,string> cleared=(stage,what)=>Check(Directory.GetFiles(stage,"*",SearchOption.AllDirectories).Length==1&&Has(stage,"app/new/mine.txt"),what);
+        var first=Incoming("CineSync-verify");
+        Check(Refused(()=>InstallTree.Apply(root,first,()=>{throw new IOException("not ready");},false))=="not ready","the reason is kept");
+        whole("rolled back");cleared(first,"only the unknown file stays");
+        Check(!Has(root,"app/new/only.dll")&&!Directory.Exists(P(root,".cinesync-rollback")),"no traces in the program folder");
+        // Refused before anything was moved.
+        Put(root,"app/qml/deep/a.qml","edited");
+        var second=Incoming("CineSync-refused");
+        Check(Refused(()=>InstallTree.Apply(root,second,null,false))!=null,"an edited program file");
+        cleared(second,"nothing was replaced");Put(root,"app/qml/deep/a.qml","installed app/qml/deep/a.qml");
+        // The recovery itself cannot finish: both sides have to stay.
+        var third=Incoming("CineSync-stuck");
+        Check(Refused(()=>InstallTree.Apply(root,third,()=>{Put(root,"docs/README.md","edited meanwhile");throw new IOException("not ready");},false))!=null,"stuck");
+        Check(Has(root,".cinesync-rollback/plan")&&Has(third,"app/addons/library.csaddon"),"unfinished recovery keeps the unpacked files");
+        Put(root,"docs/README.md","new docs/README.md");
+        InstallTree.Recover(root,P(root,".cinesync-rollback"));whole("recovered later");
+    }
     static void Unreadable(){
         int reads=0;
         Check(Occupied.ProgramPath(()=>{if(++reads<3)throw new NullReferenceException();return "a";},()=>false)=="a"&&reads==3,"a starting process is read again");
@@ -228,11 +257,13 @@ internal static class InstallTests {
             using(var p=Helper(tools,root,Tree(tools,"CineSync-1.2.0-b","1.2.0")))Check(p.WaitForExit(60000)&&p.ExitCode==0,"second update runs");
             Check(Shown(root)=="1.2.0","entry follows the update");
             // This one never reports that it is ready.
-            using(var p=Helper(tools,root,Tree(tools,"CineSync-1.3.0-c","1.3.0"))){
+            var refused=Tree(tools,"CineSync-1.3.0-c","1.3.0");
+            using(var p=Helper(tools,root,refused)){
                 bool back=false;
                 for(int i=0;i<600&&!back;i++){Thread.Sleep(100);try{back=p.MainWindowHandle!=IntPtr.Zero||p.HasExited;}catch(InvalidOperationException){}p.Refresh();}
                 if(!p.HasExited){p.Kill();p.WaitForExit();}
                 Check(back&&Version(root)=="1.2.0"&&Shown(root)=="1.2.0","failed update: program and entry stay at the old version");
+                Check(!Directory.Exists(refused),"failed update: the unpacked new version is removed");
             }
         }finally{Registration.Remove(root);}
     }
@@ -254,7 +285,7 @@ internal static class InstallTests {
         Registration.Parent=own;
         try{
             Entry();Registry.CurrentUser.DeleteSubKeyTree(own,false);
-            Unreadable();Program();Trouble();Links();Data();
+            Unreadable();RolledBack();Program();Trouble();Links();Data();
             // The helper is a program of its own and knows only the real list. It gets one entry, for this folder.
             if(args.Length==3&&args[0]=="--tools"){Churn(args[1]);Registration.Parent=real;Update(args[1]);}
             Console.WriteLine("Installed copies: "+checks+" checks passed");return 0;
