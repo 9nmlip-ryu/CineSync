@@ -171,7 +171,13 @@ struct VoiceChecks {
         v.seats({},{});
         CHECK(v.assignedSeats.isEmpty()&&v.assignedPositions.isEmpty()&&effects()==Effects::Dry);
         v.dispatch(9,num(1,8)+str(3,"Guest")+num(5,0)+str(15,"hash8"));
-        for(auto p:v.info()["members"].toList())if(p.toMap()["id"]==7)CHECK(p.toMap()["avatarText"]=="GU");
+        for(auto p:v.info()["members"].toList())if(p.toMap()["id"]==7)CHECK(p.toMap()["avatarText"]=="G");
+        v.dispatch(9,num(1,8)+str(3,"Grete")+num(5,0)+str(15,"hash8"));
+        for(auto p:v.info()["members"].toList()){
+            const int id=p.toMap()["id"].toInt();
+            if(id==7||id==8)CHECK(p.toMap()["avatarText"]==(id==7?"U":"R"));
+        }
+        v.dispatch(9,num(1,8)+str(3,"Guest")+num(5,0)+str(15,"hash8"));
         CHECK(!v.sortedChannels.isEmpty());
         v.action("pin",3);
         CHECK(v.info()["channels"].toList().first().toMap()["id"]==3);

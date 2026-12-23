@@ -5,6 +5,7 @@
 #endif
 #include "voice.h"
 #include "chatlog.h"
+#include "avatar_letters.h"
 #include <QUuid>
 #include <opus.h>
 #include <QUrl>
@@ -156,21 +157,15 @@ QVariantMap Voice::info()const{
     int badge=0;for(int count:unread)badge+=count;
     QMap<int,QVariantList> listeners;
     QMap<int,int> counts;
-    // Keep names and avatar initials consistent in each view. Don't split surrogate pairs.
-    auto initials=[](const auto &user,int length){
-        const auto label=(user.note.isEmpty()?user.name:user.note).trimmed();
-        qsizetype end=0;
-        while(end<label.size()&&length-->0){
-            if(label.at(end++).isHighSurrogate()&&end<label.size()&&label.at(end).isLowSurrogate())++end;
-        }
-        return label.isEmpty()?QStringLiteral("?"):label.left(end).toUpper();
-    };
-    QHash<QPair<int,QString>,int> sameInitial;
+    // Everybody in a channel gets one letter, the same one in every view.
+    QHash<int,QHash<int,QString>> named;
     for(auto it=users.cbegin();it!=users.cend();++it){
         ++counts[it->channel];
-        ++sameInitial[{it->channel,initials(*it,1)}];
+        named[it->channel].insert(it.key(),it->note.isEmpty()?it->name:it->note);
         for(int room:it->listening)listeners[room]<<QVariantMap{{"id",it.key()},{"name",it->name}};
     }
+    QHash<int,QString> avatarText;
+    for(const auto &group:std::as_const(named))avatarText.insert(Avatar::letters(group));
     const auto me=users.value(session);
     // Speaker changes and network stats don't affect the channel ordering.
     if(sortedChannels.size()!=channels.size()){
@@ -196,8 +191,7 @@ QVariantMap Voice::info()const{
             {"channel",it->channel},{"talking",speaking.contains(it.key())},{"deaf",it->deaf||it->selfDeaf}};
         person["serial"]=it->serial;person["muted"]=it->muted;person["volume"]=it->preferredVolume;person["ignored"]=it->ignored;
         person["friendMark"]=it->friendMark;person["note"]=it->note;person["avatar"]=it->avatar;
-        const auto first=initials(*it,1);
-        person["avatarText"]=sameInitial.value({it->channel,first})>1?initials(*it,2):first;
+        person["avatarText"]=avatarText.value(it.key());
         person["priority"]=it->priority;person["recording"]=it->recording;person["registered"]=it->registration>=0;
         person["directed"]=speaking.contains(it.key())&&elapsed.elapsed()-it->directed<600;
         // The first level can arrive before the sidebar creates a speaking row.
