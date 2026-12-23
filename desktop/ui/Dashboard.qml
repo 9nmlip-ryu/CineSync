@@ -351,7 +351,7 @@ Item {
     readonly property bool inside:!!room.online
     onInsideChanged:seeForm()
     property real roomKeysOwn:formHere?0:1
-    property real voiceKeysOwn:listSeen?0:1
+    property real voiceKeysOwn:listSeen||docked&&online&&shell.mode===3?0:1
     Behavior on roomKeysOwn {enabled:root.cardMotion&&deck.t===1;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
     Behavior on voiceKeysOwn {enabled:root.cardMotion&&deck.t===1;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
     // How somebody is doing, for the lists of names.
@@ -568,7 +568,7 @@ Item {
         }
         Repeater {
             onItemRemoved:(idx,item)=>{
-                if(!root.cardMotion||!item||deck.flying||!faceRow.visible||!item.visible||item.opacity<=.5)return
+                if(!root.cardMotion||!item||deck.flying||faceRow.cinema&&root.mateR>.5||!faceRow.visible||!item.visible||item.opacity<=.5)return
                 const at=item.mapToItem(faceRow.stage,0,0)
                 exitFace.createObject(faceRow.stage,{x:at.x,y:at.y,z:3,color:item.color,letter:item.letter})
             }
@@ -761,10 +761,17 @@ Item {
         readonly property real titleH:(titleSize===20?b20:b24).height
         readonly property var people:root.online?root.talk.members||[]:[]
         readonly property string crowd:people.length+" 人在线"
+        // The names leave with their card: they stay for one short fade.
+        property var parted:[]
+        property bool here:root.online
+        property real farewell:1
+        onPeopleChanged:if(people.length)parted=people
+        NumberAnimation {id:goodbye;target:v;property:"farewell";to:0;duration:150;easing.type:Easing.OutCubic;onFinished:{v.here=root.online;v.farewell=1}}
+        Connections {target:root;function onOnlineChanged(){goodbye.stop();v.farewell=1;if(root.online||!root.cardMotion)v.here=root.online;else goodbye.start()}}
         // Beside a short name on a wide card, else on a row of its own.
         readonly property bool wide:!brief&&!root.simple&&root.online&&inner>=600&&
             root.span(b24,root.talk.room||"")+47+294+root.facesWidth(Math.min(8,people.length),crowd)<=inner
-        readonly property bool named:brief&&root.online&&!root.simple&&!!crew.fit
+        readonly property bool named:brief&&here&&!!crew.fit
         // Room for a message at the right of the name and the portraits, or left of them.
         readonly property bool noted:voiceNote.on&&!brief
         readonly property real noteW:Math.max(74,Math.min(270,inner-172))
@@ -852,7 +859,8 @@ Item {
                 // In the column everybody has a name. Measured for the settled card.
                 CrewList {
                     id:crew;objectName:"voiceCardCrew";visible:v.named;x:v.pad;y:88;width:deck.slim-2*root.padding(deck.slim)
-                    room:root.chatV?100:deck.voiceRest-180;talk:root.talk;people:root.simple?[]:v.people;motion:root.cardMotion;shown:!root.simple&&root.online
+                    room:root.chatV?100:deck.voiceRest-180;talk:root.talk;people:root.online?v.people:v.here?v.parted:[];motion:root.cardMotion&&!root.simple;shown:v.here
+                    opacity:v.farewell
                 }
             }
             Item {
@@ -881,7 +889,7 @@ Item {
                 kind:v.guard||!root.online&&!v.waiting?"primary":"normal"
                 width:v.bar?v.bar.button:Math.min(Math.ceil(implicitWidth),Math.max(48,v.inner-(v.guard?46:0)))
                 tip:!root.online&&!v.waiting&&!root.talk.syncOnly?"先连接服务器分配的频道，再从实时列表切换":""
-                text:v.guard?"确认频道并保持闭麦":root.online?v.bar.text:root.talk.pending||root.talk.passwordNeeded?"继续验证":v.waiting?"取消连接":root.talk.syncOnly&&root.talk.connected?"加入语音":!voice.profiles.length?"选择服务器":"加入语音"
+                text:v.guard?"确认频道并保持闭麦":v.bar?v.bar.text:root.talk.pending||root.talk.passwordNeeded?"继续验证":v.waiting?"取消连接":root.talk.syncOnly&&root.talk.connected?"加入语音":!voice.profiles.length?"选择服务器":"加入语音"
                 enabled:!v.guard||!root.talk.moving
                 onClicked:if(v.guard)voice.action("confirm",-1,root.talk.channelTarget);else if(!root.online&&(root.talk.pending||root.talk.passwordNeeded))root.chooseVoice();else if(v.waiting)voice.leave();else root.join()
             }
@@ -1123,7 +1131,10 @@ Item {
             if(!Number.isFinite(d))return ""
             return d===0?"已对齐":(d>0?"领先 ":"落后 ")+Math.abs(d)+" ms"
         }
-        readonly property string filmText:root.now?.homeTitle||root.now?.displayTitle||root.room.local||
+        property string keptFilm:""
+        onLiveFilmChanged:if(root.room.online)keptFilm=liveFilm
+        readonly property string filmText:!root.room.online&&root.mateR>0&&keptFilm?keptFilm:liveFilm
+        readonly property string liveFilm:root.now?.homeTitle||root.now?.displayTitle||root.room.local||
             root.room.film||(root.time.ready?"正在观影":"暂无排片")
         readonly property string episode:root.room.ep||""
         readonly property string statusText:root.time.ready?(root.time.playing?"正在放映":"已暂停"):
@@ -1339,6 +1350,9 @@ Item {
             // ---- not in a room yet
             Item {
                 id:lobby;anchors.fill:parent;visible:!root.room.online
+                property real hush:1
+                SequentialAnimation {id:hushed;PropertyAction {target:lobby;property:"hush";value:0}PauseAnimation {duration:170}NumberAnimation {target:lobby;property:"hush";to:1;duration:160}onStopped:lobby.hush=1}
+                onVisibleChanged:if(visible&&root.cardMotion)hushed.restart();else hushed.stop()
                 // The cards part when the room ends. The new ticket office opens after that.
                 opacity:!root.fusing?1:m.joined?0:root.shade
                 // A line may run over the ticket's column where it ends above the ticket.
@@ -1362,7 +1376,7 @@ Item {
                 }
                 Txt {
                     x:lobby.centred(f13,text);y:lobby.lies(m.titleY,lobby.foot)+lobby.titleH+7;width:Math.min(m.width-m.pad-x,lobby.space(y+f13.height))
-                    horizontalAlignment:lobby.mid>.5&&root.span(f13,text)>m.inner?Text.AlignHCenter:Text.AlignLeft;opacity:lobby.clear
+                    horizontalAlignment:lobby.mid>.5&&root.span(f13,text)>m.inner?Text.AlignHCenter:Text.AlignLeft;opacity:lobby.clear*lobby.hush
                     color:!root.formHere&&(m.requestError||m.invalid)?Theme.dangerInk:Theme.dim;font.pixelSize:lobby.copy<160?12:13;elide:Text.ElideRight
                     wrapMode:Text.Wrap;maximumLineCount:Math.max(1,Math.min(2,Math.floor((m.height-20-88*root.roomKeysOwn-y)/16)))
                     text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":root.formHere?"在右侧创建或加入":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
@@ -1399,6 +1413,9 @@ Item {
             // ---- in a room
             Item {
                 id:admitted;anchors.fill:parent;visible:root.room.online
+                readonly property bool settling:deck.side&&!root.simple&&!root.fusing&&foyer.stage<1&&!foyer.returning
+                readonly property real given:settling?foyer.ramp(.36,.76,foyer.stage):1
+                readonly property real counted:settling?foyer.ramp(.12,.4,foyer.stage):1
                 // The ticket stands lower than the poster will. It moves up first.
                 opacity:deck.side&&!root.simple&&!root.fusing&&foyer.stage<1?1-root.lr*(1-foyer.ramp(.36,.76,foyer.stage)):1
                 Item {
@@ -1464,7 +1481,7 @@ Item {
                             maximum:Math.min(m.plan.faces,m.members.length);entries:m.members
                         }
                         Txt {id:visitorCount;objectName:"cardVisitors";x:filmFaces.used;height:28;font.pixelSize:13;text:m.plan.label
-                            opacity:deck.side?1-foyer.ramp(0,.35,m.unfold):1}
+                            opacity:(deck.side?1-foyer.ramp(0,.35,m.unfold):1)*admitted.counted}
                     }
                     // On a wide home page everybody has a name, below a message if there is one.
                     CrewList {
@@ -1506,7 +1523,7 @@ Item {
                     }
                     Btn {
                         id:copyInvite;objectName:"homeInvite";opacity:calm?0:ready?1:.46
-                        readonly property bool calm:root.besideRoom&&!m.awake&&!copied.running
+                        readonly property bool calm:root.besideRoom&&!m.awake&&!copied.running||!root.room.online
                         Behavior on opacity {enabled:root.cardMotion;NumberAnimation {duration:165}}
                         MouseArea {anchors.fill:parent;enabled:parent.calm}
                         kind:"flat";fill:Qt.alpha(Theme.bubble,.94)
@@ -1596,7 +1613,7 @@ Item {
                         readonly property bool bare:m.joined&&root.levelJ<2     // no room for the times above the chat
                         x:m.pad;height:f12.height*(stackTimes?2:1)+10
                         y:low+(m.barTop+2-height-low)*(deck.side?m.talking:0)
-                        opacity:shows*m.fresh
+                        opacity:shows*m.fresh*admitted.given
                         Txt {
                             id:elapsedTime;text:root.stamp(root.time.position);font.pixelSize:12;height:f12.height
                             opacity:foyer.ramp(.55,1,m.barShare)*(progress.bare?1-m.talking:1)
@@ -1618,7 +1635,7 @@ Item {
                     }
                 }
                 Item {
-                    id:roomKeys;x:m.pad;y:m.height-54;width:m.lineWidth;height:38
+                    id:roomKeys;opacity:admitted.given;x:m.pad;y:m.height-54;width:m.lineWidth;height:38
                     readonly property bool playable:!!root.time.ready&&!!root.room.canControl
                     function row(one,width){
                         const exitText=one?"退出":m.leaveLabel
@@ -1848,7 +1865,10 @@ Item {
         readonly property real dockTop:rows?88+36*rows:112
         readonly property real dockFoot:v.height-(rows?58:80)+(dockTop+58-v.height+(rows?58:80))*root.easeBoth(root.tv)
         readonly property real pageIdle:v.height*.5+14+(root.online&&!root.simple&&!v.wide?8:0)
-        readonly property real idleY:between(pageIdle,root.online&&!root.simple?(dockTop+dockFoot)/2:v.height*.5+14)
+        property real settled:root.online?1:0
+        NumberAnimation {id:letGo;target:voiceTrace;property:"settled";to:0;duration:420;easing.type:Easing.InOutCubic}
+        Connections {target:root;function onOnlineChanged(){letGo.stop();if(root.online||!root.cardMotion||!root.docked)voiceTrace.settled=root.online?1:0;else letGo.start()}}
+        readonly property real idleY:between(pageIdle,v.height*.5+14+((dockTop+dockFoot)/2-v.height*.5-14)*settled*(root.simple?0:1))
         readonly property real idleH:between(Math.min(136,v.height*.44),Math.min(136,v.height*.44,root.online?Math.max(30,dockFoot-dockTop):136))
         readonly property real pageTop:128
         readonly property real centre:between((pageTop+m.height-108)/2,m.lineY)

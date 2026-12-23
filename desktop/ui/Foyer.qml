@@ -57,6 +57,9 @@ Item {
     property real departureDoor: 0
     property real departureLight: 0
     property real departureVeil: 0
+    // Entered again while the old pass still falls: the next sheet that comes in is
+    // the poster itself. No second ticket is torn for a room that is already open.
+    property bool returning: false
     property bool initialized: false
     readonly property bool motion: active && visible && !Theme.still
     readonly property bool replacing: replacement>=0
@@ -79,14 +82,14 @@ Item {
         admit.stop()
         exchange.stop()
         stage=inside?(showing?2:1):0
-        replacement=-1
+        replacement=-1;returning=false
     }
     function updatePass() {
         if(!initialized)return
         if(!motion){settle();return}
         // A second join while a pass is being issued uses the new ticket.
         // Read the latest room state when issuance finishes, not a timer snapshot.
-        if(replacing)return
+        if(replacing){if(retiring)returning=inside;return}
         admit.stop()
         if(!inside){
             // A stub that is already coming down finishes its own fall.
@@ -119,11 +122,14 @@ Item {
         id: exchange
         NumberAnimation {target:foyer;property:"replacement";from:0;to:1;duration:390}
         // Reuse the sheet only when the previous image has vanished.
-        ScriptAction {script:foyer.stage=0}
+        ScriptAction {script:{
+            foyer.stage=foyer.returning?(foyer.showing?2:1):0
+            if(foyer.returning)foyer.printed=foyer.showing?foyer.nextPrint:({})
+        }}
         NumberAnimation {target:foyer;property:"replacement";from:1;to:2;duration:440}
         onFinished:{
-            foyer.replacement=-1
-            if(foyer.inside)foyer.updatePass()
+            foyer.replacement=-1;foyer.returning=false
+            if(foyer.inside||foyer.stage>0)foyer.updatePass()
         }
     }
     function ramp(a,b,n) {
@@ -148,7 +154,8 @@ Item {
     onNextPrintChanged:Qt.callLater(refreshPrint)
     onReplacingChanged:Qt.callLater(refreshPrint)
     onFlipChanged:if(flip===0)Qt.callLater(refreshPrint)
-    readonly property real door: replacing ? departureDoor*(1-ramp(0,2,replacement)) : ramp(.04,.92,stage)
+    readonly property real comeback: returning&&issuing ? ramp(1,2,replacement) : 0
+    readonly property real door: replacing ? Math.min(1,departureDoor*(1-ramp(0,2,replacement))+comeback) : ramp(.04,.92,stage)
     readonly property real peel: ramp(.045,.305,stage)
     readonly property real fall: Math.max(0,Math.min(1,(stage-.287)/.415))
     readonly property real shift: ramp(.28,.694,stage)
@@ -159,7 +166,7 @@ Item {
     readonly property real flip: retiring ? turn+(Math.round(turn)-turn)*ramp(0,.42,replacement) : turn
     // The lighting follows the doors, not the last few frames of the fall.
     // Hold the edge mask until the picture itself has nearly disappeared.
-    readonly property real light: replacing ? departureLight*(1-ramp(.04,1.68,replacement)) : ramp(1.085,1.89,stage)
+    readonly property real light: replacing ? Math.min(1,departureLight*(1-ramp(.04,1.68,replacement))+(showing?comeback:0)) : ramp(1.085,1.89,stage)
     // A picture that comes in after the lights are up fades in instead of
     // popping. One that is there in time never touches this.
     property real arrived: 1
@@ -168,7 +175,7 @@ Item {
     onBannerReadyChanged: {arrive.stop();if(bannerReady&&light>0&&motion&&!replacing)arrive.start();else arrived=1}
     readonly property real backdrop: bannerReady?light*ramp(0,1,arrived):0
     // Cover the outer image bounds before the artwork starts fading in.
-    readonly property real veil: replacing ? departureVeil*(1-ramp(.62,1.94,replacement)) :
+    readonly property real veil: replacing ? Math.min(1,departureVeil*(1-ramp(.62,1.94,replacement))+(showing&&bannerReady?comeback:0)) :
         bannerReady?ramp(1.025,1.085,stage)*ramp(0,.3,arrived):0
 
     // One picture while it fades: the veils must not thin out before the image.

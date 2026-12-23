@@ -1,5 +1,6 @@
 #include "desktop.h"
 #include "mumble_wire.h"
+#include "avatar_letters.h"
 #include "fx/layer.h"
 #include <QApplication>
 #include <QClipboard>
@@ -904,6 +905,7 @@ struct VoiceChecks {
                     property bool light:host.light
                     function preferenceText(key){return host.preferenceText(key)}
                     function reduceMotion(){return true}
+                    function avatarLetter(name,group){return host.avatarLetter(name,group)}
                 })",QUrl("qrc:/ReducedMotion.qml"));
             proxy.reset(facade.create());
             CHECK(proxy);
@@ -2642,6 +2644,151 @@ Item {
     return true;
 }
 
+// One letter per person, the same from the voice session and from a room without voice.
+// Menus take every colour from the theme, whatever the system palette is.
+static bool checkPortraits(const QString &path){
+    Desktop desk(path);
+    QQmlEngine engine;
+    auto ctx=engine.rootContext();
+    ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+    QQmlComponent fixture(&engine);
+    fixture.setData(R"QML(
+import QtQuick
+import QtQuick.Controls.Basic
+import "qrc:/ui" as B
+Window {
+    visible:true;width:400;height:400
+    function letters(names){return names.map(n=>desk.avatarLetter(n,names))}
+    function roomLetter(names,at){
+        const members=names.map((name,i)=>({uid:"u"+i,name:name}))
+        return B.Theme.avatarText(B.Theme.roomIdentity(members[at],{members:members,me:"u0"},null),null)
+    }
+    function reopen(){menu.popup(20,20);menu.itemAt(1).highlighted=true}
+    property alias row:sample
+    B.ActionMenu {id:menu;MenuItem {text:"复制"}MenuItem {id:sample;objectName:"sample";text:"发送私信"}MenuItem {text:"不可用";enabled:false}}
+})QML",QUrl("qrc:/portraits.qml"));
+    if(fixture.isError())qWarning()<<fixture.errors();
+    std::unique_ptr<QObject> view(fixture.create());CHECK(view);
+    const QList<QPair<QStringList,QStringList>> cases{
+        {{"Mia","小林","7号"},{"M","小","7"}},
+        {{"小明","小红","阿杰"},{"明","红","阿"}},
+        {{"Alice","Alan","bob"},{"I","N","B"}},
+        {{"player1","Player2"},{"1","2"}},
+        {{"1001","1002","20"},{"1","2","2"}},
+        {{"小明","小明2"},{"小","2"}},             // one name is the beginning of the other
+        {{"Guest","guest","GUEST "},{"G","G","G"}}, // equal names: the colour tells them apart
+        {{"★Leo★","[Kit] Ann","  "},{"L","K","?"}},
+        {{QStringLiteral("😀"),QStringLiteral("𠮷野"),QStringLiteral("𠮷田")},{QStringLiteral("😀"),"野","田"}},
+        {{"小王","小红","王五"},{"王","红","王"}},
+        {{"小明华","小明丽","小红华"},{"明","丽","红"}},
+    };
+    for(const auto &[names,expected]:cases){
+        QVariant answer;
+        CHECK(QMetaObject::invokeMethod(view.get(),"letters",Q_RETURN_ARG(QVariant,answer),Q_ARG(QVariant,names)));
+        QHash<int,QString> group;for(int i=0;i<names.size();++i)group[i]=names[i];
+        const auto native=Avatar::letters(group);
+        for(int i=0;i<names.size();++i){
+            if(native[i]!=expected[i]||answer.toList()[i]!=expected[i])qWarning()<<names[i]<<native[i]<<answer.toList()[i]<<expected[i];
+            CHECK(native[i]==expected[i]&&answer.toList()[i]==expected[i]);
+            QVariant seen;
+            CHECK(QMetaObject::invokeMethod(view.get(),"roomLetter",Q_RETURN_ARG(QVariant,seen),Q_ARG(QVariant,names),Q_ARG(QVariant,i)));
+            CHECK(seen==expected[i]);
+        }
+    }
+    auto light=[](const QColor &c){
+        auto part=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
+        return .2126*part(c.redF())+.7152*part(c.greenF())+.0722*part(c.blueF());
+    };
+    const auto systemPalette=QGuiApplication::palette();
+    auto restore=qScopeGuard([&]{QGuiApplication::setPalette(systemPalette);});
+    for(bool brightSystem:{true,false}){
+        QPalette system;
+        const QColor paper=brightSystem?QColor("#f0f0f0"):QColor("#202020"),ink=brightSystem?Qt::black:Qt::white;
+        for(auto role:{QPalette::Window,QPalette::Light,QPalette::Midlight,QPalette::Base,QPalette::Button})system.setColor(role,paper);
+        for(auto role:{QPalette::WindowText,QPalette::Text,QPalette::ButtonText})system.setColor(role,ink);
+        QGuiApplication::setPalette(system);
+        for(int mode:{0,1,2}){
+            desk.setInterface(mode,"#5a3b22","#c56a2b");
+            CHECK(QMetaObject::invokeMethod(view.get(),"reopen"));QTest::qWait(20);
+            auto row=qvariant_cast<QQuickItem*>(view->property("row"));CHECK(row);
+            const auto paint=qvariant_cast<QQuickItem*>(row->property("background"))->property("color").value<QColor>();
+            const auto words=qvariant_cast<QQuickItem*>(row->property("contentItem"))->property("color").value<QColor>();
+            const double a=light(paint),b=light(words),contrast=(std::max(a,b)+.05)/(std::min(a,b)+.05);
+            if(contrast<4.5||paint.alphaF()<1)qWarning()<<brightSystem<<mode<<paint<<words<<contrast;
+            CHECK(row->property("highlighted").toBool()&&paint.alphaF()==1&&contrast>=4.5);
+        }
+    }
+    qInfo()<<"PASS one letter per person in every view, menus readable in every theme";
+    return true;
+}
+
+// A room left and entered again at once, and who is silent in a list of names.
+static bool checkReturn(const QString &path){
+    Desktop desk(path);
+    QStringList warnings;
+    QQmlEngine engine;
+    QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+    auto ctx=engine.rootContext();
+    ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+    QQmlComponent fixture(&engine);
+    fixture.setData(R"QML(
+import QtQuick
+import "qrc:/ui" as B
+Window {
+    visible:true;width:620;height:420;color:B.Theme.bg
+    property bool here:true
+    readonly property bool quiet:B.Theme.still
+    property var people:[{id:1,name:"小九"},{id:2,name:"小林",mute:true},{id:3,name:"阿夏",deaf:true,mute:true},{id:4,name:"Momo",talking:true}]
+    B.Foyer {objectName:"hall";width:300;height:260;inside:parent.Window.window.here;showing:true;active:true;art:({poster:"",banner:""});sourceName:"";filmTitle:"午夜列车"}
+    B.CrewList {objectName:"names";x:310;width:290;room:200;talk:({session:1,mic:false});people:parent.Window.window.people;motion:false}
+})QML",QUrl("qrc:/return.qml"));
+    if(fixture.isError())qWarning()<<fixture.errors();
+    std::unique_ptr<QObject> holder(fixture.create());
+    auto view=qobject_cast<QQuickWindow*>(holder.get());CHECK(view);
+    auto hall=findVisible(view->contentItem(),"hall"),names=findVisible(view->contentItem(),"names");
+    CHECK(hall&&names);
+    auto is=[&](const char *what){return hall->property(what).toBool();};
+    auto stage=[&]{return hall->property("stage").toDouble();};
+    QTest::qWait(60);CHECK(stage()==2&&!is("replacing"));
+    if(view->property("quiet").toBool()){
+        view->setProperty("here",false);CHECK(stage()==0&&!is("replacing"));
+        view->setProperty("here",true);CHECK(stage()==2&&!is("replacing"));
+    }else{
+        // Back while the old sheet falls: the poster comes in at once, no ticket is torn.
+        for(int away:{15,150}){
+            view->setProperty("here",false);QTest::qWait(away);CHECK(is("retiring"));
+            view->setProperty("here",true);CHECK(is("returning"));
+            bool torn=false;QElapsedTimer clock;clock.start();
+            while(is("replacing")&&clock.elapsed()<2500){QTest::qWait(8);if(is("issuing")&&stage()<2)torn=true;}
+            CHECK(!torn&&!is("replacing")&&!is("returning")&&stage()==2);
+        }
+        // Gone again before the poster has arrived, and gone for good: a new ticket stands there.
+        view->setProperty("here",false);QTest::qWait(40);view->setProperty("here",true);
+        CHECK(QTest::qWaitFor([&]{return is("issuing");},1500));
+        view->setProperty("here",false);
+        CHECK(QTest::qWaitFor([&]{return !is("replacing")&&stage()==0;},3500));
+        // Back and gone while the sheet still falls: the usual ticket.
+        view->setProperty("here",true);CHECK(QTest::qWaitFor([&]{return stage()==2;},3500));
+        view->setProperty("here",false);view->setProperty("here",true);view->setProperty("here",false);
+        CHECK(!is("returning"));
+        CHECK(QTest::qWaitFor([&]{return !is("replacing")&&stage()==0;},2500));
+    }
+    // Own microphone closed, muted, deaf: marked. The one who speaks is not.
+    int marked=0,speaking=0,letters=0;
+    std::function<void(QQuickItem*)> look=[&](QQuickItem *item){
+        if(item->property("silent").isValid()&&item->property("marks").toBool()){
+            ++letters;marked+=item->property("silent").toBool();speaking+=item->property("speaking").toBool();
+        }
+        for(auto child:item->childItems())look(child);
+    };
+    look(names);
+    CHECK(letters==4&&marked==3&&speaking==1);
+    if(!warnings.isEmpty())qWarning()<<warnings;
+    CHECK(warnings.isEmpty());
+    qInfo()<<"PASS room left and entered again without a second ticket, silent members marked";
+    return true;
+}
+
 int main(int argc,char **argv){
     QApplication app(argc,argv);
     app.setProperty("offlineArtwork",true);
@@ -2658,7 +2805,8 @@ int main(int argc,char **argv){
     }
     if(app.arguments().contains("--field")){
         QTemporaryDir profile;
-        return profile.isValid()&&checkPoster()&&checkField(profile.path())?0:1;
+        QTemporaryDir other;
+        return profile.isValid()&&other.isValid()&&checkPoster()&&checkReturn(other.path())&&checkField(profile.path())?0:1;
     }
     if(app.arguments().contains("--effects")){
         QTemporaryDir profile;
@@ -2690,6 +2838,8 @@ int main(int argc,char **argv){
     }
     if(app.arguments().contains("--members")){
         QTemporaryDir profile;
+        QTemporaryDir other;
+        if(!other.isValid()||!checkPortraits(other.path()))return 1;
         if(!profile.isValid()||!VoiceChecks::members(profile.path(),app.arguments().contains("--snapshot")))return 1;
         Desktop restarted(profile.path());
         return restarted.preferenceText("layout/memberView")=="compact"?0:1;
