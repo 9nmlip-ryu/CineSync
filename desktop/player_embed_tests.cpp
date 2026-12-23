@@ -174,8 +174,10 @@ struct SoloChecks {
             QTest::qWait(300);
             REQUIRE(shown()&&player.stripped==1&&!player.framed);
             const auto before=desk.room.mediaGeneration();
-            lead.opened(lead.beginOpen(),manualMedia(films[1]),1,true);
-            REQUIRE(QTest::qWaitFor([&]{return desk.room.mediaGeneration()!=before;},3000));
+            lead.useSimulator({true,true,40,1440});
+            lead.opened(lead.beginOpen(),{{"path",films[1]},{"title","第二部"},{"year",""},{"ep",""},{"duration",1440},
+                {"bytes",4096},{"sample",QString(64,'a')}},1,true);
+            REQUIRE(QTest::qWaitFor([&]{return desk.room.mediaGeneration()!=before&&desk.room.info()["film"].toString()=="第二部";},3000));
             REQUIRE(QTest::qWaitFor(bound,6000));
             QTest::qWait(300);
             REQUIRE(shown()&&player.stripped==1&&!player.framed);
