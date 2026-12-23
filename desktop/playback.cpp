@@ -86,21 +86,56 @@ QList<PotTarget> openPlayers(){
     }
     DestroyWindow(reply);return result;
 }
-bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next){
-    if(!prior.window||!next.window||prior.window==next.window||prior.path.isEmpty()||next.path.isEmpty())return false;
-    auto old=reinterpret_cast<HWND>(prior.window),current=reinterpret_cast<HWND>(next.window);
-    if(!IsWindow(old)||!IsWindow(current))return false;
+// Marks a player window as opened by this copy of CineSync, with the folder of its film.
+// The mark lives and dies with the window, so it also survives a restart of CineSync.
+constexpr auto openedFlag=L"CineSync.Opened.1";
+static HANDLE openedToken(const QString &owner,const QString &path){
+    const auto folder=QDir::fromNativeSeparators(path).section('/',0,-2).toCaseFolded();
+    const auto digest=QCryptographicHash::hash((owner+QChar(0)+folder).toUtf8(),QCryptographicHash::Sha256);
+    quintptr value=0;memcpy(&value,digest.constData(),sizeof(value));
+    return reinterpret_cast<HANDLE>(value|1);
+}
+void markOpened(const PotTarget &player,const QString &owner){
+    if(!owner.isEmpty())SetPropW(reinterpret_cast<HWND>(player.window),openedFlag,openedToken(owner,player.path));
+}
+// Earlier players of this app that the new one takes over from. The player moves on to other
+// films of the same folder by itself, so those count too. A window in which the user has
+// opened something from elsewhere, or that this app never opened, is left alone.
+QList<quintptr> replacedPlayers(const PotTarget &next,const QString &owner){
+    QList<quintptr> result;
+    auto current=reinterpret_cast<HWND>(next.window);
+    if(owner.isEmpty()||next.path.isEmpty()||!IsWindow(current))return result;
     QString actual;
     HWND reply=receiver(actual);
-    if(!reply)return false;
-    const bool same=queryPath(reply,current,actual).compare(next.path,Qt::CaseInsensitive)==0&&
-                    queryPath(reply,old,actual).compare(prior.path,Qt::CaseInsensitive)==0;
+    if(!reply)return result;
+    if(!queryPath(reply,current,actual).compare(next.path,Qt::CaseInsensitive)){
+        for(auto name:{L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}){
+            HWND hwnd=nullptr;
+            while((hwnd=FindWindowExW(nullptr,hwnd,name,nullptr))&&result.size()<12){
+                const auto mark=GetPropW(hwnd,openedFlag);
+                if(hwnd==current||!mark||IsHungAppWindow(hwnd))continue;
+                const auto path=queryPath(reply,hwnd,actual);
+                bool ours=!path.isEmpty()&&mark==openedToken(owner,path);
+                if(path.isEmpty()){
+                    // Its film was closed and nothing took its place.
+                    DWORD_PTR status=0;
+                    ours=SendMessageTimeoutW(hwnd,WM_USER,0x5006,0,SMTO_ABORTIFHUNG,300,&status)&&status!=1&&status!=2;
+                }
+                if(ours)result<<reinterpret_cast<quintptr>(hwnd);
+            }
+        }
+    }
     DestroyWindow(reply);
-    if(!same)return false;
-    DWORD_PTR result=0;
-    return SendMessageTimeoutW(old,WM_CLOSE,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,800,&result)!=0;
+    return result;
 }
-LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior,Epoch epoch,quint64 generation) {
+void closePlayers(const QList<quintptr> &windows){
+    for(auto window:windows){
+        auto old=reinterpret_cast<HWND>(window);
+        DWORD_PTR result=0;
+        if(GetPropW(old,openedFlag))SendMessageTimeoutW(old,WM_CLOSE,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,800,&result);
+    }
+}
+LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget,Epoch epoch,quint64 generation) {
     const auto path=record["path"].toString();
     QFileInfo fi(path);
     if (!fi.isFile() || fi.isSymLink() || fi.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0)
@@ -132,13 +167,18 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
     const bool pause=record.value("_manualPause").toBool();
     Transport landing;
     QString result="播放器未在时限内打开指定文件，请检查弹窗或重选";
-    const auto sub=record.value("subtitleFile").toString();
+    const auto sub=record.value("subtitleFile").toString(),owner=record.value("_owner").toString();
+    // Players that show this very film already. A player set to open every film in a new
+    // window needs a moment to do so; one of these must not be mistaken for it.
+    QSet<quintptr> before;
+    for(const auto &p:openPlayers())if(!p.path.compare(path,Qt::CaseInsensitive))before<<p.window;
     if (QProcess::startDetached(exe,(QStringList{QDir::toNativeSeparators(path)}+(pause?QStringList{"/pause"}:QStringList{})+(sub.isEmpty()?QStringList{}:QStringList{"/sub="+QDir::toNativeSeparators(sub)})),QFileInfo(exe).absolutePath())) {
         QElapsedTimer wait;
         wait.start();
         quintptr commanded=0;
         while(wait.elapsed()<12000&&epoch->load()==generation){
-            HWND match=nullptr;
+            HWND match=nullptr,earlier=nullptr;
+            bool several=false;
             for(auto cls:{L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}){
                 HWND hwnd=nullptr;
                 while((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))&&wait.elapsed()<12000){
@@ -151,12 +191,19 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
                         !QFileInfo(QString::fromWCharArray(name,n)).canonicalFilePath().compare(QFileInfo(exe).canonicalFilePath(),Qt::CaseInsensitive);
                     CloseHandle(process);
                     if(!same||queryPath(reply,hwnd,actual).compare(path,Qt::CaseInsensitive))continue;
-                    if(match){DestroyWindow(reply);return {"多个 PotPlayer 窗口打开了同一影片，请选择实例"};}
-                    match=hwnd;
+                    auto &slot=before.contains(reinterpret_cast<quintptr>(hwnd))?earlier:match;
+                    if(slot&&!before.contains(reinterpret_cast<quintptr>(hwnd))){DestroyWindow(reply);return {"多个 PotPlayer 窗口打开了同一影片，请选择实例"};}
+                    several|=slot!=nullptr;
+                    slot=hwnd;
                 }
+            }
+            if(!match&&wait.elapsed()>=1200){
+                if(several){DestroyWindow(reply);return {"多个 PotPlayer 窗口打开了同一影片，请选择实例"};}
+                match=earlier;
             }
             if(match){
                 PotTarget candidate{reinterpret_cast<quintptr>(match),path};
+                if(commanded!=candidate.window)markOpened(candidate,owner);
                 auto sample=exchangePlayer(candidate,{},epoch,generation);
                 result=GetLastActivePopup(match)!=match?"播放器可能有弹窗，请处理后重试":"已找到影片，等待播放器响应超时，请重试";
                 if(sample.valid&&sample.duration>0){
@@ -178,9 +225,8 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
     } else result="无法启动 PotPlayer，请在设置中指定程序";
     DestroyWindow(reply);
     if(epoch->load()!=generation)return {"选片请求已失效"};
-    if(verified&&prior.window&&prior.window!=verified)
-        closeReplacedPlayer(prior,{verified,path});
-    return {result,verified,landing.position,landing.duration};
+    return {result,verified,landing.position,landing.duration,
+            verified?replacedPlayers({verified,path},owner):QList<quintptr>{}};
 }
 // Read-only hint. dispatch() still verifies the bound window and file, and
 // rereads both status and position before a change can be published.

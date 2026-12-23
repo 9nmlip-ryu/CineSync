@@ -163,6 +163,10 @@ PotTarget selectPlayer(const QList<PotTarget> &players,quintptr previous){
     for(const auto &p:players)if(previous&&p.window==previous)return p;
     return players.size()==1?players.front():PotTarget{};
 }
+QList<PotTarget> followable(QList<PotTarget> players,const std::function<Transport(const PotTarget&)> &read){
+    players.removeIf([&](const PotTarget &p){const auto now=read(p);return !now.valid||now.duration<=0;});
+    return players;
+}
 double filteredPosition(double expected,double actual){
     return std::abs(expected-actual)<=.6?expected+(actual-expected)*.08:actual;
 }
@@ -177,12 +181,17 @@ void Room::discover(){
         const auto players=job->result();
         auto p=selectPlayer(players,previousPlayer);
         if(p.window){
-            auto ticket=beginOpen();
+            auto ticket=beginOpen(p.window);
             opened(ticket,{{"path",p.path},{"title",QFileInfo(p.path).completeBaseName()}},p.window,false);
             emit event("已自动接管 PotPlayer 本地片源");
         }else if(players.size()>1&&notice!="有多个播放器，请手动选择")dialogMessage("有多个播放器，请手动选择");
     });
-    job->setFuture(QtConcurrent::run(openPlayers));
+    // A stopped player still names its last film but answers no poll. Bound, it would be
+    // lost again at once, then found again: an endless loop, seen as the picture leaving
+    // and entering the page. Only take over what can be followed.
+    job->setFuture(QtConcurrent::run([epoch=epoch,stamp]{
+        return followable(openPlayers(),[&](const PotTarget &p){return exchangePlayer(p,{},epoch,stamp);});
+    }));
 }
 void Room::invalidate() {
 #ifdef Q_OS_WIN
@@ -191,7 +200,7 @@ void Room::invalidate() {
     clearProbe();
     pendingVolume=-1;
     if(ready)emit closingMedia();
-    previousPlayer=0;opening=false;manualHold=false;missingSamples=0;
+    previousPlayer=heldPlayer=0;opening=false;manualHold=false;missingSamples=0;
     stopLoopback(this);page={};
     browser=false;
     ++*epoch;
@@ -208,7 +217,8 @@ void Room::invalidate() {
     rememberedOffset=adjust=0;
     emit timeChanged();
 }
-quint64 Room::beginOpen() {
+quint64 Room::beginOpen(quintptr keep) {
+    heldPlayer=keep;
     pendingVolume=-1;
     if(ready)emit closingMedia();
     if(leading())clearProbe();
@@ -234,7 +244,11 @@ quint64 Room::beginOpen() {
     return ticket;
 }
 void Room::failed(quint64 ticket,const QString &why) {
-    if (ticket==epoch->load()) { opening=false;pendingMatch.clear();notice=why;emit changed(); }
+    if (ticket==epoch->load()) {
+        // The film before this one may still be in its window.
+        heldPlayer=previousPlayer;
+        opening=false;pendingMatch.clear();notice=why;emit changed();
+    }
 }
 void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce) {
     if (ticket!=epoch->load() || !online() || !window) return;
@@ -253,7 +267,7 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
         probe->setFuture(QtConcurrent::run(PotSeek::profile,target.path,record["bytes"].toLongLong()));
     }
 #endif
-    opening=false;previousPlayer=window;
+    opening=false;previousPlayer=window;heldPlayer=0;
     manualHold=!leading()&&record.value("_manualPause").toBool();
     local=record;
     ready=true;
@@ -537,7 +551,7 @@ void Room::ingest(Transport st,bool applied) {
     if (!ready) return;
     if (!st.valid) {
         if(!browser&&!simulated&&++missingSamples<4)return;
-        auto ticket=beginOpen();
+        auto ticket=beginOpen(browser?0:target.window);
         failed(ticket,discoverPlayers?"检测到播放器关闭或换片，等待新片源":"播放器未响应或已换片，请从影视库重新确认");
         return;
     }

@@ -20,7 +20,10 @@ QString sessionKey(const QString &path);
 QString safeFileName(QString name);
 QString locatePlayer(const QString &configured);
 QVariantMap manualMedia(const QString &path);
-struct LaunchResult {QString message; quintptr window=0; double position=0,duration=0;};
+struct LaunchResult {
+    QString message; quintptr window=0; double position=0,duration=0;
+    QList<quintptr> replaced; // Windows with an earlier film from this app, to be closed.
+};
 LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget prior
 #ifdef Q_OS_WIN
     ,Epoch epoch={},quint64 generation=0
@@ -190,10 +193,16 @@ private:
     } snap;
     quintptr lastEmbedTarget=0;
     // Without a room the picture is the player this app opened itself.
-    PotTarget embedTarget()const{return room.online()?room.activePlayer():watching;}
+    // An embedded player stays when its film ends or changes, until its window closes.
+    PotTarget embedTarget()const{
+        if(!room.online())return watching;
+        const auto now=room.activePlayer();
+        return !now.window&&holdsPicture(room.lostPlayer())?PotTarget{snap.window,{}}:now;
+    }
+    bool holdsPicture(quintptr window)const{return window&&snap.window==window;}
     QTimer *snapTimer=nullptr;
     void placePlayer();
-    void freePlayer();
+    void freePlayer(bool closing=false);
     void takePlayer(const PotTarget &chosen);
     bool scanningPlayers=false,bindingPlayer=false;
     QList<PotTarget> candidates;
@@ -233,6 +242,9 @@ private:
     void soloClear();
     void soloRun();
     void soloRead();
+    void soloFollow();
+    QFutureWatcher<PotTarget> following;
+    QFuture<void> closing;
     void soloSend(bool playing,double position,bool toggle);
     quint64 progressEpoch=0;
     Epoch playbackEpoch=std::make_shared<std::atomic_uint64_t>(0);

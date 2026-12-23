@@ -346,10 +346,15 @@ void Desktop::releasePlayer() {
     if(was)emit embeddingChanged();
 }
 
-void Desktop::freePlayer() {
+void Desktop::freePlayer(bool closing) {
 #ifdef Q_OS_WIN
     auto pot=reinterpret_cast<HWND>(snap.window);
-    if(snap.pid&&potProcess(pot)==snap.pid){
+    if(!closing&&snap.pid&&potProcess(pot)==snap.pid&&GetPropW(pot,recoveryFlag)&&frameStripped(pot)&&
+       IsWindowVisible(pot)&&!IsIconic(pot)&&coversMonitor(pot)){
+        // In its own fullscreen, which ends with the size it had in the page. Give the frame
+        // back now and the size once fullscreen ends, as after a crash.
+        restoreDetachedPlayer(home);
+    }else if(snap.pid&&potProcess(pot)==snap.pid){
         RemovePropW(pot,recoveryFlag);
         QFile::remove(home+"/embedded-window.bin");
         const auto surface=reinterpret_cast<HWND>(snap.surface);
@@ -358,10 +363,12 @@ void Desktop::freePlayer() {
         if(!snap.clip.isNull())restoreRegion(pot,snap.originalRegion);
         SetWindowLongPtrW(pot,GWL_STYLE,snap.style);
         SetWindowLongPtrW(pot,GWL_EXSTYLE,snap.exStyle);
-        SetWindowPos(pot,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_SHOWWINDOW|SWP_ASYNCWINDOWPOS);
+        SetWindowPos(pot,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_ASYNCWINDOWPOS|
+            (closing?SWP_HIDEWINDOW:SWP_SHOWWINDOW));
         if(snap.placement.size()==int(sizeof(WINDOWPLACEMENT))){
             WINDOWPLACEMENT wp;memcpy(&wp,snap.placement.constData(),sizeof(wp));
             if(wp.showCmd==SW_SHOWMINIMIZED||wp.showCmd==SW_MINIMIZE||wp.showCmd==SW_HIDE)wp.showCmd=SW_SHOWNOACTIVATE;
+            if(closing)wp.showCmd=SW_HIDE;
             wp.flags=0;
             SetWindowPlacement(pot,&wp);
         }
@@ -369,6 +376,8 @@ void Desktop::freePlayer() {
 #endif
     snap.surface=0;snap.originalSurface={};snap.sizingSurface={};
     snap.clip={};snap.chrome={};snap.originalRegion.clear();
+    // A film that had stopped was only kept for its place in the page.
+    if(!room.online()&&watching.window&&watching.window==snap.window&&!remember.isActive()&&opening.isEmpty())watching={};
     snap.window=0;snap.pid=0;snap.placement.clear();snap.placed={};snap.full=false;snap.shown=false;
 }
 
