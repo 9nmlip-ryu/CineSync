@@ -10,7 +10,8 @@ using System.Threading;
 // to infer ownership. Unlisted files are not part of the transaction.
 internal static class InstallTree {
     internal const string Index=".cinesync-install";
-    static readonly StringComparer Fold=StringComparer.OrdinalIgnoreCase;
+    internal const string Task=@"Local\CineSync.FixedInstall";
+    internal static readonly StringComparer Fold=StringComparer.OrdinalIgnoreCase;
     internal static string Hash(string path) {
         using(var input=File.OpenRead(path))
         using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(input)).Replace("-","").ToLowerInvariant();
@@ -27,10 +28,10 @@ internal static class InstallTree {
         foreach(var p in name.Split('/'))if(p.Length==0||p.EndsWith(".")||p.EndsWith(" ")||p.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
             throw new IOException("文件名不合法");
         var path=Path.GetFullPath(Path.Combine(root,name));
-        if(!path.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("路径越界");
+        if(!path.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("路径越界");
         Check(path);return path;
     }
-    static void Managed(string name){
+    internal static void Managed(string name){
         if(name==Index||Fold.Equals(name,"CineSync.exe"))return;
         if(name.StartsWith("app/addon/",StringComparison.OrdinalIgnoreCase)||name.StartsWith("app/worker/",StringComparison.OrdinalIgnoreCase)||
            (name.StartsWith("app/addons/",StringComparison.OrdinalIgnoreCase)&&!Fold.Equals(name,"app/addons/library.csaddon")))
@@ -39,7 +40,7 @@ internal static class InstallTree {
             if(name.StartsWith(dir,StringComparison.OrdinalIgnoreCase))return;
         throw new IOException("文件不属于安装组件");
     }
-    static Dictionary<string,string> Read(string dir) {
+    internal static Dictionary<string,string> Read(string dir) {
         var result=new Dictionary<string,string>(Fold);
         var lines=File.ReadAllLines(At(dir,Index));
         if(lines.Length<3||lines[0]!="CineSync/1")throw new IOException("安装清单无效");
@@ -76,7 +77,7 @@ internal static class InstallTree {
             rows.Add(Hash(file)+"\t"+file.Substring(dir.Length+1).Replace('\\','/'));
         File.WriteAllLines(At(dir,Index),rows,new UTF8Encoding(false));
     }
-    static void Recover(string root,string backup) {
+    internal static void Recover(string root,string backup) {
         if(!Directory.Exists(backup))return;
         var journal=At(backup,"plan");
         if(!File.Exists(journal)){
@@ -113,7 +114,7 @@ internal static class InstallTree {
     }
     internal static void Apply(string root,string stage,Action verify,bool repair,bool fresh=false){
         Check(root);Check(stage);
-        using(var guard=new Mutex(false,@"Local\CineSync.FixedInstall")){
+        using(var guard=new Mutex(false,Task)){
             try { if(!guard.WaitOne(0))throw new IOException("另一个安装任务正在运行"); }
             catch(AbandonedMutexException){}
             try {

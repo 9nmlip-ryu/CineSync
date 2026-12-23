@@ -77,9 +77,11 @@ internal sealed class Setup : InstallWindow {
     }
     void Finished(string path) {
         string remark = "";
+        try { Registration.Write(path); Registration.Prune(); }
+        catch (Exception ex) { remark = "\n未能登记到 Windows「已安装的应用」：" + ex.Message; }
         if (shortcut.Checked) {
             try {
-                string link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Product.Contains("-beta.")?"CineSync Lab 141.lnk":"CineSync.lnk");
+                string link = Registration.Link(Product.Contains("-beta."));
                 InstallTree.Check(link);
                 dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                 dynamic item = shell.CreateShortcut(link);
@@ -88,8 +90,8 @@ internal sealed class Setup : InstallWindow {
                     item.IconLocation = item.TargetPath + ",0";
                     item.WorkingDirectory = path;
                     item.Save();
-                } else remark = "\n桌面上已有指向其他位置的同名快捷方式，已保留。";
-            } catch (Exception ex) { remark = "\n未创建快捷方式：" + ex.Message; }
+                } else remark += "\n桌面上已有指向其他位置的同名快捷方式，已保留。";
+            } catch (Exception ex) { remark += "\n未创建快捷方式：" + ex.Message; }
         }
         Show("安装完成", "已安装到 " + path + remark, false, 1000);
         Actions("打开 CineSync", delegate {
