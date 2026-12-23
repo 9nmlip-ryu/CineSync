@@ -986,8 +986,8 @@ ApplicationWindow {
         readonly property var hall:screeningView.item
         function stamp(v){return hall&&typeof hall.stamp==="function"?hall.stamp(v):""}
         visible:shown
-        x:pages.x+8;y:pages.y+pages.height+4
-        width:Math.min(620,pages.width-24);height:56;radius:14
+        x:pages.x+16;y:pages.y+pages.height+4
+        width:Math.min(620,pages.width-32);height:56;radius:14
         color:B.Theme.card;border.color:B.Theme.line
         RowLayout {
             anchors.fill:parent;anchors.leftMargin:8;anchors.rightMargin:8;spacing:10

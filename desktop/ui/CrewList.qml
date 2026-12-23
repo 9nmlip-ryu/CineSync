@@ -36,14 +36,14 @@ Item {
         const tall=Math.floor((h+8)/36)
         if(tall<1||n<1||w<60)return null
         const need=36+name+14,across=k=>Math.max(1,Math.floor((w+14)/k)),down=c=>Math.ceil(n/c)
-        const wide=Math.min(n,across(need)),most=Math.min(n,Math.max(wide,across(84)))
+        const wide=Math.min(n,across(need)),most=Math.min(n,Math.max(wide,across(Math.min(need,90))))
         let c=0
         for(let k=1;k<=wide&&!c;k++)if(down(k)*36-8<=h*(says?1:.6))c=k
         for(let k=1;k<=most&&!c;k++)if(down(k)<=tall)c=k
         c=c||most
         const r=Math.min(tall,down(c)),over=c*r<n
         if(over&&r<2)return null
-        return {columns:c,rows:r,cell:w/c,shown:over?c*r-1:n,over:over}
+        return {columns:c,rows:r,cell:c>1?(w+12)/c:w,shown:over?c*r-1:n,over:over}
     }
     // The usual order, but nobody who is speaking stays behind "还有 N 人".
     readonly property var front:{
@@ -103,17 +103,17 @@ Item {
                 x:-6;y:-3;width:parent.width+12;height:34;radius:10;visible:crew.meters&&face.glow>.01
                 color:Qt.alpha(face.ring,.1);opacity:face.glow*crew.late
             }
-            Portrait {id:face;member:seat.who;talk:crew.talk;order:seat.index;motion:crew.motion;shown:crew.shown}
+            Portrait {id:face;member:seat.who;talk:crew.talk;order:seat.index;motion:crew.motion;shown:crew.shown;marks:!crew.meters;markShade:crew.late}
             Marquee {
                 id:title
-                readonly property real used:(signs.visible?signs.width+5:0)+(remark.visible?remark.width+8:0)
+                readonly property real used:(signs.visible&&crew.meters?signs.width+5:0)+(remark.visible?remark.width+8:0)
                 x:36;height:28;text:crew.label(seat.who)
                 width:Math.max(0,Math.min(Math.ceil(implicitWidth),seat.width-36-(crew.meters?(seat.width<150?used:40):used)))
                 font.pixelSize:13;color:Theme.mix(Theme.ink,face.ring,face.glow)
                 opacity:face.opacity*(crew.named?1:crew.late)
             }
             Icon {
-                id:signs;visible:!!seat.who.mute||!!seat.who.deaf||seat.who.id===crew.talk.session&&!crew.talk.mic
+                id:signs;visible:crew.meters&&face.silent
                 name:seat.who.deaf?"deaf":"mute";tint:crew.meters?Theme.red:Theme.dangerInk;size:crew.meters?16:14
                 anchors.verticalCenter:parent.verticalCenter
                 x:crew.meters?seat.width-18:title.x+title.width+5;opacity:crew.late

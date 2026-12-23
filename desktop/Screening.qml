@@ -137,6 +137,12 @@ Item {
     readonly property bool flipped:saved("hallFlip")
     readonly property bool small:width<665
     readonly property bool still:desk.reduceMotion()
+    // A page that opens because a room was entered shows the room at once. The form
+    // for joining only steps out where somebody has seen it.
+    property bool seen:false
+    readonly property bool moves:seen&&!still
+    onVisibleChanged:if(!visible)seen=false
+    Timer {interval:180;running:roomPage.visible&&!roomPage.seen;onTriggered:roomPage.seen=true}
     readonly property bool canEmbed:Qt.platform.os==="windows"&&!webPlayer.selected
     // Embedding without a room is its own habit. Joining keeps that picture
     // for this session, without changing the choice made for rooms.
@@ -618,12 +624,12 @@ Item {
                 // Without a room the form has this place, in a room the chat.
                 B.SideStep {id:body;Component.onCompleted:to(mainCard.bodyKey,1,false)}
                 readonly property string bodyKey:roomPage.inRoom?"chat":"form"
-                onBodyKeyChanged:body.to(bodyKey,bodyKey==="chat"?1:-1,roomPage.visible&&!roomPage.still&&!roomPage.embedded&&visible)
+                onBodyKeyChanged:body.to(bodyKey,bodyKey==="chat"?1:-1,roomPage.moves&&!roomPage.embedded&&visible)
                 // The card keeps its last width under the picture that covers it.
                 property real kept:width
                 onWidthChanged:if(!roomPage.embedded)kept=width
                 readonly property real bodyWidth:roomPage.embedded&&curtain.opacity<1?kept:width
-                readonly property bool springs:!roomPage.still&&!split.pressed&&!roomPage.embedded&&!roomPage.shell?.viewChanging
+                readonly property bool springs:roomPage.moves&&!split.pressed&&!roomPage.embedded&&!roomPage.shell?.viewChanging
                 B.Spring {id:span;goal:stage.mainWidth;stiff:B.Theme.springSmooth;damp:B.Theme.dampSmooth;enabled:mainCard.springs}
                 B.Spring {id:place;goal:stage.flip?stage.width-stage.mainWidth:0;stiff:B.Theme.springSmooth;damp:B.Theme.dampSmooth;enabled:mainCard.springs}
                 // Joining and creating a room, while no picture covers it.
@@ -737,11 +743,11 @@ Item {
                     slot=next
                     turn.to(String(next),rankOf(targetKey)>=rankOf(old)?1:-1,moving&&!!old)
                 }
-                onTargetKeyChanged:follow(stage.open&&visible&&reveal>0&&!roomPage.still)
+                onTargetKeyChanged:follow(stage.open&&visible&&reveal>0&&roomPage.moves)
                 Component.onCompleted:follow(false)
                 property real reveal:stage.open?1:0
                 Behavior on reveal {
-                    enabled:roomPage.visible&&!roomPage.still&&!split.pressed
+                    enabled:roomPage.moves&&!split.pressed
                     NumberAnimation {duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
                 }
                 visible:stage.open||reveal>0;enabled:stage.open;clip:true

@@ -169,7 +169,7 @@ GridLayout {
                 acceptedButtons:Qt.RightButton;enabled:!!pick.current&&!pick.locked
                 onTapped:point=>actions.popup(server,point.position.x,point.position.y)
             }
-            Menu {
+            ActionMenu {
                 id:actions
                 MenuItem {text:"编辑";onTriggered:voice.editSyncServer(pick.profile,pick.form.shell.nickname,pick.form)}
                 MenuItem {text:"复制地址";onTriggered:voice.server("copy",pick.profile)}

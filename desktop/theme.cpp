@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "avatar_letters.h"
 #include <QColor>
 #include <QRegularExpression>
 #include <cmath>
@@ -136,6 +137,7 @@ QVariantMap Desktop::previewColors(int mode,QString surface,QString accent) cons
     return makePalette(mode,surface.toLower(),accent.toLower(),prefs.value("theme/custom").toString());
 }
 
+QString Desktop::avatarLetter(const QString &name,const QStringList &group)const {return Avatar::letter(name,group);}
 bool Desktop::setInterface(int mode,QString surface,QString accent) {
     if(mode<0||mode>2||!valid(surface)||!valid(accent))return false;
     const bool day=isDay(mode,surface);
