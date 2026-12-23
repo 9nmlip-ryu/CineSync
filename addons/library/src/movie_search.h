@@ -1,10 +1,11 @@
 #pragma once
 #include <QVariant>
 #include <QUrl>
+#include <QSet>
 
 namespace MovieSearch {
 struct Query {
-    QString input, title, year, quality, kind, suggestion;
+    QString input, title, year, quality, kind, suggestion, imdb;
     int season=0,episode=0;
     QStringList aliases;
     QStringList matchedYears,editionTitles;
@@ -15,6 +16,8 @@ struct Query {
     QUrl lookupUrl() const;
     void applyTranslation(const QStringList &translation);
     QStringList terms(bool international) const;
+    bool acceptsYear(const QString &value) const;
+    bool exactRelease(const QVariantMap &parsed,const QSet<QString> &wanted) const;
 };
 Query plan(const QString &input,const QVariantList &publicRecords={});
 // First element is the unambiguous English title. Remaining elements are

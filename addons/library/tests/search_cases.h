@@ -6,6 +6,7 @@
 #include <QPushButton>
 #include <QNetworkReply>
 #include <QSignalSpy>
+#include <QUrlQuery>
 #include <cstring>
 
 static QVariantMap currentWork(QQuickItem *item){
@@ -94,6 +95,120 @@ static int searchTransportTest(){
     CHECK(linked[0].toMap()["original"].toString().isEmpty()&&linked[0].toMap()["lookup"]=="Example Movie");
     return 0;
 }
+class SearchRounds final:public QNetworkAccessManager {
+public:
+    QStringList terms;
+    QString mode;
+    int active=0,peak=0;
+    QNetworkReply *createRequest(Operation,const QNetworkRequest &request,QIODevice*)override{
+        const auto url=request.url();
+        const auto term=QUrlQuery(url).queryItemValue("q",QUrl::FullyDecoded);
+        QStringList rows;
+        if(url.query().contains("query_term=")){
+            const auto value=QUrlQuery(url).queryItemValue("query_term",QUrl::FullyDecoded);
+            terms<<value;
+            QByteArray json=R"({"status":"ok","data":{"movies":[]}})";
+            if(mode=="byId"||mode=="wrongId"||value=="Example Movie 2020"){
+                json=R"({"status":"ok","data":{"movies":[{"title":"Example Movie","year":2020,"imdb_code":"tt1234567","torrents":[{"quality":"1080p","hash":"1111223344556677889900112233445566778899"}]}]}})";
+                if(mode=="wrongId"&&value=="tt1234567")json.replace("tt1234567","tt7654321");
+            }
+            if(mode=="badResponse"&&value=="tt1234567")json="not JSON";
+            return new SearchFixtureReply(request,json,this);
+        }
+        if(url.host()=="fixture.invalid"){
+            terms<<term;
+            if(mode=="year"){
+                if(term=="茶馆 1982")rows<<"The.Teahouse.1974.1080p"<<"The.Teahouse.1974.720p";
+                if(term=="Cha Guan 1982")rows<<"Cha.Guan.1982.1080p"<<"Cha.Guan.1982.720p";
+            }else if(mode=="quality"){
+                if(term.contains("4K"))rows<<"Spider.Man.Brand.New.Day.2026.720p"<<"Spider.Man.Brand.New.Day.2026.1080p";
+                if(term=="蜘蛛侠：崭新之日")rows<<"Spider.Man.Brand.New.Day.2026.2160p"<<"Spider.Man.Brand.New.Day.2026.UHD";
+            }else if(mode=="copies"){
+                rows<<"Spider.Man.Brand.New.Day.2026.1080p"<<"Spider.Man.Brand.New.Day.2026.1080p";
+            }else if(mode=="duplicate"){
+                if(terms.size()<=2)rows<<"Spider.Man.Brand.New.Day.2026.1080p";
+                else if(term=="蜘蛛侠：崭新之日")rows<<"Spider.Man.Brand.New.Day.2026.720p";
+            }
+        }
+        QByteArray data=R"(<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>)";
+        int i=0;
+        for(const auto &title:rows){
+            const auto hash=QCryptographicHash::hash(title.toUtf8()+QByteArray::number(++i),QCryptographicHash::Sha1).toHex();
+            data+="<item><title>"+title.toUtf8()+"</title><torznab:attr name=\"infohash\" value=\""+hash+"\"/></item>";
+        }
+        data+="</channel></rss>";
+        peak=qMax(peak,++active);
+        auto *reply=new SearchFixtureReply(request,data,this);
+        connect(reply,&QNetworkReply::finished,this,[this]{--active;});
+        return reply;
+    }
+};
+
+static int idTest(const QStringList &disabled){
+    QTemporaryDir dir;CHECK(dir.isValid());
+    auto except=disabled;except.removeAll("YTS");
+    QSettings(dir.filePath("native.ini"),QSettings::IniFormat).setValue("search/disabled",except);
+    const QVariantMap record{{"names",QStringList{"模拟影片","Example Movie"}},{"year","2020"},{"providerId","imdb:tt1234567"}};
+    QSettings(dir.filePath("titles.ini"),QSettings::IniFormat).setValue("public",record);
+    const QString query="模拟影片 2020";
+    auto conflict=record;conflict["providerId"]="imdb:tt7654321";
+    CHECK(MovieSearch::plan(query,{record,conflict}).imdb.isEmpty());
+    CHECK(MovieSearch::plan("模拟影片",{record}).imdb.isEmpty());
+    CHECK(MovieSearch::plan("模拟影片 2021",{record}).imdb.isEmpty());
+    auto manual=record;manual["custom"]=true;
+    CHECK(MovieSearch::plan(query,{manual}).imdb.isEmpty());
+    auto fake=std::make_unique<SearchRounds>();auto network=fake.get();
+    Library service(dir.path(),dir.filePath("no-worker"),nullptr,std::move(fake));
+    QSignalSpy ready(&service,&Library::resultsReady);
+    for(QString mode:{"byId","miss","wrongId","badResponse"}){
+        network->mode=mode;network->terms.clear();ready.clear();
+        service.request("lookup",query,0);
+        CHECK(QTest::qWaitFor([&]{return !ready.isEmpty()&&!ready.last()[2].toBool();},2000));
+        const auto rows=ready.last()[0].toList();
+        qInfo()<<"search-id"<<mode<<"requests"<<network->terms.size()<<"results"<<rows.size();
+        CHECK(network->terms.value(0)=="tt1234567"&&network->terms.size()<=8);
+        CHECK(mode=="byId"?network->terms.size()==1:network->terms.contains("Example Movie 2020"));
+        CHECK(rows.size()==1&&rows.first().toMap()["providerId"]=="imdb:tt1234567");
+    }
+    return 0;
+}
+
+static int roundTest(Library &desk,QQuickItem *view){
+    QTemporaryDir dir;CHECK(dir.isValid());
+    QStringList disabled;
+    for(const auto &v:desk.searchSites())disabled<<v.toMap()["name"].toString();
+    QSettings p(dir.filePath("native.ini"),QSettings::IniFormat);
+    p.setValue("search/disabled",disabled);
+    p.setValue("search/translate",false);
+    p.setValue("search/custom",QVariantList{QVariantMap{{"name","fixture"},{"enabled",true},{"kind","rss"},
+        {"category","电影"},{"url","https://fixture.invalid/feed?q={q}"}}});
+    p.sync();
+    auto fake=std::make_unique<SearchRounds>();auto network=fake.get();
+    Library service(dir.path(),dir.filePath("no-worker"),nullptr,std::move(fake));
+    QSignalSpy ready(&service,&Library::resultsReady);
+    for(QString mode:{"year","quality","copies","duplicate","empty"}){
+        network->mode=mode;network->terms.clear();ready.clear();
+        QString query=mode=="year"?"茶馆1982":mode=="quality"?"蜘蛛侠崭新之日 4K":"蜘蛛侠崭新之日";
+        service.request("lookup",query,0);
+        CHECK(QTest::qWaitFor([&]{return !ready.isEmpty()&&!ready.last()[2].toBool();},2000));
+        const auto rows=ready.last()[0].toList();
+        view->setProperty("submittedQuery",query);
+        emit desk.resultsReady(rows,"模拟来源",false);
+        auto count=view->property("matches").toInt();
+        auto n=network->terms.size();
+        qInfo()<<"search-round"<<mode<<"requests"<<n<<"visible"<<count<<"distinct"<<rows.size()<<"peak"<<network->peak;
+        CHECK(n>0&&n<=8&&network->peak<=2&&network->active==0);
+        CHECK(QSet<QString>(network->terms.begin(),network->terms.end()).size()==n);
+        if(mode=="year")CHECK(count==2&&currentWork(view)["year"]=="1982");
+        if(mode=="quality")CHECK(network->terms.contains("蜘蛛侠：崭新之日")&&count==4);
+        if(mode=="copies")CHECK(n<=2&&rows.size()==2);
+        if(mode=="duplicate")CHECK(n>2&&rows.size()==2);
+        if(mode=="empty")CHECK(count==0);
+    }
+    CHECK(idTest(disabled)==0);
+    return 0;
+}
+
 static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root){
     using namespace MovieSearch;
     CHECK(searchTransportTest()==0);
@@ -158,6 +273,7 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
     CHECK(identify(answer,plan("测试电影")).isEmpty());
     library->setProperty("online",true);
     auto view=library->findChild<QQuickItem*>("resourceSearch");CHECK(view);
+    CHECK(roundTest(desk,view)==0);
     auto submit=[&](QString query,QStringList titles){
         QVariantList rows;
         for(const auto &t:titles)rows<<QVariantMap{{"title",t},{"index",rows.size()}};

@@ -82,9 +82,10 @@ void Tracker::store(QVariantMap rule){
     lib->prefs.setValue(prefix+id,rule);lib->prefs.sync();
     if(selected.value("id")==id)selected=rule;
 }
-QVariantMap Tracker::decode(QString name,QString author)const{
+QVariantMap Tracker::decode(QString name,QString author,QString category)const{
     if(!parse.isCallable())return {};
     auto o=engine.newObject();o.setProperty("title",name.left(512));o.setProperty("author",author);
+    if(!category.isEmpty())o.setProperty("category",category);
     auto row=parse.call({o}).toVariant().toMap();
     row.remove("raw");return row;
 }
