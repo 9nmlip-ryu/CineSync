@@ -35,6 +35,7 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QStyleHints>
 #include <QTest>
 #include <QTimer>
 #include <QComboBox>
@@ -701,6 +702,88 @@ static int migrationTest(){
 
 
 
+// The detail card beside the works: its close button, and a second click on the same work.
+static int detailTest(Library &desk,QQuickWindow *win,QQuickItem *library,const QString &root){
+    for(int i=0;i<40;++i)CHECK(writeFile(root+QString("/Film %1 (2001).mkv").arg(QChar('A'+i%26)+QString::number(i)),QByteArray::number(i)));
+    QSignalSpy scans(&desk,&Library::scanned);
+    desk.action("scan");CHECK(scans.wait(10000));
+    CHECK(QMetaObject::invokeMethod(library,"switchPage",Q_ARG(QVariant,QVariant(1))));
+    library->setProperty("sortMode",1);
+    auto item=[&](const QString &name)->QQuickItem*{
+        for(QList<QQuickItem*> stack{library};!stack.isEmpty();){
+            auto v=stack.takeLast();
+            if(v->objectName()==name&&v->isVisible())return v;
+            stack+=v->childItems();
+        }
+        return nullptr;
+    };
+    auto click=[&](QQuickItem *v,Qt::MouseButton button=Qt::LeftButton){
+        // Apart from the click before, or the two make a double click.
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval()+60);
+        QTest::mouseClick(win,button,Qt::NoModifier,v->mapToScene({v->width()/2,qMin(30.,v->height()/2)}).toPoint());QTest::qWait(120);
+    };
+    auto chosen=[&]{return library->property("chosen").toString();};
+    for(bool posters:{true,false}){
+        library->setProperty("posters",posters);
+        win->resize(1240,740);QTest::qWait(250);
+        if(!item("workDetail"))click(item("tile0"));
+        CHECK(item("workDetail")&&!chosen().isEmpty());
+        // The close button.
+        CHECK(item("closeDetail"));click(item("closeDetail"));
+        CHECK(!item("workDetail")&&chosen().isEmpty());
+        // It stays closed when the list changes and through a search.
+        library->setProperty("rows",desk.movies());QTest::qWait(80);CHECK(!item("workDetail"));
+        item("libraryQuery")->setProperty("text","Film B");QTest::qWait(250);
+        CHECK(!item("workDetail")&&library->property("workCount").toInt()<40);
+        item("libraryQuery")->setProperty("text","");QTest::qWait(250);CHECK(!item("workDetail"));
+        // Open one, switch to another, close it with a second click.
+        click(item("tile1"));const auto first=chosen();
+        CHECK(item("workDetail")&&!first.isEmpty());
+        click(item("tile2"));CHECK(item("workDetail")&&chosen()!=first);
+        const auto second=chosen();
+        click(item("tile2"));CHECK(!item("workDetail")&&chosen().isEmpty());
+        // A double click opens and leaves it open. A right click never closes.
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval()+60);
+        const auto at=item("tile2")->mapToScene({40,30}).toPoint();
+        QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,at);QTest::qWait(120);
+        CHECK(chosen()==second);
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval()+60);
+        const auto other=item("tile1")->mapToScene({40,30}).toPoint();
+        QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,other);QTest::qWait(120);
+        CHECK(item("workDetail")&&chosen()==first);
+        click(item("tile2"));CHECK(chosen()==second);
+        // The keyboard does the same.
+        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(460);CHECK(!item("workDetail"));
+        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(120);CHECK(item("workDetail")&&chosen()==second);
+        // Further down, the work stays in sight while the columns change.
+        auto view=item("libraryBar")->property("view").value<QQuickItem*>();CHECK(view);
+        click(item("closeDetail"));
+        QMetaObject::invokeMethod(view,"positionViewAtEnd");QTest::qWait(150);
+        const int last=view->property("count").toInt()-1;
+        const auto inView=[&]{
+            const auto t=item(QString("tile%1").arg(last));if(!t)return false;
+            const auto y=t->mapToItem(view,QPointF()).y();
+            return y>-1&&y+t->height()<view->height()+1;
+        };
+        CHECK(inView());click(item(QString("tile%1").arg(last)));QTest::qWait(150);
+        CHECK(item("workDetail")&&inView());
+        click(item(QString("tile%1").arg(last)));QTest::qWait(150);CHECK(!item("workDetail")&&inView());
+        // The closed card survives the page being rebuilt.
+        QVariant state;CHECK(QMetaObject::invokeMethod(library,"saveView",Q_RETURN_ARG(QVariant,state)));
+        CHECK(QMetaObject::invokeMethod(library,"restoreView",Q_ARG(QVariant,state)));
+        QTest::qWait(150);CHECK(!item("workDetail"));
+        QMetaObject::invokeMethod(view,"positionViewAtBeginning");
+        if(posters&&qEnvironmentVariableIsSet("CINESYNC_FILM_SHOT")){
+            click(item("tile1"));CHECK(win->grabWindow().save(qEnvironmentVariable("CINESYNC_FILM_SHOT")));
+        }
+    }
+    // A narrow window shows the card as a page with a way back instead.
+    win->resize(700,560);QTest::qWait(200);click(item("tile0"));
+    CHECK(item("workDetail")&&!item("closeDetail")&&!item("tile0"));
+    QVariant back;CHECK(QMetaObject::invokeMethod(library,"goBack",Q_RETURN_ARG(QVariant,back))&&back.toBool());
+    QTest::qWait(100);CHECK(!item("workDetail")&&item("tile0"));
+    return 0;
+}
 static int filmSeriesTest(Library &desk,QQuickWindow *win,QQuickItem *library,const QString &root){
     const QStringList files{
         "The.Naked.Gun.From.the.Files.of.Police.Squad.1988.1080p.BluRay.HEVC.x265.5.1.mkv",
@@ -1179,6 +1262,7 @@ int main(int argc, char **argv) {
     win->show();
     auto library = win->findChild<QQuickItem *>("library");
     CHECK(library);
+    if(app.arguments().contains("--detail"))return detailTest(desk,win,library,root);
     if(app.arguments().contains("--films"))return filmSeriesTest(desk,win,library,root);
     if(app.arguments().contains("--movie-search"))return movieSearchTest(desk,library,root);
     if(app.arguments().contains("--public-movie"))return publicMovie(desk,library,app.arguments().value(2,"茶馆1982"));
