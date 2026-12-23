@@ -18,13 +18,11 @@ internal sealed class Uninstall : InstallWindow {
     const string Lose="个人设置、语音身份、聊天记录、观看记录及模组数据将被永久删除，此操作无法撤销。";
     Uninstall(string at,string version,bool beta):base("CineSync  ·  卸载","CineSync"+(version.Length!=0?" v"+version:""),beta?"Windows 64 位测试版":"Windows 64 位正式版",360){
         root=at;calm=note.ForeColor;
-        where.Text="程序位置";where.SetBounds(Side,4,300,24);
-        place.SetBounds(Side,28,Wide,40);place.ForeColor=calm;place.Text=root;
-        plan.SetBounds(Side,72,Wide,46);
-        personal.SetBounds(Side,120,Wide,27);personal.Text="同时删除个人数据和设置";
-        shared.SetBounds(Side+18,148,Wide-18,44);shared.ForeColor=calm;
-        body.Controls.AddRange(new Control[]{where,place,plan,personal,shared});
-        Ready();
+        where.Text="程序位置";
+        place.ForeColor=calm;place.Text=root;
+        personal.Text="同时删除个人数据和设置";
+        shared.ForeColor=calm;
+        Add(where,0,Wide,2);Add(place,0,Wide,12);Add(plan,0,Wide,10);Add(personal,0,Wide,2);Add(shared,18,Wide-18,0);
         // The profile belongs to the account, not to one folder.
         var others=Registration.Others(root);
         if(beta||others.Count!=0){

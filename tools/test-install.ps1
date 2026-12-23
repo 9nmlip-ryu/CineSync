@@ -56,6 +56,10 @@ try{
     }}finally{$archive.Dispose()}
     Set-Content -LiteralPath "$work\Digest.cs" -Encoding ascii -Value ('static class Digest {public const string Value="'+(Get-FileHash "$work\client.zip").Hash+'", Version="1.0.0.0", Product="CineSync v1.0.0", Folder="CineSync-vtest";}')
     Build Setup (@('/target:winexe',$legacy,"/resource:$work\client.zip,client.zip")+$look) @('Setup','InstallWindow','Registration','Occupied','InstallTree',"$work\Digest.cs")
+    # Every page of both windows at 100 to 200 %: nothing covered, nothing cut off.
+    Build PagesUninstall @('/target:exe','/main:WindowTests') @('WindowTests','Uninstall','InstallWindow','Removal','Occupied','Registration','InstallTree')
+    Build PagesSetup @('/target:exe','/main:WindowTests',$legacy,"/resource:$work\client.zip,client.zip") @('WindowTests','Setup','InstallWindow','Registration','Occupied','InstallTree',"$work\Digest.cs")
+    foreach($pages in 'PagesUninstall','PagesSetup'){& "$work\$pages.exe"; if($LASTEXITCODE){throw "$pages failed"}}
     $target="$work\Installed here\CineSync"
     foreach($round in 1,2){
         $run=Start-Process "$work\Setup.exe" -ArgumentList '--extract',('"'+$target+'"') -PassThru -Wait

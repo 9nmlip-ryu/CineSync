@@ -19,21 +19,18 @@ internal sealed class Setup : InstallWindow {
         return Path.Combine(parent,Product.Contains("-beta.")?"CineSync Lab 141":"CineSync");
     }
     Setup() : base(Product + "  ·  安装", Product, Product.Contains("-beta.") ? "Windows 64 位测试版" : "Windows 64 位正式版", 330) {
-        where.Text = "安装位置"; where.SetBounds(Side, 4, 300, 24);
-        folder.SetBounds(Side, 32, Wide-90, 28);
+        where.Text = "安装位置";
         folder.Text = AvailableFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"));
-        browse.SetBounds(Side+Wide-80, 30, 80, 30); browse.Text = "浏览…";
+        browse.SetBounds(S(Side+Wide-80), 0, S(80), S(30)); browse.Text = "浏览…";
         browse.Click += delegate {
             using (var dlg = new FolderBrowserDialog {Description = "选择 CineSync 安装目录"}) {
                 if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = dlg.SelectedPath;
             }
         };
-        shortcut.SetBounds(Side, 72, 400, 27);
         shortcut.Text = "创建桌面快捷方式";
         shortcut.Checked = true;
-        hint.SetBounds(Side, 106, Wide, 48); hint.ForeColor = note.ForeColor;
-        body.Controls.AddRange(new Control[]{where,folder,browse,shortcut,hint});
-        Ready();
+        hint.ForeColor = note.ForeColor;
+        Add(where, 0, Wide, 4); Add(folder, 0, Wide-90, 10, browse); Add(shortcut, 0, Wide, 6); Add(hint, 0, Wide, 0);
         folder.TextChanged += delegate { Describe(); };
         Choose();
     }
