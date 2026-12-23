@@ -145,6 +145,15 @@ Desktop::Desktop(const QString &base):
         opening["_landing"]=result.position;
         opening["_length"]=result.duration;
         if (result.window) {
+            if(!result.replaced.isEmpty()){
+                // The player stores its window on closing. Give an embedded one its own frame
+                // back first, unseen.
+                if(result.replaced.contains(snap.window))freePlayer(true);
+#ifdef Q_OS_WIN
+                extern void closePlayers(const QList<quintptr> &);
+                closing=QtConcurrent::run(closePlayers,result.replaced);
+#endif
+            }
             playingPath=opening["path"].toString();
             watching={result.window,playingPath};
             playbackIdentity.clear();
@@ -185,7 +194,7 @@ Desktop::~Desktop() {
     disconnect(&voice,nullptr,this,nullptr);
     ++*playbackEpoch;
     progress.waitForFinished();manual.waitForFinished();
-    player.waitForFinished();
+    player.waitForFinished();following.waitForFinished();closing.waitForFinished();
 }
 void Desktop::rememberPlayback(bool force){
     auto source=room.historySource();
@@ -237,7 +246,11 @@ void Desktop::trackPosition(){
         if(progressEpoch!=playbackEpoch->load()||progressHistoryEpoch!=historyEpoch)return;
         if(!p.valid){
 
-            if(++failures>=3){watching={};playbackIdentity.clear();playingPath.clear();remember.stop();publish("media.closed");}
+            if(++failures>=3){
+                // Still in the page: it stays there, stopped, until its window closes.
+                if(!holdsPicture(watching.window))watching={};
+                playbackIdentity.clear();playingPath.clear();remember.stop();publish("media.closed");
+            }
             return;
         }
         failures=0;
@@ -384,10 +397,11 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic){
     auto prior=watching;
     ticket=room.online()?room.beginOpen():0;
     notify(QString("正在等待 %1 确认当前文件…").arg(platform::player));
-    player.setFuture(QtConcurrent::run([exe,row,prior,guard=ticket?room.openEpoch():playbackEpoch,stamp=ticket?ticket:playbackEpoch->load()]() mutable {
+    player.setFuture(QtConcurrent::run([exe,row,prior,owner=home,guard=ticket?room.openEpoch():playbackEpoch,stamp=ticket?ticket:playbackEpoch->load()]() mutable {
 
         const auto warning=row["captionWarning"].toString();
 #ifdef Q_OS_WIN
+        row["_owner"]=owner;
         auto result=launchAndVerify(exe,row,prior,guard,stamp);
 #else
         auto result=launchAndVerify(exe,row,prior);

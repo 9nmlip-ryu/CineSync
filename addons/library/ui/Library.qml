@@ -132,6 +132,7 @@ Rectangle {
     }
     Controls.ToolTip {id:missingEntry;text:"该作品已不在影视库中";timeout:2200;anchors.centerIn:parent}
     function choose(id) {
+        if(id)detailClosed=false
         webSelection="";managedEpisode="";chosen=id;seasonId=-1;fileId=work?work.lastId:0
         if(work && query.text) {
             let code=/S\d+E\d+/i.exec(query.text)
@@ -150,6 +151,21 @@ Rectangle {
         })
     }
     function activate(w) {home=false;choose(w.id)}
+    // Closed by hand, the card stays closed, also through a search, until a work is picked.
+    property bool detailClosed:false
+    function closeDetail() {shelf.keepCurrent=!stacked;home=true;choose("");detailClosed=true}
+    // Works move when the card comes or goes. The second half of a double click then
+    // belongs to the first, whatever is under the pointer by now.
+    property double cardMoved:0
+    onWorkChanged:if(!!work!==hadWork){hadWork=!!work;cardMoved=Date.now()}
+    property bool hadWork:false
+    // The work whose details are in sight: picking it again closes them.
+    function toggleDetail(w) {
+        if(Date.now()-cardMoved<Application.styleHints.mouseDoubleClickInterval)return
+        if(work&&w.id===chosen)return closeDetail()
+        shelf.keepCurrent=!work&&!stacked
+        activate(w)
+    }
     function manageWork(w){
         const key=w.id,id=w.files[0].ident
         Qt.callLater(()=>{
@@ -232,7 +248,7 @@ Rectangle {
     property bool backing:false
     readonly property bool canGoBack:(local&&stacked&&!!work)||pageTrail.length>0
     function goBack(){
-        if(local&&stacked&&work){home=true;choose("");return true}
+        if(local&&stacked&&work){closeDetail();return true}
         if(!pageTrail.length)return false
         const trail=pageTrail.slice(),target=trail.pop()
         pageTrail=trail;backing=true;switchPage(target);backing=false
@@ -255,12 +271,12 @@ Rectangle {
     // The host keeps this small, session-only state while the QML tree is idle.
     readonly property bool canReleaseView:!waiting
     function saveView(){
-        return {tab:pageIndex,trail:pageTrail.slice(),query:query.text,home:home,work:chosen,season:seasonId,
+        return {tab:pageIndex,trail:pageTrail.slice(),query:query.text,home:home,closed:detailClosed,work:chosen,season:seasonId,
             file:fileId,episode:managedEpisode,y:shelf.contentY-shelf.originY,results:results,response:response,
             search:resourceSearch.saveSearch()}
     }
     function restoreView(s){
-        query.text=s.query;home=s.home;chosen=s.work;seasonId=s.season;fileId=s.file;managedEpisode=s.episode
+        detailClosed=!!s.closed;query.text=s.query;home=s.home;chosen=s.work;seasonId=s.season;fileId=s.file;managedEpisode=s.episode
         results=s.results;response=s.response
         resourceSearch.restoreSearch(s.search)
         backing=true;switchPage(s.tab);backing=false;pageTrail=s.trail||[]
@@ -333,7 +349,7 @@ Rectangle {
                     function commit(){
                         searchDelay.stop()
                         if(inputMethodComposing||page.committedQuery===text)return
-                        page.home=false
+                        if(!page.detailClosed)page.home=false
                         page.committedQuery=text
                         Qt.callLater(page.selectDefault)
                     }
@@ -343,7 +359,7 @@ Rectangle {
                     onAccepted:{
                         if(inputMethodComposing)return
                         commit()
-                        if(page.found.length)page.choose(page.found[0].id)
+                        if(page.found.length)page.activate(page.found[0])
                     }
                     Label {anchors.fill:parent;text:"搜索作品或网站";color:page.dim;visible:!query.text&&!query.preeditText}
                 }
@@ -421,14 +437,21 @@ Rectangle {
                             onVisibleChanged:{if(!visible){entered=false;appear.stop();arrival=1}else Qt.callLater(reveal)}
                             onCountChanged:if(!entered)Qt.callLater(reveal)
                             onHeightChanged:if(!entered)Qt.callLater(reveal)
-                            onWidthChanged:if(!entered)Qt.callLater(reveal)
+                            // Opening or closing the card changes the columns. Keep the picked work in sight.
+                            property bool keepCurrent:false
+                            onWidthChanged:{
+                                if(!entered)Qt.callLater(reveal)
+                                if(!keepCurrent)return
+                                keepCurrent=false
+                                Qt.callLater(()=>{if(currentIndex>=0){forceLayout();positionViewAtIndex(currentIndex,GridView.Contain)}})
+                            }
                             onMovementStarted:{appear.stop();arrival=1}
                             NumberAnimation{id:appear;target:shelf;property:"arrival";from:0;to:1;duration:B.Theme.motion*2}
                             activeFocusOnTab:true
                             Keys.onPressed:e=>{
                                 const w=page.items[currentIndex];if(!w)return
                                 if(e.key===Qt.Key_Menu||(e.key===Qt.Key_F10&&(e.modifiers&Qt.ShiftModifier)))page.manageWork(w)
-                                else if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return)page.activate(w)
+                                else if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return)page.toggleDetail(w)
                                 else return
                                 e.accepted=true
                             }
@@ -477,8 +500,10 @@ Rectangle {
                                         onClicked:m=>{
                                             shelf.currentIndex=tile.index;shelf.forceActiveFocus()
                                             if(m.button===Qt.RightButton)page.manageWork(tile.modelData)
-                                            else page.activate(tile.modelData)
+                                            else page.toggleDetail(tile.modelData)
                                         }
+                                        // Between two works nothing moves: here the second click must not close the card.
+                                        onDoubleClicked:{}
                                     }
                                 }
                             }
@@ -531,7 +556,13 @@ Rectangle {
                 radius:14;color:page.panel;border.color:page.line;clip:true
                 Btn {
                     z:2;visible:page.stacked;label:"‹ 全部作品";x:10;y:10;implicitHeight:28
-                    onGo:{page.home=true;page.choose("")}
+                    onGo:page.closeDetail()
+                }
+                Btn {
+                    objectName:"closeDetail"
+                    z:6;visible:!page.stacked;label:"×";anchors.right:parent.right;anchors.rightMargin:10;y:10
+                    width:28;implicitHeight:28;Accessible.name:"关闭影片详情"
+                    onGo:page.closeDetail()
                 }
                 // Rounds the hero picture's corners: Rectangle.clip only clips to the square bounds.
                 Canvas {
@@ -607,7 +638,7 @@ Rectangle {
                                 visible:!!page.work&&page.work.seasons.length===1
                                 anchors.verticalCenter:parent.verticalCenter
                                 width:Math.max(0,parent.width-(seasonTools.visible?seasonTools.width+18:0))
-                                text:visible?page.seasonLabel(page.work.seasons[0]):"";color:page.dim
+                                text:visible&&page.work?page.seasonLabel(page.work.seasons[0]):"";color:page.dim
                             }
                             ListView {
                                 visible:!!page.work&&page.work.seasons.length>1

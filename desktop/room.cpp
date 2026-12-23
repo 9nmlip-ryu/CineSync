@@ -110,7 +110,7 @@ QVariantMap Room::info() const {
     const auto marker=online()&&!viaMumble?link.section('#',1).right(4):QString{};
     return {{"inviteMark",marker},{"health",details},{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
         {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
-        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},{"attempt",qBound(1,attempts+1,attemptLimit())},{"attemptLimit",attemptLimit()},
+        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},{"rejoining",rejoining()},{"attempt",qBound(1,attempts+1,attemptLimit())},{"attemptLimit",attemptLimit()},
         {"manualHold",manualHold},{"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
         {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumbleChannel",viaMumble?joinedChannel:-1},{"mediaPath",historySource()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
@@ -273,7 +273,7 @@ void Room::lost() {
     emit event("房间连接中断");
     ++reconnects;clockSynced=false;clockSamples.clear();peerState.clear();
     disconnectClient();
-    invalidate();
+    invalidate(true);
     members.clear(); leader.clear();
     if (link.isEmpty()) return;
     if(++attempts>=attemptLimit())return stop(originUrl.isEmpty()?"邀请中的地址均不可达，请确认房间或网络":"无法连接网页房间，请检查同步服务器或使用直连");
@@ -292,7 +292,7 @@ void Room::stop(const QString &why) {
     while(!companions.isEmpty()){auto bot=companions.takeLast();bot->leave();bot->deleteLater();}
     relay->stop();
     uid=roomId();token=roomId();
-    invalidate();
+    invalidate();heldPlayer=0;choosing=false;
     chatFile.clear();chatCapable=chatService=false;chatKnocks.clear();recentEffects.clear();nextEmoji.clear();
     members.clear(); chat.clear(); leader.clear(); routes.clear();
     playOwner.clear();playClock=0;
@@ -371,7 +371,7 @@ void Room::process(const QJsonObject &o) {
                 outbox.dropPlayback();resetFeatures();
                 remote={};pending={};runId.clear();lastOwn=0;lastBeat=-100000;
                 clearProbe();ownId.clear();remoteId.clear();hint={};work={};matches.clear();
-            }else invalidate();
+            }else invalidate(entering&&joinedBefore);
             leader=o["leader"].toString();
             notice=leader==uid?"你是房间主控":"已加入观影房间";
         }

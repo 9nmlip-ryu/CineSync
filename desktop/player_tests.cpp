@@ -86,10 +86,9 @@ struct Player {
     int status=1;
     int volume=64;
     qint64 position=5000;
-    int changes=0,closes=0;
+    int changes=0;
     static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM op,LPARAM arg){
         auto *p=reinterpret_cast<Player*>(GetWindowLongPtrW(h,GWLP_USERDATA));
-        if(p&&msg==WM_CLOSE){++p->closes;return 0;}
         if(!p||msg!=WM_USER)return DefWindowProcW(h,msg,op,arg);
         switch(op){
         case 0x6020:{
@@ -133,6 +132,13 @@ bool playerTest(){
     prior.moving=false;
     if(selectPlayer({first,second},0).window||selectPlayer({first,second},second.window).window!=second.window||
        selectPlayer({first},0).window!=first.window||selectPlayer({},first.window).window)return false;
+    // A stopped player names its last film but cannot be followed.
+    const auto read=[&](const PotTarget &p){return exchangePlayer(p,{},generation,1);};
+    a.status=-1;
+    const auto live=followable({first,second},read);
+    if(live.size()!=1||live[0].window!=second.window||selectPlayer(live,first.window).window!=second.window)return false;
+    a.status=1;
+    if(followable({first,second},read).size()!=2)return false;
     if(qAbs(filteredPosition(5.,5.1)-5.008)>1e-6||filteredPosition(5.,6.)!=6.)return false;
     auto play=exchangePlayer(first,{true,true,90.25},generation,1);
     if(!potControlHint(first.window,prior,25))return false;
@@ -191,11 +197,8 @@ bool playerTest(){
     if(state.localVolume!=64||exchangePlayer(first,{false,false,0,21},generation,1).localVolume!=21||
        a.changes!=edits||b.volume!=64||a.position!=42000)return false;
     if(exchangePlayer({second.window,first.path},{false,false,0,10},generation,1).valid||b.volume!=64)return false;
-    if(closeReplacedPlayer(first,{})||closeReplacedPlayer(first,first)||
-       closeReplacedPlayer(first,{second.window,first.path})||a.closes||b.closes)return false;
-    if(!closeReplacedPlayer(first,second)||a.closes!=1||b.closes)return false;
+    // Which windows a new film closes: player_embed_tests.cpp.
     a.file="C:/测试/第三集.mkv";
-    if(closeReplacedPlayer(first,second)||a.closes!=1||b.closes)return false;
     int count=a.changes;
     if(exchangePlayer(first,{true,true,50},generation,1).valid||a.changes!=count)return false;
     ++*generation;

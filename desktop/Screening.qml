@@ -42,10 +42,10 @@ Item {
     readonly property string current:!inRoom?(embedded&&panel==="talk"?"connect":""):
         managing?"connect":embedded?(panel==="talk"?"chat":panel):
         saved("hallMembersFold")?"":plainTab
-    onInRoomChanged:{
-        managing=false
-        if(!inRoom)carried=saved("embedIdle")
-    }
+    onInRoomChanged:managing=false
+    // A dropped connection keeps the seat, and with it the picture, while it is restored.
+    readonly property bool seated:!!info.online||!!info.rejoining
+    onSeatedChanged:if(!seated)carried=saved("embedIdle")
     function setPanel(key){panel=key;desk.navigation("embedPanel",key)}
     function canPick(key){return inRoom||key==="connect"}
     function showConnection(){
@@ -149,10 +149,10 @@ Item {
     property bool carried:desk.setting("embedIdle")
     // The form for joining and creating is in sight.
     readonly property bool showsForm:!inRoom&&(embedded?current==="connect":stage.mainWidth>0)
-    readonly property bool embedded:canEmbed&&(inRoom?saved("embedPlayer")||carried:saved("embedIdle"))
+    readonly property bool embedded:canEmbed&&(seated?saved("embedPlayer")||carried:saved("embedIdle"))
     function toggleEmbed(){
         const on=!embedded
-        if(!inRoom){carried=on;desk.preference("embedIdle",on);return}
+        if(!seated){carried=on;desk.preference("embedIdle",on);return}
         desk.preference("embedPlayer",on)
         carried=false
     }
