@@ -204,7 +204,11 @@ public:
     QString localPath()const{return target.path;}
     Epoch openEpoch()const{return epoch;}
     // The player whose film just stopped or changed. Its window may stay in the page meanwhile.
-    quintptr lostPlayer()const{return ready||browser||simulated?0:heldPlayer;}
+    // Not when the player has to be picked by hand: the page offers that in its place.
+    quintptr lostPlayer()const{return awaitsPlayer()?heldPlayer:0;}
+    bool awaitsPlayer()const{return discoverPlayers&&!ready&&!browser&&!simulated&&!choosing;}
+    // Dropped out of a room, on the way back in.
+    bool rejoining()const{return joinedBefore&&connected()&&!online();}
     bool changingMedia()const{return opening;}
     quint64 mediaGeneration()const{return epoch->load();}
     bool correct=true,bufferWait=true;
@@ -421,9 +425,10 @@ private:
     bool opening=false,identifying=false;
     qint64 lastScan=-1500,lastCorrection=-3000;
     quintptr previousPlayer=0,heldPlayer=0;
+    bool choosing=false;
     void discover();
     void ingest(Transport st,bool applied);
     void push(double pos,bool playing,const QString &reason);
     void updateMatches(bool allowAuto);
-    void invalidate();
+    void invalidate(bool rejoin=false);
 };

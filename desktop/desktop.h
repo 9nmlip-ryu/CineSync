@@ -193,11 +193,14 @@ private:
     } snap;
     quintptr lastEmbedTarget=0;
     // Without a room the picture is the player this app opened itself.
-    // An embedded player stays when its film ends or changes, until its window closes.
+    // An embedded player stays until its window closes: when its film ends or changes, when
+    // the room gets another film, connects again, or is only just being joined.
     PotTarget embedTarget()const{
-        if(!room.online())return watching;
+        if(!room.online())return room.rejoining()&&holdsPicture(room.lostPlayer())?PotTarget{snap.window,{}}:watching;
         const auto now=room.activePlayer();
-        return !now.window&&holdsPicture(room.lostPlayer())?PotTarget{snap.window,{}}:now;
+        if(now.window)return now;
+        if(holdsPicture(room.lostPlayer()))return {snap.window,{}};
+        return room.awaitsPlayer()&&!room.changingMedia()&&holdsPicture(watching.window)?watching:now;
     }
     bool holdsPicture(quintptr window)const{return window&&snap.window==window;}
     QTimer *snapTimer=nullptr;

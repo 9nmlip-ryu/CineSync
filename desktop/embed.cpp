@@ -377,7 +377,7 @@ void Desktop::freePlayer(bool closing) {
     snap.surface=0;snap.originalSurface={};snap.sizingSurface={};
     snap.clip={};snap.chrome={};snap.originalRegion.clear();
     // A film that had stopped was only kept for its place in the page.
-    if(!room.online()&&watching.window&&watching.window==snap.window&&!remember.isActive()&&opening.isEmpty())watching={};
+    if(watching.window&&watching.window==snap.window&&!remember.isActive()&&opening.isEmpty())watching={};
     snap.window=0;snap.pid=0;snap.placement.clear();snap.placed={};snap.full=false;snap.shown=false;
 }
 

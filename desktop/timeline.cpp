@@ -184,7 +184,10 @@ void Room::discover(){
             auto ticket=beginOpen(p.window);
             opened(ticket,{{"path",p.path},{"title",QFileInfo(p.path).completeBaseName()}},p.window,false);
             emit event("已自动接管 PotPlayer 本地片源");
-        }else if(players.size()>1&&notice!="有多个播放器，请手动选择")dialogMessage("有多个播放器，请手动选择");
+        }else if(players.size()>1){
+            choosing=true;
+            if(notice!="有多个播放器，请手动选择")dialogMessage("有多个播放器，请手动选择");
+        }
     });
     // A stopped player still names its last film but answers no poll. Bound, it would be
     // lost again at once, then found again: an endless loop, seen as the picture leaving
@@ -193,14 +196,16 @@ void Room::discover(){
         return followable(openPlayers(),[&](const PotTarget &p){return exchangePlayer(p,{},epoch,stamp);});
     }));
 }
-void Room::invalidate() {
+void Room::invalidate(bool rejoin) {
+    // Whatever changed in the room, the player's window may stay in the page.
+    const auto keep=browser||simulated?0:ready?target.window:heldPlayer;
 #ifdef Q_OS_WIN
     controlProbe.stop();
 #endif
     clearProbe();
     pendingVolume=-1;
     if(ready)emit closingMedia();
-    previousPlayer=heldPlayer=0;opening=false;manualHold=false;missingSamples=0;
+    heldPlayer=keep;previousPlayer=rejoin?keep:0;opening=false;manualHold=false;missingSamples=0;
     stopLoopback(this);page={};
     browser=false;
     ++*epoch;
@@ -218,7 +223,7 @@ void Room::invalidate() {
     emit timeChanged();
 }
 quint64 Room::beginOpen(quintptr keep) {
-    heldPlayer=keep;
+    heldPlayer=keep;choosing=false;
     pendingVolume=-1;
     if(ready)emit closingMedia();
     if(leading())clearProbe();

@@ -248,7 +248,7 @@ void Desktop::trackPosition(){
 
             if(++failures>=3){
                 // Still in the page: it stays there, stopped, until its window closes.
-                if(room.online()||!holdsPicture(watching.window))watching={};
+                if(!holdsPicture(watching.window))watching={};
                 playbackIdentity.clear();playingPath.clear();remember.stop();publish("media.closed");
             }
             return;

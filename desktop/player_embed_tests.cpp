@@ -4,6 +4,7 @@
 #include "desktop.h"
 #include <QApplication>
 #include <QDir>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <memory>
@@ -151,6 +152,38 @@ struct SoloChecks {
             REQUIRE(QTest::qWaitFor([&]{return !desk.watching.window&&!desk.embedding()["available"].toBool();},3000));
             desk.releasePlayer();
             qInfo()<<"the same without a room OK";
+        }
+        // As a guest: the connection drops and comes back, then the room gets another film.
+        {
+            Room lead;lead.discoverPlayers=false;lead.host("主控","127.0.0.1",0);
+            REQUIRE(QTest::qWaitFor([&]{return lead.online();},3000));
+            Player player(films[0]);
+            desk.watching=player.target();desk.remember.start(5000);show();
+            REQUIRE(QTest::qWaitFor([&]{return shown();},3000));
+            desk.room.discoverPlayers=true;desk.room.join("客人",lead.invitation());
+            const auto bound=[&]{return desk.room.online()&&desk.room.activePlayer().window==player.target().window;};
+            REQUIRE(QTest::qWaitFor(bound,6000));
+            REQUIRE(shown()&&player.stripped==1&&!player.framed);
+            // From here on only the room holds the player.
+            desk.remember.stop();desk.watching={};
+            const auto links=desk.room.findChildren<QTcpSocket*>();REQUIRE(!links.isEmpty());
+            for(auto link:links)link->abort();
+            REQUIRE(QTest::qWaitFor([&]{return desk.room.rejoining();},1000));
+            QTest::qWait(700);REQUIRE(desk.room.rejoining()&&shown());
+            REQUIRE(QTest::qWaitFor(bound,9000));
+            QTest::qWait(300);
+            REQUIRE(shown()&&player.stripped==1&&!player.framed);
+            const auto before=desk.room.mediaGeneration();
+            lead.opened(lead.beginOpen(),manualMedia(films[1]),1,true);
+            REQUIRE(QTest::qWaitFor([&]{return desk.room.mediaGeneration()!=before;},3000));
+            REQUIRE(QTest::qWaitFor(bound,6000));
+            QTest::qWait(300);
+            REQUIRE(shown()&&player.stripped==1&&!player.framed);
+            // Leaving for good gives back a player this app did not open.
+            desk.room.discoverPlayers=false;desk.room.leave();
+            REQUIRE(QTest::qWaitFor([&]{return player.hasFrame();},2000));
+            desk.releasePlayer();
+            qInfo()<<"joining, a dropped connection and a new film in the room OK";
         }
         // Which windows make way for a new film.
         {
