@@ -195,6 +195,9 @@ struct Library::SearchBatch {
     QMap<QString,QSet<QString>> seen,sent;
     QMap<QString,QString> errors;
     QString lookupStatus;
+    QMap<QString,int> inFlight;
+    QMap<QString,QSet<QString>> hits;
+    bool expanding=false;
 };
 
 QVariantList Library::resolveSearchTitles(const QVariantList &titles,const QString &query)const{
@@ -206,6 +209,9 @@ void Library::findResources(const QString &text){
     if(!installed("search")||text.trimmed().isEmpty())return;
     cancelSearch();
     sourceRows.clear();sources.clear();notices.clear();
+    if(text.contains(QRegularExpression(R"((?:[a-zA-Z]:[\\/]|\\\\|://|^/|[\r\n]))"))){
+        emit resultsReady({},"请只输入片名，不要粘贴文件路径或链接",false);return;
+    }
     lastSearch=text.trimmed().left(80);
     searchBatch=std::make_shared<SearchBatch>();
     auto &batch=*searchBatch;
@@ -260,7 +266,7 @@ void Library::findResources(const QString &text){
     emit railActivityChanged();
 }
 
-void Library::sendTerms(bool translated){
+void Library::sendTerms(bool translated,QString only){
     auto &batch=*searchBatch;
     const auto serial=generation;
     for(const auto &entry:std::as_const(batch.sites)){
@@ -269,19 +275,24 @@ void Library::sendTerms(bool translated){
         const bool global=kind=="rss"||kind=="bay"||kind=="yts"||kind=="nyaa";
         if(translated&&!global)continue;
         const auto provider=site["name"].toString();
+        if(!only.isEmpty()&&only!=provider)continue;
         auto &sent=batch.sent[provider];
+        if(!translated&&batch.hits.value(provider).size()>=2)continue;
         auto terms=batch.query.terms(global);
         if(!global||batch.query.episodic||batch.query.english().isEmpty()){
             const auto &other=global?batch.international:batch.local;
             for(const auto &s:other)if(!terms.contains(s,Qt::CaseInsensitive))terms<<s;
         }
         for(const auto &term:std::as_const(terms)){
-            // Keep one slot for a translation arriving after the first results.
-            const int limit=batch.query.editionTitles.size()>1?4:global&&!batch.lookupStatus.isEmpty()?2:3;
-            if(sent.size()>=limit)break;
+            // Per-site budget. A slow provider must not block the others.
+            const int limit=batch.query.editionTitles.size()>1?4:8;
+            const int capacity=global&&batch.lookupStatus=="正在匹配英文名"?1:2;
+            if(sent.size()>=limit||batch.inFlight.value(provider)>=capacity)break;
+            if(!batch.query.suggestion.isEmpty()&&!sent.isEmpty()&&batch.inFlight.value(provider)>0)break;
             const auto key=term.simplified().toCaseFolded();
             if(sent.contains(key))continue;
-            sent.insert(key);
+            if(sent.size()>=2||(!sent.isEmpty()&&!batch.query.suggestion.isEmpty()))batch.expanding=true;
+            sent.insert(key);++batch.inFlight[provider];
             const auto encoded=QUrl::toPercentEncoding(term,{},".");
             const auto url=QUrl::fromEncoded(site["url"].toString().replace("{q}",encoded).toUtf8(),QUrl::StrictMode);
             ++awaiting;
@@ -290,8 +301,20 @@ void Library::sendTerms(bool translated){
                 auto &batch=*searchBatch;
                 auto items=error.isEmpty()?parseSearch(data,site,error):QVariantList{};
                 if(!error.isEmpty())batch.errors.insert(provider,error);
+                --batch.inFlight[provider];
                 batch.seen[provider];
                 mergeResults(items);
+                auto &hits=batch.hits[provider];
+                for(const auto &v:std::as_const(items)){
+                    if(hits.size()>=2)break;
+                    const auto name=v.toMap().value("title").toString();
+                    const auto key=Titles::key(name);
+                    for(const auto &alias:std::as_const(batch.query.aliases)){
+                        const auto token=Titles::key(alias);
+                        if(token.size()>=2&&key.contains(token)){hits.insert(key);break;}
+                    }
+                }
+                if(error.isEmpty()&&!batch.inFlight.value(provider))sendTerms(false,provider);
                 finishSearchRequest();
             });
             request->setProperty("resourceSearch",true);
@@ -342,6 +365,9 @@ void Library::publishSearch(){
     const auto &batch=*searchBatch;
     notices.clear();
     const auto english=batch.query.english();
+    if(batch.expanding&&awaiting)notices<<"正在尝试其他片名";
+    if(!batch.query.suggestion.isEmpty())notices<<"可能是 "+batch.query.suggestion;
+    if(!awaiting&&sources.isEmpty())notices<<(batch.errors.size()==batch.sites.size()?"站点请求失败":"未找到相关资源");
     if(!batch.lookupStatus.isEmpty())notices<<batch.lookupStatus;
     else if(!english.isEmpty()&&Titles::key(english)!=Titles::key(batch.query.title))notices<<"英文名 "+english;
     for(auto it=batch.seen.cbegin();it!=batch.seen.cend();++it){

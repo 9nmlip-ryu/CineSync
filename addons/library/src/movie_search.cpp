@@ -55,6 +55,11 @@ Query plan(const QString &input,const QVariantList &publicRecords){
     static const QRegularExpression numbered(R"(\s+(\d{2,3})$)");
     while(!q.title.isEmpty()){
         if(!Titles::filmNames(q.title,q.year).isEmpty())break;
+        static const QRegularExpression type(R"(\s+(动画|動畫|动漫|動漫|电影|電影|电视剧|電視劇)$)");
+        auto t=type.match(q.title);
+        if(t.hasMatch()&&t.capturedStart()>0&&q.kind.isEmpty()){
+            q.kind=Titles::convert(t.captured(1));q.title.truncate(t.capturedStart());continue;
+        }
         auto m=suffix.match(q.title);
         if(m.hasMatch()&&m.capturedStart()>0){
             const auto term=m.captured(1);
@@ -104,6 +109,11 @@ Query plan(const QString &input,const QVariantList &publicRecords){
             labels.append(names);append(years,year);
         }
         if(originals.size()==1){q.aliases=labels;q.matchedYears=years;}
+    }
+    if(q.aliases.isEmpty()&&!q.episodic&&q.editionTitles.isEmpty()){
+        q.aliases=Titles::suggestion(q.title);
+        for(const auto &label:std::as_const(q.aliases))
+            if(han(label)){q.suggestion=label;break;}
     }
     append(q.aliases,q.title);
     return q;
@@ -159,7 +169,17 @@ QStringList Query::terms(bool international)const{
     if(!year.isEmpty()&&en.isEmpty())append(out,title);
     if(!quality.isEmpty())append(out,title+suffix);
     if(!en.isEmpty()&&!year.isEmpty())append(out,en);
-    return out.mid(0,3);
+    if(!kind.isEmpty())append(out,title+suffix);
+    static const QRegularExpression sep(R"([\s:：·・\-–—]+)");
+    for(const auto &label:aliases){
+        if(!han(label)||label.size()<4)continue;
+        const auto parts=Titles::convert(label).split(sep,Qt::SkipEmptyParts);
+        if(parts.size()!=2||parts.first().size()<2||parts.last().size()<2)continue;
+        for(const auto &join:QStringList{"："," ",":","","-"})append(out,parts.join(join)+suffix);
+        break;
+    }
+    if(!en.isEmpty())append(out,QString(en).replace(sep," ")+suffix);
+    return out.mid(0,8);
 }
 
 QVariantList rank(const Query &q,const QVariantList &entries,const QVariantList &references){
@@ -246,6 +266,12 @@ QVariantList rank(const Query &q,const QVariantList &entries,const QVariantList 
         if(q.editionTitles.size()==1){
             if(match["canonical"].toString()!=q.editionTitles.first())score=0;
         }else if(!q.year.isEmpty()&&!row["year"].toString().isEmpty()&&row["year"].toString()!=q.year)score=0;
+        if(score&&!q.kind.isEmpty()){
+            const auto kind=Titles::convert(row["category"].toString());
+            const bool anime=q.kind=="动画"||q.kind=="动漫";
+            if(kind==q.kind||(anime&&(kind=="动漫"||kind=="动画"||match["animated"].toBool())))score+=180;
+        }
+        if(score&&!q.suggestion.isEmpty()&&Titles::key(row["title"].toString())!=Titles::key(q.title))score=qMin(score,430);
         if(score&&match["edition"]=="版本待确认")score=qMin(score,300);
         match["caption"]=Titles::caption(match["display"].toString(),match["original"].toString());
         match["score"]=score;

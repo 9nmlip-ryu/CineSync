@@ -72,6 +72,25 @@ function parse(filename,parent,ancestor,title,ep,filmYear) {
     return {title:work||name,numberedFilm:numbered,show:show,season:season,number:n,kind:kind,
             ep:show?"S"+pad(season)+"E"+pad(n):""}
 }
+// Keep the objects for untouched works. A playback or chapter update
+// invalidates only the group containing the changed stable row ID.
+function refresh(rows,aliases,cache) {
+    var signatures=new Map(),changed=[],result=[],keep=new Set()
+    for(let r of rows){
+        if(!r.groupId||!r._revision){cache.clear();return group(rows,aliases)}
+        signatures.set(r.groupId,(signatures.get(r.groupId)||"")+r.ident+":"+r._revision+";")
+    }
+    signatures.forEach(function(stamp,id){
+        var old=cache.get(id)
+        if(old&&old.stamp===stamp){keep.add(id);result.push(old.work)}
+    })
+    for(let r of rows)if(!keep.has(r.groupId))changed.push(r)
+    for(let w of group(changed,aliases)){
+        cache.set(w.id,{stamp:signatures.get(w.id),work:w});result.push(w)
+    }
+    cache.forEach(function(value,id){if(!signatures.has(id))cache.delete(id)})
+    return result.sort(function(a,b){return a.title.localeCompare(b.title)})
+}
 function group(rows,aliases) {
     var lookup={}, byKey={}, works=[]
     for (var a=0;a<aliases.length;a++) {
@@ -150,7 +169,10 @@ function group(rows,aliases) {
 }
 function filter(works,query,provider) {
     if(!query.trim())return works
-    if(provider&&provider.matchesTitle)return works.filter(w=>provider.matchesTitle(w.search,query,w.names))
+    if(provider&&provider.matchesTitle){
+        const compact=key(query)
+        return works.filter(w=>(compact&&w.search.indexOf(compact)>=0)||provider.matchesTitle(w.search,query,w.names))
+    }
     var tokens=String(query).toLowerCase().trim().split(/\s+/).map(key)
     return works.filter(function(w){return tokens.every(function(t){return w.search.indexOf(t)>=0})})
 }

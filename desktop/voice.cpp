@@ -188,7 +188,7 @@ QVariantMap Voice::info()const{
         const auto c=metadata.value(id);
         rooms<<QVariantMap{{"id",id},{"name",it.value()},{"parent",parents.value(id,-1)},{"order",c.order},{"max",c.capacity},
             {"count",counts.value(id)},{"temporary",c.temporary},{"restricted",c.restricted},{"allowed",c.allowed},
-            {"pinned",c.pinned},{"linked",!c.links.isEmpty()},{"listeners",listeners.value(id)},{"listening",me.listening.contains(id)},
+            {"hidden",c.hidden},{"pinned",c.pinned},{"linked",!c.links.isEmpty()},{"listeners",listeners.value(id)},{"listening",me.listening.contains(id)},
             {"factor",qRound(100*me.factors.value(id,1))},{"permissions",permissions.value(id)}};
     }
     for(auto it=users.cbegin();it!=users.cend();++it){
@@ -804,6 +804,8 @@ void Voice::dispatch(int type,const QByteArray &data){
         }
         case 6:channelActivity.removeIf([id](const QVariant &v){return v.toMap()["channel"].toInt()==id;});
             if(online()&&current()==id)emit feedChanged();
+            if(online()&&!previewing&&!endpoint.isEmpty())
+                config.remove("hiddenChannels/"+endpoint+"/"+QString::number(id));
             channels.remove(id);sortedChannels.clear();parents.remove(id);metadata.remove(id);permissions.remove(id);
             if(confirmedId==id)confirmedId=-1;
             for(auto &u:users){u.listening.remove(id);u.factors.remove(id);}

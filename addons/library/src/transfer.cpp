@@ -559,7 +559,7 @@ int downloadRule(const QListWidget *list){
     }
     return all?1:mainOnly?2:0;
 }
-bool Library::hasDownloadSpace(int id,qint64 total)const{
+bool Library::hasDownloadSpace(int id,qint64 total,bool sameSelection)const{
     if(total<=0)return true; // metadata is still pending
     const auto current=tasks.value(id);
     QStorageInfo disk(current["path"].toString());
@@ -575,7 +575,8 @@ bool Library::hasDownloadSpace(int id,qint64 total)const{
         if(remaining>free)return false;
         free-=remaining;
     }
-    const auto written=qBound<qint64>(0,current["received"].toInteger(),total);
+    // A different selection must not spend the bytes of the old one.
+    const auto written=sameSelection?qBound<qint64>(0,current["received"].toInteger(),total):0;
     return total-written<=free;
 }
 void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
@@ -593,10 +594,12 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
             if(part<0||part>std::numeric_limits<qint64>::max()-total){total=-1;break;}
             total+=part;
         }
-        if(total<0||!hasDownloadSpace(id,total)){
+        const bool same=chosen==tasks.value(id)["selected"].toArray();
+        if(total<0||!hasDownloadSpace(id,total,same)){
             process->setProperty("spaceBlocked",true);
             stopJob(id);notify("下载已暂停，请检查目标盘可用空间及预留容量后继续");return false;
         }
+        if(!same)tasks[id]["received"]=0;
         process->setProperty("spaceBudget",total);
         tasks[id]["selected"]=chosen;saveJob(id);
         process->write(line({{"selected",chosen}}));return true;
@@ -679,7 +682,8 @@ void Library::readJob(int id) {
         if (m.contains("files")) {
             auto data=m["files"].toArray().toVariantList();
             QTimer::singleShot(0,p,[this,id,data,p]{chooseFiles(id,data,p);});
-        } else if (m.contains("error")) j["state"]="错误 · "+m["error"].toString();
+        } else if(m["spaceBlocked"].toBool())p->setProperty("spaceBlocked",true);
+        else if (m.contains("error")) j["state"]="错误 · "+m["error"].toString();
         else if(m["verified"].toBool()){j["complete"]=true;j["verify"]=false;completeDownload(id);saveJob(id);applyLimits();}
         else if (m.contains("stopped")){
             p->setProperty("checkpoint",m["stopped"].toBool());
@@ -859,6 +863,8 @@ void Library::launchJob(int id){
     j["mapping"]=0;
     for(const auto key:{"metadataWait","retries","peers","seeds","trackers","idleSeconds","routes","candidates","trackerReplies","trackerErrors","metadataErrors"})
         j[key]=0;
+    const bool wasComplete=j["complete"].toBool()&&!j["sourceMissing"].toBool()
+        &&!j["selected"].toArray().isEmpty()&&!j["manualFiles"].toBool();
     j["complete"]=false;
     saveJob(id);
     auto p=new QProcess(this);
@@ -914,12 +920,15 @@ void Library::launchJob(int id){
     connect(p,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError err){
         if (err==QProcess::FailedToStart) finish(1);
     });
-    if(!j["complete"].toBool()&&j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger())){
+    const bool shortOnSpace=j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger());
+    if(shortOnSpace&&!wasComplete){
         p->setProperty("spaceBlocked",true);
         p->setProperty("stopping",true);
         finish(0);return;
     }
     auto config=j;
+    // Force a real check while forbidding writes of missing pieces.
+    if(shortOnSpace){config["checkOnly"]=true;config["verify"]=true;}
     // Older queues may have serialized missing optional fields as JSON null.
     // Let the worker use its own defaults for these fields on resume.
     for(const auto &key:config.keys())if(config.value(key).isNull())config.remove(key);

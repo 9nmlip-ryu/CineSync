@@ -64,7 +64,7 @@ int main(int argc,char **argv){
     manager.bootstrap(&shell,QDir(args[2]).absolutePath()+"/app/addons");
     qml.load(QUrl("qrc:/Main.qml"));CHECK(!qml.rootObjects().isEmpty());
     auto win=qobject_cast<QQuickWindow*>(qml.rootObjects().first());CHECK(win);
-    win->show();manager.attach(win,nullptr);QTest::qWait(120);
+    win->resize(1540,900);win->show();manager.attach(win,nullptr);QTest::qWait(120);
     CHECK(shell.installed("voice")&&shell.installed("sync")&&!shell.voice.online());
     auto plugin=shell.workspace();
     QSettings state(home+"/addon-host.ini",QSettings::IniFormat);
@@ -78,7 +78,11 @@ int main(int argc,char **argv){
     }else{
         if(!plugin)qWarning()<<manager.status();
         CHECK(plugin&&plugin->property("version").toString()==expect);
-        win->setProperty("mode",0);QTest::qWait(130);
+        win->setProperty("mode",0);
+        CHECK(QTest::qWaitFor([&]{
+            auto title=win->findChild<QQuickItem*>("workspaceTitle");
+            return title&&title->isVisible();
+        },4000));
         const bool changed=expect=="1.0.1";
         auto title=win->findChild<QQuickItem*>("workspaceTitle");
         CHECK(title&&title->isVisible()&&title->property("text").toString()==(changed?"影视库 · QA":"影视库"));

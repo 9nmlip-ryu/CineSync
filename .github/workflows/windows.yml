@@ -1,12 +1,16 @@
 name: Windows offline regression
 on:
   workflow_dispatch:
+  push:
+    branches: [main, develop, 'dev/**']
+    paths: ['desktop/**', 'addons/library/**', 'native/**', 'sdk/**', 'tools/**', '.github/workflows/windows.yml']
   pull_request:
     paths: ['desktop/**', 'addons/library/**', 'native/**', 'sdk/**', 'tools/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
   win64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !(github.head_ref == 'develop' || github.head_ref == 'main' || startsWith(github.head_ref, 'dev/'))
     runs-on: windows-2022
     timeout-minutes: 60
     env:

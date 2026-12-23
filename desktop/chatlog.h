@@ -28,7 +28,13 @@ inline QString file(const QString &root,const QStringList &parts){
 }
 inline QString clean(QString s){
     // Consume a complete URL before considering drive prefixes such as D:/.
-    static const QRegularExpression token(R"rx((?:cinesync|mumble|https?|wss?|tcp)://[^\s<>，。！？；]+|(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\)[^\r\n，。！？；]*?(?:\.[A-Za-z0-9]{1,10}(?=\s|$)|(?=[\r\n，。！？；]|$)))rx",QRegularExpression::CaseInsensitiveOption);
+    // Treat quoted paths as a unit (including punctuation in a folder).
+    // Decimal version components must not look like file extensions.
+    static const QRegularExpression token(QStringLiteral(
+        R"rx((?:cinesync|mumble|https?|wss?|tcp)://[^\s<>，。！？；"“”]+|)rx"
+        R"rx((?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\)(?:(?:(?<=["“「『][A-Za-z]:[\\/])|(?<=["“「『]\\\\))[^\r\n"”」』]+(?=["”」』])|)rx"
+        R"rx([^\r\n"”」』，。！？；]*?(?:\.[A-Za-z][A-Za-z0-9]{0,10}(?=\s|[,;!?)）]|$)(?![^\r\n，。！？；"”:]*[\\/])|(?=\s+(?:https?|mumble|cinesync)://|[\r\n"”」』，。！？；]|$))))rx"),
+        QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression link(R"(^https?://)",QRegularExpression::CaseInsensitiveOption);
     QString result;qsizetype from=0;
     auto it=token.globalMatch(s);

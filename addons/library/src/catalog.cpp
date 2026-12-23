@@ -50,9 +50,9 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     QStringList sub;
     const auto releaseYear=row["numberedFilm"].toBool()?knownYear:y.captured(1);
     for(const auto &s : {releaseYear,episode,resolution,duration})if(!s.isEmpty())sub<<s;
-    row["title"]=title;row["year"]=releaseYear;row["ep"]=episode;
+    row["title"]=Titles::cleanTitle(title);row["year"]=releaseYear;row["ep"]=episode;
     row["quality"]=resolution;row["badge"]=episode.isEmpty()?"电影":"电视剧";
-    row["sub"]=sub.join("  ·  ");row["labelVersion"]=8;
+    row["sub"]=sub.join("  ·  ");row["labelVersion"]=9;
 }
 
 static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=false) {
@@ -247,7 +247,7 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             const auto changed=fi.metadataChangeTime().toMSecsSinceEpoch();
             if(changed&&row.value("changed").toLongLong()!=changed)row.clear();
             if(row.isEmpty())++result.inspected;else ++result.reused;
-            if (row["labelVersion"].toInt()!=8||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
+            if (row["labelVersion"].toInt()!=9||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
                 if(!row.contains("quality")||(!importing&&row["captionVersion"].toInt()!=1)){
                     row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;
@@ -280,6 +280,9 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                 if (!q.exec()) return {{},q.lastError().text()};
                 if (!id) id=q.lastInsertId().toInt();
             }
+            // JSON arrays come back as QVariantList. Keep cached and fresh
+            // rows identical so an incremental pass can actually reuse them.
+            if(row.contains("audioTracks"))row["audioTracks"]=row.value("audioTracks").toStringList();
             // Preserve numeric keys for the destructive-operation guards.
             row["scanVolume"]=identity.volume;row["scanInode"]=identity.inode;
             row["ident"]=id;
@@ -296,21 +299,51 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
     if(!importing&&!stop->load()){
         for(const auto &root:roots)if(!result.offline.contains(root)&&unavailable(root))
             return {{},"扫描期间目录已断开，保留上次的清单"};
-        if(!q.exec("DELETE FROM scan_inventory")||!q.prepare("INSERT OR IGNORE INTO scan_inventory VALUES(?)"))
-            return {{},q.lastError().text()};
+        // Publish only the membership delta, in the final transaction.
+        // The previous inventory is still authoritative if a scan was cancelled.
+        const bool delta=!changes.isEmpty()&&!previous.isEmpty();
+        QSet<int> removed,added;
+        if(delta){
+            for(const auto &entry:previous)removed.insert(entry.toMap().value("ident").toInt());
+        }else if(!q.exec("DELETE FROM scan_inventory"))return {{},q.lastError().text()};
         for(const auto &entry:std::as_const(rows)){
-            q.bindValue(0,entry.toMap()["ident"]);
-            if(!q.exec())return {{},q.lastError().text()};
+            const int id=entry.toMap().value("ident").toInt();
+            if(!removed.remove(id))added.insert(id);
         }
+        auto applyIds=[&](const QString &sql,const QSet<int> &ids){
+            if(ids.isEmpty())return true;
+            if(!q.prepare(sql))return false;
+            for(int id:ids){
+                q.bindValue(0,id);
+                if(!q.exec())return false;
+            }
+            return true;
+        };
+        if(!applyIds("DELETE FROM scan_inventory WHERE id=?",removed)||
+           !applyIds("INSERT OR IGNORE INTO scan_inventory VALUES(?)",added))return {{},q.lastError().text()};
     }
     if(!db.commit())return {{},db.lastError().text()};
     result.directories=folders.values();
     std::sort(rows.begin(),rows.end(),[](const auto &a,const auto &b){
-        return a.toMap()["ident"].toInt()>b.toMap()["ident"].toInt();
+        return a.toMap().value("ident").toInt()>b.toMap().value("ident").toInt();
     });
+    // Previous rows already carry sidecar and genre evidence. Only inspect
+    // the refreshed subtrees. Retained entries must not touch another drive.
+    if(result.retained){
+        QVariantList updated;
+        QList<qsizetype> positions;
+        for(qsizetype i=0;i<rows.size();++i){
+            const auto path=rows.at(i).toMap().value("path").toString();
+            if(!dirty(path)||offlinePath(path))continue;
+            updated<<rows.at(i);positions<<i;
+        }
+        classifyFiles(updated);selectLocalArt(updated,roots);
+        for(qsizetype i=0;i<updated.size();++i)rows[positions[i]]=updated.at(i);
+    }else{
+        classifyFiles(rows);
+        if(!importing)selectLocalArt(rows,roots);
+    }
     if(!importing)result.raw=rows;
-    classifyFiles(rows);
-    if(!importing)selectLocalArt(rows,roots);
     return result;
 }
 

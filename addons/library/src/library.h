@@ -59,9 +59,9 @@ class Library final : public QObject {
     Q_PROPERTY(QObject *diary READ diary CONSTANT)
     Q_PROPERTY(bool hasDirectories READ hasDirectories NOTIFY updated)
     bool hasDirectories()const{return !prefs.value("roots").toStringList().isEmpty();}
-    Q_PROPERTY(QVariantList homeRows READ homeRows NOTIFY updated)
+    Q_PROPERTY(QVariantList homeRows READ homeRows NOTIFY homeRowsChanged)
     QVariantList homeRows()const{return homeCatalogue;}
-    Q_PROPERTY(QVariantList movies READ movies NOTIFY updated)
+    Q_PROPERTY(QVariantList movies READ movies NOTIFY moviesChanged)
     Q_PROPERTY(QVariantList aliases READ aliases CONSTANT)
     Q_PROPERTY(int titleRevision READ titleRevision NOTIFY titlesChanged)
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY downloadsChanged)
@@ -157,6 +157,8 @@ signals:
     void resultsReady(QVariantList rows,QString message,bool waiting);
     void openDownloads();
     void updated();
+    void moviesChanged();
+    void homeRowsChanged();
     void downloadsChanged();
     void railActivityChanged();
     void policyChanged();
@@ -206,8 +208,11 @@ private:
     bool autoArtwork()const;
     void queueArtwork(QString key,QString title,QString year,bool animation,bool series,QString providerId={});
     void nextArtwork();
-    void localArtwork(QString key,QVariantMap query);
-    void fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt=0);
+    int recognitionGeneration=0;
+    bool recognizing=false;
+    void recognize(QString mode,QString single={});
+    void localArtwork(QString key,QVariantMap query,std::shared_ptr<int> batch={});
+    void fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt=0,std::shared_ptr<int> batch={});
     void retrieveArtwork(const QString &key,QVariantMap query,bool anime);
     void artMenu(const QString &key,int id);
     void imageSettings();
@@ -215,7 +220,7 @@ private:
     void onlinePictures(QString key,QString title,bool interactive,bool bangumi,QString ref={});
     void storeImage(QString key,QString kind,QByteArray data,bool manual);
     QHash<QString,QPair<QString,QString>> inferred;
-    void classifyWorks();
+    void classifyWorks(QHash<int,QVariantMap> *prepared=nullptr);
     QVariantMap decorate(QVariantMap row) const;
     void organizeSettings();
     void migrationWizard();
@@ -252,7 +257,8 @@ private:
     void watchFolders(const QStringList &dirs);
     void scanFolders(QStringList dirs);
     QSet<QString> changedFolders;
-    QStringList indexedRoots,indexedDirs;
+    QStringList indexedRoots,indexedDirs,offlineRoots;
+    bool refreshAvailability();
     QVariantList indexedRows;
     QSet<QString> stable, filingAttempts;
     const QString home, helper;
@@ -295,10 +301,20 @@ private:
     QString cleanupBlock(int id) const;
     bool attachTorrent(int id,const QByteArray &data);
     void stopWorker(int id,bool restart=false,bool retain=false);
-    void render();
+    struct ViewRow {
+        QVariantMap source,view,match,home;
+        QString text;
+        QStringList aliases;
+        bool later=false;
+    };
+    QHash<int,ViewRow> viewRows;
+    QList<int> viewOrder;
+    quint64 rowRevision=0;
+    void filterRows();
+    void render(bool incremental=false);
     void filmMenu(int id,QString scope="version",QString group={});
     void play(QVariantMap item,bool announce=false,bool automatic=false);
-    bool hasDownloadSpace(int id,qint64 total)const;
+    bool hasDownloadSpace(int id,qint64 total,bool sameSelection=true)const;
     void updatePlaybackRows(const QString &path);
     void loadJobs();
     void addJob(bool magnet,QString source={},QString title={},QString episodeKey={},QString fallbackMagnet={},int searchTicket=-1);
@@ -312,7 +328,7 @@ private:
     struct SearchBatch;
     std::shared_ptr<SearchBatch> searchBatch;
     QHash<QString,QStringList> movieTranslations;
-    void sendTerms(bool translated=false);
+    void sendTerms(bool translated=false,QString only={});
     void finishSearchRequest();
     void publishSearch();
     void mergeResults(const QVariantList &items);

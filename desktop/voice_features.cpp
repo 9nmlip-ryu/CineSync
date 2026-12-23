@@ -31,6 +31,22 @@ QString Voice::channelPath(int id)const{
 }
 void Voice::cacheChannels(){
     if(!online()||previewing||endpoint.isEmpty())return;
+    // Use the complete tree. Child packets may arrive before their parent.
+    const auto prefix="hiddenChannels/"+endpoint+"/";
+    config.beginGroup(prefix);
+    for(const auto &key:config.childKeys()){
+        const int id=key.toInt();
+        if(channels.contains(id)&&!metadata.value(id).temporary){
+            const auto path=channelPath(id);
+            if(!path.isEmpty()&&config.value(key).toString()==path){
+                metadata[id].hidden=true;
+                continue;
+            }
+            metadata[id].hidden=false;
+        }
+        config.remove(key);
+    }
+    config.endGroup();
     QVariantList list;
     for(auto i=channels.cbegin();i!=channels.cend()&&list.size()<512;++i)
         list<<QVariantMap{{"id",i.key()},{"name",i.value()},{"path",channelPath(i.key())},
@@ -216,6 +232,15 @@ void Voice::action(QString op,int id,QString value){
     }else if(op=="permissions"&&room){
         if(!permissions.contains(id))send(20,num(1,id));
         return;
+    }else if(op=="hide"&&room){
+        if(id==current()||self.listening.contains(id))return;
+        auto &c=metadata[id];
+        c.hidden=!c.hidden;
+        if(!previewing&&!endpoint.isEmpty()&&!c.temporary){
+            const auto key="hiddenChannels/"+endpoint+"/"+QString::number(id);
+            const auto path=channelPath(id);
+            if(c.hidden&&!path.isEmpty())config.setValue(key,path);else config.remove(key);
+        }
     }else if(op=="pin"&&room){
         auto &c=metadata[id];c.pinned=!c.pinned;sortedChannels.clear();
         auto key="pinned/"+endpoint+"/"+QString::number(id);

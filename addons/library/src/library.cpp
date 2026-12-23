@@ -77,26 +77,32 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     connect(&watcher,&QFutureWatcher<ScanResult>::finished,this,[this]{
         auto result=watcher.result();
         progressTick.stop();
-        tracker->indexed(result.error.isEmpty()&&result.offline.isEmpty()&&!stop->load());
+        tracker->indexed(result.error.isEmpty()&&!stop->load());
         if(stop->load()){emit scanned();emit railActivityChanged();return;}
-        if (!result.error.isEmpty()) notify("未能更新目录  ·  "+result.error);
+        if (!result.error.isEmpty()){
+            indexedRoots.clear(); // reconcile a missed or partial change on the next scan
+            scannedOnOpen=false;
+            notify("未能更新目录  ·  "+result.error);
+        }
         else {
             if(!quitting&&!draining&&started)watchFolders(result.directories);
+            offlineRoots=result.offline;
             indexedRows=std::move(result.raw);indexedDirs=result.directories;
             library=std::move(result.rows);
             indexTitles(library);
             markDownloadSources();
             subs->index();
             note=filingNote.isEmpty()?"选中作品后，可播放、一起看或整理文件":filingNote;
-            if(!result.offline.isEmpty())note=QString("%1 个目录不可用，保留上次扫描的条目，重新连接后请重扫").arg(result.offline.size());
+            if(!result.offline.isEmpty())note=QString("%1 个目录不可用，保留上次扫描的条目，重新连接后自动核对").arg(result.offline.size());
             classifyWorks();
             // A transfer may have finished after this scan took its snapshot.
-            if (!refresh&&!draining&&result.offline.isEmpty()) automaticFiling();
+            if (!refresh&&!draining) automaticFiling();
             refreshPictures();
-            render();
+            render(result.retained>0);
         }
         emit scanned();
         if (refresh) { refresh=false; scan(); }
+        else if(!changedFolders.isEmpty()&&!quitting&&!draining&&(foreground||runMode()=="resident"))changeDelay.start(250);
         emit railActivityChanged();
     });
     if (enabled()) {
@@ -190,10 +196,11 @@ bool samePlayback(const QVariantMap &source,const QVariantMap &row){
 void Library::updatePlaybackRows(const QString &path){
     // Membership or a watched transition may change filtered views.
     if(category=="继续观看"||category=="已看"){render();return;}
+    const auto changed=++rowRevision;
     for(auto *list:{&visible,&homeCatalogue}){
         for(qsizetype i=0;i<list->size();++i){
             auto r=list->at(i).toMap();
-            if(r["path"].toString()!=path)continue;
+            if(r.value("path").toString()!=path)continue;
             const auto key="items/"+r["ident"].toString()+"/";
             const int pos=prefs.value(key+"position",0).toInt();
             r["position"]=pos;
@@ -203,10 +210,26 @@ void Library::updatePlaybackRows(const QString &path){
                 r["badge"]=r["seen"].toBool()?QVariant("已看"):r.value("_baseBadge");
                 if(pos>0)r["badge"]=QString("%1:%2").arg(pos/60).arg(pos%60,2,10,QChar('0'));
             }
+            auto found=viewRows.find(r["ident"].toInt());
+            if(found!=viewRows.end()){
+                if(list==&visible)found->view=r;
+                else{
+                    found->home=r;
+                    auto &v=found->view;
+                    v["position"]=pos;v["played"]=prefs.value(key+"played",0);
+                    v["seen"]=prefs.value(key+"seen").toBool();
+                    v["badge"]=v["seen"].toBool()?QVariant("已看"):v.value("_baseBadge");
+                    if(pos>0)v["badge"]=QString("%1:%2").arg(pos/60).arg(pos%60,2,10,QChar('0'));
+                }
+            }
+            if(found!=viewRows.end()){
+                found->view["_revision"]=changed;
+                if(list==&visible)r=found->view;
+            }
             (*list)[i]=r;break;
         }
     }
-    emit updated();
+    emit moviesChanged();emit homeRowsChanged();emit updated();
 }
 void Library::eventFromHost(QString topic,QVariantMap data){
     if(topic=="history.policy"){
@@ -364,18 +387,49 @@ void Library::watchFolders(const QStringList &dirs){
     if(auto removed=before-after;!removed.isEmpty())directoryChanges.removePaths(removed.values());
     if(auto added=after-before;!added.isEmpty())directoryChanges.addPaths(added.values());
 }
+// Probe roots only. Never enumerate an unrelated disk for a reconnect.
+bool Library::refreshAvailability(){
+    if(watcher.isRunning()||filingActive||quitting||draining)return false;
+    QStringList changed;
+    for(const auto &root:std::as_const(indexedRoots)){
+        const QFileInfo f(root);
+        const bool available=f.isReadable()&&(f.isDir()||f.isFile())&&
+            f.canonicalFilePath().compare(root,Qt::CaseInsensitive)==0;
+        if(available==offlineRoots.contains(root))changed<<root;
+    }
+    if(changed.isEmpty())return false;
+    scanFolders(changed);
+    return true;
+}
 void Library::scan(){scanFolders({});}
 void Library::scanFolders(QStringList dirs) {
     if (!installed("library")) return;
-    if (watcher.isRunning()||filingActive) { refresh=true; return; }
+    if (watcher.isRunning()||filingActive) {
+        if(dirs.isEmpty())refresh=true;
+        else for(const auto &dir:std::as_const(dirs))changedFolders.insert(dir);
+        return;
+    }
     auto roots=prefs.value("roots").toStringList();
     includeDownloadRoots(roots);
+    if(!dirs.isEmpty()){
+        dirs.append(changedFolders.values());
+        for(const auto &root:std::as_const(offlineRoots))if(QFileInfo(root).isReadable())dirs.append(root);
+        // Sibling seasons share parent artwork and tvshow.nfo evidence.
+        static const QRegularExpression season(R"(^\s*(?:s(?:eason)?[\s._-]*\d{1,3}|第[一二三四五六七八九十\d]+季|specials|sp|特典)\s*$)",QRegularExpression::CaseInsensitiveOption);
+        for(auto &dir:dirs){
+            const QFileInfo f(dir);
+            if(season.match(f.fileName()).hasMatch()&&indexedDirs.contains(f.absolutePath()))dir=f.absolutePath();
+        }
+        dirs.removeDuplicates();
+    }
     changeDelay.stop();changedFolders.clear();
-    if(roots!=indexedRoots||dirs.size()>32)dirs.clear();
+    if(roots!=indexedRoots||dirs.size()>32||indexedRows.isEmpty())dirs.clear();
     indexedRoots=roots;
-    dirs.removeIf([this](const QString &dir){return !indexedDirs.contains(dir);});
+    for(const auto &dir:std::as_const(dirs)){
+        if(!indexedDirs.contains(dir)&&!roots.contains(dir)){dirs.clear();break;}
+    }
     if (roots.isEmpty()) {
-        indexedRows.clear();indexedDirs.clear();
+        indexedRows.clear();indexedDirs.clear();offlineRoots.clear();
         tracker->indexed(false);
         watchFolders({});library.clear();subs->index();
         // The empty page already offers 添加目录; no hint in the footer.
@@ -393,12 +447,19 @@ void Library::scanFolders(QStringList dirs) {
     watcher.setFuture(QtConcurrent::run(scanProgress,home+"/catalog.sqlite",roots,stop,dirs,indexedRows,indexedDirs,progress));
     emit railActivityChanged();
 }
-void Library::render() {
-    classifyWorks();
+void Library::render(bool incremental) {
+    QHash<int,QVariantMap> prepared;
+    if(!incremental)classifyWorks(&prepared);
+    visible.clear();
+    auto prior=std::move(viewRows);
+    viewRows.clear();
+    viewOrder.clear();
+    viewRows.reserve(library.size());
+    viewOrder.reserve(library.size());
     QSet<QPair<QString,QString>> preferredEpisodes;
     homeCatalogue.clear();
     for(const auto &v:std::as_const(library)){
-        auto r=v.toMap();
+        const auto r=v.toMap();
         if(r["sample"].toString().isEmpty()||prefs.value("preferred/"+r["ident"].toString())!=r["sample"])continue;
         if(QFileInfo::exists(r["path"].toString()))
         {
@@ -409,36 +470,67 @@ void Library::render() {
     }
     journal->invalidateIndex();
     QVariantList matchedCatalogue;
-    visible.clear();
+    auto append=[&](int id,ViewRow &&item){
+        if(!item.match.isEmpty())matchedCatalogue.append(item.match);
+        if(!item.home.isEmpty())homeCatalogue.append(item.home);
+        viewOrder.append(id);
+        viewRows.insert(id,std::move(item));
+    };
     for (const auto &entry:std::as_const(library)) {
-        auto row=decorate(entry.toMap());
+        auto source=entry.toMap();
+        const int ident=source.value("ident").toInt();
+        auto old=prior.take(ident);
+        if(incremental&&!old.view.isEmpty()&&old.source==source&&!source.contains("extraParent")
+           &&!prefs.contains("preferred/"+QString::number(ident))&&!prefs.contains("retired/"+QString::number(ident))){
+            const auto group=old.view.value("groupId").toString();
+            const auto inferredKind=inferred.value(group).first;
+            if(inferredKind==old.view.value("category")&&!old.view.value("downloadSource").toBool()){
+                append(ident,std::move(old));
+                continue;
+            }
+        }
+        ViewRow item;
+        item.source=source;
+        // Reuse the evidence pass, applying its group vote with the same
+        // precedence as decorate(). Extras depend on a separately resolved parent.
+        auto row=prepared.take(ident);
+        if(row.isEmpty())row=decorate(source);
+        else if(row.value("typeRank").toInt()<100){
+            const auto vote=inferred.value(row.value("groupId").toString());
+            if(categories.contains(vote.first)){
+                row["category"]=vote.first;row["typeWhy"]=vote.second;row["typeRank"]=100;
+            }
+        }
         auto id=row["ident"].toString();
         QString key="items/"+id+"/";
         if (prefs.value(key+"hidden").toBool()||row["omitted"].toBool()) continue;
-        if(!row.value("offline").toBool()&&!row.contains("extraKind")){
-            auto match=row;
-            match["title"]=prefs.value(key+"name",match["title"]);
-            Titles::matchKeys(match);
-            matchedCatalogue.append(match);
+        const bool canMatch=!row.value("offline").toBool()&&!row.contains("extraKind");
+        if(canMatch){
+            row["title"]=prefs.value(key+"name",row.value("title"));
+            Titles::matchKeys(row);
         }
         if(!row["sample"].toString().isEmpty()){
             row["preferred"]=prefs.value("preferred/"+id)==row["sample"];
-            if(prefs.value("retired/"+id)==row["sample"]&&preferredEpisodes.contains({row["groupId"].toString(),row["ep"].toString()}))continue;
+            if(prefs.value("retired/"+id)==row["sample"]&&preferredEpisodes.contains({row["groupId"].toString(),row["ep"].toString()})){
+                if(canMatch)matchedCatalogue.append(row);
+                continue;
+            }
         }
         row["position"]=prefs.value(key+"position",0);
         if(row["homeTitle"].toString().isEmpty())row["homeTitle"]=row.value("displayTitle",row["work"]);
-        if(!row.value("offline").toBool())homeCatalogue.append(row);
-        if(category=="最近添加"&&visible.size()>=40)continue;
-        if (category=="重复文件" && !duplicates.contains(id.toInt()))continue;
-        if (category=="继续观看" && prefs.value(key+"position").toDouble()<=0)continue;
+        if(!row.value("offline").toBool())item.home=row;
+        if(canMatch)item.match=item.home;
+        item.later=prefs.value(key+"later").toBool();
         bool fav=prefs.value(key+"favorite").toBool();
-        if (category=="收藏" && !fav) continue;
-        if (categories.contains(category) && row["category"].toString()!=category) continue;
-        if (category=="已看" && !prefs.value(key+"seen").toBool()) continue;
-        if (category=="想看" && !prefs.value(key+"later").toBool()) continue;
         auto title=prefs.value(key+"name",row["title"]).toString();
         auto info=title+" "+row["displayTitle"].toString()+" "+row["year"].toString()+" "+row["detail"].toString()+" "+row["sub"].toString()+" "+row["badge"].toString();
-        if(!Titles::matches(info,query,row["aliases"].toStringList()+QStringList{title,row["displayTitle"].toString()}))continue;
+        if(!old.text.isEmpty()&&old.source==source&&old.view.value("title")==title&&old.view.value("displayTitle")==row["displayTitle"]){
+            item.text=old.text;item.aliases=old.aliases;
+        }else{
+            item.text=Titles::key(info);
+            for(const auto &alias:row["aliases"].toStringList()+QStringList{title,row["displayTitle"].toString()})
+                item.aliases<<Titles::key(alias);
+        }
         QFileInfo fi(row["path"].toString());
         row["title"]=title;
         row["filename"]=fi.fileName();
@@ -457,16 +549,44 @@ void Library::render() {
         if (prefs.value(key+"seen").toBool()) row["badge"]="已看";
         if(seconds>0) row["badge"]=QString("%1:%2").arg(seconds/60).arg(seconds%60,2,10,QChar('0'));
         if(row.value("offline").toBool())row["badge"]="目录离线";
-        visible.append(row);
-
+        row["_revision"]=++rowRevision;
+        item.view=std::move(row);
+        append(ident,std::move(item));
     }
+    filterRows();
     addWebRows();
     call("media.catalogue",{{"rows",matchedCatalogue},{"automatic",autoMatch()}});
-    emit updated();
+    emit moviesChanged();emit homeRowsChanged();emit updated();
+}
+void Library::filterRows(){
+    visible.clear();
+    const bool kind=categories.contains(category);
+    const auto term=query.simplified();
+    for(int id:std::as_const(viewOrder)){
+        const auto &item=viewRows.constFind(id).value();
+        const auto &row=item.view;
+        if(category=="最近添加"&&visible.size()>=40)break;
+        if(category=="重复文件"&&!duplicates.contains(id))continue;
+        if(category=="继续观看"&&row.value("position").toDouble()<=0)continue;
+        if(category=="收藏"&&!row.value("favorite").toBool())continue;
+        if(kind&&row.value("category").toString()!=category)continue;
+        if(category=="已看"&&!row.value("seen").toBool())continue;
+        if(category=="想看"&&!item.later)continue;
+        if(!term.isEmpty()&&!Titles::matchesFolded(item.text,term,item.aliases))continue;
+        visible.append(row);
+    }
+    for(qsizetype i=homeCatalogue.size()-links.size();i>=0&&i<homeCatalogue.size();++i){
+        const auto row=homeCatalogue.at(i).toMap();
+        if(!row.value("web").toBool())continue;
+        if((kind&&row.value("category")!=category)||category=="重复文件"||category=="已看"||category=="想看")continue;
+        if(Titles::matches(row.value("title").toString()+" "+row.value("sub").toString()+" "+row.value("displayTitle").toString(),
+                            term,row.value("aliases").toStringList()+QStringList{row.value("title").toString(),row.value("displayTitle").toString()}))
+            visible.append(row);
+    }
 }
 void Library::search(const QString &words,bool download) {
     if (download) { taskQuery=words; emit downloadsChanged(); }
-    else { query=words; render(); }
+    else if(query!=words){query=words;filterRows();emit moviesChanged();emit updated();}
 }
 void Library::preference(const QString &key,bool value) {
     if(key=="policy/backgroundTransfers"||key=="policy/scanOnStartup"){
@@ -509,10 +629,10 @@ void Library::action(const QString &key,int id) {
             auto a=menu.addAction(name);a->setCheckable(true);a->setChecked(category==name);
         }
         if(auto item=menu.exec(QCursor::pos())){
-            category=item->isChecked()?item->text():QString("全部影片");render();
+            category=item->isChecked()?item->text():QString("全部影片");filterRows();emit moviesChanged();emit updated();
         }
     } else if (key=="clearFilter") {
-        category="全部影片";render();
+        category="全部影片";filterRows();emit moviesChanged();emit updated();
     } else if (key=="item") filmMenu(id);
     else if (key=="play" || key=="resume" || key=="together") {
         for (const auto &entry:library) {
@@ -532,6 +652,12 @@ void Library::action(const QString &key,int id) {
         auto add=menu.addAction("添加媒体目录…");
         auto web=menu.addAction("添加网页链接…");
         auto refreshNow=menu.addAction("重新扫描");
+        auto identify=menu.addMenu("重新识别");
+        identify->menuAction()->setVisible(installed("art"));
+        identify->setEnabled(!recognizing);
+        auto missing=identify->addAction("仅未匹配作品");
+        auto names=identify->addAction("仅补中文名");
+        auto art=identify->addAction("仅补缺失海报和横幅");
         auto old=menu.addAction("导入兼容版媒体目录…");
         auto sort=menu.addAction("自动整理与迁移目录…");
         sort->setVisible(installed("organize"));
@@ -551,13 +677,14 @@ void Library::action(const QString &key,int id) {
         if(a==web)action("bookmark");
         else if(a==add)action("add");
         else if(a==old)importRoots();
+        else if(a==missing||a==names||a==art)recognize(a==missing?"missing":a==names?"names":"art");
         else if(a==refreshNow){filingAttempts.clear();scan();}
         else if(a==sort)organizeSettings();
         else if(a==undo)undoMove();
         else if(a==logs)filingHistory();
         else if(a==pause){paused=!paused;if(!paused)nextFiling();else notify("完成当前文件后暂停整理");}
         else if (a && views->actions().contains(a)) {
-            category=a->text();if(category=="重复文件")verifyDuplicates();else render();
+            category=a->text();if(category=="重复文件")verifyDuplicates();else {filterRows();emit moviesChanged();emit updated();}
         } else if (a==restore) {
             for (auto &r:library) prefs.remove("items/"+r.toMap()["ident"].toString()+"/hidden");
             prefs.remove("filed");

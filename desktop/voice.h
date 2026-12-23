@@ -209,7 +209,7 @@ private:
     };
     struct Channel {
         int order=0,capacity=0;
-        bool temporary=false,restricted=false,allowed=true,pinned=false,hasDescription=false;
+        bool temporary=false,restricted=false,allowed=true,pinned=false,hidden=false,hasDescription=false;
         QString description;
         QSet<int> links;
     };

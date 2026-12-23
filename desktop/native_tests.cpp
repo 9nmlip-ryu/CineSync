@@ -44,6 +44,10 @@ struct ChatChecks {
         ENSURE(ChatLog::clean("看 https://example.org/film 八点开始")=="看 https://example.org/film 八点开始");
         for(auto s:QStringList{"https://example.org/?private=1","mumble://private","D:/Private Data/a.mkv","\\\\server\\demo\\a.mp4"})
             ENSURE(ChatLog::clean(s+" 后文")=="[链接或路径已隐藏] 后文");
+        ENSURE(ChatLog::clean(R"(看 D:\v1.5 final\secret film.mkv 后文)")=="看 [链接或路径已隐藏] 后文");
+        ENSURE(ChatLog::clean(R"(“D:\片，名\我的电影.mkv”，没问题。)")=="“[链接或路径已隐藏]”，没问题。");
+        ENSURE(ChatLog::clean("D:/a b.mp4 见 https://example.org/ok")=="[链接或路径已隐藏] 见 https://example.org/ok");
+        ENSURE(ChatLog::clean("文件 movie.1.mkv 下一集")=="文件 movie.1.mkv 下一集");
         const auto path=ChatLog::file(dir,{"voice","channel"});
         auto append=[&](QString body){
             const auto id=ChatLog::token();

@@ -45,9 +45,7 @@ Rectangle {
     readonly property int available:sections.height-(both?16:0)
     property bool serverFold:false
     property var hiddenChannels:({})
-    property var filtered:({})
     property bool revealFiltered:false
-    function filterKey(id){return talk.host+"/"+talk.port+"/"+id}
     property string profile:""
     property int selectedPeer:-1
     property int selectedChannel:-1
@@ -80,13 +78,9 @@ Rectangle {
         MenuItem {text:"复制频道链接";onTriggered:rail.roomAction("link")}
         MenuItem {text:rail.channelInfo.pinned?"取消置顶":"同级置顶";onTriggered:rail.roomAction("pin")}
         MenuItem {
-            text:rail.filtered[rail.filterKey(rail.selectedChannel)]?"取消隐藏":"隐藏频道"
+            text:rail.channelInfo.hidden?"取消隐藏":"隐藏频道"
             enabled:rail.selectedChannel!==rail.talk.channel&&!rail.channelInfo.listening
-            onTriggered:{
-                const updated=Object.assign({},rail.filtered),key=rail.filterKey(rail.selectedChannel)
-                if(updated[key])delete updated[key];else updated[key]=true
-                rail.filtered=updated
-            }
+            onTriggered:rail.roomAction("hide")
         }
         MenuItem {text:"切换到频道喊话";enabled:!rail.talk.guard;onTriggered:{rail.roomAction("shout");rail.shell.openPage(3)}}
         MenuItem {text:"加入频道";enabled:!rail.talk.guard;onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
@@ -189,7 +183,7 @@ Rectangle {
         function branch(c,level){
             if(seen[c.id]||level>48||(query&&!matched.has(c.id)))return
             seen[c.id]=true
-            if(!query&&!revealFiltered&&filtered[filterKey(c.id)]&&c.id!==talk.channel&&!c.listening){
+            if(!query&&!revealFiltered&&c.hidden&&c.id!==talk.channel&&!c.listening){
                 for(let sub of children[c.id]||[])branch(sub,level)
                 return
             }
@@ -252,7 +246,7 @@ Rectangle {
             }
             Btn {
                 id:showHidden;anchors.right:parent.right;anchors.top:search.top;width:44;height:32
-                visible:search.visible&&Object.keys(rail.filtered).length>0
+                visible:search.visible&&rail.talk.channels.some(c=>c.hidden)
                 text:rail.revealFiltered?"收起":"全部";pixels:Theme.textCaption
                 onClicked:rail.revealFiltered=!rail.revealFiltered
             }

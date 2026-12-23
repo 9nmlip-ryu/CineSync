@@ -237,10 +237,14 @@ static bool run(json job) {
     const bool publicDht=!offline && !(params.ti&&params.ti->priv()) && !(params.flags & lt::torrent_flags::disable_dht);
     const auto routingPath=config.parent_path()/"dht-nodes-v1.json";
     const int trackers=int(params.trackers.size());
+    const bool checkOnly=job.value("checkOnly",false);
+    if (checkOnly&&waiting){report({{"spaceBlocked",true}});return false;}
     if (waiting) params.flags|=lt::torrent_flags::upload_mode;
     else {
         params.flags&=~lt::torrent_flags::upload_mode;
         params.file_priorities=priorities(*params.ti,selected);
+        // auto_managed is off, so upload_mode persists through the check.
+        if(checkOnly)params.flags|=lt::torrent_flags::upload_mode;
     }
     auto setup=initialPolicy(job,offline);
     auto &settings=setup.settings;
@@ -388,6 +392,9 @@ static bool run(json job) {
             }
             bool done=!waiting && st.is_finished && st.total_wanted>0 && st.total_wanted_done>=st.total_wanted;
             const bool checking=st.state==lt::torrent_status::checking_files || st.state==lt::torrent_status::checking_resume_data;
+            if(checkOnly&&!held&&!checking&&!done&&st.state==lt::torrent_status::downloading){
+                report({{"spaceBlocked",true}});break;
+            }
             if(!held&&(!st.has_metadata||(!waiting&&!checking&&!done))&&previous==st.total_wanted_done&&
                payload==st.total_payload_download)idle+=delta;
             else {

@@ -142,6 +142,23 @@ struct VoiceChecks {
         v.dispatch(9,num(1,2)+str(3,"Guest")+num(5,3)+str(15,"hash2")+num(21,0)+num(21,4)+num(18,1));
         v.dispatch(5,num(1,1)+num(2,64000)+num(4,0x100));
         CHECK(v.online()&&!v.mic);
+        v.action("hide",0);
+        CHECK(!v.metadata[0].hidden);
+        v.action("hide",3);
+        CHECK(v.metadata[3].hidden&&!v.config.contains("hiddenChannels/test/3"));
+        v.action("hide",4);
+        CHECK(v.config.value("hiddenChannels/test/4")==v.channelPath(4));
+        v.metadata[4].hidden=false;v.cacheChannels();
+        CHECK(v.metadata[4].hidden);
+        v.action("hide",4);
+        CHECK(!v.config.contains("hiddenChannels/test/4"));
+        v.dispatch(7,num(1,50)+num(2,0)+str(3,"Old"));
+        v.action("hide",50);
+        v.dispatch(7,num(1,50)+str(3,"Replacement"));
+        v.cacheChannels();
+        CHECK(!v.metadata[50].hidden&&!v.config.contains("hiddenChannels/test/50"));
+        v.action("hide",50);v.dispatch(6,num(1,50));
+        CHECK(!v.config.contains("hiddenChannels/test/50"));
         using Effects=VoiceAudio::Effects;
         auto effects=[&]{
             Effects current{};

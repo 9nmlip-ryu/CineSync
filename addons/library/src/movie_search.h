@@ -4,7 +4,7 @@
 
 namespace MovieSearch {
 struct Query {
-    QString input, title, year, quality;
+    QString input, title, year, quality, kind, suggestion;
     int season=0,episode=0;
     QStringList aliases;
     QStringList matchedYears,editionTitles;

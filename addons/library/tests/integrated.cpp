@@ -406,7 +406,10 @@ int main(int argc,char **argv){
     engine.load(QUrl("qrc:/Main.qml"));
     ENSURE(!engine.rootObjects().isEmpty());
     auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());ENSURE(win);win->show();QTest::qWait(160);qInfo()<<"Loaded";
-    auto before=win->size();ENSURE(before==QSize(1180,810));
+    ENSURE(win->size()==QSize(1240,810)&&!win->property("channelsFolded").toBool());
+    const QSize before(1180,810);
+    win->resize(before);
+    ENSURE(QTest::qWaitFor([&]{return win->property("channelsFolded").toBool();},1000));
     auto content=win->findChild<QQuickItem*>("pageContent");
     auto sidebar=win->findChild<QQuickItem*>("channelSidebar");
     ENSURE(content&&sidebar&&win->property("channelsFolded").toBool());
@@ -1008,8 +1011,17 @@ int main(int argc,char **argv){
     ENSURE(item("roomMethod")->isVisible());
     item("roomMethod")->setProperty("currentIndex",5);
     QTest::qWait(100);
-    ENSURE(item("recentSyncServer")->isVisible()&&item("temporarySyncServer")->isVisible()&&!item("joinVoice")->isVisible());
+    auto offersSyncServers=[&]{
+        auto selector=item("syncServer");
+        const auto entries=selector->property("entries").toList();
+        QStringList keys;
+        for(const auto &entry:entries)keys<<entry.toMap().value("key").toString();
+        return selector->isVisible()&&keys.size()>=3&&keys.contains("other")&&keys.contains("add")
+            &&!keys.first().isEmpty()&&!item("joinVoice")->isVisible();
+    };
+    ENSURE(offersSyncServers());
     QMetaObject::invokeMethod(win,"resizePanel");
+    ENSURE(QTest::qWaitFor([&]{return !win->property("viewChanging").toBool()&&win->width()<400;},1200));
     QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(100);
     bool syncFields=false;
     for(auto window:app.allWindows())if(window->objectName()=="connectionWindow"&&window->isVisible()){
@@ -1018,10 +1030,12 @@ int main(int argc,char **argv){
         ENSURE(item("roomMethod"));
         item("roomMethod")->setProperty("currentIndex",5);
         QTest::qWait(100);
-        syncFields=item("recentSyncServer")->isVisible()&&item("addSyncServer")->isVisible()&&!item("joinVoice")->isVisible();
+        syncFields=offersSyncServers();
         win=previous;window->close();
     }
     ENSURE(syncFields&&!desk.voice.online()&&!desk.room.connected());
+    QMetaObject::invokeMethod(win,"resizePanel");
+    ENSURE(QTest::qWaitFor([&]{return !win->property("viewChanging").toBool()&&win->width()>=790;},1200));
     // Force the idle timer's callback without sleeping for a minute.
     ENSURE(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(0))));
     item("libraryQuery")->setProperty("text","retained search");

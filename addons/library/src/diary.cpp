@@ -609,7 +609,11 @@ QVariantMap Diary::month(int year,int month)const{
 QVariantList Diary::recent(int count)const{
     count=qBound(1,count,24);
     QHash<int,QVariantMap> files;
-    for(const auto &v:std::as_const(lib->library))files.insert(v.toMap()["ident"].toInt(),v.toMap());
+    files.reserve(lib->library.size());
+    for(const auto &v:std::as_const(lib->library)){
+        const auto row=v.toMap();
+        files.insert(row.value("ident").toInt(),row);
+    }
     const auto index=episodeIndex();
     QVariantList out;QSet<QString> works;
     const auto today=QDate::currentDate();

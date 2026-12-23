@@ -62,17 +62,18 @@ Type detect(QString file,QHash<QString,Type> &cache) {
 void classifyFiles(QVariantList &rows){
     QHash<QString,Type> cache;
     for(auto &v:rows){
-        auto row=v.toMap();auto t=detect(row["path"].toString(),cache);
+        auto row=v.toMap();if(row.value("offline").toBool())continue;auto t=detect(row["path"].toString(),cache);
         row["typeHint"]=t.name;row["typeRank"]=t.rank;row["typeWhy"]=t.why;
         v=row;
     }
 }
-void Library::classifyWorks(){
+void Library::classifyWorks(QHash<int,QVariantMap> *prepared){
     inferred.clear();
     struct Evidence {int rank=0,count=0;QString why;};
     QHash<QString,QMap<QString,Evidence>> votes;
     for(auto &v:library){
         const auto r=decorate(v.toMap());if(r.contains("extraKind"))continue;
+        if(prepared)prepared->insert(r.value("ident").toInt(),r);
         auto &e=votes[r["groupId"].toString()][r["category"].toString()];
         if(e.rank<r["typeRank"].toInt()){e.rank=r["typeRank"].toInt();e.why=r["typeWhy"].toString();e.count=0;}
         if(e.rank==r["typeRank"].toInt())++e.count;

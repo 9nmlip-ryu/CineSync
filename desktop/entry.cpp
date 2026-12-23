@@ -193,11 +193,22 @@ static int runClient(QApplication &app){
     activator.setSocketOptions(QLocalServer::UserAccessOption);
     QLockFile lock(base+"/desktop.lock");
     lock.setStaleLockTime(0);
-    if(!lock.tryLock(2500)){
-        if(!temp&&lock.error()==QLockFile::LockFailedError){
-            QLocalSocket wake;wake.connectToServer(instanceName);
-            if(wake.waitForConnected(600)&&wake.waitForReadyRead(1000)&&wake.readAll()=="shown")return 0;
+    auto activatePeer=[&]{
+        if(temp||lock.error()!=QLockFile::LockFailedError)return false;
+        QLocalSocket wake;
+        wake.connectToServer(instanceName);
+        if(wake.state()!=QLocalSocket::ConnectedState&&!wake.waitForConnected(350))return false;
+        return (wake.bytesAvailable()||wake.waitForReadyRead(1000))&&wake.readAll()=="shown";
+    };
+    // A slow first launch may own the lock before its window starts listening.
+    if(!lock.tryLock(0)){
+        if(activatePeer())return 0;
+        for(int i=0;i<10&&lock.error()==QLockFile::LockFailedError;++i){
+            if(lock.tryLock(200))break;
+            if(activatePeer())return 0;
         }
+    }
+    if(!lock.isLocked()){
         if(!temp)QMessageBox::information(nullptr,"CineSync","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
         return 2;
     }

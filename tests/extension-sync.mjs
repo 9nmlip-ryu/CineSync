@@ -36,7 +36,8 @@ const page=createServer((req,res)=>{
     v.addEventListener('ratechange',()=>{if(v.playbackRate!==1)setTimeout(()=>{v.playbackRate=1;},20);});</script>`:'';
   const advert=req.url.includes('advert')?'<script>const v=document.querySelector("video");'+
     'v.addEventListener("ratechange",()=>{if(v.playbackRate>1&&!document.body.className){'+
-    'document.body.className="vjs-ad-playing";setTimeout(()=>fetch("/step/"+(v.playbackRate===1?"advert%20ok":"fail%20advert")),1450);}});</script>':'';
+    'document.body.className="vjs-ad-playing";const until=performance.now()+5000;'+
+    'function verify(){if(v.playbackRate===1)fetch("/step/advert%20ok");else if(performance.now()>until)fetch("/step/fail%20advert");else setTimeout(verify,80)}verify();}});</script>':'';
   res.writeHead(200,{'Content-Type':'text/html'});
   res.end(`<!doctype html><title>Fixture</title><video width="400" height="260" src="/tone.wav" muted autoplay></video>${fight}${advert}`);
 });

@@ -93,8 +93,10 @@ Rectangle {
     readonly property int detailsWidth:stacked?width-24:listWidth
     signal listResized(int value)
     function resetListWidth(){savedListWidth=0;listResized(0)}
-    readonly property var works:Series.group(rows,aliases)
-    readonly property var found:Series.filter(works,query.text,provider)
+    property var workCache: new Map()
+    property string committedQuery:""
+    readonly property var works:Series.refresh(rows,aliases,workCache)
+    readonly property var found:Series.filter(works,committedQuery,provider)
     readonly property var items:found.slice().sort((a,b)=>{
         const cmp=String(a.title).localeCompare(String(b.title))
         if(sortMode===1)return cmp
@@ -328,8 +330,21 @@ Rectangle {
                     id:query;objectName:"libraryQuery";anchors.fill:parent;anchors.leftMargin:30;anchors.rightMargin:24
                     clip:true;font.pixelSize:13;color:page.ink;verticalAlignment:TextInput.AlignVCenter
                     selectByMouse:true;selectionColor:B.Theme.deep
-                    onTextChanged:{page.home=false;page.choose("");Qt.callLater(page.selectDefault);Qt.callLater(()=>shelf.positionViewAtBeginning())}
-                    onAccepted:if(page.found.length)page.choose(page.found[0].id)
+                    function commit(){
+                        searchDelay.stop()
+                        if(inputMethodComposing||page.committedQuery===text)return
+                        page.home=false
+                        page.committedQuery=text
+                        Qt.callLater(page.selectDefault)
+                    }
+                    Timer {id:searchDelay;interval:130;onTriggered:query.commit()}
+                    onInputMethodComposingChanged:if(inputMethodComposing)searchDelay.stop();else searchDelay.restart()
+                    onTextChanged:if(!inputMethodComposing){if(!activeFocus||!text)commit();else searchDelay.restart()}
+                    onAccepted:{
+                        if(inputMethodComposing)return
+                        commit()
+                        if(page.found.length)page.choose(page.found[0].id)
+                    }
                     Label {anchors.fill:parent;text:"搜索作品或网站";color:page.dim;visible:!query.text&&!query.preeditText}
                 }
                 Label {anchors.right:parent.right;width:23;height:parent.height;text:"×";visible:!!query.text;Hit {onClicked:query.clear()}}

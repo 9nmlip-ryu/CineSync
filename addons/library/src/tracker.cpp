@@ -268,7 +268,7 @@ bool Tracker::allowed()const{
     return root.isDir()&&root.isWritable()&&!root.isSymLink();
 }
 void Tracker::poll(){
-    if(working()||!allowed()||panel)return;
+    if(working()||!allowed()||panel||lib->refreshAvailability()||!lib->offlineRoots.isEmpty())return;
     reconcile();
     const auto now=QDateTime::currentSecsSinceEpoch();
     for(const auto &key:keys()){
@@ -437,7 +437,7 @@ void Tracker::finishSearch(){
         done(QString("找到 %1 集，每集推荐一个版本。勾选后才会下载。").arg(offers.size()));
         return;
     }
-    if(!allowed()||!saved(job["id"].toString())["enabled"].toBool()){cancel();notify();return;}
+    if(!allowed()||!lib->offlineRoots.isEmpty()||lib->refreshAvailability()||!saved(job["id"].toString())["enabled"].toBool()){cancel();notify();return;}
     QVariantList indexes;
     for(int i=0;i<qMin(4,int(offers.size()));++i)indexes<<i;
     enqueue(indexes);
@@ -682,7 +682,7 @@ void Tracker::undoVersion(QString key,int n){
 // A completed torrent is only a candidate. Wait for the organizer's exact
 // source-to-target mapping and a fresh, probed scan before changing defaults.
 void Tracker::reconcile(){
-    if(!allowed()||lib->state("busy").toBool()||!scanned)return;
+    if(!allowed()||!lib->offlineRoots.isEmpty()||lib->state("busy").toBool()||!scanned)return;
     auto now=QDateTime::currentSecsSinceEpoch();
     QHash<QString,QVariantMap> byPath;
     for(auto v:std::as_const(lib->library)){

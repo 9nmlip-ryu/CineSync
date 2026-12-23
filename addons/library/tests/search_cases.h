@@ -116,6 +116,25 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
         CHECK(filesList->item(i)->checkState()==(i>=1&&i<=3?Qt::Unchecked:Qt::Checked));
     }
     CHECK(extraVideoKind("剧/Extras/导演访谈.mp4")=="访谈");
+    for(const auto &sep:QStringList{"",":","："," ","-"}){
+        const auto q=plan("蜘蛛侠"+sep+"崭新之日");
+        CHECK(q.english()=="Spider-Man: Brand New Day");
+        for(const auto &punct:QStringList{"",":","："," ","-"})
+            CHECK(q.terms(false).contains("蜘蛛侠"+punct+"崭新之日"));
+        const auto ranks=rank(q,{QVariantMap{{"title","Spider-Man Brand New Day"}},QVariantMap{{"title","The Naked Gun"}}},{});
+        CHECK(ranks[0].toMap()["score"].toInt()>0&&!ranks[1].toMap()["score"].toInt());
+    }
+    CHECK(plan("蜘蛛侠").english()=="Spider-Man"&&plan("蜘蛛侠 动画").kind=="动画");
+    CHECK(plan("蜘蛛侠 4K").quality=="4K"&&plan("蜘蛛侠 2026").year=="2026");
+    for(auto term:QStringList{"蜘蛛侠崭新","崭新之日","蜘蛛侠暂新之日","魔法少女小园","进击巨人"})
+        CHECK(!plan(term).suggestion.isEmpty()&&Titles::names(term).isEmpty());
+    CHECK(plan("Spiderman Brand New Day").aliases.contains("蜘蛛侠：崭新之日"));
+    CHECK(Titles::filmNames("The Naked Gun 2 5 The Smell Of Fear","1991").contains("白头神探2"));
+    CHECK(Titles::filmNames("The Naked Gun 33 5 The Final Insult","1994").contains("白头神探3"));
+    CHECK(Titles::filmNames("The Naked Gun 33 5 The Final Insult","1991").isEmpty());
+    CHECK(Titles::filmNames("The Naked Gun 33 5","1994").isEmpty());
+    CHECK(Titles::animated(Titles::cleanTitle("剧场版「BanG Dream! Ave Mujica prima aurora」 劇場版「BANG DREAM! AVE MUJICA PRIMA AURORA」")));
+    CHECK(Titles::animated("Virgin Punk Clockwork Girl")&&Titles::animated("Grow Up Show - Himawari no Circus-dan"));
     const auto versions=plan("触不可及").terms(true);
     CHECK(versions.contains("The Upside")&&versions.contains("Intouchables")&&versions.contains("One Step Away"));
     CHECK(plan("触不可及美版").english()=="The Upside");

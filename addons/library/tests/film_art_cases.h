@@ -135,6 +135,24 @@ static int artworkCases(){
     auto regionsOnly=LocalArt::select(q,bg,ani);
     CHECK(regionsOnly["regions"].toStringList()==QStringList{"日本"}&&!regionsOnly.contains("banner")&&!regionsOnly.contains("poster"));
     bg["platform"]="剧场版";CHECK(LocalArt::unique(q,"bangumi",{bg}).isEmpty());
+    // Synthetic records exercise the selected name and image sources without
+    // asserting an unverified real-world translation or publication year.
+    for(const QString name:{"Grow Up Show: Himawari no Circus-dan","BanG Dream! Ave Mujica prima aurora","Virgin Punk: Clockwork Girl"}){
+        const bool tv=name.startsWith("Grow");
+        QVariantMap request{{"name",name},{"series",tv},{"anime",true}};
+        auto primary=bg,secondary=ani;
+        primary["name"]=name;primary["name_cn"]="测试用译名";primary["platform"]=tv?"TV":"剧场版";
+        primary["images"]=QJsonObject{{"large","https://lain.bgm.tv/pic/cover/l/42_fixture.jpg"}};
+        secondary["title"]=QJsonObject{{"english",name}};secondary["format"]=tv?"TV":"MOVIE";
+        secondary["bannerImage"]="https://s4.anilist.co/file/anilistcdn/media/anime/banner/83-fixture.jpg";
+        const auto matched=LocalArt::select(request,LocalArt::unique(request,"bangumi",{primary}),
+                                           LocalArt::unique(request,"anilist",{secondary}));
+        CHECK(matched["zh"]=="测试用译名"&&!matched["poster"].toStringList().isEmpty()&&!matched["banner"].toStringList().isEmpty());
+        secondary["seasonYear"]=2021;CHECK(LocalArt::select(request,primary,secondary).isEmpty());
+        request["series"]=!tv;CHECK(LocalArt::unique(request,"bangumi",{primary}).isEmpty());
+        request["series"]=tv;request["ids"]=QStringList{"bangumi:83"};
+        CHECK(LocalArt::unique(request,"bangumi",{primary}).isEmpty());
+    }
     QTemporaryDir tmp;CHECK(tmp.isValid());
     const auto folder=tmp.filePath("anime");CHECK(QDir().mkpath(folder));
     const bool real=qEnvironmentVariableIsSet("CINESYNC_PUBLIC_ART");
