@@ -248,7 +248,7 @@ ListView {
     onFailedChanged:if(failed)failure.need()
     Later {
         id:finder;owner:feed
-        ChatSearch {parent:feed;width:feed.width;height:feed.height;feed:feed}
+        ChatSearch {parent:finder.owner;width:parent.width;height:parent.height;feed:finder.owner}
     }
     Later {
         id:results;owner:feed
