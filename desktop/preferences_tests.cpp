@@ -2666,6 +2666,18 @@ Window {
     function reopen(){menu.popup(20,20);menu.itemAt(1).highlighted=true}
     property alias row:sample
     B.ActionMenu {id:menu;MenuItem {text:"复制"}MenuItem {id:sample;objectName:"sample";text:"发送私信"}MenuItem {text:"不可用";enabled:false}}
+    property bool host:true
+    property alias at:keys.currentIndex
+    function openKeys(){keys.popup(20,20);keys.currentIndex=0}
+    function closeKeys(){keys.close()}
+    B.ActionMenu {
+        id:keys
+        MenuItem {text:"全员可控"}
+        MenuItem {text:"申请主控";visible:!host;height:visible?implicitHeight:0}
+        MenuSeparator {}
+        MenuItem {text:"同步"}
+        MenuItem {text:"移交主控";visible:host;height:visible?implicitHeight:0}
+    }
 })QML",QUrl("qrc:/portraits.qml"));
     if(fixture.isError())qWarning()<<fixture.errors();
     std::unique_ptr<QObject> view(fixture.create());CHECK(view);
@@ -2694,6 +2706,19 @@ Window {
             CHECK(QMetaObject::invokeMethod(view.get(),"roomLetter",Q_RETURN_ARG(QVariant,seen),Q_ARG(QVariant,names),Q_ARG(QVariant,i)));
             CHECK(seen==expected[i]);
         }
+    }
+    // The arrow keys of a menu pass over rows that are hidden, also after they changed.
+    auto window=qobject_cast<QQuickWindow*>(view.get());CHECK(window);
+    window->requestActivate();CHECK(QTest::qWaitForWindowActive(window));
+    for(bool host:{true,false,true}){
+        view->setProperty("host",host);
+        CHECK(QMetaObject::invokeMethod(view.get(),"openKeys"));QTest::qWait(250);
+        QList<int> stops;
+        for(auto key:{Qt::Key_Down,Qt::Key_Down,Qt::Key_Down,Qt::Key_Up,Qt::Key_Up}){QTest::keyClick(window,key);stops<<view->property("at").toInt();}
+        const auto expected=host?QList<int>{3,4,4,3,0}:QList<int>{1,3,3,1,0};
+        if(stops!=expected)qWarning()<<host<<stops;
+        CHECK(stops==expected);
+        CHECK(QMetaObject::invokeMethod(view.get(),"closeKeys"));QTest::qWait(250);
     }
     auto light=[](const QColor &c){
         auto part=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
