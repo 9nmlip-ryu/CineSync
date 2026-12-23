@@ -1,13 +1,34 @@
 import QtQuick
 Item {
-    id:face
+    id:face;objectName:"floatingMark"
     readonly property bool isMark:true
     required property string who
     required property string mark
     required property int slot
     required property real size
-    readonly property real baseY:parent.height*.78-height
-    readonly property real drift:flight*Math.min(parent.height*.40,size*6)
+    required property int row
+    required property real safeBottom
+    property int delay:0
+    property int side:1
+    property real variation:.5
+    property bool crowded:false
+    property real fan:crowded?1:0
+    Behavior on fan {NumberAnimation{duration:165;easing.type:Easing.OutCubic}}
+    readonly property bool special:mark==="🍅"||mark==="🍿"
+    // The clipped canvas reveals the icon first and its caption afterwards.
+    // Only a still reaction needs to be placed fully inside the picture.
+    readonly property real baseY:special?parent.height*.78-height:
+        Theme.still?Math.max(0,parent.height-safeBottom-height):parent.height
+    readonly property real rise:Math.min(parent.height*.24,height+size*(1.3-.25*row))
+    readonly property real launchLeft:Math.max(0,1-flight*2.5)
+    // Each of the six columns has a small launch area. Spread out quickly,
+    // then drift back across the seat axis as the upward motion slows.
+    readonly property real reach:Math.min(size*1.55,parent.width*.048)
+    readonly property real arc:Math.sin(.36+flight*(4.8+variation*1.4))
+    readonly property real sway:side*reach*((1-fan)*.78*arc+fan*(.72+.24*arc))
+    readonly property real center:parent.width*(slot+.5)/6
+    readonly property real drift:special?flight*Math.min(parent.height*.40,size*6):
+        rise*(1-launchLeft*launchLeft)+flight*(1.13-.13*flight)*Math.min(parent.height*.43,size*7.6)
     property real flight:0
     property real lift:0
     property real action:1
@@ -15,15 +36,20 @@ Item {
     property real fade:1
     signal ended()
     height:size+20
-    x:parent.width-14-width*(slot+1)-(mark==="🍅"?(1-action)*38:0)
+    x:special?parent.width-14-width*(slot+1)-(mark==="🍅"?(1-action)*38:0):
+        Math.max(0,Math.min(parent.width-width,center-width/2+(Theme.still?0:sway)))
     y:baseY-drift-lift
     opacity:entry*fade
     function start(){
+        if(delay>0)launch.start()
+        else beginFlight()
+    }
+    Timer {id:launch;interval:face.delay;onTriggered:face.beginFlight()}
+    function beginFlight(){
         expiry.start()
         if(!Theme.still){entryMotion.start();move.start();action=0;effect.start()}
     }
-    // If several clicks arrive together, only push earlier flights far enough
-    // to keep their names clear. Empty space is filled by normal upward motion.
+    // Static reactions and software fallbacks keep their original stacking.
     function makeRoom(below){
         const offset=Math.max(drift+lift,below+height+5)
         if(offset>baseY){visible=false;ended();return offset}
@@ -31,9 +57,10 @@ Item {
         return offset
     }
     Behavior on lift {NumberAnimation{duration:Theme.still?0:185;easing.type:Easing.OutCubic}}
-    Timer {id:expiry;interval:2200;onTriggered:exit.start()}
+    readonly property int duration:special||Theme.still?2620:2160
+    Timer {id:expiry;interval:face.duration-420;onTriggered:exit.start()}
     NumberAnimation {id:entryMotion;target:face;property:"entry";to:1;duration:180;easing.type:Easing.OutCubic}
-    NumberAnimation {id:move;target:face;property:"flight";to:1;duration:2620}
+    NumberAnimation {id:move;target:face;property:"flight";to:1;duration:face.duration}
     NumberAnimation {id:effect;target:face;property:"action";to:1;duration:face.mark==="🍅"?480:620}
     NumberAnimation {id:exit;target:face;property:"fade";to:0;duration:Theme.still?0:420;easing.type:Easing.InCubic;onFinished:face.ended()}
     Item {

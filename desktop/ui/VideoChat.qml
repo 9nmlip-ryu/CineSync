@@ -30,7 +30,7 @@ Item {
         const list=Array.from(canvas.children)
         for(const v of list)if(which===undefined||v.isMark===which){v.visible=false;v.destroy()}
         if(which!==true){lanes=[];waiting=[]}
-        if(which!==false){places={};nextPlace=0;fx.clear()}
+        if(which!==false){departures=[];places={};nextPlace=0;fx.clear()}
     }
     HandlePosition {
         id:pos;w:hud.area.w||0;h:hud.area.h||0;top:hud.area.top||0;bottom:hud.area.bottom||0
@@ -121,6 +121,7 @@ Item {
         onTriggered:hud.add("这是一条示例弹幕","我",false)
     }
     property var waiting:[]
+    property var departures:[]
     property var places:({})
     property int nextPlace:0
     readonly property real px:Math.min(60,Math.max(12,cfg.size*Math.max(.55,(area.h||0)/1080)))
@@ -130,7 +131,7 @@ Item {
     Timer {running:hud.waiting.length>0;interval:260;repeat:true;onTriggered:hud.drain()}
     function add(text,name,isMark,actor,mine){
         if(!usable||!(isMark?cfg.emoji:cfg.danmaku))return
-        if(isMark){reaction(text,name,actor||name,!!mine);return}
+        if(isMark){reaction(text,name,actor,!!mine);return}
         const row={body:text.replace(/\s+/g," "),nick:cfg.names?name:"",mine:!!mine,birth:Date.now()}
         if(waiting.length>=12){
             let oldest=0
@@ -163,18 +164,46 @@ Item {
     function reaction(mark,name,actor,mine){
         // 🍅 and 🍿 happen on the picture. Without the graphics for it they float like the rest.
         if(fx.play(mark,actor,name,mine))return
-        // Give every event its own flight. Reuse columns, never the previous emoji.
-        const columns=Math.max(1,Math.min(4,Math.floor((canvas.width-16)/markWidth)))
-        const key="@"+actor
-        if(places[key]===undefined)places[key]=nextPlace++
-        const slot=places[key]%columns
-        let offset=0
-        for(let i=canvas.children.length-1;i>=0;--i){
-            const other=canvas.children[i]
-            if(other.isMark&&other.visible&&other.slot===slot)
-                offset=other.makeRoom(offset)
+        const special=mark==="🍅"||mark==="🍿"
+        // Snapshot the hall at delivery. Moving to a different seat must not pull
+        // a reaction already on screen across the picture. Never match by name.
+        const seats=page.info.seats||[]
+        const seat=actor?seats.findIndex(s=>s.uid===actor):-1
+        const column=seat<0?5:seat%6
+        const props={mark:mark,who:name,slot:column,row:seat<0?3:Math.floor(seat/6)}
+        if(special){
+            // Keep the original software fallback for the two picture effects.
+            const columns=Math.max(1,Math.min(4,Math.floor((canvas.width-16)/markWidth)))
+            const key="@"+actor
+            if(places[key]===undefined)places[key]=nextPlace++
+            props.slot=places[key]%columns
         }
-        const item=face.createObject(canvas,{mark:mark,who:name,slot:slot})
+        if(!special&&!Theme.still){
+            // Mumble can deliver a whole burst at once. Start the flights in
+            // quick succession, alternating sides instead of pushing a stack.
+            const last=departures[column]
+            const now=Date.now()
+            props.delay=last?Math.max(0,Math.min(1200,last.time+240-now)):0
+            props.side=last?-last.side:(Math.random()<.5?-1:1)
+            props.variation=Math.random()
+            // Fan out only while flights share a column. A lone mark keeps
+            // its wider free-floating arc.
+            for(const other of canvas.children){
+                if(other.isMark&&!other.special&&other.slot===column&&other.visible&&other.flight<.48){
+                    other.crowded=true
+                    props.crowded=true
+                }
+            }
+            departures[column]={time:now+props.delay,side:props.side}
+        }else{
+            let offset=0
+            for(let i=canvas.children.length-1;i>=0;--i){
+                const other=canvas.children[i]
+                if(other.isMark&&other.visible&&other.special===special&&other.slot===props.slot)
+                    offset=other.makeRoom(offset)
+            }
+        }
+        const item=face.createObject(canvas,props)
         if(item){count++;item.start()}
     }
     readonly property real markSize:Math.max(28,Math.min(48,canvas.height*.055))
@@ -182,6 +211,7 @@ Item {
     Component {id:face
         FloatingMark {
             size:hud.markSize;width:hud.markWidth
+            safeBottom:Math.max(hud.area.bottom||0,canvas.height*(hud.cfg.subtitles?.22:.10))
             id:flightItem;onEnded:flightItem.destroy()
             Component.onDestruction:if(hud)hud.count=Math.max(0,hud.count-1)
         }

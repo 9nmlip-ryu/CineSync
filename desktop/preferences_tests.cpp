@@ -2429,6 +2429,53 @@ Item {
     auto send=[&](const char *mark,int who){emit desk.room.playbackMessage(mark,QString("成员%1").arg(who),true,QString::number(who),who==1);};
     auto count=[&]{return hud->property("count").toInt();};
     auto wipe=[&]{QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,QVariant()));QTest::qWait(30);};
+    // Same 4 x 6 layout as Room::info(). Deliberately give everyone the same name.
+    auto sit=[&](int first){
+        QVariantList seats;
+        for(int i=0;i<24;++i){
+            const int uid=i==first?1:i==2?2:i==23?3:i==18?4:0;
+            seats<<QVariantMap{{"uid",uid?QString::number(uid):QString()},{"name","同名"}};
+        }
+        page->setProperty("info",QVariantMap{{"mediaPath",""},{"seats",seats}});
+    };
+    sit(0);
+    send("😂",3);send("👏",1);send("❤️",2);send("😮",4);
+    CHECK(count()==4);
+    auto firstMark=findVisible(paint->contentItem(),"floatingMark");CHECK(firstMark);
+    // The transparent window receives its content size on the first show.
+    auto canvas=firstMark->parentItem();
+    CHECK(QTest::qWaitFor([&]{return canvas->width()==1280&&canvas->height()==720;},1000));
+    auto marks=[canvas]{return canvas->childItems();};
+    const auto batch=marks();CHECK(batch.size()==4);
+    auto at=[&](int col,int row)->QQuickItem*{
+        for(auto item:batch)if(item->property("slot")==col&&item->property("row")==row)return item;
+        return nullptr;
+    };
+    auto a1=at(0,0),a3=at(2,0),d6=at(5,3),d1=at(0,3);
+    CHECK(a1&&a3&&d6&&d1&&a1->x()<a3->x()&&a3->x()<d6->x());
+    CHECK(a1->property("rise").toReal()>d1->property("rise").toReal());
+    sit(10);send("😱",1);send("😱",1);send("😱",1);send("😂",8);
+    CHECK(count()==8&&a1->property("slot")==0);
+    QList<QQuickItem*> moved;
+    for(auto m:marks())if(m->property("slot")==4)moved<<m;
+    CHECK(moved.size()==3&&moved.first()->property("row")==1);
+    if(!desk.reduceMotion()){
+        for(auto item:moved)CHECK(item->y()>=canvas->height());
+        CHECK(moved[0]->property("side").toInt()==-moved[1]->property("side").toInt());
+        CHECK(moved[0]->property("crowded").toBool()&&moved[2]->property("delay").toInt()>0);
+        const auto x=a3->x(),y=a3->y();
+        CHECK(QTest::qWaitFor([&]{return qAbs(x-a3->x())>2&&a3->y()<y;},1000));
+        CHECK(QTest::qWaitFor([&]{return moved[2]->opacity()>.9;},1000));
+        CHECK(qAbs(moved[0]->x()-moved[1]->x())>moved[0]->width()*.7);
+        CHECK(moved[2]->y()-moved[0]->y()>moved[0]->height()*.8);
+        CHECK(moved[0]->y()+moved[0]->height()<canvas->height());
+    }
+    for(auto m:marks()){
+        CHECK(m->x()>=0&&m->x()+m->width()<=paint->width());
+        if(m->property("who").toString()=="成员8")CHECK(m->property("slot")==5&&m->property("row")==3);
+    }
+    wipe();CHECK(count()==0);
+    qInfo()<<"PASS ordinary emoji: rows, columns, movement, changing seats, rapid burst, missing seat";
     if(snapshots){
         // With a graphics card: real pictures, at chosen moments.
         CHECK(layer->ready());paint->setColor("#1b2036");
