@@ -167,7 +167,7 @@ Flickable {
             onTapped:point=>actions.popup(row,point.position.x,point.position.y)
         }
         TapHandler {enabled:!row.active;onDoubleTapped:row.enter()}
-        Menu {
+        ActionMenu {
             id:actions
             MenuItem {text:"编辑";onTriggered:voice.server("edit",row.server.id)}
             MenuItem {text:"复制地址";onTriggered:voice.server("copy",row.server.id)}

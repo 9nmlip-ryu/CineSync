@@ -4,7 +4,13 @@ import QtQuick.Controls.Basic
 Menu {
     id:menu
     padding:5
+    margins:8
+    // Every colour of a row comes from the theme. What is left out would follow
+    // Windows, and that may be light while the app is dark, or the other way round.
+    palette.windowText:Theme.ink
     palette.mid:Theme.line
+    palette.light:Theme.hover
+    palette.midlight:Theme.selected
     palette.disabled.windowText:Theme.dim
     // Basic's default background supplies the menu width. The ListView alone
     // only measures height, so a custom background must size the rows too.

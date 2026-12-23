@@ -1748,7 +1748,7 @@ Item {
                             anchors.fill:parent;anchors.margins:2
                             Rectangle {anchors.fill:parent;radius:7;color:foyer.ivory;border.color:foyer.passLine}
                             Cover {
-                                anchors.fill:parent;anchors.margins:1;visible:roomSheet.visible
+                                anchors.fill:parent;anchors.margins:2;visible:roomSheet.visible
                                 poster:roomSheet.visible?foyer.printed.poster||"":"";still:roomSheet.visible?foyer.printed.banner||"":"";title:foyer.printed.title||""
                             }
                             PrintShine {sway:printSway}

@@ -234,6 +234,7 @@ Item {
                             checked:row.id===target.currentValue
                             implicitHeight:34;pixels:B.Theme.textSmall;symbol:row.icon||"";size:15
                             text:row.name+(row.badge?"      ":"")
+                            width:Math.min(implicitWidth,target.width)
                             Accessible.role:Accessible.PageTab
                             onClicked:voice.privateChat(row.id)
                             Rectangle {
