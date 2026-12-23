@@ -14,7 +14,7 @@ ChatPopup {
         ["❤️","红心爱心",3],["💔","心碎",3],["💐","花",3],["🍿","爆米花",4],["🍅","番茄西红柿",4],
         ["🥚","鸡蛋",4],["☕","咖啡",4],["🍻","啤酒",4],["🥤","饮料",4],["🎬","电影",5],["🎉","庆祝",5],
         ["💯","满分",5],["🔥","火",5],["👀","眼睛",5],["👻","鬼",5],["💀","骷髅",5],["🚀","火箭",5],["🎞️","胶片",5]]
-    property var recent:["👍","❤️","😂","😮","👏","🍿"]
+    property var recent:Theme.usualMarks
     function remember(mark){recent=[mark].concat(recent.filter(e=>e!==mark)).slice(0,24)}
     readonly property int cols:Math.max(1,Math.min(8,Math.floor(((view?.width||0)-40)/36)))
     desiredWidth:cols*36+18;desiredHeight:264

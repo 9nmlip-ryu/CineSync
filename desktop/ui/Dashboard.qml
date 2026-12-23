@@ -454,15 +454,15 @@ Item {
         desk.navigation("homeWidths","")
     }
     function persist(){desk.navigation("homeWidths",[topSize,first,last].join(","))}
-    function verifyVoice(){picker.resumeVerification()}
+    function verifyVoice(){picker.need().resumeVerification()}
     function markVoice(){if(typeof shell.homeVoiceStarted!=="undefined")shell.homeVoiceStarted=true}
     function join(){
-        if(talk.guard){picker.open();return}
+        if(talk.guard){picker.need().open();return}
         markVoice()
-        if(online||!voice.profiles.length&&!talk.syncOnly){picker.open();return}
-        picker.join()
+        if(online||!voice.profiles.length&&!talk.syncOnly){picker.need().open();return}
+        picker.need().join()
     }
-    function chooseVoice(){markVoice();picker.open()}
+    function chooseVoice(){markVoice();picker.need().open()}
     function leaveAudio(){if(room.mumble)voice.setAudioEnabled(false);else voice.leave()}
     function leaveHall(){desk.roomMenu("leave")}
     readonly property real controlsBottom:m.y+m.height
@@ -490,25 +490,29 @@ Item {
         enabled:!root.docked
         acceptedButtons:Qt.RightButton
         onTapped:point=>{
-            cardActions.cardKey=cardKey
-            cardActions.combined=cardKey==="sync"&&root.merged
+            const menu=cardActions.need()
+            menu.cardKey=cardKey
+            menu.combined=cardKey==="sync"&&root.merged
             const pos=parent.mapToItem(root,point.position.x,point.position.y)
-            cardActions.popup(root,pos.x,pos.y)
+            menu.popup(root,pos.x,pos.y)
         }
     }
-    ActionMenu {
-        id:cardActions
-        property string cardKey:""
-        property bool combined:false
-        MenuItem {
-            text:cardActions.combined?"从首页移除同步观影":"从首页移除"
-            onTriggered:root.shell.setHomeCard(cardActions.cardKey,false)
+    Later {
+        id:cardActions;owner:root
+        ActionMenu {
+            id:cardMenu
+            property string cardKey:""
+            property bool combined:false
+            MenuItem {
+                text:cardMenu.combined?"从首页移除同步观影":"从首页移除"
+                onTriggered:root.shell.setHomeCard(cardMenu.cardKey,false)
+            }
+            MenuItem {
+                text:"从首页移除语音频道";visible:cardMenu.combined;height:visible?implicitHeight:0
+                onTriggered:root.shell.setHomeCard("voice",false)
+            }
+            MenuItem {text:"管理首页卡片";onTriggered:root.shell.manageHomeCards()}
         }
-        MenuItem {
-            text:"从首页移除语音频道";visible:cardActions.combined;height:visible?implicitHeight:0
-            onTriggered:root.shell.setHomeCard("voice",false)
-        }
-        MenuItem {text:"管理首页卡片";onTriggered:root.shell.manageHomeCards()}
     }
     component Panel:Rectangle {color:Theme.card;radius:18;border.color:Theme.line;clip:true}
     component Grip:MouseArea {
@@ -585,18 +589,24 @@ Item {
             }
         }
     }
-    HomeVoice {
-        id:picker;shell:root.shell;popupType:desk.embedding.active?Popup.Window:Popup.Item
-        onSyncSelected:(profile,channel)=>connection.picked(profile,channel)
+    Later {
+        id:picker;owner:root
+        HomeVoice {
+            shell:root.shell;popupType:desk.embedding.active?Popup.Window:Popup.Item
+            onSyncSelected:(profile,channel)=>connection.picked(profile,channel)
+        }
     }
-    HomeSource {
-        id:source;popupType:desk.embedding.active?Popup.Window:Popup.Item;provider:root.library;rows:root.catalog;room:root.room
-        onOpenLibrary:root.shell.openPage(0)
+    Later {
+        id:source;owner:root
+        HomeSource {
+            popupType:desk.embedding.active?Popup.Window:Popup.Item;provider:root.library;rows:root.catalog;room:root.room
+            onOpenLibrary:root.shell.openPage(0)
+        }
     }
     HomeConnect {
         id:connection;shell:root.shell;popupType:desk.embedding.active?Popup.Window:Popup.Item;names:m.methodNames;method:m.method;previous:m.previous
         onApplied:chosen=>{m.chosen=chosen;m.requestError=""}
-        onChooseServer:picker.pickSync()
+        onChooseServer:picker.need().pickSync()
         onReady:m.admit()
         onFailed:message=>m.requestError=message
     }
@@ -1657,7 +1667,7 @@ Item {
                     readonly property var bar:now.bar
                     Btn {objectName:"homeChooseSource";visible:!roomKeys.playable;text:roomKeys.chooseText;opacity:m.fresh
                         symbol:roomKeys.now.wide?"play":"";size:16;width:roomKeys.glide("main");height:38
-                        kind:"primary";onClicked:source.open()}
+                        kind:"primary";onClicked:source.need().open()}
                     // Beside the watch page the player bar has the play key.
                     readonly property real plays:1-root.mateR
                     Btn {id:playButton;objectName:"cardPlay";visible:roomKeys.playable&&roomKeys.plays>0;enabled:!root.besideRoom;quiet:true;kind:"primary";height:38;width:roomKeys.glide("main")
@@ -1665,21 +1675,24 @@ Item {
                         text:!words?"":root.time.playing?"暂停":"播放";tip:"同步给全厅";onClicked:screening.toggle()}
                     HeadKey {objectName:"cardSource";awake:m.awake;waits:root.besideRoom;shade:m.fresh;ink:Theme.ink;visible:roomKeys.playable;symbol:"film";kind:"normal";size:words>.5?16:18;words:roomKeys.glide("more");text:words?"换片源":"";tip:"更换片源";y:0
                         x:roomKeys.glide("next")*root.easeBoth(roomKeys.plays);width:roomKeys.glide("second");height:roomKeys.glide("tall")
-                        anchors.verticalCenter:parent.verticalCenter;onClicked:source.open()}
+                        anchors.verticalCenter:parent.verticalCenter;onClicked:source.need().open()}
                     CardKeys {
                         id:roomExit;anchors.right:parent.right;opacity:root.shade;visible:!m.covered;talk:root.talk;shell:root.shell;sheet:m
                         audio:roomKeys.bar.audio;side:roomKeys.bar.side;gap:roomKeys.bar.gap;parting:roomKeys.bar.parting
                         words:side===38&&roomKeys.bar.need+roomKeys.choose+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=roomKeys.width
                         exitName:"homeLeaveHall";exitTip:m.combined?"退出选项":m.leaveLabel;exitMenu:m.combined
                         exitLabel:roomKeys.bar.named?roomKeys.exitText:""
-                        onLeave:if(m.combined)exitMenu.popup();else root.leaveHall()
-                        ActionMenu{id:exitMenu;popupType:desk.embedding.active?Popup.Window:Popup.Item
-                            MenuItem {text:"切换频道";onTriggered:root.chooseVoice()}
-                            MenuItem {text:root.talk.mic?"关闭麦克风":"打开麦克风";visible:!roomExit.audio;height:visible?implicitHeight:0;onTriggered:if(!root.talk.guard)voice.setMic(!root.talk.mic)}
-                            MenuItem {text:root.talk.deaf?"开启耳机":"关闭耳机";visible:!roomExit.audio;height:visible?implicitHeight:0;onTriggered:voice.setDeaf(!root.talk.deaf)}
-                            MenuItem{text:"只退出语音";onTriggered:root.leaveAudio()}
-                            MenuItem{text:root.room.host&&root.room.members?.length>1?"结束影厅，保留语音":"只退出影厅";onTriggered:root.leaveHall()}
-                            MenuItem{text:"同时退出";onTriggered:desk.roomMenu("leaveBoth")}
+                        onLeave:if(m.combined)exitMenu.need().popup();else root.leaveHall()
+                        Later {
+                            id:exitMenu;owner:roomExit
+                            ActionMenu{popupType:desk.embedding.active?Popup.Window:Popup.Item
+                                MenuItem {text:"切换频道";onTriggered:root.chooseVoice()}
+                                MenuItem {text:root.talk.mic?"关闭麦克风":"打开麦克风";visible:!roomExit.audio;height:visible?implicitHeight:0;onTriggered:if(!root.talk.guard)voice.setMic(!root.talk.mic)}
+                                MenuItem {text:root.talk.deaf?"开启耳机":"关闭耳机";visible:!roomExit.audio;height:visible?implicitHeight:0;onTriggered:voice.setDeaf(!root.talk.deaf)}
+                                MenuItem{text:"只退出语音";onTriggered:root.leaveAudio()}
+                                MenuItem{text:root.room.host&&root.room.members?.length>1?"结束影厅，保留语音":"只退出影厅";onTriggered:root.leaveHall()}
+                                MenuItem{text:"同时退出";onTriggered:desk.roomMenu("leaveBoth")}
+                            }
                         }
                     }
                 }

@@ -332,14 +332,16 @@ ApplicationWindow {
         if(closingConfirmed)return
         if(desk.hideInTray()){close.accepted=false;return}
         if((room.host&&room.members.length>1&&!room.demo)||(talk.online&&!talk.demo)){
-            close.accepted=false;quitConfirm.open()
+            close.accepted=false;quitConfirm.need().open()
         }
     }
-    B.Decision {
-        id:quitConfirm
-        title:"退出 CineSync";confirmText:"退出"
-        message:win.room.host&&win.room.members.length>1?"你是直连房主，退出会结束所有成员的同步。确定退出？":"断开语音并退出 CineSync？"
-        onAccepted:{win.closingConfirmed=true;win.close()}
+    B.Later {
+        id:quitConfirm;owner:win
+        B.Decision {
+            title:"退出 CineSync";confirmText:"退出"
+            message:win.room.host&&win.room.members.length>1?"你是直连房主，退出会结束所有成员的同步。确定退出？":"断开语音并退出 CineSync？"
+            onAccepted:{win.closingConfirmed=true;win.close()}
+        }
     }
     Component.onCompleted:{
         const id=desk.preferenceText("layout/lastPage")
@@ -531,7 +533,7 @@ ApplicationWindow {
     function updateDraft(d){homeView.updateDraft(d)}
     function connection(viaChannel){
         if(!hasSync)return
-        if(room.online||compact||theaterOnly)connectionWindow.openRoom(viaChannel===true)
+        if(room.online||compact||theaterOnly)connectionWindow.need().openRoom(viaChannel===true)
         else{
             openPage(2)
             screeningView.item?.showConnection()
@@ -540,7 +542,7 @@ ApplicationWindow {
     }
     // Playback belongs on the watch page once its picture is embedded there.
     function pictureEmbeds(){return Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting(room.online?"embedPlayer":"embedIdle")}
-    function schedule(){if(room.online)scheduleWindow.setup()}
+    function schedule(){if(room.online)scheduleWindow.need().setup()}
     // Settings: a page in the full window, its own window in the compact modes.
     property bool settingsShown:false
     function preferences(n){
@@ -1102,8 +1104,8 @@ ApplicationWindow {
                 onClicked:{if(alertBar.issue?.tone==="info")alertBar.handover="";else alertBar.dismissed=alertBar.issueKey}}
         }
     }
-    B.RoomConnect {id:connectionWindow;shell:win}
-    B.Schedule {id:scheduleWindow;shell:win}
+    B.Later {id:connectionWindow;owner:win;B.RoomConnect {shell:win}}
+    B.Later {id:scheduleWindow;owner:win;B.Schedule {shell:win}}
     B.ResizeFrame {}
     B.PreferencesWindow {id:options;shell:win}
     Window {

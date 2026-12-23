@@ -82,7 +82,7 @@ set(shell_ui
     ui/Theme.qml ui/Servers.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/Spring.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/ChannelNotice.qml ui/Composer.qml ui/ChatSearch.qml ui/ReactionStrip.qml ui/VideoChat.qml ui/FloatingMark.qml ui/EmojiGrid.qml ui/ChatPopup.qml ui/ActivityGroup.qml ui/HandlePosition.qml ui/HandleSheet.qml ui/QuickMarks.qml ui/StylePanel.qml ui/VideoPanel.qml ui/InteractionOptions.qml ui/Split.qml
     ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
-    ui/Sheet.qml ui/Schedule.qml ui/VoiceStart.qml ui/RoomStart.qml ui/SyncServer.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/LogBook.qml ui/Notice.qml
+    ui/Sheet.qml ui/Schedule.qml ui/VoiceStart.qml ui/RoomStart.qml ui/SyncServer.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/Later.qml ui/LogBook.qml ui/Notice.qml
 )
 qt_add_resources(cinesyncObjects ui PREFIX "/" FILES ${shell_ui} Main.qml Screening.qml VoicePage.qml ${shared_ui} ../assets/icon.ico ../assets/icon64.png)
 qt_add_resources(cinesyncObjects keyed_rows PREFIX "/ui" BASE "../sdk" FILES ../sdk/StableRows.qml)
