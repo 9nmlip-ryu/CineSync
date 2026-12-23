@@ -97,7 +97,7 @@ void FxLayer::load(){
     loader.setFuture(QtConcurrent::run(readPictures));
 }
 bool FxLayer::play(const QString &mark,const QString &actor,const QString &name,bool mine){
-    const int kind=mark=="🍅"?fx::Stage::Tomatoes:mark=="🍿"?fx::Stage::Popcorn:-1;
+    const int kind=mark=="🍅"?fx::Stage::Tomatoes:mark=="🍿"?fx::Stage::Popcorn:mark=="🎉"?fx::Stage::Party:-1;
     if(kind<0||!ready()||width()<=0||height()<=0)return false;
     if(!pictures){load();if(images.isEmpty())unseen.append({mark,actor,name,mine});}
     stage.aspect=width()/height();
@@ -181,13 +181,15 @@ QSGNode *FxLayer::updatePaintNode(QSGNode *old,UpdatePaintNodeData *){
         const auto &s=out.list[i];const auto &size=sizes[s.cell.sheet];
         const float c=std::cos(s.angle),k=std::sin(s.angle);
         const double x=middle+(s.x-stage.aspect/2)*unit,y=s.y*unit;
-        const uchar alpha=uchar(255*s.alpha+.5f),light=uchar(255*s.alpha*s.light+.5f);
+        const uchar alpha=uchar(255*s.alpha+.5f);
+        const auto tint=[&](float channel){return uchar(255*qMin(1.f,s.alpha*s.light*channel)+.5f);};
+        const uchar red=tint(s.red),green=tint(s.green),blue=tint(s.blue);
         for(int corner=0;corner<4;++corner){
             const int right=corner&1,low=corner>>1;
             const float px=(right-.5f)*s.w,py=(low-.5f)*s.h;
             *v++={float(x+(px*c-py*k)*unit),float(y+(px*k+py*c)*unit),
                 float((s.cell.x+(right?s.cell.w-.5:.5))/size.width()),float((s.cell.y+(low?s.cell.h-.5:.5))/size.height()),
-                float(s.cell.sheet),light,light,light,alpha};
+                float(s.cell.sheet),red,green,blue,alpha};
         }
         for(int corner:{0,1,2,2,1,3})*index++=quint16(i*4+corner);
     }

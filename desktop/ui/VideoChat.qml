@@ -162,7 +162,7 @@ Item {
         }
     }
     function reaction(mark,name,actor,mine){
-        // 🍅 and 🍿 happen on the picture. Without the graphics for it they float like the rest.
+        // 🍅, 🍿 and 🎉 happen on the picture. Without the graphics for it they float like the rest.
         if(fx.play(mark,actor,name,mine))return
         const special=mark==="🍅"||mark==="🍿"
         // Snapshot the hall at delivery. Moving to a different seat must not pull

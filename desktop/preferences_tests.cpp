@@ -2329,7 +2329,8 @@ static bool checkEffects(){
         for(int i=0;i<a.list.size();++i){
             const auto &p=a.list[i],&q=b.list[i];
             if(qAbs(p.x-q.x)+qAbs(p.y-q.y)+qAbs(p.w-q.w)+qAbs(p.h-q.h)+qAbs(p.angle-q.angle)+qAbs(p.alpha-q.alpha)>1e-4||
-               p.cell.x!=q.cell.x||p.cell.y!=q.cell.y||p.cell.sheet!=q.cell.sheet)return false;
+               p.cell.x!=q.cell.x||p.cell.y!=q.cell.y||p.cell.sheet!=q.cell.sheet||
+               p.light!=q.light||p.red!=q.red||p.green!=q.green||p.blue!=q.blue||p.spare!=q.spare)return false;
         }
         return true;
     };
@@ -2380,6 +2381,61 @@ static bool checkEffects(){
         fx::Sprites early,late;calm.step(.5);calm.draw(early);calm.step(.8);calm.draw(late);
         CHECK(!early.list.isEmpty()&&same(early,late));
         calm.step(1);CHECK(calm.all().empty());
+    }
+    // Reference samples from the design (aspect 1.78). Time is absolute and
+    // rendering a late frame first must not affect an earlier one.
+    {
+        const auto burst=fx::party(7,.9,1.78,1,true),repeat=fx::party(7,.9,1.78,1,true);
+        const auto full=fx::party(7,.9,1.78,1,false);
+        CHECK(burst->count==85&&qAbs(burst->length()-4.44623)<1e-5);
+        CHECK(burst->pose()==.95&&burst->poseLength()==1.9);
+        CHECK(fx::party(8,.3,1.78,.45,true)->count==38&&fx::party(21,1.5,1.78,.12,true)->count==11);
+        CHECK(fx::party(7,.9,1.78,0,true)->count==0);
+        const auto rain=fx::partyRain(7,1.78,true),repeatRain=fx::partyRain(7,1.78,true);
+        CHECK(shot(*burst,.95).list.size()==114&&shot(*rain,3).list.size()==50);
+        CHECK(shot(*burst,-.01).list.isEmpty()&&shot(*burst,burst->length()+.1).list.isEmpty());
+        CHECK(shot(*rain,-.01).list.isEmpty()&&shot(*rain,rain->length()+.1).list.isEmpty());
+        for(double t:{3.5,.02,.95,.4,.1,2.,7.}){
+            CHECK(same(shot(*burst,t),shot(*repeat,t))&&same(shot(*rain,t),shot(*repeatRain,t)));
+        }
+        CHECK(!same(shot(*burst,.1),shot(*full,.1)));
+        for(int i=0;i<6;++i)CHECK(fx::pulp(i).x+fx::pulp(i).w<=fx::foil(0,0).x);
+        Stage group;
+        auto send=[&](int person){group.play(Stage::Party,QString::number(person),"A",false,person+3);};
+        send(1);send(2);send(1);
+        CHECK(!group.raining()&&group.crowd().isEmpty());
+        send(3);
+        CHECK(group.raining()&&group.crowd()=="3 人一起撒花 🎉 ×4");
+        fx::Sprites early;group.step(.2);group.draw(early);
+        int single=0;
+        for(const auto &a:group.all())single+=shot(*a.effect,.2).list.size();
+        CHECK(single==early.list.size());
+        group.step(1.1);send(2);
+        group.step(6.8);CHECK(group.all().empty()&&group.busy()&&group.raining());
+        group.step(1);CHECK(!group.raining()&&!group.busy());
+        send(1);group.step(1);send(2);group.step(1);send(3);
+        CHECK(!group.raining());
+        send(1);CHECK(group.raining());
+        group.clear();CHECK(!group.busy()&&!group.raining());
+        group.still=true;send(1);send(2);send(3);
+        CHECK(!group.raining());
+        fx::Sprites first,last;group.step(.45);group.draw(first);group.step(.8);group.draw(last);
+        CHECK(!first.list.isEmpty()&&same(first,last));
+    }
+    {
+        Stage stage;QElapsedTimer timer;double total=0;int peak=0;
+        for(int i=0;i<600;++i){
+            timer.start();
+            for(int j=2*i;j<2*i+2;++j)
+                stage.play(Stage::Kind((j+j/30)%3),QString::number(j%30),"N",false,j+1);
+            stage.step(1/60.);
+            fx::Sprites out;stage.draw(out);total+=timer.nsecsElapsed()/1e6;
+            peak=qMax<int>(peak,out.list.size());
+            CHECK(out.list.size()<=fx::Sprites::Limit);
+            for(const auto &a:stage.all())if(a.kind==Stage::Party)CHECK(a.confetti>0);
+        }
+        CHECK(stage.raining());stage.step(12);CHECK(!stage.busy());
+        qInfo()<<"Party mix: 120/s, 30 people, peak sprites"<<peak<<"mean ms/frame"<<total/600;
     }
     // Everybody at once.
     {
@@ -2515,7 +2571,14 @@ Item {
     send("🍅",1);QTest::qWait(60);send("🍿",2);send("😂",3);QTest::qWait(40);
     CHECK(count()==3&&!layer->busy()&&paint->isVisible());
     wipe();CHECK(count()==0&&!paint->isVisible());
+    send("🎉",1);CHECK(count()==1&&!layer->busy());wipe();
     layer->rehearsal=true;
+    send("🎉",1);send("🎉",2);send("🎉",3);
+    CHECK(layer->busy()&&layer->stage.raining()&&count()==1);
+    CHECK(layer->crowd()=="3 人一起撒花 🎉 ×3");
+    desk.configureInteraction("emoji",false);
+    send("🎉",1);CHECK(!layer->stage.raining()&&!layer->busy()&&count()==0&&!paint->isVisible());
+    desk.configureInteraction("emoji",true);
     send("🍅",1);send("🍅",1);send("🍿",2);QTest::qWait(60);
     CHECK(layer->busy()&&count()==1&&paint->isVisible()&&layer->stage.all().size()==3);
     CHECK(layer->names().join("").isEmpty()&&layer->crowd().isEmpty());
@@ -2549,10 +2612,11 @@ Item {
     layer->loaded({});QTest::qWait(40);
     CHECK(!layer->ready()&&!layer->busy()&&count()==2&&paint->isVisible());
     send("🍿",3);CHECK(count()==3&&!layer->busy());
+    send("🎉",3);CHECK(count()==4&&!layer->busy());
     wipe();CHECK(count()==0);
     if(!warnings.isEmpty())qWarning()<<warnings;
     CHECK(warnings.isEmpty());
-    qInfo()<<"PASS tomato and popcorn: numbers, limits, words, switches, clearing, fallback";
+    qInfo()<<"PASS tomato, popcorn and party: numbers, limits, words, switches, clearing, fallback";
     return true;
 }
 

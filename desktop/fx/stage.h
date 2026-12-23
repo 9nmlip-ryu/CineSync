@@ -10,7 +10,7 @@
 namespace fx {
 class Stage {
 public:
-    enum Kind {Tomatoes,Popcorn,Kinds};
+    enum Kind {Tomatoes,Popcorn,Party,Kinds};
     static constexpr int Seats=8;
     double aspect=16/9.;
     bool subtitles=true,still=false;
@@ -19,7 +19,8 @@ public:
     void step(double seconds);
     void draw(Sprites &out)const;
     void clear();
-    bool busy()const{return !acts.empty()||talking;}
+    bool busy()const{return !acts.empty()||rain||talking;}
+    bool raining()const{return bool(rain);}
     // By seat; empty where nobody sent anything lately.
     QStringList names()const{return shownNames;}
     QString crowd()const{return shownCrowd;}
@@ -28,7 +29,7 @@ public:
     struct Act {
         Kind kind;QString actor;double born;QPointF to;
         std::unique_ptr<Effect> effect;
-        double dry=qInf(),landing=0;int corns=0;
+        double dry=qInf(),landing=0;int corns=0,confetti=0;
     };
     const std::vector<Act> &all()const{return acts;}
 private:
@@ -36,6 +37,10 @@ private:
     struct Tag {QString actor,name;Kind kind=Tomatoes;double when=-9;int times=0;};
     struct Wave {double last=-9,shown=-9;int times=0;QSet<QString> actors;};
     std::vector<Act> acts;
+    std::unique_ptr<Rain> rain;
+    double rainStart=0;
+    // Before the third distinct participant, count just the rolling window.
+    QList<QPair<double,QString>> waiting;
     QHash<QString,int> seats;
     QHash<QString,Aim> aims;
     Tag tags[Seats];

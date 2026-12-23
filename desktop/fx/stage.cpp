@@ -3,13 +3,16 @@
 namespace fx {
 namespace {
 constexpr double Together=1.6,NameTime=1.7,CrowdTime=2,Drying=.4;
-// Eight stains, and those still on their way or drying; the rest of the sprites
-// is left to the popcorn. Together they stay below Sprites::Limit.
+// Keep separate budgets for the three effects; shed sparks first in a crowd.
 constexpr int Stains=8,Fruits=16,Corns=176;
 }
 void Sprites::trim(){
-    for(int i=0,extra=list.size()-Limit;i<list.size()&&extra>0;)
-        if(list[i].spare){list.removeAt(i);--extra;}else ++i;
+    auto extra=list.size()-Limit;
+    if(extra<=0)return;
+    list.removeIf([&](const Sprite &s){
+        if(!s.spare||extra<=0)return false;
+        --extra;return true;
+    });
     if(list.size()>Limit)list.remove(0,list.size()-Limit);
 }
 double Stage::seat(int index){
@@ -57,11 +60,20 @@ void Stage::play(Kind kind,const QString &actor,const QString &name,bool mine,qu
             auto one=tomato(seed,from,act.to,aspect,n>5?.66:n>3?.76:n>1?.88:1);
             act.landing=one->landing();act.effect=std::move(one);
         }
-    }else{
+    }else if(kind==Popcorn){
         int recent=0,corns=0;
         for(const auto &a:acts)if(a.kind==Popcorn){corns+=a.corns;recent+=now-a.born<Together;}
         act.corns=qMin(recent>7?5:recent>4?7:recent>1?11:22,Corns-corns);
         if(act.corns>0)act.effect=popcorn(seed,from,aspect,act.corns,subtitles);
+    }else if(kind==Party){
+        int recent=0,pieces=0;
+        for(const auto &a:acts)if(a.kind==Party){pieces+=a.confetti;recent+=now-a.born<Together;}
+        if(pieces<200){
+            const double share=pieces>=186?.02:pieces>=141?.07:recent>=8?.12:recent>=5?.2:recent>=2?.45:1;
+            auto burst=party(seed,from,aspect,share,subtitles);
+            act.confetti=burst->count;
+            if(act.confetti)act.effect=std::move(burst);
+        }
     }
     if(act.effect)acts.push_back(std::move(act));
 
@@ -70,11 +82,30 @@ void Stage::play(Kind kind,const QString &actor,const QString &name,bool mine,qu
     tag={actor,name,kind,now,again?tag.times+1:1};
     auto &wave=waves[kind];
     if(now-wave.last>=Together)wave={};
+    if(kind==Party&&wave.actors.size()<3){
+        while(!waiting.isEmpty()&&now-waiting.first().first>=Together)waiting.removeFirst();
+        wave.actors.clear();
+        for(const auto &event:waiting)wave.actors.insert(event.second);
+        wave.times=waiting.size();
+        waiting.append({now,actor});
+    }
     wave.last=now;++wave.times;wave.actors.insert(actor);
+    if(kind==Party&&wave.actors.size()>=3){
+        waiting.clear();
+        if(!still){
+            if(!rain||now>=rainStart+rain->stop+Together){
+                rain=partyRain(seed,aspect,subtitles);
+                rainStart=now+.35;
+            }
+            rain->stop=qMax(rain->stop,now-rainStart+Together);
+        }
+    }
     words();
 }
 void Stage::step(double seconds){
     now+=seconds;
+    if(rain&&(still||now-rainStart>=rain->length()))rain.reset();
+    if(!waiting.isEmpty()&&now-waiting.last().first>=Together)waiting.clear();
     std::erase_if(acts,[&](const Act &a){return now-a.born>=length(a)||now-a.dry>=Drying;});
     words();
 }
@@ -91,7 +122,8 @@ void Stage::words(){
         talking=true;
         if(w.actors.size()<=most)continue;
         most=w.actors.size();
-        shownCrowd=QString(k==Tomatoes?"%1 人一起扔了 🍅 ×%2":"%1 人一起撒了 🍿 ×%2").arg(most).arg(w.times);
+        static const char *const action[Kinds]={"%1 人一起扔了 🍅 ×%2","%1 人一起撒了 🍿 ×%2","%1 人一起撒花 🎉 ×%2"};
+        shownCrowd=QString::fromUtf8(action[k]).arg(most).arg(w.times);
     }
 }
 void Stage::draw(Sprites &out)const{
@@ -104,10 +136,12 @@ void Stage::draw(Sprites &out)const{
             a.effect->draw(out,a.effect->pose());
         }else a.effect->draw(out,age);
     }
-    out.fade=1;out.trim();
+    out.fade=1;
+    if(rain&&!still&&now>=rainStart)rain->draw(out,now-rainStart);
+    out.trim();
 }
 void Stage::clear(){
-    acts.clear();seats.clear();aims.clear();
+    acts.clear();rain.reset();waiting.clear();seats.clear();aims.clear();
     for(auto &t:tags)t={};
     for(auto &w:waves)w={};
     words();

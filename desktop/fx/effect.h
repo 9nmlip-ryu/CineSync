@@ -14,15 +14,17 @@ struct Sprite {
     Cell cell;
     float x,y,w,h;          // centre and size; a negative width is mirrored
     float angle,alpha,light;
+    float red,green,blue;
     bool spare;             // a crumb or a splash, the first to go when there are too many
 };
 struct Sprites {
-    static constexpr int Limit=400;
+    static constexpr int Limit=512;
     QList<Sprite> list;
     double fade=1;
-    void put(const Cell &cell,double x,double y,double w,double h,double angle,double alpha,double light=1,bool spare=false){
+    void put(const Cell &cell,double x,double y,double w,double h,double angle,double alpha,double light=1,bool spare=false,
+             float red=1,float green=1,float blue=1){
         alpha*=fade;
-        if(alpha>.004)list.append({cell,float(x),float(y),float(w),float(h),float(angle),float(qMin(1.,alpha)),float(light),spare});
+        if(alpha>.004)list.append({cell,float(x),float(y),float(w),float(h),float(angle),float(qMin(1.,alpha)),float(light),red,green,blue,spare});
     }
     void trim();
 };
@@ -47,7 +49,12 @@ inline Cell peel(int kind,int i){return {(8+kind*8+i)*84.f,840,84,84,0};}
 constexpr Cell Drop{0,924,100,100,0},Shade{100,924,100,100,0},Glow{200,924,100,100,0},Ring{300,924,100,100,0},
     Trail{521,928,38,50,0},Bead{521,980,38,42,0};
 inline Cell juice(int i){return {i*420.f,0,420,420,1};}
-inline Cell pulp(int i){return {i*420.f,420,252,252,1};}
+inline Cell foil(int kind,int i){return {1512+i*42.f,420+kind*42.f,42,42,1};}
+constexpr Cell Glint{1512,588,84,84,1};
+inline Cell curl(int i){return {i*84.f,672,84,168,1};}
+inline Cell satin(int i){return {1260+i*84.f,672,84,168,1};}
+// Pack all six 252px pulp cells contiguously. The party cells start at 1512.
+inline Cell pulp(int i){return {i*252.f,420,252,252,1};}
 
 // One reaction on the picture. Where everything is depends on its age alone, so
 // late frames, a pause and a test at any moment all give the right picture.
@@ -59,6 +66,10 @@ struct Effect {
     virtual double pose()const=0;
     virtual double poseLength()const=0;
 };
+struct Party:Effect {int count=0;};
+struct Rain:Effect {double stop=1.6;};
+std::unique_ptr<Party> party(quint32 seed,double from,double aspect,double share,bool subtitles);
+std::unique_ptr<Rain> partyRain(quint32 seed,double aspect,bool subtitles);
 struct Tomato:Effect {
     virtual double landing()const=0;
 };
