@@ -1637,6 +1637,7 @@ struct SoloChecks {
             gate.addResult(Transport{});gate.finish();
         });
         CHECK(s.on&&find("playerTitle")&&!find("movieProgress"));
+        CHECK(find("screeningDrop")&&find("screeningDrop")->isEnabled());
         s.state={true,false,10.,300.,40};
         s.path="sample-"+QString(160,'x')+".mp4";
         emit desk.soloChanged();

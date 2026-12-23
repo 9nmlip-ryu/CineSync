@@ -116,6 +116,12 @@ Desktop::Desktop(const QString &base):
     connect(&manual,&QFutureWatcher<QVariantMap>::finished,this,[this]{
         auto row=manual.result();
         if(row.isEmpty()){notify("无法打开所选视频");return;}
+        if(row.contains("_soloTicket")){
+            const auto generation=row.take("_soloTicket").toULongLong();
+            if(room.connected()||room.online()||generation!=room.mediaGeneration()){
+                notify("影厅已变化，请重新选择视频");return;
+            }
+        }
         if(row.contains("_homeTicket")){
             const auto stamp=row.take("_homeTicket").toULongLong();
             const auto leader=row.take("_homeLeader").toString();
@@ -272,9 +278,16 @@ void Desktop::preference(const QString &key,bool value) {
     if (key=="light") { prefs.remove("theme/personal"); emit themeChanged(); }
     emit updated();
 }
+static QVariantMap prepareManualSource(const QString &path,bool solo,quint64 generation){
+    auto row=manualMedia(path);
+    if(solo&&!row.isEmpty())row["_soloTicket"]=generation;
+    return row;
+}
 bool Desktop::dropSource(const QList<QUrl> &urls){
     if(manual.isRunning()||urls.size()!=1||!urls.first().isLocalFile()){notify("请拖入一个本地视频或目录");return false;}
     const QString filter="视频 (*.mkv *.mp4 *.avi *.ts *.m2ts *.mov *.webm *.wmv *.flv *.m4v *.mpg *.mpeg)";
+    const bool solo=!room.online();
+    const auto generation=room.mediaGeneration();
     QFileInfo fi(urls.first().toLocalFile());
     if(fi.isDir()){
         auto name=QFileDialog::getOpenFileName(nullptr,"选择片源",fi.absoluteFilePath(),filter);
@@ -285,7 +298,7 @@ bool Desktop::dropSource(const QList<QUrl> &urls){
         notify("请选择支持的本地视频");return false;
     }
     if(manual.isRunning())return false;
-    manual.setFuture(QtConcurrent::run(manualMedia,fi.absoluteFilePath()));
+    manual.setFuture(QtConcurrent::run(prepareManualSource,fi.absoluteFilePath(),solo,generation));
     return true;
 }
 void Desktop::action(const QString &key,int id) {
@@ -307,8 +320,10 @@ void Desktop::action(const QString &key,int id) {
         }));
     }else if(key=="manual"){
         if(manual.isRunning())return;
+        const bool solo=!room.online();
+        const auto generation=room.mediaGeneration();
         auto path=QFileDialog::getOpenFileName(nullptr,"选择本地视频",{},"视频 (*.mkv *.mp4 *.avi *.ts *.m2ts *.mov *.webm *.wmv *.flv *.m4v *.mpg *.mpeg)");
-        if(!path.isEmpty())manual.setFuture(QtConcurrent::run(manualMedia,path));
+        if(!path.isEmpty()&&!manual.isRunning())manual.setFuture(QtConcurrent::run(prepareManualSource,path,solo,generation));
     } else if (key=="player") {
         auto file=QFileDialog::getOpenFileName(nullptr,QString("选择 %1").arg(platform::player),{},"PotPlayer (PotPlayerMini64.exe PotPlayerMini.exe)");
         if (!file.isEmpty()) prefs.setValue("player",file);

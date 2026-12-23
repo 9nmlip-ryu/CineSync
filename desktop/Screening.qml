@@ -9,7 +9,8 @@ Item {
     property var shell
     DropArea {
         anchors.fill:parent
-        enabled:roomPage.visible&&roomPage.info.online&&!roomPage.shell?.settingsShown
+        objectName:"screeningDrop"
+        enabled:roomPage.visible&&(roomPage.inRoom||(roomPage.alone&&!roomPage.info.connecting))&&!roomPage.shell?.settingsShown
         onEntered:drag=>{drag.accepted=drag.hasUrls}
         onDropped:drop=>{if(drop.hasUrls&&desk.dropSource(drop.urls))drop.accept(Qt.CopyAction)}
     }
