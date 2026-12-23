@@ -105,7 +105,7 @@ Item {
         requestedPage=n
     }
     FrozenFrame {
-        id:still;visible:false;z:5;x:flick.x;y:flick.y;width:flick.width;height:flick.height
+        id:still;objectName:"settingsStill";visible:false;z:5;x:flick.x;y:flick.y;width:flick.width;height:flick.height
         transform:Translate {id:stillShift}
         ParallelAnimation {
             id:dissolve
@@ -127,7 +127,7 @@ Item {
             // What only a search or the colour editor needed goes again. Pages
             // that were opened stay, with everything that was left open on them.
             reveal.stop();reveal.row=null
-            palette.kept=false;gathered=!!find.text.trim()
+            palette.kept=false;letGo.restart()
         }
     }
     // A page of settings is built when it is first shown, or for a search.
@@ -139,6 +139,19 @@ Item {
         for(const s of sections())if(s.status!==Loader.Ready&&(!early||!s.active))s.asynchronous=early
         gathered=true
     }
+    Timer {
+        // A page that is just being built is finished first.
+        id:letGo;interval:120;repeat:true
+        onTriggered:{
+            if(!prefs.visible&&!find.text.trim()){
+                if(prefs.sections().some(s=>s.status===Loader.Loading))return
+                prefs.gathered=false
+            }
+            stop()
+        }
+    }
+    // Nothing is left half built when the program ends.
+    Connections {target:Qt.application;function onAboutToQuit(){prefs.gathered=false}}
     NumberAnimation {id:opening;target:prefs;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     onPageChanged:{
         if(colorEditor)leaveColors()
@@ -192,7 +205,7 @@ Item {
         onAccepted:if(!inputMethodComposing&&matches.currentItem)matches.currentItem.choose()
     }
     ListView {
-        id:matches;x:12;y:51;width:160;height:parent.height-y-50;clip:true;visible:!!find.text.trim()
+        id:matches;objectName:"settingsMatches";x:12;y:51;width:160;height:parent.height-y-50;clip:true;visible:!!find.text.trim()
         // Follows the field once every page that can hold a result is there.
         property string query:""
         // Only static setting text is indexed. Never inspect user inputs or credentials.

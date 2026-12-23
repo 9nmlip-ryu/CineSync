@@ -124,6 +124,8 @@ set_tests_properties(chat-field home-ticket docked-ticket PROPERTIES ENVIRONMENT
 add_test(NAME member-cards COMMAND CineSyncPreferencesTests --members)
 add_test(NAME voice-layers COMMAND CineSyncPreferencesTests --voice-layers)
 set_tests_properties(voice-layers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 35)
+add_test(NAME first-use COMMAND CineSyncPreferencesTests --first-use)
+set_tests_properties(first-use PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_test(NAME ui-handoff COMMAND CineSyncPreferencesTests --motion --audit)
 set_tests_properties(ui-handoff PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_test(NAME room-motion COMMAND CineSyncPreferencesTests --motion)
