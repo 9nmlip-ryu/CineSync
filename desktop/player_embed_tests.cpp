@@ -13,7 +13,7 @@
 QList<PotTarget> openPlayers();
 void markOpened(const PotTarget &player,const QString &owner);
 QList<quintptr> replacedPlayers(const PotTarget &next,const QString &owner);
-void closePlayers(const QList<quintptr> &windows);
+void closePlayers(const QList<quintptr> &windows,quintptr hidden);
 
 #define REQUIRE(x) do{if(!(x)){qCritical()<<"FAILED"<<__LINE__<<#x;return 1;}}while(false)
 namespace {
@@ -23,7 +23,7 @@ struct Player {
     int status=2;
     qint64 position=5000;
     int stripped=0,framed=0,closed=0;
-    bool shownAtClose=false,framedAtClose=false;
+    bool shownAtClose=false,framedAtClose=false,stubborn=false;
     QRect own,atClose;
     HWND h=nullptr;
     QRect rect()const{RECT r{};GetWindowRect(h,&r);return QRect(r.left,r.top,r.right-r.left,r.bottom-r.top);}
@@ -39,6 +39,7 @@ struct Player {
             ++p->closed;p->shownAtClose=IsWindowVisible(h);p->framedAtClose=p->hasFrame();
             WINDOWPLACEMENT wp{};wp.length=sizeof(wp);GetWindowPlacement(h,&wp);
             const auto &r=wp.rcNormalPosition;p->atClose=QRect(r.left,r.top,r.right-r.left,r.bottom-r.top);
+            if(p->stubborn)return 0;
             DestroyWindow(h);p->h=nullptr;return 0;
         }
         if(msg!=WM_USER)return DefWindowProcW(h,msg,op,arg);
@@ -68,10 +69,12 @@ struct Player {
     ~Player(){if(h)DestroyWindow(h);}
     PotTarget target()const{return {reinterpret_cast<quintptr>(h),file};}
 };
-// The "installed player": this program again. It asks the test for a window and ends.
+// The "installed player": this program again. It asks the test for a window and ends,
+// after as many milliseconds as "lingering" says.
 std::function<void()> launched;
+int lingering=0;
 LRESULT CALLBACK control(HWND h,UINT msg,WPARAM wp,LPARAM lp){
-    if(msg==WM_APP){if(launched)launched();return 1;}
+    if(msg==WM_APP){if(launched)launched();return 1+lingering;}
     return DefWindowProcW(h,msg,wp,lp);
 }
 }
@@ -197,7 +200,7 @@ struct SoloChecks {
             auto list=replacedPlayers(next.target(),owner);
             REQUIRE(list.size()==3&&list.contains(mine.target().window)&&list.contains(moved.target().window)&&list.contains(empty.target().window));
             REQUIRE(replacedPlayers({next.target().window,films[0]},owner).isEmpty()&&replacedPlayers(next.target(),{}).isEmpty());
-            closePlayers(list+QList<quintptr>{foreign.target().window});
+            closePlayers(list+QList<quintptr>{foreign.target().window},0);
             REQUIRE(mine.closed==1&&moved.closed==1&&empty.closed==1);
             REQUIRE(!next.closed&&!elsewhere.closed&&!foreign.closed&&!other.closed);
         }
@@ -232,6 +235,40 @@ struct SoloChecks {
             if(embedded)REQUIRE(QTest::qWaitFor([&]{return shown()&&!c->hasFrame();},2000));
             desk.releasePlayer();
         }
+        // An embedded one that doesn't close comes back into sight, with its own frame.
+        {
+            players.clear();desk.watching={};
+            REQUIRE(play(films[0]));
+            show();REQUIRE(QTest::qWaitFor([&]{return shown();},2000));
+            auto *a=players[0].get();a->stubborn=true;
+            REQUIRE(play(films[1]));
+            REQUIRE(QTest::qWaitFor([&]{return a->closed&&IsWindowVisible(a->h);},4000));
+            REQUIRE(a->hasFrame()&&a->rect().size()==a->own.size());
+            desk.releasePlayer();
+        }
+        // The user has the film open already, and the player takes its time to open another
+        // window. The user's window is neither taken over nor closed later.
+        {
+            players.clear();desk.watching={};
+            Player user(films[0]);
+            const auto open=launched;
+            launched=[&]{QTimer::singleShot(2300,&desk,open);};lingering=6000;
+            REQUIRE(play(films[0])&&desk.watching.window!=user.target().window);
+            launched=open;lingering=0;
+            REQUIRE(play(films[1]));
+            REQUIRE(QTest::qWaitFor([&]{return players[0]->closed==1;},2000));
+            REQUIRE(!user.closed);
+            // Handed over to that window instead: used at once, and still the user's own.
+            players.clear();desk.watching={};
+            launched=[&]{};asked=films[0];
+            QElapsedTimer wait;wait.start();
+            desk.play(manualMedia(films[0]));
+            REQUIRE(QTest::qWaitFor([&]{return desk.watching.window==user.target().window&&desk.opening.isEmpty();},9000));
+            qInfo()<<"an open film is taken over after"<<wait.elapsed()<<"ms";
+            launched=open;
+            REQUIRE(play(films[1]));QTest::qWait(500);
+            REQUIRE(!user.closed);
+        }
         launched={};
         qInfo()<<"PASS a new film replaces the one before it, embedded or not";
         return 0;
@@ -240,7 +277,9 @@ struct SoloChecks {
 int main(int argc,char **argv){
     if(argc>1&&argv[1][0]!='-'){
         auto test=FindWindowExW(HWND_MESSAGE,nullptr,controlName,nullptr);
-        return test&&SendMessageW(test,WM_APP,0,0)?0:1;
+        const auto wait=test?SendMessageW(test,WM_APP,0,0):0;
+        if(wait>1)Sleep(DWORD(wait-1));
+        return wait?0:1;
     }
     QApplication app(argc,argv);
     WNDCLASSW type{};type.lpfnWndProc=control;type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=controlName;

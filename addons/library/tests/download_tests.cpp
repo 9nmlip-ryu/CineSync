@@ -753,7 +753,7 @@ static int detailTest(Library &desk,QQuickWindow *win,QQuickItem *library,const 
         CHECK(item("workDetail")&&chosen()==first);
         click(item("tile2"));CHECK(chosen()==second);
         // The keyboard does the same.
-        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(460);CHECK(!item("workDetail"));
+        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval()+60);CHECK(!item("workDetail"));
         QTest::keyClick(win,Qt::Key_Return);QTest::qWait(120);CHECK(item("workDetail")&&chosen()==second);
         // Further down, the work stays in sight while the columns change.
         auto view=item("libraryBar")->property("view").value<QQuickItem*>();CHECK(view);

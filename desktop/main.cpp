@@ -148,10 +148,11 @@ Desktop::Desktop(const QString &base):
             if(!result.replaced.isEmpty()){
                 // The player stores its window on closing. Give an embedded one its own frame
                 // back first, unseen.
-                if(result.replaced.contains(snap.window))freePlayer(true);
+                const auto hidden=result.replaced.contains(snap.window)?snap.window:0;
+                if(hidden)freePlayer(true);
 #ifdef Q_OS_WIN
-                extern void closePlayers(const QList<quintptr> &);
-                closing=QtConcurrent::run(closePlayers,result.replaced);
+                extern void closePlayers(const QList<quintptr> &,quintptr);
+                closing=QtConcurrent::run(closePlayers,result.replaced,hidden);
 #endif
             }
             playingPath=opening["path"].toString();

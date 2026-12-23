@@ -128,12 +128,23 @@ QList<quintptr> replacedPlayers(const PotTarget &next,const QString &owner){
     DestroyWindow(reply);
     return result;
 }
-void closePlayers(const QList<quintptr> &windows){
+// "hidden" was in the page and is out of sight already. If it doesn't close, for example
+// because it asks something first, it must not play on where nobody can find it.
+void closePlayers(const QList<quintptr> &windows,quintptr hidden){
     for(auto window:windows){
         auto old=reinterpret_cast<HWND>(window);
         DWORD_PTR result=0;
         if(GetPropW(old,openedFlag))SendMessageTimeoutW(old,WM_CLOSE,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,800,&result);
     }
+    if(!windows.contains(hidden))return;
+    auto old=reinterpret_cast<HWND>(hidden);
+    QElapsedTimer wait;
+    wait.start();
+    while(GetPropW(old,openedFlag)&&wait.elapsed()<1500)QThread::msleep(50);
+    if(!GetPropW(old,openedFlag)||IsWindowVisible(old))return;
+    ShowWindowAsync(old,SW_SHOWNA);
+    // One that closes to the tray now goes there by itself.
+    if(IsWindowEnabled(old))PostMessageW(old,WM_CLOSE,0,0);
 }
 LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTarget,Epoch epoch,quint64 generation) {
     const auto path=record["path"].toString();
@@ -169,16 +180,22 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
     QString result="播放器未在时限内打开指定文件，请检查弹窗或重选";
     const auto sub=record.value("subtitleFile").toString(),owner=record.value("_owner").toString();
     // Players that show this very film already. A player set to open every film in a new
-    // window needs a moment to do so; one of these must not be mistaken for it.
+    // window needs a moment to do so; one of these must not be mistaken for it. The started
+    // program tells them apart: it ends after handing the film over, or stays for its window.
     QSet<quintptr> before;
     for(const auto &p:openPlayers())if(!p.path.compare(path,Qt::CaseInsensitive))before<<p.window;
-    if (QProcess::startDetached(exe,(QStringList{QDir::toNativeSeparators(path)}+(pause?QStringList{"/pause"}:QStringList{})+(sub.isEmpty()?QStringList{}:QStringList{"/sub="+QDir::toNativeSeparators(sub)})),QFileInfo(exe).absolutePath())) {
+    qint64 pid=0;
+    if (QProcess::startDetached(exe,(QStringList{QDir::toNativeSeparators(path)}+(pause?QStringList{"/pause"}:QStringList{})+(sub.isEmpty()?QStringList{}:QStringList{"/sub="+QDir::toNativeSeparators(sub)})),QFileInfo(exe).absolutePath(),&pid)) {
         QElapsedTimer wait;
         wait.start();
+        const std::unique_ptr<void,decltype(&CloseHandle)> started(OpenProcess(SYNCHRONIZE,FALSE,DWORD(pid)),&CloseHandle);
+        qint64 settled=started?5000:GetLastError()==ERROR_INVALID_PARAMETER?500:1200;
+        bool running=!!started;
         quintptr commanded=0;
         while(wait.elapsed()<12000&&epoch->load()==generation){
             HWND match=nullptr,earlier=nullptr;
             bool several=false;
+            if(running&&WaitForSingleObject(started.get(),0)==WAIT_OBJECT_0){running=false;settled=qMin(settled,wait.elapsed()+500);}
             for(auto cls:{L"PotPlayer64",L"PotPlayer",L"PotPlayerMini64",L"PotPlayerMini"}){
                 HWND hwnd=nullptr;
                 while((hwnd=FindWindowExW(nullptr,hwnd,cls,nullptr))&&wait.elapsed()<12000){
@@ -197,13 +214,14 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
                     slot=hwnd;
                 }
             }
-            if(!match&&wait.elapsed()>=1200){
+            if(!match&&wait.elapsed()>=settled){
                 if(several){DestroyWindow(reply);return {"多个 PotPlayer 窗口打开了同一影片，请选择实例"};}
                 match=earlier;
             }
             if(match){
                 PotTarget candidate{reinterpret_cast<quintptr>(match),path};
-                if(commanded!=candidate.window)markOpened(candidate,owner);
+                // A window that was there before keeps the mark it has. Without one it is the user's own.
+                if(commanded!=candidate.window&&!before.contains(candidate.window))markOpened(candidate,owner);
                 auto sample=exchangePlayer(candidate,{},epoch,generation);
                 result=GetLastActivePopup(match)!=match?"播放器可能有弹窗，请处理后重试":"已找到影片，等待播放器响应超时，请重试";
                 if(sample.valid&&sample.duration>0){
