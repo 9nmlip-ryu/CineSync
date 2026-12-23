@@ -414,7 +414,9 @@ Item {
     function span(face,text){return Math.ceil(face.advanceWidth(text))}
     function padding(w){return w<245?10:w<360?16:20}
     // Portraits, as many as fit, followed by the head count.
-    function facesWidth(n,label){return (n>0?28*n-5*(n-1)+8:0)+span(f13,label)}
+    // Portraits stand apart on a plain card: they carry the badges there.
+    readonly property int faceStep:simple?33:23
+    function facesWidth(n,label){return (n>0?28+faceStep*(n-1)+8:0)+span(f13,label)}
     function facesThatFit(have,space,label){
         let n=Math.min(8,have)
         while(n>1&&facesWidth(n,label)>space)n--
@@ -546,8 +548,10 @@ Item {
         // Portraits enter when somebody joins or the row itself appears. A card
         // that only travels between the page and the column keeps them.
         property bool shown:true
+        // Also on a plain card: who is here, who speaks, who hears nothing.
+        property bool plain:false
         visible:shown
-        spacing:-5
+        spacing:root.faceStep-28
         Component {
             id:exitFace
             Rectangle {
@@ -568,14 +572,14 @@ Item {
                 const at=item.mapToItem(faceRow.stage,0,0)
                 exitFace.createObject(faceRow.stage,{x:at.x,y:at.y,z:3,color:item.color,letter:item.letter})
             }
-            model:StableRows {id:faces;entries:!root.simple?faceRow.entries.slice(0,8).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
+            model:StableRows {id:faces;entries:!root.simple||faceRow.plain?faceRow.entries.slice(0,8).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
             Portrait {
                 id:portrait
                 required property string rowKey
                 required property int index
                 property var person:faces.byKey[rowKey]||({})
                 member:faceRow.cinema?Theme.roomIdentity(person,root.room,root.talk):person
-                talk:root.talk;order:index;motion:root.cardMotion;shown:faceRow.shown
+                talk:root.talk;order:index;motion:root.cardMotion&&!root.simple;shown:faceRow.shown;marks:root.simple
                 // Hidden, not removed, where the row is too narrow for everybody.
                 visible:index<faceRow.maximum
             }
@@ -764,7 +768,7 @@ Item {
         // Room for a message at the right of the name and the portraits, or left of them.
         readonly property bool noted:voiceNote.on&&!brief
         readonly property real noteW:Math.max(74,Math.min(270,inner-172))
-        readonly property int faces:root.simple?0:root.facesThatFit(people.length,wide?inner*.45:inner-(noted?noteW+14:0),crowd)
+        readonly property int faces:root.facesThatFit(people.length,wide?inner*.45:inner-(noted?noteW+14:0),crowd)
         readonly property real facesW:root.facesWidth(faces,crowd)
         readonly property var bar:root.online&&!guard?root.voiceKeys(inner):null
         readonly property bool quiet:root.merged||root.seam>=.12
@@ -826,7 +830,7 @@ Item {
                     height:v.titleH;width:Math.min(implicitWidth,v.inner-(v.wide?v.facesW+24:v.named?root.span(f12,v.crowd)+14:0)-(v.noted&&!voiceNote.pill?v.noteW+(v.wide?24:14):0))
                 }
                 Faces {
-                    id:speakers;stage:v;shown:!root.simple&&root.seam<1&&(root.online||linger.running);visible:shown&&!v.named
+                    id:speakers;stage:v;plain:true;shown:root.seam<1&&(root.online||linger.running);visible:shown&&!v.named&&!(v.brief&&!root.online)
                     maximum:v.faces;entries:v.people
                     x:v.wide?Math.round(v.width-v.pad-v.facesW):v.pad
                     y:v.wide?v.titleY+(v.titleH-28)/2:v.titleY+v.titleH+7
@@ -835,7 +839,7 @@ Item {
                 }
                 Txt {
                     id:onlineLabel;visible:root.online;color:Theme.dim;text:v.crowd;font.pixelSize:v.named?12:13
-                    x:v.named?Math.round(v.width-v.pad-implicitWidth):speakers.x+(v.faces?28*v.faces-5*(v.faces-1)+8:0)
+                    x:v.named?Math.round(v.width-v.pad-implicitWidth):speakers.x+(v.faces?28+root.faceStep*(v.faces-1)+8:0)
                     y:v.named?v.titleY:speakers.y;height:v.named?v.titleH:28
                     SequentialAnimation on opacity {
                         running:root.cardMotion&&root.online&&v.visible
@@ -1182,7 +1186,8 @@ Item {
             return out
         }
         function arrange(k){
-            const have=root.simple?0:Math.min(8,members.length)
+            // A plain card of a room leaves the people out, a merged one is the only place for them.
+            const have=root.simple&&!k.joined?0:Math.min(8,members.length)
             // On the home page a message stands at the right, or below in a narrow card.
             const aside=k.note||0,space=k.copy-(aside?aside+14:0),whole=k.copy
             const pad=k.pad,inner=k.inner
@@ -1221,9 +1226,9 @@ Item {
                 let n=Math.min(roomy?8:2,have)
                 while(n>1&&count(n,label)+(roomy?14+wide:8+inviteW("邀请"))>space)n--
                 const low=h<246,joint=low||roomy||(!fits&&rows(66)<2&&count(n,label)+8+inviteW("邀请")<=space)
-                const lines=Math.max(1,rows(joint?34:66))
+                const lines=Math.max(1,rows(joint?41:73))
                 out.title=headline(pad,titleY,18,space,Math.min(2,lines),step,lines)
-                const y=titleY+out.title.count*step+4
+                const y=titleY+out.title.count*step+(low?4:11)
                 out.facesX=pad
                 if(low){
                     const ask=[full,"邀请",""].find(s=>count(Math.min(2,have),label)+10+inviteW(s)<=space)??""
@@ -1313,7 +1318,7 @@ Item {
         // Without a list of names the wave only fits between the portraits and the times.
         readonly property real waveShare:root.levelJ===2?1:(1-talking)*Math.max(0,Math.min(1,(lineBottom-lineTop-14)/16))
         Foyer {
-            id:foyer;anchors.fill:parent;visible:!root.simple;wall:root.melting?(m.paged?0:1-root.ramp(0,.25,root.seam))+root.ramp(.72,1,root.seam):1;calm:!root.room.online?0:deck.side?1-m.besideMove:Theme.day&&m.homeNames?.62:0;active:root.cardMotion&&root.showRoom
+            id:foyer;anchors.fill:parent;visible:!root.simple;wall:root.melting?(m.paged?0:1-root.ramp(0,.25,root.seam))+root.ramp(.72,1,root.seam):1-roomSheet.k;calm:!root.room.online?0:deck.side?1-m.besideMove:m.homeNames?(Theme.day?.62:.55):0;active:root.cardMotion&&root.showRoom
             webSource:!!root.now?.web||/^https?:/i.test(root.room.mediaPath||"");available:m.allowed;ticketAction:m.actionLabel
             ticketKind:m.heading;ticketName:m.subject;ticketDetail:m.detail
             ticketIcon:m.hasInvite?"film":m.throughVoice?"head":m.method==="web"?"browser":m.method==="interface"||m.method==="tailscale"?"route":"network"
@@ -1454,8 +1459,8 @@ Item {
                         visible:!(root.simple&&m.tall)
                         Faces {
                             id:filmFaces;stage:m;objectName:"cardFilmFaces";cinema:true
-                            shown:!root.simple&&root.room.online&&!(deck.side&&m.unfold>0)
-                            readonly property real used:root.simple?0:28*maximum-5*(maximum-1)+8
+                            plain:m.joined;shown:(!root.simple||m.joined)&&root.room.online&&!(deck.side&&m.unfold>0)
+                            readonly property real used:maximum>0&&(!root.simple||m.joined)?28+root.faceStep*(maximum-1)+8:0
                             maximum:Math.min(m.plan.faces,m.members.length);entries:m.members
                         }
                         Txt {id:visitorCount;objectName:"cardVisitors";x:filmFaces.used;height:28;font.pixelSize:13;text:m.plan.label
@@ -1470,6 +1475,13 @@ Item {
                         Behavior on y {enabled:root.cardMotion&&m.homeNames&&!root.fusing;NumberAnimation {duration:300;easing.type:Easing.OutCubic}}
                         talk:root.talk;motion:root.cardMotion
                         people:root.merged&&!deck.side?m.members.map(p=>Theme.roomIdentity(p,root.room,root.talk)):[]
+                    }
+                    // The merged card in the column keeps everybody's name on a plain card too.
+                    CrewList {
+                        objectName:"plainCrew";visible:root.simple&&m.tall
+                        x:m.pad;y:148;width:m.inner;room:visible?m.height-148-116:0
+                        talk:root.talk;motion:false
+                        people:visible?m.members.map(p=>Theme.roomIdentity(p,root.room,root.talk)):[]
                     }
                     CrewList {
                         id:roomCrew;objectName:"roomCardCrew";visible:deck.side&&!root.simple&&m.unfold>0
@@ -1848,7 +1860,7 @@ Item {
         opacity:(root.merged||root.room.online?1:1-unison)*Math.max(.15,1-Math.sin(Math.PI*unison))*shows
     }
     Txt {
-        objectName:"cardSpeaker";z:3;visible:deck.speaking&&!v.guard&&!(deck.side&&(m.joined||v.named))&&voiceTrace.visible
+        objectName:"cardSpeaker";z:3;visible:deck.speaking&&!v.guard&&!(deck.side&&(m.joined||v.named))&&voiceTrace.visible&&!(!m.joined&&y+height>v.height-62)
         x:voiceTrace.x+12;width:Math.max(0,voiceTrace.width-24)
         y:voiceTrace.y+voiceTrace.height/2+(m.joined?22:Math.min(56,v.height*.12))
         color:deck.tone;font.pixelSize:12;font.bold:true;elide:Text.ElideRight;horizontalAlignment:Text.AlignHCenter
