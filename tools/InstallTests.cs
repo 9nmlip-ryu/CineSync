@@ -9,6 +9,7 @@ using Microsoft.Win32;
 internal static class InstallTests {
     static string area;
     static int checks;
+    static string extension;
     static bool unix=Path.DirectorySeparatorChar=='/';
     static void Check(bool ok,string what){checks++;if(!ok)throw new Exception("FAILED: "+what);}
     static string P(string root,string rel){return Path.Combine(root,rel.Replace('/',Path.DirectorySeparatorChar));}
@@ -131,13 +132,13 @@ internal static class InstallTests {
             "external/library/art/"+hash+"/thumb-scene-v2.png","external/library/subtitle-cache/"+hash+".ass","external/library/tasks/12/job.json",
             "external/library/tasks/12/resume.bin.tmp","external/library/tasks/dht-nodes-v1.json","external/other/state.ini","catalog.sqlite","tasks/3/meta.torrent"};
         string[] mine={"external/library/接收/Film.mkv","external/library/接收/Film.ass","external/library/tasks/12/Film.mkv","external/library/my.srt",
-            "external/library/subtitle-cache/Film.ass","external/other/clip.mp4","external/other/report.docx","chat/export.txt","Film.mkv","notes.txt","art/holiday.png",
+            "external/library/subtitle-cache/Film.ass","external/other/clip.mp4","external/other/report.docx","external/other/state.json.backup","native.ini.backup","chat/export.txt","Film.mkv","notes.txt","art/holiday.png",
             "addon-host/"+hash+"/Film.mkv"};
         string[] elsewhere={"CineSync/CineSync Lab 0123456789/native.ini","CineSync/CineSync Lab 0123456789/chat/x.jsonl","CineSync/other.txt","CineSync 3/config.json"};
         foreach(var file in written)Put(local,own+file,"data");
         foreach(var file in mine)Put(local,own+file,"mine");
         foreach(var file in elsewhere)Put(local,file,"other");
-        Put(local,"CineSync/BrowserExtension/manifest.json","{}");Put(local,"CineSync/BrowserExtension/film.mkv","mine");
+        Put(local,"CineSync/BrowserExtension/manifest.json","{}");Put(local,"CineSync/BrowserExtension/film.mkv","mine");Put(local,"CineSync/BrowserExtension/my-list.json","mine");
         Put(local,"CineSync/BrowserExtension/cinesync-managed.txt","CineSync Browser Extension 1\n");
         Put(local,"CineSync/BrowserExtension.previous/manifest.json","mine");
         var films=P(area,"films");Put(films,"a.ini","film settings");Link(P(local,own+"external/linked"),films);
@@ -150,7 +151,8 @@ internal static class InstallTests {
         foreach(var file in mine)Check(Has(local,own+file)&&data.Kept.Contains(P(local,own+file)),"kept "+file);
         foreach(var file in elsewhere)Check(Has(local,file),"kept "+file);
         Check(Has(films,"a.ini"),"a linked folder is not entered");
-        Check(!Has(local,"CineSync/BrowserExtension/manifest.json")&&Has(local,"CineSync/BrowserExtension/film.mkv"),"extension copy");
+        Check(!Has(local,"CineSync/BrowserExtension/manifest.json")&&Has(local,"CineSync/BrowserExtension/film.mkv")&&Has(local,"CineSync/BrowserExtension/my-list.json"),"extension copy");
+        if(extension!=null)foreach(var file in Directory.GetFiles(extension))Check(PersonalData.Ships(Path.GetFileName(file)),"shipped extension file "+file);
         Check(Has(local,"CineSync/BrowserExtension.previous/manifest.json"),"unmarked extension folder");
         data.Delete(Quiet);
         string empty=P(area,"empty");foreach(var file in written)Put(empty,own+file,"data");
@@ -198,6 +200,7 @@ internal static class InstallTests {
         // For the window test: the entry of one folder, by the same code as the installer.
         if(args.Length==2&&args[0]=="--register"){Registration.Write(args[1]);return Registration.Present(args[1])?0:1;}
         if(args.Length==2&&args[0]=="--registered")return Registration.Present(args[1])?0:1;
+        if(args.Length==3&&args[0]=="--tools")extension=args[2];
         area=Path.Combine(Path.GetTempPath(),"cinesync-install-"+Guid.NewGuid().ToString("N").Substring(0,8));
         Directory.CreateDirectory(area);
         // Cleared by its own name only, never through the variable: that may point to Windows' list.
@@ -207,7 +210,7 @@ internal static class InstallTests {
             Entry();Registry.CurrentUser.DeleteSubKeyTree(own,false);
             Program();Trouble();Links();Data();
             // The helper is a program of its own and knows only the real list. It gets one entry, for this folder.
-            if(args.Length==2&&args[0]=="--tools"){Registration.Parent=real;Update(args[1]);}
+            if(args.Length==3&&args[0]=="--tools"){Registration.Parent=real;Update(args[1]);}
             Console.WriteLine("Installed copies: "+checks+" checks passed");return 0;
         }catch(Exception ex){Console.WriteLine(ex);return 1;}
         finally{

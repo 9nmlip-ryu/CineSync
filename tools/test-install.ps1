@@ -39,7 +39,7 @@ try{
     Build Update @('/target:winexe',$legacy) @('Update','Registration','InstallTree')
     Build Uninstall (@('/target:winexe')+$look) @('Uninstall','InstallWindow','Removal','Occupied','Registration','InstallTree')
     Build Tests @('/target:exe') @('InstallTests','Removal','Occupied','Registration','InstallTree')
-    & "$work\Tests.exe" --tools $work
+    & "$work\Tests.exe" --tools $work "$source\extension"
     if($LASTEXITCODE){throw 'Installed copy tests failed'}
 
     $stage="$work\payload\CineSync-vtest"

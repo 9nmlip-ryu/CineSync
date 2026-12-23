@@ -156,7 +156,7 @@ internal sealed class PersonalData {
     readonly string home;
     internal readonly string Profile;
     internal readonly List<string> Kept=new List<string>();
-    const string Temporary=@"(\.tmp|\.lock|\.[A-Za-z0-9]{6})?";
+    const string Temporary=@"(\.tmp|\.lock|\.(?!backup)[A-Za-z0-9]{6})?";
     const string Shelf=@"(catalog\.sqlite(-wal|-shm|-journal)?|(native|titles)\.ini"+Temporary+@"|filing\.log|profile-v2\.json|hashes\.json"+
         @"|art/[0-9a-f]{16,64}/(poster|banner|logo|thumb|fanart|cover|backdrop)-[\w-]{1,40}\.png"+Temporary+
         @"|subtitle-cache/[0-9a-f]{64}\.[a-z0-9]{2,4}"+
@@ -171,6 +171,9 @@ internal sealed class PersonalData {
         Rule(@"addon-host/([0-9a-f]{64}|incoming-\w{6}|damaged-[0-9a-f-]{36})/(package\.json|provider\.dll|addon/.+\.(dll|exe|js|json|qml|qmldir|qsb|svg|png|webp|txt|md|so|pak|dat|bin)|addon/(.+/)?(qmldir|LICENSE[^/]*))"),
     };
     static readonly Regex Copy=Rule(@"BrowserExtension(\.previous(-[0-9a-f]{32})?|\.new-\w{6})?");
+    // Every file name the extension has had so far. A new one has to be added here, or it is kept and listed.
+    static readonly Regex Bundled=Rule(@"(background|bookmark|content|local-update|panel|popup|sampler|server|video-id|watch)\.js|manifest\.json|popup\.html|icon(16|32|48|128)\.png");
+    internal static bool Ships(string name){return Bundled.IsMatch(name);}
     static Regex Rule(string text){return new Regex("^("+text+")$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);}
     internal PersonalData(string local){
         home=Path.Combine(local,"CineSync");Profile=Path.Combine(home,"CineSync Native");
@@ -182,7 +185,7 @@ internal sealed class PersonalData {
     // Another copy, for example a portable one, can use the same profile.
     internal void Require(){
         InstallTree.Check(Profile);
-        var names=Occupied.Running(home);
+        var names=Occupied.Running(Profile);
         if(names.Count!=0)throw new IOException("还有后台任务在使用个人数据（"+String.Join("、",names.ToArray())+"）。\n请等它结束后重试。");
         if(Occupied.Locked(new[]{Path.Combine(Profile,"desktop.lock")})!=null)
             throw new IOException("另一份 CineSync 正在使用同一份个人数据，可能是便携版。\n请从系统托盘退出后重试。");
@@ -201,7 +204,8 @@ internal sealed class PersonalData {
             if(!File.Exists(mark)||File.ReadAllText(mark)!="CineSync Browser Extension 1\n"){Kept.Add(dir);continue;}
             copies.Add(dir);
             foreach(var file in Directory.GetFiles(dir))
-                if((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0&&Array.IndexOf(new[]{".js",".json",".html",".css",".png",".svg",".txt"},Path.GetExtension(file).ToLowerInvariant())>=0&&file!=mark)going.Add(file);
+                if((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0&&Bundled.IsMatch(Path.GetFileName(file)))going.Add(file);
+                else if(file!=mark)Kept.Add(file);
             // The mark goes last, or a repeated attempt would no longer know the folder.
             going.Add(mark);
         }
