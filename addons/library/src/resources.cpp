@@ -1,5 +1,6 @@
 #include "titles.h"
 #include "movie_search.h"
+#include "tracker.h"
 #include <QCoreApplication>
 #include "library.h"
 #include "download_source.h"
@@ -18,6 +19,7 @@
 #include <QClipboard>
 #include <QApplication>
 #include <QUrlQuery>
+#include <algorithm>
 
 static QUrl safeUrl(QString value,QString domain){
     QUrl u(value);
@@ -192,9 +194,35 @@ struct Library::SearchBatch {
     MovieSearch::Query query;
     QVariantList sites;
     QStringList local,international;
-    QMap<QString,QSet<QString>> seen,sent;
+    QMap<QString,QSet<QString>> seen,sent,hits;
     QMap<QString,QString> errors;
     QString lookupStatus;
+    QMap<QString,int> inFlight;
+    QSet<QString> wanted;
+    bool expanding=false;
+    void prepareTerms(const auto &titleRecords){
+        local=query.terms(false);
+        international=query.terms(true);
+        // Keep the existing episode / partial-name fallback only when a film
+        // plan has no alternative. Never query with manual or local-only names.
+        if(query.episodic||(query.aliases.size()==1&&query.editionTitles.isEmpty())){
+            QVariantList publicNames;
+            for(const auto &v:titleRecords){
+                const auto record=v.toMap();
+                if(!record.contains("custom"))publicNames.append(record.value("names"));
+            }
+            for(bool global:{false,true}){
+                auto &terms=global?international:local;
+                for(const auto &term:Titles::queries(query.input,global,publicNames))
+                    if(!terms.contains(term,Qt::CaseInsensitive))terms<<term;
+            }
+        }
+        wanted.clear();
+        for(const auto &name:query.aliases){
+            const auto key=Titles::key(name);
+            if(key.size()>=2)wanted.insert(key);
+        }
+    }
 };
 
 QVariantList Library::resolveSearchTitles(const QVariantList &titles,const QString &query)const{
@@ -206,6 +234,9 @@ void Library::findResources(const QString &text){
     if(!installed("search")||text.trimmed().isEmpty())return;
     cancelSearch();
     sourceRows.clear();sources.clear();notices.clear();
+    if(text.contains(QRegularExpression(R"((?:[a-zA-Z]:[\\/]|\\\\|://|^/|[\r\n]))"))){
+        emit resultsReady({},"请只输入片名，不要粘贴文件路径或链接",false);return;
+    }
     lastSearch=text.trimmed().left(80);
     searchBatch=std::make_shared<SearchBatch>();
     auto &batch=*searchBatch;
@@ -222,15 +253,6 @@ void Library::findResources(const QString &text){
     if(batch.sites.isEmpty()){
         emit resultsReady({},"请前往设置 → 影视库 → 管理网站，启用聚合站点",false);return;
     }
-    // Untrusted release titles, local names, NFO files and manual overrides
-    // never become query terms. Preserve the existing series alias expansion.
-    QVariantList publicNames;
-    for(const auto &v:titleRecords){
-        auto record=v.toMap();
-        if(!record.contains("custom"))publicNames.append(record.value("names"));
-    }
-    batch.local=Titles::queries(lastSearch,false,publicNames);
-    batch.international=Titles::queries(lastSearch,true,publicNames);
     if(international&&prefs.value("search/translate",true).toBool()&&batch.query.needsLookup()){
         auto cached=movieTranslations.value(batch.query.cacheKey());
         if(!cached.isEmpty())batch.query.applyTranslation(cached);
@@ -248,6 +270,7 @@ void Library::findResources(const QString &text){
                     if(movieTranslations.size()>=128)movieTranslations.erase(movieTranslations.begin());
                     movieTranslations.insert(batch.query.cacheKey(),aliases);
                     batch.query.applyTranslation(aliases);
+                    batch.prepareTerms(titleRecords);
                     batch.lookupStatus.clear();
                     sendTerms(true);
                 }else batch.lookupStatus=error.isEmpty()?"未匹配唯一英文名":"英文名查询暂不可用";
@@ -256,11 +279,12 @@ void Library::findResources(const QString &text){
             reply->setProperty("resourceSearch",true);
         }
     }
+    batch.prepareTerms(titleRecords);
     sendTerms();
     emit railActivityChanged();
 }
 
-void Library::sendTerms(bool translated){
+void Library::sendTerms(bool translated,QString only){
     auto &batch=*searchBatch;
     const auto serial=generation;
     for(const auto &entry:std::as_const(batch.sites)){
@@ -269,29 +293,38 @@ void Library::sendTerms(bool translated){
         const bool global=kind=="rss"||kind=="bay"||kind=="yts"||kind=="nyaa";
         if(translated&&!global)continue;
         const auto provider=site["name"].toString();
+        if(!only.isEmpty()&&only!=provider)continue;
         auto &sent=batch.sent[provider];
-        auto terms=batch.query.terms(global);
-        if(!global||batch.query.episodic||batch.query.english().isEmpty()){
-            const auto &other=global?batch.international:batch.local;
-            for(const auto &s:other)if(!terms.contains(s,Qt::CaseInsensitive))terms<<s;
-        }
-        for(const auto &term:std::as_const(terms)){
-            // Keep one slot for a translation arriving after the first results.
-            const int limit=batch.query.editionTitles.size()>1?4:global&&!batch.lookupStatus.isEmpty()?2:3;
-            if(sent.size()>=limit)break;
+        if(batch.hits.value(provider).size()>=2)continue;
+        const bool byId=site["builtin"].toBool()&&kind=="yts"&&sent.isEmpty()&&!batch.query.imdb.isEmpty();
+        const auto terms=byId?QStringList{batch.query.imdb}:(global?batch.international:batch.local);
+        // Per-site budget includes ID lookup and any text fallback.
+        const int limit=batch.query.editionTitles.size()>1?4:8;
+        const int capacity=global&&batch.lookupStatus=="正在匹配英文名"?1:2;
+        for(const auto &term:terms){
+            if(sent.size()>=limit||batch.inFlight.value(provider)>=capacity)break;
+            if(!batch.query.suggestion.isEmpty()&&!sent.isEmpty()&&batch.inFlight.value(provider)>0)break;
             const auto key=term.simplified().toCaseFolded();
             if(sent.contains(key))continue;
-            sent.insert(key);
+            if(sent.size()>=2||(!sent.isEmpty()&&!batch.query.suggestion.isEmpty()))batch.expanding=true;
+            sent.insert(key);++batch.inFlight[provider];
             const auto encoded=QUrl::toPercentEncoding(term,{},".");
             const auto url=QUrl::fromEncoded(site["url"].toString().replace("{q}",encoded).toUtf8(),QUrl::StrictMode);
             ++awaiting;
-            auto request=fetch(url,4*1024*1024,[this,serial,site,provider](QByteArray data,QString error){
+            auto request=fetch(url,4*1024*1024,[this,serial,site,provider,byId](QByteArray data,QString error){
                 if(generation!=serial||draining)return;
                 auto &batch=*searchBatch;
                 auto items=error.isEmpty()?parseSearch(data,site,error):QVariantList{};
+                if(byId)items.removeIf([&](const auto &v){
+                    return v.toMap().value("providerId").toString()!="imdb:"+batch.query.imdb;
+                });
                 if(!error.isEmpty())batch.errors.insert(provider,error);
+                else batch.errors.remove(provider);
+                --batch.inFlight[provider];
                 batch.seen[provider];
                 mergeResults(items);
+                if((error.isEmpty()||byId)&&!batch.inFlight.value(provider)&&(!byId||batch.hits.value(provider).isEmpty()))
+                    sendTerms(false,provider);
                 finishSearchRequest();
             });
             request->setProperty("resourceSearch",true);
@@ -305,7 +338,22 @@ void Library::mergeResults(const QVariantList &items){
         const auto source=row["source"].toString();
         const auto hash=download::identity(source);
         const auto key=hash.isEmpty()?(source.isEmpty()?row["detail"].toString():source):hash;
-        searchBatch->seen[row["provider"].toString()].insert(key);
+        auto &batch=*searchBatch;
+        const auto provider=row.value("provider").toString();
+        auto &seen=batch.seen[provider];
+        const bool fresh=!seen.contains(key);
+        seen.insert(key);
+        // Count usable, distinct releases, not distinct spellings of a title.
+        // Reuse the same parser as the visible results, only for likely hits.
+        auto &hits=batch.hits[provider];
+        if(fresh&&!source.isEmpty()&&hits.size()<2&&batch.query.editionTitles.size()<=1){
+            const auto name=row.value("title").toString();
+            const auto folded=Titles::key(name);
+            if(std::any_of(batch.wanted.cbegin(),batch.wanted.cend(),[&](const auto &t){return folded.contains(t);})){
+                const auto parsed=tracker->decode(name,row.value("author").toString(),row.value("category").toString());
+                if(batch.query.exactRelease(parsed,batch.wanted))hits.insert(key);
+            }
+        }
         if(!key.isEmpty()&&sourceRows.contains(key)){
             int n=sourceRows.value(key);
             auto existing=sources[n].toMap();
@@ -342,6 +390,9 @@ void Library::publishSearch(){
     const auto &batch=*searchBatch;
     notices.clear();
     const auto english=batch.query.english();
+    if(batch.expanding&&awaiting)notices<<"正在尝试其他片名";
+    if(!batch.query.suggestion.isEmpty())notices<<"可能是 "+batch.query.suggestion;
+    if(!awaiting&&sources.isEmpty())notices<<(batch.errors.size()==batch.sites.size()?"站点请求失败":"未找到相关资源");
     if(!batch.lookupStatus.isEmpty())notices<<batch.lookupStatus;
     else if(!english.isEmpty()&&Titles::key(english)!=Titles::key(batch.query.title))notices<<"英文名 "+english;
     for(auto it=batch.seen.cbegin();it!=batch.seen.cend();++it){

@@ -1,8 +1,8 @@
 # 桌面端构建指南
 
-v1.5.0 面向 Windows x64。macOS 暂停维护，历史构建请使用 [Mac v1.0.0 对应的源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)。下方的 macOS 步骤供维护历史版本参考。
+v1.5.1 面向 Windows x64。macOS 暂停维护，历史构建请使用 [Mac v1.0.0 对应的源码](https://github.com/9nmlip-ryu/CineSync/tree/be0e40c2df5cd96645a83f22766b487f4a9a772f)。下方的 macOS 步骤供维护历史版本参考。
 
-## macOS 15 及以上版本
+## 历史构建参考 · macOS 15 及以上版本
 
 在相应架构的 Mac 上准备 Xcode 命令行工具、Homebrew、CMake、Ninja、pkg-config、Python 3 与 OpenSSL 3。Apple 芯片使用 Homebrew 的下载依赖；Intel 机器上 `mac-intel.sh` 将经 SHA-256 核验的依赖编译到当前用户目录。自动构建配置见 [macOS 工作流](.github/workflows/mac.yml)。
 
@@ -61,6 +61,8 @@ $deployment = Get-ChildItem ../dist -Directory -Filter 'CineSync-Stable-*' |
 ```
 
 打包脚本将生成安装程序、便携 ZIP 和校验清单，自动解压并逐个比较文件的哈希。生成前如有同名发行包请先另行保存。脚本会拒绝覆盖现有成品。
+
+改动安装、应用内更新或卸载时，执行 `./tools/test-install.ps1`。它用替身程序在临时目录中检查安装清单、回退、误删防护、100% 到 200% 缩放下的窗口文字和完整卸载流程，会短暂打开安装和卸载窗口，不读取已安装的 CineSync 及个人数据。
 
 ## 可选的本机联调
 

@@ -72,6 +72,6 @@ Item {
             visible:tile.talking;anchors.centerIn:parent;width:parent.width+10;height:width;radius:width/2
             color:"transparent";border.width:2;border.color:Theme.green;opacity:.35
         }
-        Txt {anchors.centerIn:parent;text:tile.voiceMember?.uid||tile.voiceMember?.id!==undefined?Theme.avatarText(tile.voiceMember,voice.info):tile.person.slice(0,1);color:"#eef2f6";font.bold:true;font.pixelSize:Math.max(11,avatar.size*(text.length>1?.32:.4))}
+        Txt {anchors.centerIn:parent;text:tile.voiceMember?.uid||tile.voiceMember?.id!==undefined?Theme.avatarText(tile.voiceMember,voice.info):Theme.avatarText({name:tile.person},null);color:"#eef2f6";font.bold:true;font.pixelSize:Math.max(11,avatar.size*(text.length>1?.32:.4))}
     }
 }

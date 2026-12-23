@@ -8,11 +8,14 @@ Item {
     required property bool active
     required property var art
     required property string sourceName
+    property string filmTitle: ""
+    property var sway: null            // PrintSway, how the poster leans
     property bool pending: false
     property bool webSource: false
     property bool available: true
     property string ticketAction: pending ? "取消加入" : hasInvite ? "加入影厅" : "创建影厅"
     property bool hasInvite: false
+    property real offer: 1             // 0: the page beside has the key, the ticket has no stub
     // Display strings only. Never print the invitation or its credentials.
     property string ticketKind: hasInvite ? "邀请" : "自动选择"
     property string ticketIcon: hasInvite ? "film" : "network"
@@ -25,6 +28,9 @@ Item {
     property real rightInset: -1
     property real posterCenterY: -1
     property real ticketCenterY: -1
+    // The hall and the picture on the wall, without the paper in front of them.
+    property real wall: 1
+    property real calm: 0
     signal joinRequested()
     function focusAction(){stub.forceActiveFocus()}
 
@@ -51,6 +57,9 @@ Item {
     property real departureDoor: 0
     property real departureLight: 0
     property real departureVeil: 0
+    // Entered again while the old pass still falls: the next sheet that comes in is
+    // the poster itself. No second ticket is torn for a room that is already open.
+    property bool returning: false
     property bool initialized: false
     readonly property bool motion: active && visible && !Theme.still
     readonly property bool replacing: replacement>=0
@@ -73,14 +82,14 @@ Item {
         admit.stop()
         exchange.stop()
         stage=inside?(showing?2:1):0
-        replacement=-1
+        replacement=-1;returning=false
     }
     function updatePass() {
         if(!initialized)return
         if(!motion){settle();return}
         // A second join while a pass is being issued uses the new ticket.
         // Read the latest room state when issuance finishes, not a timer snapshot.
-        if(replacing)return
+        if(replacing){if(retiring)returning=inside;return}
         admit.stop()
         if(!inside){
             // A stub that is already coming down finishes its own fall.
@@ -113,11 +122,14 @@ Item {
         id: exchange
         NumberAnimation {target:foyer;property:"replacement";from:0;to:1;duration:390}
         // Reuse the sheet only when the previous image has vanished.
-        ScriptAction {script:foyer.stage=0}
+        ScriptAction {script:{
+            foyer.stage=foyer.returning?(foyer.showing?2:1):0
+            if(foyer.returning)foyer.printed=foyer.showing?foyer.nextPrint:({})
+        }}
         NumberAnimation {target:foyer;property:"replacement";from:1;to:2;duration:440}
         onFinished:{
-            foyer.replacement=-1
-            if(foyer.inside)foyer.updatePass()
+            foyer.replacement=-1;foyer.returning=false
+            if(foyer.inside||foyer.stage>0)foyer.updatePass()
         }
     }
     function ramp(a,b,n) {
@@ -130,6 +142,7 @@ Item {
     // the paper hand-off would cut the crossfade halfway through.
     readonly property var nextPrint:({
         poster:art?.poster||"", banner:art?.banner||"",
+        title:filmTitle, web:webSource,
         label:/bilibili|b23\.tv/i.test(sourceName)?"bilibili":/youtu/i.test(sourceName)?"YouTube":webSource?"网页视频":"本地影片"
     })
     property var printed:({})
@@ -141,7 +154,8 @@ Item {
     onNextPrintChanged:Qt.callLater(refreshPrint)
     onReplacingChanged:Qt.callLater(refreshPrint)
     onFlipChanged:if(flip===0)Qt.callLater(refreshPrint)
-    readonly property real door: replacing ? departureDoor*(1-ramp(0,2,replacement)) : ramp(.04,.92,stage)
+    readonly property real comeback: returning&&issuing ? ramp(1,2,replacement) : 0
+    readonly property real door: replacing ? Math.min(1,departureDoor*(1-ramp(0,2,replacement))+comeback) : ramp(.04,.92,stage)
     readonly property real peel: ramp(.045,.305,stage)
     readonly property real fall: Math.max(0,Math.min(1,(stage-.287)/.415))
     readonly property real shift: ramp(.28,.694,stage)
@@ -152,7 +166,7 @@ Item {
     readonly property real flip: retiring ? turn+(Math.round(turn)-turn)*ramp(0,.42,replacement) : turn
     // The lighting follows the doors, not the last few frames of the fall.
     // Hold the edge mask until the picture itself has nearly disappeared.
-    readonly property real light: replacing ? departureLight*(1-ramp(.04,1.68,replacement)) : ramp(1.085,1.89,stage)
+    readonly property real light: replacing ? Math.min(1,departureLight*(1-ramp(.04,1.68,replacement))+(showing?comeback:0)) : ramp(1.085,1.89,stage)
     // A picture that comes in after the lights are up fades in instead of
     // popping. One that is there in time never touches this.
     property real arrived: 1
@@ -161,9 +175,14 @@ Item {
     onBannerReadyChanged: {arrive.stop();if(bannerReady&&light>0&&motion&&!replacing)arrive.start();else arrived=1}
     readonly property real backdrop: bannerReady?light*ramp(0,1,arrived):0
     // Cover the outer image bounds before the artwork starts fading in.
-    readonly property real veil: replacing ? departureVeil*(1-ramp(.62,1.94,replacement)) :
+    readonly property real veil: replacing ? Math.min(1,departureVeil*(1-ramp(.62,1.94,replacement))+(showing&&bannerReady?comeback:0)) :
         bannerReady?ramp(1.025,1.085,stage)*ramp(0,.3,arrived):0
 
+    // One picture while it fades: the veils must not thin out before the image.
+    Item {
+        anchors.fill: parent
+        opacity: foyer.wall;visible: opacity>0
+        layer.enabled: foyer.wall>0&&foyer.wall<1
     // Clip the hall in its own coordinate system. A single horizon is used
     // for both the corridor and the two foreshortened door pulls.
     Canvas {
@@ -365,6 +384,13 @@ Item {
             GradientStop {position:.97;color:Theme.card}
         }
     }
+    // The light of the wall falls beside a poster at the edge. Behind one in the
+    // middle, with names below, it steps back.
+    Rectangle {
+        anchors.fill: parent; anchors.margins: 1; radius: 17
+        visible: foyer.calm>0; opacity: foyer.calm*(Theme.day?.9:.84); color: Theme.card
+    }
+    }
 
     // Paper, seat art and print are expressed in the same 132 × 198 frame
     // as the artwork on the reverse. Only the stub has its own hit area.
@@ -382,10 +408,15 @@ Item {
         Item {
             id: sheetLayer
             // Room for the shadow and for one row of clear pixels around it.
-            readonly property int rim: 12
+            readonly property int rim: 20
+            readonly property real leanX: foyer.sway&&foyer.flip===1?foyer.sway.x_:0
+            readonly property real leanY: foyer.sway&&foyer.flip===1?foyer.sway.y_:0
+            readonly property real leanK: foyer.sway&&foyer.flip===1?foyer.sway.k:0
+            readonly property bool leans: leanK>0||leanX!==0||leanY!==0
             anchors.fill: parent;anchors.margins: -rim
-            layer.enabled: foyer.moving
+            layer.enabled: foyer.moving||leans
             layer.smooth: true
+            scale: 1+.025*leanK
         transform: [
             Rotation {
                 origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
@@ -395,6 +426,16 @@ Item {
             Rotation {
                 origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
                 angle: .8*Math.sin(Math.PI*foyer.peel)-.72*Math.sin(Math.PI*foyer.shift)-1.2*Math.sin(Math.PI*foyer.flip)
+            },
+            Rotation {
+                origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
+                axis {x:1;y:0;z:0}
+                angle: -7*sheetLayer.leanY
+            },
+            Rotation {
+                origin.x: sheetLayer.width/2; origin.y: sheetLayer.height/2
+                axis {x:0;y:1;z:0}
+                angle: 7*sheetLayer.leanX
             }
         ]
         Item {
@@ -407,6 +448,7 @@ Item {
                 anchors.topMargin: 4-index*2
                 anchors.bottomMargin: -4-index*2
                 radius: 12+index*2
+                transform: Translate {x:-6*sheetLayer.leanX;y:3*sheetLayer.leanK-4*sheetLayer.leanY}
                 color: Qt.alpha("#000000",Theme.day?.014:.036)
             }
         }
@@ -421,7 +463,7 @@ Item {
                 property color paper: Theme.card
                 property color ivory: foyer.ivory
                 property color edge: foyer.passLine
-                property real unfold: foyer.fold
+                property real unfold: Math.max(foyer.fold,1-foyer.offer)
                 property real turn: foyer.peel
                 onAccentChanged: requestPaint()
                 onPaperChanged: requestPaint()
@@ -447,7 +489,7 @@ Item {
                     for(let j=1;j<=35;++j)c.lineTo(132-lip-(132-2*lip)*j/35,bottom-(j%2)*1.1*turn*(1-unfold))
                     c.quadraticCurveTo(1+notch,edgeY+k,1,edgeY);c.lineTo(1,12);c.quadraticCurveTo(1,1,12,1)
                     c.closePath();c.fill();c.stroke()
-                    c.strokeStyle=Qt.alpha(accent,.65*(1-turn));c.lineWidth=1.5
+                    c.strokeStyle=Qt.alpha(accent,.65*(1-turn)*(1-unfold));c.lineWidth=1.5
                     c.setLineDash([4,5]);c.beginPath();c.moveTo(14,197);c.lineTo(118,197);c.stroke()
                     c.restore()
                 }
@@ -590,25 +632,13 @@ Item {
             Item {
                 // Crop under the rim, without scaling the print down to fit it.
                 anchors.fill:parent;anchors.margins:2;clip:true
-                Image {
-                    id: pic
+                Cover {
                     anchors.fill:parent;anchors.margins:-2
-                    fillMode:Image.PreserveAspectCrop;asynchronous:true
-                    sourceSize.width: 360
-                    mipmap: true
-                    objectName:"homePrintedPoster"
-                    source:foyer.printed.poster||""
+                    poster:foyer.printed.poster||"";still:foyer.printed.banner||"";title:foyer.printed.title||""
+                    source:foyer.printed.web?foyer.printed.label||"":""
                 }
             }
-            Column {
-                visible: pic.status!==Image.Ready
-                anchors.centerIn:parent;spacing:7
-                Icon {anchors.horizontalCenter:parent.horizontalCenter;name:"film";size:27;tint:Theme.accent}
-                Txt {
-                    text:foyer.printed.label||""
-                    color:Theme.accent;font.bold:true
-                }
-            }
+            PrintShine {visible:!!foyer.sway&&sheetLayer.leanK>0;sway:foyer.sway??({k:0,x_:0,y_:0})}
             Rectangle {
                 width: parent.width; height:parent.height*1.3;y:-parent.height*.15
                 x: parent.width*(1.5-2.85*foyer.flip)
@@ -651,9 +681,9 @@ Item {
         transformOrigin: Item.TopRight
         rotation: -12*foyer.tearPeel+foyer.tumble(foyer.tearFall)
         opacity: foyer.stubAlone?1-foyer.ramp(.52,.695,foyer.tear):
-            foyer.retiring?0:foyer.ticketOpacity*(1-foyer.ramp(.52,.695,foyer.stage))
+            foyer.retiring?0:foyer.offer*foyer.ticketOpacity*(1-foyer.ramp(.52,.695,foyer.stage))
         visible: opacity>0
-        enabled: !foyer.inside&&foyer.available&&!foyer.replacing&&foyer.stage<.01
+        enabled: !foyer.inside&&foyer.offer===1&&foyer.available&&!foyer.replacing&&foyer.stage<.01
         Accessible.description: [foyer.ticketKind,foyer.ticketName,foyer.ticketDetail].filter(Boolean).join(" · ")
         kind: "primary";text: foyer.ticketAction
         pixels: width<100&&text.length>4?11:width<100?13:14

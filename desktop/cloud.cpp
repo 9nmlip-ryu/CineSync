@@ -86,7 +86,8 @@ void Room::toCloud(QJsonObject o){
             o["seq"]=snapshot["seq"];o["rev"]=snapshot["revision"];o["pageId"]=current;
             o["action"]=o["reason"].toString();
         }
-        o["rate"]=1;
+        const double rate=o["rate"].toDouble(1.);
+        o["rate"]=browser&&qIsFinite(rate)&&rate>=.25&&rate<=4.?rate:1.;
     }else if(t=="control")o["all"]=o["mode"]=="all";
     else if(t=="hold")o["rev"]=snapshot["revision"];
     else if(t=="page"){
@@ -108,7 +109,7 @@ void Room::fromCloud(QJsonObject o){
     }
     if(!welcomed)return;
     if(t=="room"){
-        auto previous=snapshot;snapshot=o;attempts=0;
+        auto previous=snapshot;snapshot=o;attempts=0;joinedBefore=true;
         QJsonArray roster;QJsonObject hold;
         for(auto v:o["members"].toArray()){
             auto m=v.toObject();m["uid"]=m["id"].toString();m["requesting"]=m["request"].toBool();

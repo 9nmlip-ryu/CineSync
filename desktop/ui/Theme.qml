@@ -10,14 +10,11 @@ QtObject {
             if(found)return found
         }
         // Direct rooms have a different roster. Never borrow voice identity by nickname.
-        const name=Array.from((member.name||"").trim())
-        const shared=room?.members?.some(p=>p.uid!==member.uid&&Array.from((p.name||"").trim())[0]===name[0])
-        return Object.assign({},member,{avatarText:name.slice(0,shared?2:1).join("").toUpperCase(),mine:member.uid===room?.me})
+        return Object.assign({},member,{avatarText:desk.avatarLetter(member.name||"",(room?.members||[]).map(p=>p.name||"")),mine:member.uid===room?.me})
     }
     function avatarText(person,talk){
         if(person?.avatarText)return person.avatarText
-        const chars=Array.from((person?.note||person?.name||"").trim())
-        return (chars[0]||"?").toUpperCase()
+        return desk.avatarLetter(person?.note||person?.name||"",[])
     }
     function avatarColor(person,talk){
         if(person?.id===undefined)return person?.mine||person?.host?deep:"#155c5d"

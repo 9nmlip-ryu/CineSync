@@ -1,6 +1,7 @@
 #include "platform_paths.h"
 #include "desktop.h"
 #include "frozenframe.h"
+#include "fx/layer.h"
 #include "vault.h"
 #include <QApplication>
 #include <QQuickWindow>
@@ -27,8 +28,16 @@
 Desktop::Desktop(const QString &base):
     voice(base+"/voice.ini"),home(base), prefs(base+"/native.ini",QSettings::IniFormat) {
     room.setChatRoot(base);
+    room.saveChat=voice.saveChat=prefs.value("chat/save",true).toBool();
+    auto prune=new QTimer(this);
+    auto expiry=[this]{expireHistory(prefs.value("chat/retention",0).toInt());};
+    connect(prune,&QTimer::timeout,this,expiry);
+    prune->start(24*60*60*1000);
+    if(prefs.value("chat/retention").toInt()>0)QTimer::singleShot(0,this,expiry);
+    connect(qApp,&QCoreApplication::aboutToQuit,this,&Desktop::finishDeletes);
     static const int animationType=qmlRegisterType<FrozenFrame>("CineSync.Frames",1,0,"FrozenFrame");
-    Q_UNUSED(animationType);
+    static const int effectType=qmlRegisterType<FxLayer>("CineSync.Frames",1,0,"FxLayer");
+    Q_UNUSED(animationType);Q_UNUSED(effectType);
     // Capture the previous release hint before refreshing the bundled extension.
     QSettings registry(base+"/addon-host.ini",QSettings::IniFormat);
     if(!registry.contains("profile/origin")){
@@ -107,6 +116,18 @@ Desktop::Desktop(const QString &base):
     connect(&manual,&QFutureWatcher<QVariantMap>::finished,this,[this]{
         auto row=manual.result();
         if(row.isEmpty()){notify("无法打开所选视频");return;}
+        if(row.contains("_soloTicket")){
+            const auto generation=row.take("_soloTicket").toULongLong();
+            if(room.connected()||room.online()||generation!=room.mediaGeneration()){
+                notify("影厅已变化，请重新选择视频");return;
+            }
+        }
+        if(row.contains("_roomTicket")){
+            const auto stamp=row.take("_roomTicket").toULongLong();
+            if(!room.online()||stamp!=room.mediaGeneration()){
+                notify("影厅或片源已变化，请重新选择视频");return;
+            }
+        }
         if(row.contains("_homeTicket")){
             const auto stamp=row.take("_homeTicket").toULongLong();
             const auto leader=row.take("_homeLeader").toString();
@@ -156,6 +177,7 @@ Desktop::Desktop(const QString &base):
     connect(&voice,&Voice::changed,this,sessionChange);
 }
 Desktop::~Desktop() {
+    finishDeletes();
     releasePlayer();
     stop->store(true);sampling.waitForFinished();
     rememberPlayback(true);
@@ -227,6 +249,7 @@ void Desktop::trackPosition(){
     });
 }
 void Desktop::preference(const QString &key,bool value) {
+    if(key=="updates/auto"){prefs.setValue(key,value);emit updateOptionsChanged();return;}
     if(key=="extensionAuto"){
         prefs.setValue(key,value);
         syncExtension();
@@ -236,7 +259,10 @@ void Desktop::preference(const QString &key,bool value) {
         configureInteraction(key.mid(12),value);
         return;
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint"}.contains(key)) prefs.setValue(key,value);
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
+                   "miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardJoined","miniCardsReady",
+                   "cardTalkOffVoice","cardTalkOffRoom","cardTalkOffJoint","cardJointVoice",
+                   "miniCardTalkOffVoice","miniCardTalkOffRoom","miniCardTalkOffJoint","miniCardJointVoice"}.contains(key)) prefs.setValue(key,value);
     if(key=="webBridge"&&installed("sync")){prefs.setValue(key,value);web.enable(value);}
     if(key=="sync/discover"){prefs.setValue(key,value);room.discoverPlayers=value&&qApp->platformName()=="windows";}
     if(key=="sync/loopback"||key=="sync/autoFile"){
@@ -258,9 +284,16 @@ void Desktop::preference(const QString &key,bool value) {
     if (key=="light") { prefs.remove("theme/personal"); emit themeChanged(); }
     emit updated();
 }
+static QVariantMap prepareManualSource(const QString &path,bool solo,quint64 generation){
+    auto row=manualMedia(path);
+    if(!row.isEmpty())row[solo?"_soloTicket":"_roomTicket"]=generation;
+    return row;
+}
 bool Desktop::dropSource(const QList<QUrl> &urls){
     if(manual.isRunning()||urls.size()!=1||!urls.first().isLocalFile()){notify("请拖入一个本地视频或目录");return false;}
     const QString filter="视频 (*.mkv *.mp4 *.avi *.ts *.m2ts *.mov *.webm *.wmv *.flv *.m4v *.mpg *.mpeg)";
+    const bool solo=!room.online();
+    const auto generation=room.mediaGeneration();
     QFileInfo fi(urls.first().toLocalFile());
     if(fi.isDir()){
         auto name=QFileDialog::getOpenFileName(nullptr,"选择片源",fi.absoluteFilePath(),filter);
@@ -271,7 +304,7 @@ bool Desktop::dropSource(const QList<QUrl> &urls){
         notify("请选择支持的本地视频");return false;
     }
     if(manual.isRunning())return false;
-    manual.setFuture(QtConcurrent::run(manualMedia,fi.absoluteFilePath()));
+    manual.setFuture(QtConcurrent::run(prepareManualSource,fi.absoluteFilePath(),solo,generation));
     return true;
 }
 void Desktop::action(const QString &key,int id) {
@@ -293,8 +326,10 @@ void Desktop::action(const QString &key,int id) {
         }));
     }else if(key=="manual"){
         if(manual.isRunning())return;
+        const bool solo=!room.online();
+        const auto generation=room.mediaGeneration();
         auto path=QFileDialog::getOpenFileName(nullptr,"选择本地视频",{},"视频 (*.mkv *.mp4 *.avi *.ts *.m2ts *.mov *.webm *.wmv *.flv *.m4v *.mpg *.mpeg)");
-        if(!path.isEmpty())manual.setFuture(QtConcurrent::run(manualMedia,path));
+        if(!path.isEmpty()&&!manual.isRunning())manual.setFuture(QtConcurrent::run(prepareManualSource,path,solo,generation));
     } else if (key=="player") {
         auto file=QFileDialog::getOpenFileName(nullptr,QString("选择 %1").arg(platform::player),{},"PotPlayer (PotPlayerMini64.exe PotPlayerMini.exe)");
         if (!file.isEmpty()) prefs.setValue("player",file);
@@ -457,7 +492,7 @@ QVariantMap manualMedia(const QString &path){
     }
     const auto time=duration.split(':');
     const auto seconds=time.size()==3?time.at(0).toInt()*3600+time.at(1).toInt()*60+time.at(2).toInt():0;
-    QVariantMap row{{"duration",seconds},{"bytes",size},
+    QVariantMap row{{"duration",seconds},{"bytes",size},{"modified",fi.lastModified().toMSecsSinceEpoch()},
             {"sample",QString::fromLatin1(hash.result().toHex())},{"tracks",tracks}};
 
     row["title"]=fi.completeBaseName();row["path"]=fi.canonicalFilePath();row["ident"]=0;

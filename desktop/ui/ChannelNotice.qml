@@ -16,8 +16,9 @@ Item {
     function ink(icon){
         return icon==="enter"?Theme.green:icon==="leave"?Theme.dim:icon==="mute"||icon==="speakerOff"?Theme.dangerInk:Theme.accent
     }
+    readonly property real stampWidth:width>=210?clock.implicitWidth:0
     function measure(key){
-        let n=clock.width+6
+        let n=stampWidth+6
         for(let p of parts)n+=metric.advanceWidth(p[key])+30
         return n
     }
@@ -48,12 +49,12 @@ Item {
                     Txt {
                         height:25;color:Theme.dim;font.pixelSize:12
                         visible:!notice.grouped||notice.level!==2;text:notice.level===1?modelData.small:modelData.full
-                        width:Math.max(0,Math.min(implicitWidth,notice.width-clock.width-28))
+                        width:Math.max(0,Math.min(implicitWidth,notice.width-notice.stampWidth-28))
                     }
                 }
             }
             Txt {visible:notice.grouped&&notice.level===2;height:25;text:notice.events.length+" 条频道动态";color:Theme.dim;font.pixelSize:12}
-            Txt {id:clock;visible:notice.width>=210;height:25;width:visible?implicitWidth:0;leftPadding:3;text:notice.entry.stamp||"";color:Theme.dim;opacity:.8;font.pixelSize:11}
+            Txt {id:clock;visible:notice.width>=210;height:25;leftPadding:3;text:notice.entry.stamp||"";color:Theme.dim;opacity:.8;font.pixelSize:11}
         }
     }
     function show(){

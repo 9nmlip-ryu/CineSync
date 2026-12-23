@@ -19,6 +19,8 @@
 #include <QDesktopServices>
 #include <QTemporaryDir>
 #include <QLockFile>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QDir>
 #include <QStandardPaths>
 #include <QTimer>
@@ -185,9 +187,28 @@ static int runClient(QApplication &app){
     if(temp&&!temp->isValid())return 2;
     QString base=temp?temp->path():QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if(base.isEmpty()||!QDir().mkpath(base))return 2;
+    const auto instanceName=QStringLiteral("CineSync-")+QString::fromLatin1(QCryptographicHash::hash(
+        QDir(base).canonicalPath().toUtf8(),QCryptographicHash::Sha256).toHex());
+    QLocalServer activator;
+    activator.setSocketOptions(QLocalServer::UserAccessOption);
     QLockFile lock(base+"/desktop.lock");
     lock.setStaleLockTime(0);
-    if(!lock.tryLock(2500)){
+    auto activatePeer=[&]{
+        if(temp||lock.error()!=QLockFile::LockFailedError)return false;
+        QLocalSocket wake;
+        wake.connectToServer(instanceName);
+        if(wake.state()!=QLocalSocket::ConnectedState&&!wake.waitForConnected(350))return false;
+        return (wake.bytesAvailable()||wake.waitForReadyRead(1000))&&wake.readAll()=="shown";
+    };
+    // A slow first launch may own the lock before its window starts listening.
+    if(!lock.tryLock(0)){
+        if(activatePeer())return 0;
+        for(int i=0;i<10&&lock.error()==QLockFile::LockFailedError;++i){
+            if(lock.tryLock(200))break;
+            if(activatePeer())return 0;
+        }
+    }
+    if(!lock.isLocked()){
         if(!temp)QMessageBox::information(nullptr,"CineSync","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
         return 2;
     }
@@ -233,6 +254,17 @@ static int runClient(QApplication &app){
     auto mainWindow=qobject_cast<QWindow*>(qml.rootObjects().first());
     if(!mainWindow)return 3;
     desktop.shell(mainWindow);
+    if(!temp){
+        QObject::connect(&activator,&QLocalServer::newConnection,mainWindow,[&]{
+            while(auto peer=activator.nextPendingConnection()){
+                if(mainWindow->windowState()==Qt::WindowMinimized)
+                    mainWindow->setWindowStates(mainWindow->windowStates()&~Qt::WindowMinimized);
+                mainWindow->show();mainWindow->raise();mainWindow->requestActivate();
+                peer->write("shown");peer->disconnectFromServer();peer->deleteLater();
+            }
+        });
+        activator.listen(instanceName);
+    }
     if(mainWindow->property("startMaximized").toBool())mainWindow->showMaximized();else mainWindow->show();
 #ifdef CINESYNC_LOCAL_ADDON
     if(!temp || (smoke && app.arguments().contains("--smoke-addon"))){

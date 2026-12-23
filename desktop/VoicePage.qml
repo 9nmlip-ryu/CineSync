@@ -12,8 +12,10 @@ Item {
         shell:page.shell||({talk:page.stateInfo,room:screening.info})
     }
     readonly property bool readingNow:visible&&enabled&&Window.active
-    onReadingNowChanged:voice.reading(readingNow)
-    Component.onCompleted:voice.reading(readingNow)
+    // The window reports it together with the card that may show the same conversation.
+    function report(){if(!shell)voice.reading(readingNow)}
+    onReadingNowChanged:report()
+    Component.onCompleted:Qt.callLater(report)
     // Conversations shown as tabs: the channel, read-only offline messages,
     // then private chats with people here or with unread messages.
     readonly property var audience:[{name:stateInfo.room||"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
@@ -24,6 +26,7 @@ Item {
     readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
     // 成员 shows member cards with per-member volume; 聊天 the text chat. Remembered.
     property bool cards:desk.setting("voiceCards")
+    function showChat(){cards=false;desk.preference("voiceCards",false)}
     property string memberView:desk.preferenceText("layout/memberView")||"auto"
     readonly property var here:{
         if(!stateInfo.online)return []
@@ -231,6 +234,7 @@ Item {
                             checked:row.id===target.currentValue
                             implicitHeight:34;pixels:B.Theme.textSmall;symbol:row.icon||"";size:15
                             text:row.name+(row.badge?"      ":"")
+                            width:Math.min(implicitWidth,target.width)
                             Accessible.role:Accessible.PageTab
                             onClicked:voice.privateChat(row.id)
                             Rectangle {
@@ -262,7 +266,6 @@ Item {
                     }
                 }
                 B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:12;text:"语音服务器";font.pixelSize:B.Theme.textTitle;font.bold:true}
-                B.Txt {visible:!page.stateInfo.online;Layout.leftMargin:4;color:B.Theme.dim;text:"已保存 "+voice.profiles.length+" 个"}
                 Item {visible:!page.stateInfo.online;Layout.fillWidth:true}
                 B.Btn {
                     objectName:"listenChip"
@@ -459,7 +462,8 @@ Item {
             B.Composer {
                 id:compose;feed:msgs;visible:page.stateInfo.online&&!page.cards&&page.stateInfo.peer!==-2;enabled:visible;Layout.fillWidth:true;channel:true
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
-                targetKey:page.stateInfo.online?page.stateInfo.destination:""
+                store:page.shell?.voiceDrafts??null
+                targetKey:page.stateInfo.online?(page.stateInfo.peer??-1)<0?page.stateInfo.channelTarget:page.stateInfo.destination:""
                 placeholder:"发送到"+page.stateInfo.recipient
                 onSubmitted:msgs.positionViewAtEnd()
             }

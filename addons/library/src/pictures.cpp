@@ -2,6 +2,8 @@
 #include "titles.h"
 #include "art_selection.h"
 #include <QFileDialog>
+#include <QProgressDialog>
+#include <QPointer>
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
@@ -115,6 +117,10 @@ void Library::refreshPictures(){
             }
         }
         auto &current=representatives[key];
+        if(!current.isEmpty()&&current.value("offline").toBool()!=r.value("offline").toBool()){
+            if(!r.value("offline").toBool())current=r;
+            continue;
+        }
         if(current.isEmpty()||r["ep"].toString()<current["ep"].toString()||
             (r["ep"]==current["ep"]&&r["bytes"].toLongLong()>current["bytes"].toLongLong()))current=r;
     }
@@ -146,6 +152,11 @@ void Library::refreshPictures(){
         entry["identityStamp"]=stamp;
         const auto owner=stamp+"/"+r["ident"].toString()+"/"+r["sample"].toString();
         entry["ownerStamp"]=owner;
+        static const QRegularExpression chineseName(R"(\p{Han})"),kanaName(R"([\p{Katakana}\p{Hiragana}])");
+        static const QRegularExpression formatPrefix(R"(^\s*(?:剧场版|劇場版|電影版|电影版))");
+        const auto display=r["displayTitle"].toString().remove(formatPrefix);
+        entry["needsName"]=!r["manualGroup"].toBool()&&!prefs.contains("work/"+pathKey(key)+"/displayName")&&
+            (!chineseName.match(display).hasMatch()||kanaName.match(display).hasMatch());
         entry["needsRegion"]=r["countries"].toStringList().isEmpty()&&prefs.value("verifiedAreas/"+stamp).toStringList().isEmpty();
         if(previous.value(key)!=owner){
             lookedUp.remove("online/"+key);
@@ -163,6 +174,7 @@ void Library::refreshPictures(){
             if(!url.isEmpty())entry[kind]=url;
         }
         pictures[key]=entry;
+        if(r.value("offline").toBool())continue;
         if(!entry.contains("thumb")&&!entry.contains("banner")&&r["bytes"].toLongLong()>1024&&!lookedUp.contains("thumb/"+key)&&count++<120){
             lookedUp<<"thumb/"+key;
             auto w=new QFutureWatcher<QByteArray>(this);
@@ -174,11 +186,17 @@ void Library::refreshPictures(){
         }
         if(r["edition"]=="版本待确认")continue;
         const auto name=r["work"].toString(),year=r["year"].toString();
-        queueArtwork(key,name,year,anime,series,r["autoId"].toString());
+        const auto memo=prefs.value("recognition/v2/"+stamp).toMap();
+        if(memo.value("until").toLongLong()>QDateTime::currentSecsSinceEpoch()&&
+           !(memo["status"]=="verified"&&entry["needsRegion"].toBool()&&!memo["regionRetry"].toBool()))continue;
+        // A local display override is private. Never search for that spelling.
+        if(r["manualGroup"].toBool()&&!r["matched"].toBool())continue;
+        queueArtwork(key,r["autoWork"].toString().isEmpty()?r["title"].toString():r["autoWork"].toString(),year,anime,series,r["autoId"].toString());
         if(artQueue.contains(key)){
             auto &q=artQueue[key];
-            q["ids"]=ids;q["stamp"]=stamp;q["owner"]=owner;
-            q["aliases"]=r["aliases"].toStringList()<<r["autoOriginal"].toString()<<r["displayTitle"].toString();
+            auto matched=ids+memo["ids"].toStringList();matched.removeDuplicates();
+            q["ids"]=matched;q["stamp"]=stamp;q["owner"]=owner;
+            q["aliases"]=r["aliases"].toStringList()<<r["autoOriginal"].toString();
             q["known"]=!r["nfoOriginal"].toString().isEmpty()||(!series&&!Titles::filmNames(name,year).isEmpty());
         }
     }
@@ -190,13 +208,22 @@ void Library::artMenu(const QString &key,int id){
     if(title.isEmpty())return;
     QMenu menu;
     auto rename=menu.addAction("修正影片显示名称…");
+    auto retry=menu.addAction("重新识别");
+    retry->setVisible(id>0&&installed("art"));retry->setEnabled(!recognizing);
     menu.addAction("选择封面…")->setData("poster");
     menu.addAction("选择横幅…")->setData("banner");
     menu.addAction("选择透明标题 Logo…")->setData("logo");
     auto bg=menu.addAction("在 Bangumi 查找封面…");bg->setVisible(installed("art"));
     auto tm=menu.addAction("在 TMDB 查找海报、横幅和 Logo…");tm->setVisible(installed("art"));
+    const QString dir=home+"/art/"+pathKey(key)+"/";
+    const QStringList types{"poster","banner","logo"};
     auto reset=menu.addAction("恢复自动图片");
+    auto undo=menu.addAction("撤销恢复自动图片");
+    bool backed=false;
+    for(const auto &type:types)backed|=QFileInfo::exists(dir+type+"-user.undo");
+    undo->setVisible(backed);
     auto a=menu.exec(QCursor::pos());if(!a)return;
+    if(a==retry){recognize("single",key);return;}
     if(a==rename){
         auto field="work/"+pathKey(key)+"/displayName";bool accepted=false;
         auto value=QInputDialog::getText(nullptr,"修正片名","仅修改影片显示名称，留空恢复自动识别",QLineEdit::Normal,
@@ -207,9 +234,23 @@ void Library::artMenu(const QString &key,int id){
         }
         return;
     }
-    if(a==reset){
-        for(QString type:{"poster","banner","logo"})QFile::remove(home+"/art/"+pathKey(key)+"/"+type+"-user.png");
-        refreshPictures();return;
+    if(a==reset||a==undo){
+        bool failed=false,changed=false;
+        for(const auto &type:types){
+            const auto image=dir+type+"-user.png",backup=dir+type+"-user.undo";
+            if(a==undo){
+                if(!QFileInfo::exists(backup))continue;
+                if(QFileInfo::exists(image)||!QFile::rename(backup,image))failed=true;
+                else changed=true;
+            }else if(QFileInfo::exists(image)){
+                if(QFileInfo::exists(backup)&&!QFile::remove(backup)){failed=true;continue;}
+                if(!QFile::rename(image,backup))failed=true;else changed=true;
+            }
+        }
+        if(changed)refreshPictures();
+        if(failed)notify("部分图片未能切换，已保留现有图片");
+        else if(changed&&a==reset)notify("已恢复自动图片，可在图片菜单中撤销");
+        return;
     }
     if(a==bg||a==tm){
         if(a==tm&&apiToken.isEmpty()){imageSettings();if(apiToken.isEmpty())return;}
@@ -335,4 +376,85 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
             }
         });
     },bgm&&!exact?QJsonDocument(QJsonObject{{"keyword",title},{"filter",QJsonObject{{"type",QJsonArray{2}}}}}).toJson(QJsonDocument::Compact):QByteArray());
+}
+
+// A retry walks the current catalogue, never the filesystem. The progress
+// counter advances only after the last metadata/image reply for a work.
+void Library::recognize(QString mode,QString single){
+    if(recognizing||quitting||draining)return;
+    if(!autoArtwork()){notify("请先在“在线海报来源”开启自动匹配");return;}
+    struct Batch{
+        QMap<QString,QVariantMap> jobs;
+        int total=0,updated=0;
+        bool busy=false;
+    };
+    auto state=std::make_shared<Batch>();
+    for(const auto &v:std::as_const(library)){
+        const auto r=decorate(v.toMap());
+        const auto key=r["groupId"].toString();
+        if(!single.isEmpty()&&key!=single)continue;
+        const auto image=pictures.value(key).toMap();
+        const auto stamp=image["identityStamp"].toString();
+        if(stamp.isEmpty()||r.value("offline").toBool()||r.contains("extraKind")||
+           r["omitted"].toBool()||r["edition"]=="版本待确认"||state->jobs.contains(key))continue;
+        if(mode=="names"&&!image.value("needsName").toBool())continue;
+        if(mode=="art"&&image.contains("banner")&&image.contains("poster"))continue;
+        QStringList ids=r["providerIds"].toStringList();
+        ids<<r["autoId"].toString()<<prefs.value("recognition/v2/"+stamp).toMap().value("ids").toStringList();
+        ids.removeIf([](QString id){return !Titles::validId(id);});ids.removeDuplicates();
+        if(mode=="missing"&&(!ids.isEmpty()||r["matched"].toBool()))continue;
+        auto name=r["autoWork"].toString().simplified();
+        if(name.isEmpty()||r["manualGroup"].toBool())name=r["title"].toString().simplified();
+        static const QRegularExpression unsafe(R"((://|www\.|[\\?#&=]|^[A-Za-z]:|[\x00-\x1f]|^/|^[a-f0-9]{24,}$))",QRegularExpression::CaseInsensitiveOption);
+        if(name.isEmpty()||name.size()>120||unsafe.match(name).hasMatch()||name.count('/')>1)continue;
+        QVariantMap q{{"mode",mode},{"owner",image["ownerStamp"]},{"stamp",stamp},{"name",name},
+            {"anime",r["category"]=="动画"},{"series",!r["ep"].toString().isEmpty()},{"year",r["year"]},
+            {"ids",ids},{"aliases",r["aliases"]},{"known",!Titles::filmNames(name,r["year"].toString()).isEmpty()}};
+        state->jobs.insert(key,q);
+    }
+    if(state->jobs.isEmpty()){notify("没有需要补全的作品");return;}
+    recognizing=true;
+    const int generation=++recognitionGeneration;
+    state->total=state->jobs.size();
+    auto progress=new QProgressDialog("正在重新识别…","取消",0,state->total);
+    progress->setWindowTitle("重新识别");progress->setMinimumDuration(0);
+    progress->setAutoReset(false);progress->setAutoClose(false);
+    auto timer=new QTimer(progress);
+    connect(this,&QObject::destroyed,progress,&QObject::deleteLater);
+    connect(progress,&QProgressDialog::canceled,this,[this,generation,progress,state]{
+        if(generation==recognitionGeneration){
+            ++recognitionGeneration;recognizing=false;
+            notify(QString("已取消 · 已补全 %1 部").arg(state->updated));
+        }
+        progress->deleteLater();
+    });
+    connect(timer,&QTimer::timeout,this,[=,this]{
+        if(state->busy)return;
+        if(!autoArtwork()||quitting||draining||generation!=recognitionGeneration||state->jobs.isEmpty()){
+            recognizing=false;progress->deleteLater();
+            notify(QString("重新识别 · 已补全 %1 部，共 %2 部 · 未确认的作品保留原资料").arg(state->updated).arg(state->total));
+            return;
+        }
+        const auto key=state->jobs.firstKey();
+        auto query=state->jobs.take(key);
+        state->busy=true;artQueue.remove(key);
+        // A title refresh can schedule the automatic missing-region pass.
+        // Keep this explicit request in control of the fields for this owner.
+        lookedUp.insert("online/"+key);
+        lookedUp.insert("explicit/"+query.value("owner").toString());
+        progress->setLabelText("正在重新识别 · "+query.value("name").toString().left(48));
+        const auto before=pictures.value(key);
+        const auto nameKey="work/"+pathKey(key)+"/zh";
+        const auto prior=prefs.value(nameKey);
+        const auto guard=QPointer<QProgressDialog>(progress);
+        auto done=std::shared_ptr<int>(new int(generation),[=,self=QPointer<Library>(this)](int *token){
+            delete token;
+            if(!self||!guard||self->recognitionGeneration!=generation)return;
+            if(before!=self->pictures.value(key)||prior!=self->prefs.value(nameKey))++state->updated;
+            state->busy=false;
+            guard->setValue(state->total-state->jobs.size());
+        });
+        localArtwork(key,query,done);
+    });
+    progress->setValue(0);timer->start(1050);
 }

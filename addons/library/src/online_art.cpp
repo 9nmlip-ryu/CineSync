@@ -16,7 +16,7 @@ QString normalizedTitle(QString title){
     return Titles::key(family.value(0,title));
 }
 bool complete(const QVariantMap &entry){
-    return entry.contains("poster")&&entry.contains("banner")&&!entry["needsRegion"].toBool();
+    return entry.contains("poster")&&entry.contains("banner")&&!entry["needsRegion"].toBool()&&!entry["needsName"].toBool();
 }
 bool allowed(const QUrl &url,bool anime){
     if(!url.isValid()||url.scheme()!="https"||url.port(443)!=443||!url.userInfo().isEmpty())return false;
@@ -92,6 +92,7 @@ void Library::queueArtwork(QString key,QString title,QString year,bool animation
 }
 void Library::nextArtwork(){
     if(!autoArtwork()||quitting||draining){artQueue.clear();return;}
+    if(recognizing){artTimer.start(1000);return;}
     if(!injectedNetwork){
         if(!observingNetwork){
             observingNetwork=true;

@@ -46,7 +46,7 @@ Item {
     // One picture while it fades, so that the parts do not shine through each other.
     readonly property bool asOne:GraphicsInfo.api!==GraphicsInfo.Software
     function tuckCards(){
-        if(!docked||deck.t!==1||blend>0&&blend<1)return null
+        if(!docked||deck.t!==1||fusing)return null
         return {merged:merged,inset:deck.inset,voice:showVoice&&!merged?v:null,room:showRoom?m:null,
             line:online&&showVoice&&!simple&&voiceTrace.shows>0&&(merged?fj:fv)<.5?voiceTrace:null}
     }
@@ -73,12 +73,14 @@ Item {
         property real speed:0             // per millisecond, at the turn
         property real shift:0             // what an earlier turn still owed
         property real u:1
+        property real pace:NaN            // for a movement that is not eased
+        function rest(at){fade.stop();shift=0;speed=0;from=at;to=at;goal=at;fade.stop();shift=0;speed=0;u=1}
         readonly property real extra:(shift*(1+2*u)+speed*120*u)*(1-u)*(1-u)
         property NumberAnimation fade:NumberAnimation {target:carry;property:"u";from:0;to:1;duration:120}
         onGoalChanged:{
             const way=to-from,p=way?Math.max(0,Math.min(1,(value-from)/way)):1
             const s=p<.5?Math.cbrt(p/4):1-Math.cbrt((1-p)/4)
-            const base=p>0&&p<1?way/span*12*(s<.5?s*s:(1-s)*(1-s)):0
+            const base=!isNaN(pace)?pace:p>0&&p<1?way/span*12*(s<.5?s*s:(1-s)*(1-s)):0
             const left=extra,more=-shift*6*u*(1-u)/120+speed*(1-u)*(1-3*u)
             fade.stop()
             shift=left;speed=base+more;u=shift||speed?0:1
@@ -97,7 +99,11 @@ Item {
     readonly property bool online:talk.online
     readonly property bool showVoice:shell.hasVoice&&(docked||shell.homeShows("voice"))
     readonly property bool showRoom:shell.hasSync&&(docked||shell.homeShows("sync"))
-    readonly property bool merged:!!(showVoice&&showRoom&&online&&room.online&&room.mumble&&talk.channel>=0&&talk.channel===room.mumbleChannel&&!talk.guard)
+    // Voice and room belong to the same channel: the two cards can be one. They
+    // are when the user chose so. Leaving the channel parts them, coming back
+    // brings the choice back.
+    readonly property bool mergeable:!!(showVoice&&showRoom&&online&&room.online&&room.mumble&&talk.channel>=0&&talk.channel===room.mumbleChannel&&!talk.guard)
+    readonly property bool merged:mergeable&&joinCards
     property var library:shell.hasLibrary?desk.workspace:null
     readonly property var catalog:library?.homeRows??library?.movies??[]
     // Room statistics change frequently without changing the playing title.
@@ -124,59 +130,258 @@ Item {
     property real leftSize:Math.max(minVoice,Math.min(splitWidth-minRoom,splitWidth*topSize))
     property real lo:Math.max(250,Math.min(total-500,total*first))
     property real hi:Math.max(250,Math.min(total-lo-250,total*last))
-    property real blendBase:merged?1:0
-    readonly property real blend:Math.max(0,Math.min(1,blendBase+blendCarry.extra))
-    Carry {id:blendCarry;value:root.blendBase;goal:root.merged?1:0;span:640}
-    Behavior on blendBase {enabled:root.cardMotion&&root.showVoice&&root.showRoom;NumberAnimation{duration:640;easing.type:Easing.InOutCubic}}
+    // ---- from two cards to one and back. `seam` runs evenly, everything on the
+    // way is drawn from it and can turn round at any moment.
+    property real blendBase:0
+    readonly property real seam:Math.max(0,Math.min(1,blendBase+blendCarry.extra))
+    readonly property bool fusing:seam>0&&seam<1
+    // What travels: the poster, the title, the name of the channel, the wave.
+    readonly property real blend:easeBoth(Math.max(0,Math.min(1,(seam-.1)/.84)))
+    // The rest fades. The arrangements change over at one half, out of sight.
+    readonly property real shade:seam<.5?1-ramp(.04,.42,seam):ramp(.56,1,seam)
+    // Between the two pages the cards keep their own frames.
+    readonly property bool melting:fusing&&!deck.flying&&!simple
+    Carry {id:blendCarry;goal:0;value:root.blendBase;span:640}
+    // A busy scene can deliver frames late. Keep the original path on elapsed time.
+    FrameAnimation {
+        id:fuseMove
+        property real from:0
+        property real to:0
+        property int duration:640
+        onTriggered:{
+            const t=fuseMove.elapsedTime*1000/fuseMove.duration
+            root.blendBase=t>=1?fuseMove.to:fuseMove.from+(fuseMove.to-fuseMove.from)*t
+            if(t>=1)stop()
+        }
+    }
+    function ramp(a,b,n){const r=Math.max(0,Math.min(1,(n-a)/(b-a)));return r*r*(3-2*r)}
+    function fuse(){
+        if(!awake)return
+        const goal=merged?1:0,way=Math.abs(goal-blendBase)
+        const pace=fuseMove.running?(fuseMove.to-fuseMove.from)/fuseMove.duration:0
+        fuseMove.stop()
+        if(!cardMotion||switching||!showVoice||!showRoom||deck.side&&foldJoint||!way){
+            blendBase=goal;blendCarry.rest(goal);return
+        }
+        fuseMove.from=blendBase;fuseMove.to=goal
+        fuseMove.duration=Math.round(Math.max(.35,way)*(goal?640:540))
+        blendCarry.pace=pace?pace-(goal-blendBase)/fuseMove.duration:0
+        blendCarry.goal=goal
+        fuseMove.reset()
+        fuseMove.start()
+    }
+    onMergedChanged:fuse()
+    onCardMotionChanged:if(!cardMotion&&(fusing||fuseMove.running))fuse()
     readonly property real topH:!showVoice&&!showRoom?0:rowH+(stacked&&showVoice&&showRoom?(rowH+gap)*(1-blend):0)
     readonly property real secondY:topH+(topH>0&&count?gap:0)
     implicitHeight:secondY+lowerRows*lowerH+Math.max(0,lowerRows-1)*gap
     // ---- folded cards of the column, 64 high
     readonly property bool foldable:docked
-    property bool foldVoice:desk.setting("cardFoldVoice")
-    property bool foldRoom:desk.setting("cardFoldRoom")
-    property bool foldJoint:desk.setting("cardFoldJoint")
+    property bool foldVoice:false
+    property bool foldRoom:false
+    property bool foldJoint:false
+    property bool joinCards:false     // the user's choice: one card
+    property bool talkOffVoice:false  // the chat put away by the user
+    property bool talkOffRoom:false
+    property bool talkOffJoint:false
+    property bool jointVoice:false    // the merged card writes to the voice channel
+    // The full window and the mini mode remember their cards apart. All names
+    // point away from the default, a key never saved reads as false.
+    readonly property var habitKeys:["FoldVoice","FoldRoom","FoldJoint","Joined","TalkOffVoice","TalkOffRoom","TalkOffJoint","JointVoice"]
+    readonly property string habit:shell.compact?"miniCard":"card"
+    property bool switching:false
+    property bool awake:false
+    function readHabits(){
+        foldVoice=desk.setting(habit+"FoldVoice");foldRoom=desk.setting(habit+"FoldRoom")
+        foldJoint=desk.setting(habit+"FoldJoint");joinCards=desk.setting(habit+"Joined")
+        talkOffVoice=desk.setting(habit+"TalkOffVoice");talkOffRoom=desk.setting(habit+"TalkOffRoom")
+        talkOffJoint=desk.setting(habit+"TalkOffJoint");jointVoice=desk.setting(habit+"JointVoice")
+    }
+    function loadHabits(){
+        if(shell.compact&&!desk.setting("miniCardsReady")){
+            for(const key of habitKeys)desk.preference("miniCard"+key,desk.setting("card"+key))
+            desk.preference("miniCardsReady",true)
+        }
+        // The window has its own transition. The cards are simply there.
+        switching=true
+        readHabits()
+        if(fusing||fuseMove.running)fuse()
+        switching=false
+    }
+    onHabitChanged:if(awake)loadHabits()
+    Component.onCompleted:{loadHabits();awake=true;switching=true;measureV();measureR();measureJ();fuse();switching=false}
+    // For the layout reset and its undo: both sets, as saved.
+    function habits(){
+        const all={miniCardsReady:desk.setting("miniCardsReady")}
+        for(const key of habitKeys)for(const set of ["card","miniCard"])all[set+key]=desk.setting(set+key)
+        return all
+    }
+    function restoreHabits(all){
+        for(const key of habitKeys)for(const set of ["card","miniCard"])desk.preference(set+key,!!all[set+key])
+        desk.preference("miniCardsReady",!!all.miniCardsReady)
+        readHabits()
+    }
     function foldCard(which,shut){
         if(which==="Voice")foldVoice=shut
         else if(which==="Room")foldRoom=shut
         else foldJoint=shut
-        desk.preference("cardFold"+which,shut)
+        desk.preference(habit+"Fold"+which,shut)
+    }
+    function joinOrPart(){
+        if(!mergeable)return
+        joinCards=!joinCards
+        desk.preference(habit+"Joined",joinCards)
     }
     property real fv:foldVoice?1:0
     property real fr:foldRoom?1:0
     property real fj:foldJoint?1:0
-    Behavior on fv {enabled:root.cardMotion;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
-    Behavior on fr {enabled:root.cardMotion;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
-    Behavior on fj {enabled:root.cardMotion;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on fv {enabled:root.cardMotion&&!root.switching;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on fr {enabled:root.cardMotion&&!root.switching;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on fj {enabled:root.cardMotion&&!root.switching;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
     readonly property real deckEnd:deck.height
-    readonly property real foldShare:merged?fj:Math.min(showVoice?fv:1,showRoom?fr:1)
+    readonly property real partShare:Math.min(showVoice?fv:1,showRoom?fr:1)
+    readonly property real foldShare:partShare+(fj-partShare)*blend
     readonly property bool allFolded:merged?foldJoint:(!showVoice||foldVoice)&&(!showRoom||foldRoom)
+    // ---- three heights. A card is measured unfolded, and the step back lies lower
+    // than the step up, so that it does not flicker between two forms.
+    // The chat stays as long as an input method is at work in it: what is not
+    // committed yet would be lost with the field.
+    function tier(h,was,held,composing){return h>=(was===2?composing?330:held?470:550:590)?2:h>=(was>0?425:440)?1:0}
+    property int levelV:0
+    property int levelR:0
+    property int levelJ:0
+    readonly property real tallV:deck.voiceRest
+    readonly property real tallR:deck.roomRest
+    readonly property real tallJ:deck.full
+    function measureV(){levelV=tier(tallV,levelV,voiceTalk.typing,voiceTalk.composing)}
+    function measureR(){levelR=tier(tallR,levelR,hallTalk.typing,hallTalk.composing)}
+    function measureJ(){levelJ=tier(tallJ,levelJ,hallTalk.typing,hallTalk.composing)}
+    onTallVChanged:measureV()
+    onTallRChanged:measureR()
+    onTallJChanged:measureJ()
+    // ---- the chat of the cards. There is one in the window: what the page shows
+    // is left out, and of two cards that could show one the last opened has it.
+    readonly property bool column:docked&&!simple
+    readonly property string pageChat:shell.pageChat||""
+    property string lastTalk:"Voice"
+    // Beside the member cards of the voice page the voice card is the chat anyway.
+    readonly property bool sheetTalk:shell.mode===3&&!shell.compact&&online&&showVoice&&!foldVoice&&shell.voiceShowsMembers!==false
+    readonly property bool freeTalk:column&&pageChat===""&&!sheetTalk
+    readonly property bool canTalkV:freeTalk&&online&&!talk.guard&&levelV===2&&!foldVoice
+    // The chat waits until the stub is torn off.
+    readonly property bool canTalkR:freeTalk&&!!room.online&&foyer.stage>=1&&levelR===2&&!foldRoom
+    readonly property bool canTalkJ:column&&merged&&levelJ>0&&!foldJoint&&pageChat!=="room"
+    readonly property bool chatV:canTalkV&&!talkOffVoice&&!(canTalkR&&lastTalk==="Room")
+    readonly property bool chatR:canTalkR&&!talkOffRoom&&!(canTalkV&&lastTalk==="Voice")
+    readonly property bool chatJ:canTalkJ&&!talkOffJoint
+    readonly property bool aimVoice:jointVoice&&pageChat!=="voice"
+    function turnTalk(which){
+        const open=which==="Voice"?!chatV:which==="Room"?!chatR:!chatJ
+        if(which==="Voice")talkOffVoice=!open
+        else if(which==="Room")talkOffRoom=!open
+        else talkOffJoint=!open
+        if(open&&which!=="Joint")lastTalk=which
+        desk.preference(habit+"TalkOff"+which,!open)
+    }
+    function turnAim(){jointVoice=!jointVoice;desk.preference(habit+"JointVoice",jointVoice)}
+    // Opens the chat of a card, if there is one that can show this conversation.
+    function showTalk(key){
+        const spoken=key==="voice"
+        if(merged){
+            if(!canTalkJ||spoken&&pageChat==="voice")return false
+            if(jointVoice!==spoken)turnAim()
+            if(!chatJ)turnTalk("Joint")
+            return true
+        }
+        const which=spoken?"Voice":"Room"
+        if(spoken?!canTalkV:!canTalkR)return false
+        if(spoken)voice.privateChat(-1)
+        if(spoken?!chatV:!chatR)turnTalk(which)
+        return true
+    }
+    // ---- a message in a conversation that is not in sight. The home page keeps it on
+    // the card. In the column it slides over the head of its card, a folded card says
+    // it in its second line.
+    readonly property var news:shell.news??null
+    readonly property bool notes:!!news&&!shell.compact&&!simple
+    property var barWords:({})
+    function barNote(key){
+        const one=barWords[key]
+        return one&&news?.of(one.key).count?one.who+"："+one.text:""
+    }
+    Timer {id:barStay;interval:6000;onTriggered:root.barWords=({})}
+    Connections {
+        target:root.news
+        function onArrived(key){
+            if(!root.notes||!root.docked||!deck.visible)return
+            const spoken=key==="voice"
+            if(root.merged?root.foldJoint:spoken?root.foldVoice:root.foldRoom){
+                const next=Object.assign({},root.barWords)
+                next[root.merged?"joint":spoken?"voice":"room"]=root.news.of(key).last
+                root.barWords=next;barStay.restart()
+            }else if(root.merged||!spoken)filmNote.start()
+            else voiceNote.start()
+        }
+    }
+    readonly property bool talkSeen:deck.visible&&!settingsCover
+    readonly property bool settingsCover:!!shell.settingsShown&&!shell.compact&&!docked
+    readonly property bool showsRoomChat:talkSeen&&(merged?chatJ&&!aimVoice:chatR)
+    readonly property bool showsChannelChat:talkSeen&&merged&&chatJ&&aimVoice
+    readonly property bool showsVoiceChat:talkSeen&&!merged&&chatV
+    component Unroll:NumberAnimation {property bool opening;duration:opening?280:180;easing.type:Easing.InOutCubic}
+    readonly property bool unrolls:cardMotion&&!switching&&deck.t===1
+    property real tv:chatV?1:0
+    property real tr:chatR?1:0
+    property real tj:chatJ?1:0
+    // The room card in the middle form: poster or ticket in the middle, names below.
+    property real lr:column&&levelR>0&&!chatR?1:0
+    property real lj:column&&levelJ===2&&!chatJ?1:0
+    Behavior on tv {id:tvMove;enabled:root.unrolls;Unroll {opening:tvMove.targetValue===1}}
+    Behavior on tr {id:trMove;enabled:root.unrolls;Unroll {opening:trMove.targetValue===1}}
+    Behavior on tj {id:tjMove;enabled:root.unrolls;Unroll {opening:tjMove.targetValue===1}}
+    Behavior on lr {id:lrMove;enabled:root.unrolls;Unroll {opening:lrMove.targetValue===0}}
+    Behavior on lj {id:ljMove;enabled:root.unrolls;Unroll {opening:ljMove.targetValue===0}}
+    // ---- the page beside the cards has the form or the list of servers in sight. The
+    // cards leave out those keys. Who joined from there keeps the ticket without a stub.
+    readonly property bool formSeen:docked&&!!shell.pageOffersRoom
+    readonly property bool listSeen:docked&&!!shell.pageOffersVoice
+    property bool formHere:false
+    function seeForm(){if(!room.online)formHere=formSeen}
+    onFormSeenChanged:seeForm()
+    readonly property bool inside:!!room.online
+    onInsideChanged:seeForm()
+    property real roomKeysOwn:formHere?0:1
+    property real voiceKeysOwn:listSeen||docked&&online&&shell.mode===3?0:1
+    Behavior on roomKeysOwn {enabled:root.cardMotion&&deck.t===1;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    Behavior on voiceKeysOwn {enabled:root.cardMotion&&deck.t===1;NumberAnimation {duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
+    // How somebody is doing, for the lists of names.
+    function standing(p){
+        const uid=p.roomUid??p.uid
+        if(uid===room.leader)return {text:"主控",ink:Theme.dim}
+        if(!time.ready)return null
+        const late=lagging.find(q=>q.key===String(uid))
+        if(late)return {text:late.text,ink:syncState.amber}
+        if(room.waiting||room.calibrating)return {text:"校准中",ink:Theme.dim}
+        return {text:"已对齐",ink:Theme.green}
+    }
     // ---- beside its own page a card shows what the page does not show. It
     // takes that form once every flight, fusion and connection has ended.
-    readonly property bool settled:docked&&!shell.compact&&!shell.settingsShown&&!simple&&deck.t===1&&(blend===0||blend===1)
+    readonly property bool resting:docked&&!shell.compact&&!shell.settingsShown&&!simple&&deck.t===1
+    readonly property bool settled:resting&&!fusing
     readonly property bool besideVoice:settled&&shell.mode===3&&shell.voiceShowsMembers!==false&&online&&!talk.guard&&voiceTrace.elapsed>=1.21
-    readonly property bool besideRoom:settled&&shell.mode===2&&room.online&&m.showing&&foyer.settled
+    readonly property bool besideRoom:resting&&(!fusing||mateR===1)&&shell.mode===2&&room.online&&m.showing&&foyer.settled
     property real mateV:besideVoice?1:0
     property real mateR:besideRoom?1:0
-    property real crewV:besideVoice||besideRoom?1:0
-    // The merged card: 1 only the wave is left, 0 only the progress bar.
-    property real duo:0
-    readonly property bool duoWave:besideRoom
-    function turnDuo(){
-        if(!besideVoice&&!besideRoom)return
-        duoMove.enabled=cardMotion&&crewV>0
-        duo=besideRoom?1:0
-    }
-    onBesideVoiceChanged:turnDuo()
-    onBesideRoomChanged:turnDuo()
     component Pairing:NumberAnimation {
         property bool opening
         duration:opening?280:root.docked?180:64
     }
     Behavior on mateV {id:mateVMove;enabled:root.cardMotion;Pairing {opening:mateVMove.targetValue===1}}
     Behavior on mateR {id:mateRMove;enabled:root.cardMotion;Pairing {opening:mateRMove.targetValue===1}}
-    Behavior on crewV {id:crewMove;enabled:root.cardMotion;Pairing {opening:crewMove.targetValue===1}}
-    Behavior on duo {id:duoMove;NumberAnimation {duration:280}}
+    // A card with the microphone and the headphones on it can be seen: the rail and
+    // the foot of the mini mode need not have them too.
+    readonly property bool holdsSound:online&&!talk.guard&&(docked||viewportTop<deck.pageH-70)&&
+        (merged?docked&&foldJoint||roomExit.audio:showVoice)
     function easeBoth(u){return u<.5?4*u*u*u:1-Math.pow(2-2*u,3)/2}
     // Who is not in step with the host, the worst first. A value that only
     // brushes the limit changes nothing: it has to stay for a moment.
@@ -209,7 +414,9 @@ Item {
     function span(face,text){return Math.ceil(face.advanceWidth(text))}
     function padding(w){return w<245?10:w<360?16:20}
     // Portraits, as many as fit, followed by the head count.
-    function facesWidth(n,label){return (n>0?28*n-5*(n-1)+8:0)+span(f13,label)}
+    // Portraits stand apart on a plain card: they carry the badges there.
+    readonly property int faceStep:simple?33:23
+    function facesWidth(n,label){return (n>0?28+faceStep*(n-1)+8:0)+span(f13,label)}
     function facesThatFit(have,space,label){
         let n=Math.min(8,have)
         while(n>1&&facesWidth(n,label)>space)n--
@@ -227,17 +434,17 @@ Item {
         return pick(space,[row("切换频道",38,8,25,true),row("切换",38,8,25,true),row("切换频道",38,8,25),
                            row("切换",38,8,25),row("切换",32,5,15),row("切换",32,5,3)])
     }
-    function roomKeys(space,line,playable,combined,exitText,verb){
+    function roomKeys(space,line,playable,combined,exitText,verb,beside){
         const playW=span(f14,verb)+45,sourceW=span(f14,"换片源")+43
         const named=span(f14,exitText)+(combined?63:47),plain=combined?58:38
         const row=o=>{
             const q=Object.assign({play:true,source:false,side:38,gap:8,parting:25,next:8,named:false,audio:combined},o)
             q.playW=playW;q.sourceW=sourceW
-            q.need=(playable?(q.play?playW:38)+q.next+(q.source?sourceW:q.side):0)+8+
+            q.need=(playable?(beside?0:(q.play?playW:38)+q.next)+(q.source?sourceW:q.side):0)+8+
                 (q.audio?2*q.side+q.gap+q.parting:4)+(q.named?named:plain)
             return q
         }
-        const list=(line>=420&&playable?[{source:true,named:true}]:[]).concat([{named:true},{named:true,play:false},{},{play:false}],
+        const list=(line>=420&&playable&&!beside?[{source:true,named:true}]:[]).concat([{named:true},{named:true,play:false},{},{play:false}],
             combined?[{play:false,side:32,gap:5,parting:15,next:6},{play:false,side:32,gap:5,parting:3,next:3},
                       {audio:false,named:true},{audio:false,play:false}]:[])
         return pick(space,list.map(row))
@@ -309,7 +516,7 @@ Item {
         property bool start:false
         width:24;height:26;z:10;anchors.bottom:parent.bottom;x:start?0:parent.width-width
         property int rowSize:root.columns
-        visible:pair<0?!root.docked&&!root.stacked&&root.blend===0&&root.showVoice&&root.showRoom:rowSize>1
+        visible:pair<0?!root.docked&&!root.stacked&&root.seam===0&&root.showVoice&&root.showRoom:rowSize>1
         cursorShape:Qt.SizeHorCursor;hoverEnabled:true;preventStealing:true
         ToolTip.visible:containsMouse&&!pressed&&!dragged;ToolTip.delay:650;ToolTip.text:"拖动调整相邻卡片宽度"
         property bool dragged:false
@@ -341,8 +548,10 @@ Item {
         // Portraits enter when somebody joins or the row itself appears. A card
         // that only travels between the page and the column keeps them.
         property bool shown:true
+        // Also on a plain card: who is here, who speaks, who hears nothing.
+        property bool plain:false
         visible:shown
-        spacing:-5
+        spacing:root.faceStep-28
         Component {
             id:exitFace
             Rectangle {
@@ -359,18 +568,18 @@ Item {
         }
         Repeater {
             onItemRemoved:(idx,item)=>{
-                if(!root.cardMotion||!item||deck.flying||!faceRow.visible||!item.visible||item.opacity<=.5)return
+                if(!root.cardMotion||!item||deck.flying||faceRow.cinema&&root.mateR>.5||!faceRow.visible||!item.visible||item.opacity<=.5)return
                 const at=item.mapToItem(faceRow.stage,0,0)
                 exitFace.createObject(faceRow.stage,{x:at.x,y:at.y,z:3,color:item.color,letter:item.letter})
             }
-            model:StableRows {id:faces;entries:!root.simple?faceRow.entries.slice(0,8).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
+            model:StableRows {id:faces;entries:!root.simple||faceRow.plain?faceRow.entries.slice(0,8).map(p=>Object.assign({},p,{faceKey:String(p.uid??p.id)})):[];keyField:"faceKey"}
             Portrait {
                 id:portrait
                 required property string rowKey
                 required property int index
                 property var person:faces.byKey[rowKey]||({})
                 member:faceRow.cinema?Theme.roomIdentity(person,root.room,root.talk):person
-                talk:root.talk;order:index;motion:root.cardMotion;shown:faceRow.shown
+                talk:root.talk;order:index;motion:root.cardMotion&&!root.simple;shown:faceRow.shown;marks:root.simple
                 // Hidden, not removed, where the row is too narrow for everybody.
                 visible:index<faceRow.maximum
             }
@@ -391,14 +600,60 @@ Item {
         onReady:m.admit()
         onFailed:message=>m.requestError=message
     }
+    // In mini mode the cards say what they are but lead nowhere: 展开 in the title
+    // bar is the one way back to the pages.
+    readonly property string leads:shell.compact?"":" ↗"
+    // ---- keys that wait until somebody comes: with the pointer over the card,
+    // with the keyboard in it, or on a touch screen
+    property bool touched:false
+    function keyed(card){
+        const at=root.Window.activeFocusItem
+        if(!at?.visualFocus)return false
+        for(let p=at;p;p=p.parent)if(p===card)return true
+        return false
+    }
+    component Presence:HoverHandler {
+        acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad|PointerDevice.Stylus
+        // A finger is followed by a made up pointer at the same place.
+        onHoveredChanged:if(!finger.active&&!afterTouch.running)root.touched=false
+    }
+    component HeadKey:Btn {
+        property bool waits:true
+        required property bool awake
+        property real shade:1
+        readonly property bool calm:waits&&!awake
+        property real veil:calm?0:1
+        Behavior on veil {enabled:root.cardMotion;NumberAnimation {duration:165}}
+        opacity:veil*shade;y:13;width:26;height:26;size:15;ink:Theme.dim
+        // Unseen it takes no press. The keyboard still reaches it and it appears.
+        MouseArea {anchors.fill:parent;enabled:parent.calm}
+    }
+    // Shows or puts away the chat of a card. Put away it always shows, to be found.
+    component TalkKey:HeadKey {
+        property bool open
+        property int count
+        waits:open;symbol:"chat";tip:open?"收起聊天":"打开聊天"
+        Rectangle {
+            visible:!parent.open&&parent.count>0;x:14;y:-3;height:14;width:Math.max(14,sum.implicitWidth+7);radius:7;color:Theme.brand
+            Txt {id:sum;anchors.centerIn:parent;color:Theme.brandText;font.pixelSize:9;font.bold:true;text:parent.parent.count>9?"9+":parent.parent.count}
+        }
+    }
     component PageLink:Btn {
-        implicitHeight:24;pixels:14;implicitWidth:text.length*pixels+1
+        enabled:!root.shell.compact;quiet:!!root.shell.compact
+        implicitHeight:24;pixels:14;implicitWidth:text.length*pixels+(quiet?5:1)
         ink:hovered||visualFocus?Theme.accent:Theme.dim
     }
     // The top row changes visual parent, not data model. During a transfer
     // it lives above both viewports to avoid clipping by either scroll view.
     Item {
         id:deck;objectName:"sessionDeck"
+        readonly property bool touched:root.touched
+        // Above everything: what lies below may take the press for itself.
+        Item {
+            anchors.fill:parent;z:50
+            PointHandler {id:finger;acceptedDevices:PointerDevice.TouchScreen;onActiveChanged:if(active)root.touched=true;else afterTouch.restart()}
+        }
+        Timer {id:afterTouch;interval:700}
         opacity:home?root.wing:1;layer.enabled:root.asOne&&home&&root.wing<1&&root.wing>0
         readonly property real t:root.docking
         readonly property bool flying:root.travels?(root.docked?t<1:t>0):t>0&&t<1
@@ -447,7 +702,7 @@ Item {
                 Timer {interval:50;running:true;onTriggered:deck.turnOver()}
             }
         }
-        readonly property bool gliding:flying||root.blend>0&&root.blend<1
+        readonly property bool gliding:flying||root.fusing
         readonly property bool home:parent===root
         readonly property real inset:(root.slot?.width??300)<246?7:11
         parent:flying?root.shell.flightLayer:root.docked?root.slot:root
@@ -479,13 +734,22 @@ Item {
         readonly property var speaker:root.online?(root.talk.members||[]).find(p=>p.talking&&!p.mute&&!p.deaf&&!p.muted):null
         readonly property bool speaking:!!speaker&&!root.simple
         readonly property color tone:speaker?Theme.speakerInk(speaker.id,root.talk.session):Theme.dim
+    // Voice and room above one another, or beside one another on the page.
+    readonly property bool upright:side||wide<620
+    CardMelt {
+        objectName:"cardOutline"
+        visible:root.melting;width:visible?deck.width:0;height:visible?deck.height:0
+        seam:visible?root.seam:0;lie:!deck.upright;gap:deck.gap
+        cut:deck.upright?v.height*deck.height/(v.height+deck.gap+(deck.side?deck.roomDock:deck.pageH)):deck.homeLeft
+        neck:rings.neck*rings.presence;bend:rings.bend
+    }
     Panel {
         id:v;objectName:"homeVoiceCard";height:deck.mix(deck.pageH,deck.voiceDock)
         width:deck.mix(!deck.pair||deck.wide<620?deck.wide:deck.homeLeft,deck.slim)
-        visible:root.showVoice&&root.blend<1;enabled:!root.merged&&root.blend<.12
+        visible:root.showVoice&&root.seam<.5;enabled:!root.merged&&root.seam<.12
         CardContext {cardKey:"voice"}
-        opacity:1-Math.min(1,Math.pow(root.blend,1.4)*1.45)
-        scale:1-.035*Math.sin(Math.PI*root.blend)
+        opacity:root.shade
+        color:root.melting?"transparent":Theme.card;border.color:root.melting?"transparent":Theme.line
         readonly property bool guard:root.online&&!!root.talk.guard
         readonly property bool waiting:!root.online&&!!root.talk.busy&&!root.talk.syncOnly
         readonly property int pad:root.padding(width)
@@ -497,17 +761,33 @@ Item {
         readonly property real titleH:(titleSize===20?b20:b24).height
         readonly property var people:root.online?root.talk.members||[]:[]
         readonly property string crowd:people.length+" 人在线"
+        // The names leave with their card: they stay for one short fade.
+        property var parted:[]
+        property bool here:root.online
+        property real farewell:1
+        onPeopleChanged:if(people.length)parted=people
+        NumberAnimation {id:goodbye;target:v;property:"farewell";to:0;duration:150;easing.type:Easing.OutCubic;onFinished:{v.here=root.online;v.farewell=1}}
+        Connections {target:root;function onOnlineChanged(){goodbye.stop();v.farewell=1;if(root.online||!root.cardMotion)v.here=root.online;else goodbye.start()}}
         // Beside a short name on a wide card, else on a row of its own.
         readonly property bool wide:!brief&&!root.simple&&root.online&&inner>=600&&
-            root.span(b24,root.talk.room||"")+47+root.facesWidth(Math.min(8,people.length),crowd)<=inner
-        readonly property bool named:brief&&root.online&&!root.simple&&!!crew.fit
-        readonly property int faces:root.simple?0:root.facesThatFit(people.length,wide?inner*.45:inner,crowd)
+            root.span(b24,root.talk.room||"")+47+294+root.facesWidth(Math.min(8,people.length),crowd)<=inner
+        readonly property bool named:brief&&here&&!!crew.fit
+        // Room for a message at the right of the name and the portraits, or left of them.
+        readonly property bool noted:voiceNote.on&&!brief
+        readonly property real noteW:Math.max(74,Math.min(270,inner-172))
+        readonly property int faces:root.facesThatFit(people.length,wide?inner*.45:inner-(noted?noteW+14:0),crowd)
         readonly property real facesW:root.facesWidth(faces,crowd)
         readonly property var bar:root.online&&!guard?root.voiceKeys(inner):null
-        readonly property bool quiet:root.merged||root.blend>=.12
+        readonly property bool quiet:root.merged||root.seam>=.12
         readonly property bool beside:root.mateV>.5
+        // Folded, only the bar fades. Nothing shines through it.
+        readonly property bool covered:root.fusing&&deck.side&&root.foldVoice
+        // The state stays at the right edge, the keys appear at its left.
+        readonly property bool awake:nearV.hovered||root.touched||root.keyed(v)
+        readonly property real keysX:width-pad-(beside?sheetState.width:voiceState.width)-(root.foldable?30:4)
+        Presence {id:nearV}
         Rectangle {
-            anchors.fill:parent;radius:parent.radius
+            anchors.fill:parent;radius:parent.radius;visible:!root.melting
             gradient:Gradient {
                 orientation:Gradient.Horizontal
                 GradientStop{position:0;color:Theme.card}
@@ -517,22 +797,22 @@ Item {
             border.color:Theme.line
         }
         Item {
-            id:voiceBody;objectName:"voiceCardBody";anchors.fill:parent;opacity:deck.turned
+            id:voiceBody;objectName:"voiceCardBody";anchors.fill:parent;opacity:deck.turned;visible:!v.covered
             Item {
                 id:voiceTop;anchors.fill:parent;enabled:!v.beside
                 Icon {x:v.pad;y:18;name:"network";size:16;tint:Theme.dim}
                 PageLink {
-                    id:voiceLink;objectName:"homeVoicePage";x:v.pad+22;y:14;quiet:v.quiet
-                    text:v.inner<300?"语音 ↗":"语音频道 ↗";pixels:v.brief?13:14;tip:"打开语音频道";onClicked:root.shell.openPage(3)
+                    id:voiceLink;objectName:"homeVoicePage";x:v.pad+22;y:14;quiet:v.quiet||!!root.shell.compact
+                    text:(v.inner<300?"语音":"语音频道")+root.leads;pixels:v.brief?13:14;tip:"打开语音频道";onClicked:root.shell.openPage(3)
                 }
                 Row {
-                    id:voiceState;x:v.width-v.pad-(v.brief&&root.foldable?24:0)-width;y:14;height:24;spacing:5
+                    id:voiceState;x:v.width-v.pad-width;y:14;height:24;spacing:5
                     Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:stateText.color}
                     Txt {id:stateText;anchors.verticalCenter:parent.verticalCenter;color:v.guard?Theme.dangerInk:root.online?Theme.green:Theme.dim;font.pixelSize:13
                         text:v.guard?"待确认":root.online?(root.simple&&root.talk.members?.some(p=>p.talking)?"发言中":"已连接"):root.talk.retrying?"重新连接中":v.waiting?"连接中":"未连接"}
                 }
                 Marquee {
-                    readonly property real space:voiceState.x-x-14
+                    readonly property real space:(v.brief?v.keysX-(root.canTalkV?26:0):voiceState.x)-x-(v.brief?6:14)
                     x:voiceLink.x+voiceLink.width+6;y:14;height:24;visible:root.online&&space>48
                     width:Math.min(Math.ceil(implicitWidth),space);text:"· "+(root.talk.title||"");font.pixelSize:13;color:Theme.dim
                 }
@@ -541,7 +821,7 @@ Item {
                     text:"未加入语音频道";font.bold:true;font.pixelSize:v.titleSize
                 }
                 Marquee {id:lastVisit;x:v.pad;y:v.titleY+v.titleH+7;width:v.inner;visible:!root.online
-                    text:root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
+                    text:root.listSeen?"在右侧选择服务器":root.recent.lastChannel?("上次加入 · "+[root.recent.title,root.recent.lastChannel].filter(Boolean).join(" / ")):(root.recent.title||"尚未选择服务器")
                     font.pixelSize:13;color:Theme.dim
                     SequentialAnimation {
                         id:lateText
@@ -553,11 +833,11 @@ Item {
                     Connections {target:root;function onOnlineChanged(){if(!root.online&&root.cardMotion)lateText.restart();else lateText.stop()}}
                 }
                 ChannelPicker {
-                    id:channelButton;visible:root.online;shell:root.shell;pixels:v.titleSize;x:v.pad;y:v.titleY
-                    height:v.titleH;width:Math.min(implicitWidth,v.inner-(v.wide?v.facesW+24:v.named?root.span(f12,v.crowd)+14:0))
+                    id:channelButton;visible:root.online&&!root.fusing;shell:root.shell;pixels:v.titleSize;x:v.pad;y:v.titleY
+                    height:v.titleH;width:Math.min(implicitWidth,v.inner-(v.wide?v.facesW+24:v.named?root.span(f12,v.crowd)+14:0)-(v.noted&&!voiceNote.pill?v.noteW+(v.wide?24:14):0))
                 }
                 Faces {
-                    id:speakers;stage:v;shown:!root.simple&&root.blend<1&&(root.online||linger.running);visible:shown&&!v.named
+                    id:speakers;stage:v;plain:true;shown:root.seam<1&&(root.online||linger.running);visible:shown&&!v.named&&!(v.brief&&!root.online)
                     maximum:v.faces;entries:v.people
                     x:v.wide?Math.round(v.width-v.pad-v.facesW):v.pad
                     y:v.wide?v.titleY+(v.titleH-28)/2:v.titleY+v.titleH+7
@@ -566,7 +846,7 @@ Item {
                 }
                 Txt {
                     id:onlineLabel;visible:root.online;color:Theme.dim;text:v.crowd;font.pixelSize:v.named?12:13
-                    x:v.named?Math.round(v.width-v.pad-implicitWidth):speakers.x+(v.faces?28*v.faces-5*(v.faces-1)+8:0)
+                    x:v.named?Math.round(v.width-v.pad-implicitWidth):speakers.x+(v.faces?28+root.faceStep*(v.faces-1)+8:0)
                     y:v.named?v.titleY:speakers.y;height:v.named?v.titleH:28
                     SequentialAnimation on opacity {
                         running:root.cardMotion&&root.online&&v.visible
@@ -579,29 +859,51 @@ Item {
                 // In the column everybody has a name. Measured for the settled card.
                 CrewList {
                     id:crew;objectName:"voiceCardCrew";visible:v.named;x:v.pad;y:88;width:deck.slim-2*root.padding(deck.slim)
-                    room:deck.voiceRest-180;talk:root.talk;people:root.simple?[]:v.people;motion:root.cardMotion;shown:!root.simple&&root.online
+                    room:root.chatV?100:deck.voiceRest-180;talk:root.talk;people:root.online?v.people:v.here?v.parted:[];motion:root.cardMotion&&!root.simple;shown:v.here
+                    opacity:v.farewell
+                }
+            }
+            Item {
+                id:voiceTalk;objectName:"voiceCardTalk"
+                readonly property bool typing:!!voiceTalkBox.item?.typing
+                readonly property real late:root.ramp(.42,1,root.tv)
+                x:v.pad;y:voiceTrace.dockTop+62+10*(1-late);width:v.inner;height:v.height-64-(voiceTrace.dockTop+62)
+                visible:root.tv>0&&deck.side;opacity:late
+                onTypingChanged:root.measureV()
+                readonly property bool composing:!!voiceTalkBox.item?.composing
+                // A commit clears composing before the editor finishes saving the draft.
+                // Without transitions, resizing here would unload the editor mid-event.
+                onComposingChanged:Qt.callLater(root.measureV)
+                Loader {
+                    id:voiceTalkBox;anchors.fill:parent;active:voiceTalk.visible
+                    sourceComponent:CardChat {
+                        sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null
+                        ground:Theme.mix(Theme.card,Theme.green,.04)
+                        hint:(root.talk.peer??-1)<0?"发到语音频道":"发给 "+(root.talk.recipient||"")
+                    }
                 }
             }
             Btn {
                 objectName:"homeOpenVoice";x:v.pad;y:v.height-54;height:38;quiet:v.quiet
+                opacity:(root.online?1:root.voiceKeysOwn)*(enabled||quiet?1:.46);visible:opacity>0
                 kind:v.guard||!root.online&&!v.waiting?"primary":"normal"
                 width:v.bar?v.bar.button:Math.min(Math.ceil(implicitWidth),Math.max(48,v.inner-(v.guard?46:0)))
                 tip:!root.online&&!v.waiting&&!root.talk.syncOnly?"先连接服务器分配的频道，再从实时列表切换":""
-                text:v.guard?"确认频道并保持闭麦":root.online?v.bar.text:root.talk.pending||root.talk.passwordNeeded?"继续验证":v.waiting?"取消连接":root.talk.syncOnly&&root.talk.connected?"加入语音":!voice.profiles.length?"选择服务器":"加入语音"
+                text:v.guard?"确认频道并保持闭麦":v.bar?v.bar.text:root.talk.pending||root.talk.passwordNeeded?"继续验证":v.waiting?"取消连接":root.talk.syncOnly&&root.talk.connected?"加入语音":!voice.profiles.length?"选择服务器":"加入语音"
                 enabled:!v.guard||!root.talk.moving
                 onClicked:if(v.guard)voice.action("confirm",-1,root.talk.channelTarget);else if(!root.online&&(root.talk.pending||root.talk.passwordNeeded))root.chooseVoice();else if(v.waiting)voice.leave();else root.join()
             }
             CardKeys {
                 visible:root.online;x:v.width-v.pad-width;y:v.height-54;quiet:v.quiet
-                talk:root.talk;shell:root.shell;audio:!v.guard;exitName:"homeLeaveVoice";exitTip:"退出语音"
+                talk:root.talk;shell:root.shell;sheet:v;audio:!v.guard;exitName:"homeLeaveVoice";exitTip:"退出语音"
                 exitLabel:v.bar?.named?"退出语音":"";side:v.bar?.side??38;gap:v.bar?.gap??8;parting:v.bar?.parting??25
                 words:!!v.bar&&v.bar.side===38&&v.bar.need+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=v.inner
                 onLeave:root.leaveAudio()
             }
-            Btn {objectName:"homeServers";visible:!root.online&&voice.profiles.length>0&&!v.waiting;kind:"flat";fill:Theme.bubble
+            Btn {objectName:"homeServers";visible:!root.online&&voice.profiles.length>0&&!v.waiting&&opacity>0;opacity:root.voiceKeysOwn;kind:"flat";fill:Theme.bubble
                 x:v.width-v.pad-width;y:v.height-54;height:38;width:Math.ceil(implicitWidth);text:v.width<221?"服务器":"选择服务器";onClicked:root.chooseVoice()}
             Marquee {
-                visible:v.guard||(!root.online&&!!root.talk.notice&&root.talk.notice!=="已断开"&&!root.talk.busy)
+                visible:v.guard||(!root.online&&!root.listSeen&&!!root.talk.notice&&root.talk.notice!=="已断开"&&!root.talk.busy)
                 x:v.pad;y:v.height-83;width:v.inner;font.pixelSize:13
                 text:v.guard?"频道已变更，已闭麦，请确认当前频道":root.talk.notice||"";color:v.guard?Theme.dangerInk:Theme.dim
             }
@@ -616,7 +918,7 @@ Item {
             }
             MouseArea {anchors.fill:parent;enabled:v.beside;acceptedButtons:Qt.LeftButton}
             Row {
-                x:v.width-v.pad-(root.foldable?24:0)-width-1;y:13;height:24;spacing:5;opacity:foyer.ramp(0,.32,root.mateV)
+                id:sheetState;x:v.width-v.pad-width-1;y:13;height:24;spacing:5;opacity:foyer.ramp(0,.32,root.mateV)
                 Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:Theme.green}
                 Txt {anchors.verticalCenter:parent.verticalCenter;color:Theme.green;font.pixelSize:13;text:"已连接"}
             }
@@ -629,27 +931,36 @@ Item {
                     property string extra
                     width:sheetSwap.width;height:sheetSwap.height;enabled:v.beside
                     Icon {y:4;name:parent.glyph;size:16;tint:Theme.dim;opacity:sheetSwap.late}
-                    Txt {id:sideTitle;x:23;height:24;font.pixelSize:14;font.bold:true;text:parent.title;opacity:sheetSwap.late;width:Math.min(implicitWidth,sheetSwap.width-120)}
+                    Txt {id:sideTitle;x:23;height:24;font.pixelSize:14;font.bold:true;text:parent.title;opacity:sheetSwap.late;width:Math.min(implicitWidth,v.keysX-v.pad-(root.canTalkV?26:0)-29)}
                     Txt {x:sideTitle.x+sideTitle.width+7;height:24;font.pixelSize:13;color:Theme.dim;text:parent.extra;opacity:sheetSwap.late}
                 }
                 Side {
                     glyph:"chat";title:(root.talk.peer??-1)<0?"聊天":root.talk.recipient||"聊天"
                     Loader {
                         active:root.besideVoice||root.mateV>0;y:34+10*(1-sheetSwap.late);width:parent.width;height:parent.height-34;opacity:sheetSwap.late
-                        sourceComponent:CardChat {talk:root.talk;entries:voice.conversationFeed??voice.messages}
+                        sourceComponent:CardChat {sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null;hint:(root.talk.peer??-1)<0?"发到语音频道":"发给 "+(root.talk.recipient||"")}
                     }
                 }
             }
         }
-        Btn {
-            objectName:"foldVoiceCard";visible:deck.side&&root.foldable;x:parent.width-31;y:13;width:26;height:26;quiet:v.quiet
-            symbol:"down";rotation:180;size:15;ink:Theme.dim;tip:"折叠卡片";onClicked:root.foldCard("Voice",true)
+        HeadKey {
+            objectName:"foldVoiceCard";visible:deck.side&&root.foldable&&!v.covered;x:v.keysX;quiet:v.quiet;awake:v.awake
+            symbol:"down";rotation:180;tip:"折叠卡片";onClicked:root.foldCard("Voice",true)
         }
+        TalkKey {objectName:"voiceTalkKey";visible:deck.side&&root.canTalkV&&!v.covered;x:v.keysX-26;quiet:v.quiet;awake:v.awake;open:root.chatV;count:root.talk.unread||0;onClicked:root.turnTalk("Voice")}
         CardBar {
-            objectName:"voiceCardBar";anchors.fill:parent;visible:deck.side&&folded>0;folded:root.fv
+            objectName:"voiceCardBar";shell:root.shell;anchors.fill:parent;bare:root.melting;visible:deck.side&&folded>0;folded:root.fv
             talk:root.talk;room:root.room;time:root.time;speaker:deck.speaker;tone:deck.tone
-            note:root.besideVoice&&root.shell.voiceShowsMembers!==false?root.lastWords:""
+            note:root.barNote("voice")||(root.besideVoice&&root.shell.voiceShowsMembers!==false?root.lastWords:"");noteInk:root.barNote("voice")?Theme.accent:Theme.dim
             onUnfold:root.foldCard("Voice",false)
+        }
+        MessageNote {
+            id:voiceNote;objectName:"voiceNote";z:5;news:root.news;keys:["voice"];sticky:!deck.side;motion:root.cardMotion
+            allowed:root.notes&&root.online&&!root.merged&&!v.guard&&!(root.docked&&root.foldVoice);opacity:deck.turned*root.shade;named:false
+            pill:!deck.side&&v.noteW<150
+            x:deck.side?8:v.wide?v.width-v.pad-v.facesW-24-width:v.width-v.pad-width;y:deck.side?8:pill?v.titleY+v.titleH+4:v.wide?44:50
+            width:deck.side?v.width-16:v.noteW
+            onOpened:key=>{stop();root.shell.openTalk(key)}
         }
         Grip {objectName:"homeDivider";pair:-1}
     }
@@ -661,12 +972,35 @@ Item {
         y:root.showVoice?deck.mix(deck.wide<620?deck.pageH+deck.gap:0,deck.voiceDock+deck.gap)*(1-root.blend):0
         width:deck.width-x
         z:1
-        readonly property bool joined:root.blend>.45
-        readonly property bool combined:root.merged&&joined
+        color:root.melting?"transparent":Theme.card;border.color:root.melting?"transparent":Theme.line
+        readonly property bool joined:root.seam>=.5
+        readonly property bool combined:joined
+        // A folded room card shows its bar until the merged card stands.
+        readonly property bool covered:root.fusing&&deck.side&&root.foldRoom&&!joined
+        readonly property real fresh:root.fusing&&deck.side&&root.foldRoom?root.ramp(.56,1,root.seam):1
         readonly property bool tall:deck.side&&joined
         readonly property int pad:root.padding(width)
         readonly property real inner:width-2*pad
-        readonly property int arrowRoom:deck.side&&root.foldable?24:0
+        // The keys in the corner: the fold key, and in the merged card the rings.
+        // What stands at the right end of the head: the rings and the keys of the one
+        // card. Apart the state has that place and the keys appear at its left.
+        readonly property int arrowRoom:!joined?0:deck.side?30+(root.foldable?24:0)+(root.canTalkJ?26:0):35
+        readonly property bool awake:nearR.hovered||root.touched||root.keyed(m)||hostKey.opened
+        readonly property real keysX:joined?width-pad-54:!root.room.online?width-31:width-pad-(besideNow?roomState.width:statusLine.width)-(root.foldable?30:4)
+        readonly property real keysW:deck.side&&!joined?(root.foldable?30:4)+(root.canTalkR?26:0):0
+        readonly property bool besideNow:!joined&&root.mateR>.5
+        // Who leads opens the rights behind the word 主控. The watch page has its own key.
+        readonly property bool mine:!!root.room.online&&!!root.room.leading&&!root.besideRoom
+        readonly property bool terse:mine&&width<(joined?236:304)
+        Presence {id:nearR}
+        PrintSway {
+            id:printSway
+            readonly property bool aside:roomSheet.visible&&!root.fusing
+            on:m.showing&&foyer.settled&&!deck.flying&&!root.fusing&&!m.shifting&&(roomSheet.u===0||roomSheet.u===1)&&!(deck.side&&(m.joined?root.fj:root.fr)>0)&&!root.simple
+            hovered:nearR.hovered;at:nearR.point.position
+            box:aside?Qt.rect(m.width-m.pad-roomSheet.posterW,48,roomSheet.posterW,roomSheet.posterH):
+                Qt.rect(m.width-m.printEdge-m.printW,m.printMiddle-m.printH/2,m.printW,m.printH)
+        }
         readonly property bool pending:!!root.room.connecting||connection.working
         readonly property var offered:hasInvite?voice.offer(invite.text.trim()):({})
         readonly property bool directLink:invite.text.trim().startsWith("cinesync://")
@@ -738,19 +1072,37 @@ Item {
         // ---- one frame for both sides of the ticket. Only docking and merging
         // move between the four places where a card can rest.
         readonly property real homeWidth:deck.wide<620||!root.showVoice?deck.wide:deck.wide-deck.homeLeft-deck.gap
+        // Joined or parted beside the watch page: what the page shows stays away.
+        readonly property bool paged:root.fusing&&root.besideRoom&&!root.foldRoom
         function rest(docked,merged){
             const w=docked?deck.slim:merged?deck.wide:homeWidth,edge=root.padding(w)
             if(!docked){
                 const ph=Math.min(deck.pageH-78,Math.round(Math.max(84,Math.min(152,homeWidth*.3)))*1.5)
                 return {w:Math.round(ph/1.5),h:ph,edge:edge,middle:deck.pageH-16-ph/2,ticket:deck.pageH-36}
             }
-            if(!merged){
-                const h=deck.roomRest,pw=Math.round(Math.max(60,Math.min(120,(h-120)/1.5,w-2*edge-138))),ph=Math.round(pw*1.5)
-                return {w:pw,h:ph,edge:edge,middle:54+ph/2,ticket:deck.roomDock-36}
+            if(!merged&&root.fusing&&root.foldRoom)return {w:32,h:48,edge:w-44,middle:32,ticket:28}
+            if(!merged&&paged)return {w:roomSheet.posterW,h:roomSheet.posterH,edge:edge,middle:48+roomSheet.posterH/2,ticket:deck.roomDock-36}
+            const near=form(merged,true),far=form(merged,false),e=root.easeBoth(merged?1-root.tj:root.lr),mix=key=>near[key]+(far[key]-near[key])*e
+            return {w:mix("w"),h:mix("h"),edge:mix("edge"),middle:mix("middle"),ticket:merged?mix("middle")+mix("h")/2+20:seat(far.h,e)}
+        }
+        // Where the ticket is torn: at the foot of the card, or below the ticket that
+        // stands in the middle, with the name and the fields under it.
+        function seat(paper,centred){
+            const own=root.roomKeysOwn,h=deck.roomRest,low=deck.roomDock-36+40*(1-own)
+            const floor=h-20-98*own,high=48+Math.max(0,(floor-120-paper-40*own)*.42)+paper+20
+            return low+(high-low)*centred
+        }
+        // The two forms of a card in the column. The poster stands at the side,
+        // above the chat or in a low card, or in the middle with the names below.
+        function form(one,beside){
+            const w=deck.slim,edge=root.padding(w),inner=w-2*edge,h=one?deck.full:deck.roomRest
+            const least=(a,b,c)=>Math.max(a,Math.min(b,c))
+            if(beside){
+                const pw=Math.round(one?least(60,120,inner-138):Math.max(60,Math.min(120,(h-120)/1.5,inner-138))),ph=Math.round(pw*1.5)
+                return {w:pw,h:ph,edge:edge,middle:54+ph/2}
             }
-            const h=deck.full,top=138+second(w)
-            const ph=Math.round(Math.max(78,Math.min(300,(w-2*edge)*1.5,h-top-Math.max(210,Math.min(290,h*.4))))),pw=Math.round(ph/1.5)
-            return {w:pw,h:ph,edge:Math.round((w-pw)/2),middle:top+ph/2,ticket:top+ph+20}
+            const ph=Math.round(least(one?120:148,h*.34,inner*(one?1.08:1.05))),pw=Math.round(ph/1.5)
+            return {w:pw,h:ph,edge:(w-pw)/2,middle:(one?136:68)+ph/2}
         }
         readonly property var rests:[rest(false,false),rest(true,false),rest(false,true),rest(true,true)]
         function placed(key){
@@ -764,9 +1116,12 @@ Item {
         // Free width beside the ticket, and the width of the rows at the bottom.
         readonly property real copyWidth:root.simple?inner:Math.max(70,width-pad-printW-printEdge-(width<420?14:24))
         readonly property real lineWidth:deck.side?inner:copyWidth
-        // The merged header needs a second row when the column is narrow.
-        function second(w){return w-2*root.padding(w)<262?20:0}
-        readonly property int extraRow:tall?second(width):0
+        // 1: the poster at the side, 0: in the middle.
+        readonly property real beside:joined?root.tj:1-root.lr
+        readonly property real besideMove:root.easeBoth(beside)
+        readonly property bool shifting:deck.side&&!root.fusing&&!root.simple&&beside>0&&beside<1
+        readonly property real unfold:joined?root.lj:root.lr
+        readonly property real talking:root.easeBoth(joined?root.tj:root.tr)
         readonly property var localPeer:(root.room.members||[]).find(p=>p.uid===root.room.me)
         readonly property string accuracy:{
             if(!root.time.ready||!root.room.online)return ""
@@ -776,7 +1131,10 @@ Item {
             if(!Number.isFinite(d))return ""
             return d===0?"已对齐":(d>0?"领先 ":"落后 ")+Math.abs(d)+" ms"
         }
-        readonly property string filmText:root.now?.homeTitle||root.now?.displayTitle||root.room.local||
+        property string keptFilm:""
+        onLiveFilmChanged:if(root.room.online)keptFilm=liveFilm
+        readonly property string filmText:!root.room.online&&root.mateR>0&&keptFilm?keptFilm:liveFilm
+        readonly property string liveFilm:root.now?.homeTitle||root.now?.displayTitle||root.room.local||
             root.room.film||(root.time.ready?"正在观影":"暂无排片")
         readonly property string episode:root.room.ep||""
         readonly property string statusText:root.time.ready?(root.time.playing?"正在放映":"已暂停"):
@@ -787,7 +1145,29 @@ Item {
         // ---- how title, people and invitation share the space
         readonly property int titleSize:tall?22:deck.side||root.simple?18:copyWidth<260?20:24
         readonly property int titleY:deck.side||root.simple?48:54
-        readonly property var plan:arrange()
+        readonly property var plan:arrange(root.fusing||shifting?frame(joined,beside>.5):
+            {joined,tall,width,pad,inner,copy:copyWidth,foot:printMiddle+printH/2,beside:beside>.5,chat:joined?root.chatJ:root.chatR,
+            note:noted&&!noteLow&&!homeNames?noteW:0,low:noted&&noteLow})
+        // The measures of a card at rest, two or one. On the way everything is laid
+        // out for one of them and never for something in between.
+        function frame(one,near){
+            const w=deck.side?deck.slim:one?deck.wide:homeWidth,q=deck.side?form(one,near):rest(false,one),pad=root.padding(w),inner=w-2*pad
+            return {joined:one,tall:deck.side&&one,width:w,pad,inner,foot:q.middle+q.h/2,beside:near,chat:one?root.chatJ:root.chatR,
+                copy:root.simple?inner:Math.max(70,w-pad-q.w-q.edge-(w<420?14:24))}
+        }
+        function standsBeside(one){return one?root.chatJ:!(root.column&&root.levelR>0&&!root.chatR)}
+        // Both ends while the poster moves between them.
+        readonly property var ends:shifting?[arrange(frame(joined,false)),arrange(frame(joined,true))]:null
+        function placeOf(key){return ends?ends[0][key]+(ends[1][key]-ends[0][key])*besideMove:plan[key]}
+        // Where the title of the film leaves from and where it goes.
+        function titleAt(one){
+            if(!one&&deck.side&&root.foldRoom){
+                const space=Math.max(40,deck.slim-52-(root.time.ready&&root.room.canControl?76:36))
+                return {x:52,y:11,size:15,step:0,space,last:space,lines:[filmText]}
+            }
+            if(!one&&paged)return {x:pad,y:48,size:18,step:b18.height-2,space:roomSheet.space,last:roomSheet.space,lines:roomSheet.title}
+            return arrange(frame(one,standsBeside(one))).title
+        }
         function inviteW(s){return s?root.span(f12,s)+40:30}
         // The title in at most `most` lines, the episode behind the last one or,
         // with a line to spare, below it.
@@ -816,31 +1196,50 @@ Item {
             }
             return out
         }
-        function arrange(){
-            const have=root.simple?0:Math.min(8,members.length),space=copyWidth
+        function arrange(k){
+            // A plain card of a room leaves the people out, a merged one is the only place for them.
+            const have=root.simple&&!k.joined?0:Math.min(8,members.length)
+            // On the home page a message stands at the right, or below in a narrow card.
+            const aside=k.note||0,space=k.copy-(aside?aside+14:0),whole=k.copy
+            const pad=k.pad,inner=k.inner
+            const size=k.tall?22:deck.side||root.simple?18:k.copy<260?20:24
             const label=members.length+(deck.side||space<240?" 人":" 人在厅")
             const channel=!!root.room.mumble,full=channel?"频道邀请":root.room.inviteMark?"邀请码 ··"+root.room.inviteMark:"邀请"
-            const count=root.facesWidth,wide=inviteW(full),row=root.titleFace(titleSize).height
+            const count=root.facesWidth,wide=inviteW(full),row=root.titleFace(size).height
             const out={label:label}
-            if(tall){
-                const y=92+extraRow,name=statusText,dots=11
-                const ask=root.span(f13,name)+dots+12+inviteW(full)<=inner?full:"邀请"
-                out.title=headline(pad,titleY+extraRow,22,inner,1,0,1)
-                out.ask=ask;out.askX=width-pad-inviteW(ask);out.askY=y
-                out.facesX=pad;out.facesY=printMiddle+printH/2+18
+            if(k.tall){
+                const name=statusText,dots=11
+                if(k.beside&&!root.simple){
+                    const ask=wide<=k.copy?full:"邀请"
+                    out.title=headline(pad,49,22,k.copy,1,0,1)
+                    out.ask=ask;out.askX=pad;out.askY=144
+                    out.facesX=pad;out.facesY=109;out.faces=root.facesThatFit(have,k.copy,label)
+                    return out
+                }
+                const ask=root.span(f13,name)+dots+12+wide<=inner?full:"邀请"
+                out.title=headline(pad,49,22,inner,1,0,1)
+                out.ask=ask;out.askX=k.width-pad-inviteW(ask);out.askY=90
+                out.facesX=pad;out.facesY=k.foot+16
                 out.faces=root.facesThatFit(have,inner-110,label)
                 return out
             }
+            if(deck.side&&!k.beside&&!root.simple){
+                const ask=inner-wide>=96?full:"邀请",y=k.foot+15
+                out.title=headline(pad,y,18,inner-inviteW(ask)-10,1,0,1)
+                out.ask=ask;out.askX=k.width-pad-inviteW(ask);out.askY=y-3
+                out.facesX=pad;out.facesY=y+30;out.faces=root.facesThatFit(have,inner,label)
+                return out
+            }
             if(deck.side){
-                const h=deck.roomRest,foot=h-110,step=row-2,rows=below=>Math.floor((foot-titleY-below)/step)
+                const h=k.chat?344:deck.roomRest,foot=h-110,step=row-2,rows=below=>Math.floor((foot-titleY-below)/step)
                 const roomy=count(Math.min(4,have),label)+14+wide<=space
                 const fits=root.span(root.titleFace(18),filmText)+(episode?root.span(f12,episode)+24:0)<=space
                 let n=Math.min(roomy?8:2,have)
                 while(n>1&&count(n,label)+(roomy?14+wide:8+inviteW("邀请"))>space)n--
                 const low=h<246,joint=low||roomy||(!fits&&rows(66)<2&&count(n,label)+8+inviteW("邀请")<=space)
-                const lines=Math.max(1,rows(joint?34:66))
+                const lines=Math.max(1,rows(joint?41:73))
                 out.title=headline(pad,titleY,18,space,Math.min(2,lines),step,lines)
-                const y=titleY+out.title.count*step+4
+                const y=titleY+out.title.count*step+(low?4:11)
                 out.facesX=pad
                 if(low){
                     const ask=[full,"邀请",""].find(s=>count(Math.min(2,have),label)+10+inviteW(s)<=space)??""
@@ -857,14 +1256,32 @@ Item {
                 return out
             }
             const group=n=>count(n,label)+14+wide,tag=episode?root.span(f12,episode)+24:0
-            const roomy=wideRow
+            if(k.joined&&!root.simple){
+                const names=named(whole),left=names?whole-crewWide(whole)-24:space,y=titleY+row+7
+                out.title=headline(pad,titleY,size,left,1,0,1)
+                if(names){out.label="";out.faces=0;out.facesX=pad;out.facesY=y;out.ask=full;out.askX=pad;out.askY=y-1;return out}
+                const ask=aside?"":full,most=left-14-inviteW(ask)
+                out.faces=root.facesThatFit(have,most,label);out.facesX=pad;out.facesY=y
+                out.ask=ask;out.askX=pad+count(out.faces,label)+14;out.askY=y-1
+                return out
+            }
+            const roomy=wideIn(whole)
+            if(!roomy&&(aside||k.low)){
+                // The title keeps its lines, the invitation only its sign.
+                const twice=!root.simple&&deck.pageH>=300&&root.span(root.titleFace(size),filmText)+tag>whole
+                out.title=headline(pad,titleY,twice?20:size,space,twice?2:1,twice?27:0,twice?2:1)
+                const y=twice?titleY+(out.title.count-1)*27+b20.height+6:titleY+row+7
+                out.faces=root.facesThatFit(have,space-44,label);out.facesX=pad;out.facesY=y
+                out.ask="";out.askX=pad+count(out.faces,label)+14;out.askY=y-1
+                return out
+            }
             let n=have
-            while(n>2&&group(n)>(roomy?space*.45:space))n--
-            const free=space-(roomy?group(n)+28:0)
-            const two=!joined&&!roomy&&!root.simple&&deck.pageH>=300&&root.span(root.titleFace(titleSize),filmText)+tag>free
-            out.title=headline(pad,titleY,two?20:titleSize,free,two?2:1,two?27:0,two?2:1)
+            while(n>2&&group(n)>(roomy?whole*.45:space))n--
+            const free=whole-(roomy?group(n)+28+(aside?aside+24:0):0)
+            const two=!k.joined&&!roomy&&!root.simple&&deck.pageH>=300&&root.span(root.titleFace(size),filmText)+tag>free
+            out.title=headline(pad,titleY,two?20:size,free,two?2:1,two?27:0,two?2:1)
             if(roomy){
-                out.faces=n;out.facesX=pad+space-group(n);out.facesY=titleY+(row-28)/2
+                out.faces=n;out.facesX=pad+whole-group(n);out.facesY=titleY+(row-28)/2
                 out.ask=full;out.askX=out.facesX+count(n,label)+14;out.askY=out.facesY-1
                 return out
             }
@@ -874,63 +1291,102 @@ Item {
             out.askX=one?pad+count(n,label)+14:pad;out.askY=one?y-1:y+36
             return out
         }
-        readonly property bool wideRow:!deck.side&&!root.simple&&copyWidth>=600&&
-            root.span(b24,filmText)+(episode?root.span(f12,episode)+24:0)+28+root.facesWidth(Math.min(8,members.length),members.length+" 人在厅")+14+
-            inviteW(root.room.mumble?"频道邀请":"邀请码 ··"+(root.room.inviteMark||""))<=copyWidth
-        // ---- beside its own page the merged card lists the people instead
-        readonly property real crewY:printMiddle+printH/2+18
-        readonly property bool listing:tall&&!root.simple&&root.merged
-        // The wave and the progress bar share one line, in the middle between
-        // the names and the buttons. With both in sight (split 1) they part
-        // from there to their own places. Each starts and ends as a thin line.
-        readonly property bool shared:listing&&root.crewV>0
-        readonly property real split:1-root.crewV
-        readonly property real part:root.easeBoth(split)
-        readonly property real waveShare:shared?Math.max(root.duo,split):1
-        readonly property real barShare:shared?Math.max(1-root.duo,split):1
+        // The merged card of the home page: the names at the right, the wave beside them.
+        function named(copy){return !deck.side&&!root.simple&&copy>=640}
+        function crewWide(copy){return Math.max(250,Math.min(360,Math.round(copy*.34)))}
+        // Laid out for the card at rest, while two become one.
+        readonly property real homeCopy:root.fusing&&!deck.side?frame(true,true).copy:copyWidth
+        readonly property bool homeNames:joined&&named(homeCopy)
+        // A message on the home page.
+        readonly property bool noted:filmNote.on&&!deck.side
+        readonly property bool noteLow:!joined&&copyWidth<440
+        readonly property real noteW:joined?homeNames?crewWide(homeCopy):Math.max(170,Math.min(300,copyWidth-214)):
+            noteLow?Math.min(copyWidth,270):Math.max(220,Math.min(270,copyWidth-210))
+        readonly property real noteTop:!noteLow?joined?46:50:plan.facesY+35
+        readonly property real noteRoom:noteLow?height-105-noteTop:66
+        function wideIn(space){return !deck.side&&!root.simple&&space>=600&&
+            root.span(b24,filmText)+(episode?root.span(f12,episode)+24:0)+28+294+root.facesWidth(Math.min(8,members.length),members.length+" 人在厅")+14+
+            inviteW(root.room.mumble?"频道邀请":"邀请码 ··"+(root.room.inviteMark||""))<=space}
+        // ---- names below the poster, then the wave and the bar; or bar, wave and chat
+        readonly property var nearForm:form(joined,true)
+        readonly property var farForm:form(joined,false)
+        readonly property real crewY:farForm.middle+farForm.h/2+(joined?14:45)
+        // Beside the watch page the merged card leaves the bar to the page.
+        readonly property real barShare:joined||root.fusing?1-root.mateR:1
+        readonly property real keysTop:height-64
+        readonly property real crewEnd:joined?keysTop-48*barShare-50:keysTop-48
+        // Never above the end of the invitation, however small the poster gets.
+        readonly property real barTop:joined&&root.levelJ<2?Math.max(nearForm.middle+nearForm.h/2+14,184):
+            Math.max(nearForm.middle+nearForm.h/2+36,joined?202:0)
+        readonly property real talkTop:barTop+(joined&&root.levelJ===2?72:14)
+        // The wave of the merged card, with and without the chat.
         property real crewRows:roomCrew.rows
-        Behavior on crewRows {enabled:root.cardMotion&&root.crewV>0;NumberAnimation{duration:180;easing.type:Easing.OutCubic}}
-        readonly property real lineTop:crewY+6+(crewRows?crewRows*36-8:28)
-        readonly property real lineBottom:height-64
-        readonly property real lineY:(lineTop+lineBottom)/2
-        readonly property real lineH:Math.max(40,Math.min(92,lineBottom-lineTop))
+        Behavior on crewRows {enabled:root.cardMotion&&root.docked&&deck.t===1;NumberAnimation{duration:180;easing.type:Easing.OutCubic}}
+        readonly property real lineTop:crewY+6+(root.lj>0&&crewRows?crewRows*36-8:30)
+        readonly property real lineBottom:keysTop-48*barShare
+        readonly property real lineY:(lineTop+lineBottom)/2+(barTop+38-(lineTop+lineBottom)/2)*talking
+        readonly property real lineH:Math.max(30,Math.min(92,lineBottom-lineTop))+(58-Math.max(30,Math.min(92,lineBottom-lineTop)))*talking
+        // Without a list of names the wave only fits between the portraits and the times.
+        readonly property real waveShare:root.levelJ===2?1:(1-talking)*Math.max(0,Math.min(1,(lineBottom-lineTop-14)/16))
         Foyer {
-            id:foyer;anchors.fill:parent;visible:!root.simple;active:root.cardMotion&&root.showRoom
+            id:foyer;anchors.fill:parent;visible:!root.simple;wall:root.melting?(m.paged?0:1-root.ramp(0,.25,root.seam))+root.ramp(.72,1,root.seam):1-roomSheet.k;calm:!root.room.online?0:deck.side?1-m.besideMove:m.homeNames?(Theme.day?.62:.55):0;active:root.cardMotion&&root.showRoom
             webSource:!!root.now?.web||/^https?:/i.test(root.room.mediaPath||"");available:m.allowed;ticketAction:m.actionLabel
             ticketKind:m.heading;ticketName:m.subject;ticketDetail:m.detail
             ticketIcon:m.hasInvite?"film":m.throughVoice?"head":m.method==="web"?"browser":m.method==="interface"||m.method==="tailscale"?"route":"network"
-            inside:root.room.online;showing:m.showing
-            art:root.art;sourceName:root.room.mediaPath||"";pending:m.pending||m.sending;hasInvite:m.hasInvite
+            inside:root.room.online;showing:m.showing;offer:root.roomKeysOwn
+            art:root.art;filmTitle:m.filmText;sway:printSway;sourceName:root.room.mediaPath||"";pending:m.pending||m.sending;hasInvite:m.hasInvite
             posterWidth:m.printW;posterHeight:m.printH;rightInset:m.printEdge
             posterCenterY:m.printMiddle;ticketCenterY:m.placed("ticket")
             onJoinRequested:m.submit()
+        }
+        // The picture on the wall ends where the messages begin.
+        Rectangle {
+            x:1;width:parent.width-2;y:m.talkTop-26;height:parent.height-1-y;radius:17;visible:deck.side&&m.talking>0&&!root.simple
+            opacity:m.talking*root.shade
+            gradient:Gradient {GradientStop {position:0;color:Qt.alpha(Theme.card,0)}GradientStop {position:.16;color:Qt.alpha(Theme.card,.93)}GradientStop {position:1;color:Theme.card}}
         }
         Item {
             id:roomBody;objectName:"roomCardBody";anchors.fill:parent;opacity:deck.turned
             // ---- not in a room yet
             Item {
                 id:lobby;anchors.fill:parent;visible:!root.room.online
+                property real hush:1
+                SequentialAnimation {id:hushed;PropertyAction {target:lobby;property:"hush";value:0}PauseAnimation {duration:170}NumberAnimation {target:lobby;property:"hush";to:1;duration:160}onStopped:lobby.hush=1}
+                onVisibleChanged:if(visible&&root.cardMotion)hushed.restart();else hushed.stop()
+                // The cards part when the room ends. The new ticket office opens after that.
+                opacity:!root.fusing?1:m.joined?0:root.shade
                 // A line may run over the ticket's column where it ends above the ticket.
                 readonly property real above:m.height-62-m.printH
-                function space(end){return root.simple||deck.side&&end<=above?m.inner:m.copyWidth}
+                // 1: the ticket stands in the middle and everything below it.
+                readonly property real mid:deck.side&&!root.simple?root.easeBoth(root.lr):0
+                readonly property real copy:mid>.5?m.inner:m.copyWidth
+                readonly property real foot:m.placed("ticket")-20+40*root.roomKeysOwn+16
+                function space(end){return root.simple||mid>.5||deck.side&&end<=above?m.inner:m.copyWidth}
+                // The old pass falls through the place of the words below the ticket.
+                readonly property real clear:foyer.replacing?1-mid*(1-foyer.ramp(.86,1.57,foyer.replacement)):1
+                function centred(face,text){return m.pad+mid*Math.max(0,(m.inner-root.span(face,text))/2)}
+                function lies(y,below){return y+(below-y)*mid}
                 readonly property real titleH:(titleSize===20?b20:b24).height
                 readonly property int titleSize:deck.side||root.simple?20:24
                 Icon {x:m.pad;y:18;name:"film";size:16;tint:Theme.dim}
-                PageLink {objectName:"homeScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14;text:m.copyWidth<110?"观影 ↗":"同步观影 ↗";tip:"打开同步观影";onClicked:root.shell.openPage(2)}
+                PageLink {objectName:"homeScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14;text:(lobby.copy<110?"观影":"同步观影")+root.leads;tip:"打开同步观影";onClicked:root.shell.openPage(2)}
                 Marquee {
-                    x:m.pad;y:m.titleY;height:lobby.titleH;width:lobby.space(y+height);font.bold:true;font.pixelSize:lobby.titleSize
+                    x:lobby.centred(b20,text);y:lobby.lies(m.titleY,lobby.foot);opacity:lobby.clear;height:lobby.titleH;width:Math.min(m.width-m.pad-x,lobby.space(y+height));font.bold:true;font.pixelSize:lobby.titleSize
                     text:m.pending?(m.hasInvite?"正在联系影厅":"正在创建影厅"):"尚未加入影厅"
                 }
                 Txt {
-                    x:m.pad;y:m.titleY+lobby.titleH+7;width:lobby.space(y+f13.height)
-                    color:m.requestError||m.invalid?Theme.dangerInk:Theme.dim;font.pixelSize:m.copyWidth<160?12:13;elide:Text.ElideRight
-                    wrapMode:Text.Wrap;maximumLineCount:Math.max(1,Math.min(2,Math.floor((m.height-108-y)/16)))
-                    text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
+                    x:lobby.centred(f13,text);y:lobby.lies(m.titleY,lobby.foot)+lobby.titleH+7;width:Math.min(m.width-m.pad-x,lobby.space(y+f13.height))
+                    horizontalAlignment:lobby.mid>.5&&root.span(f13,text)>m.inner?Text.AlignHCenter:Text.AlignLeft;opacity:lobby.clear*lobby.hush
+                    color:!root.formHere&&(m.requestError||m.invalid)?Theme.dangerInk:Theme.dim;font.pixelSize:lobby.copy<160?12:13;elide:Text.ElideRight
+                    wrapMode:Text.Wrap;maximumLineCount:Math.max(1,Math.min(2,Math.floor((m.height-20-88*root.roomKeysOwn-y)/16)))
+                    text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":root.formHere?"在右侧创建或加入":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
                 }
                 Item {
-                    x:m.pad;y:m.height-104;width:Math.min(m.copyWidth,root.simple?420:310);height:88
+                    x:m.pad;y:m.height-104;height:88
+                    readonly property real narrow:Math.min(m.copyWidth,root.simple?420:310)
+                    width:narrow+(m.inner-narrow)*lobby.mid;visible:opacity>0
                     // The outgoing full-height poster falls through this area.
-                    opacity:foyer.replacing?foyer.ramp(.86,1.57,foyer.replacement):1
+                    opacity:(foyer.replacing?foyer.ramp(.86,1.57,foyer.replacement):1)*root.roomKeysOwn
                     enabled:opacity>.5
                     Btn {
                         id:methodButton;objectName:"homeRoomMethod";width:parent.width
@@ -957,59 +1413,55 @@ Item {
             // ---- in a room
             Item {
                 id:admitted;anchors.fill:parent;visible:root.room.online
+                readonly property bool settling:deck.side&&!root.simple&&!root.fusing&&foyer.stage<1&&!foyer.returning
+                readonly property real given:settling?foyer.ramp(.36,.76,foyer.stage):1
+                readonly property real counted:settling?foyer.ramp(.12,.4,foyer.stage):1
+                // The ticket stands lower than the poster will. It moves up first.
+                opacity:deck.side&&!root.simple&&!root.fusing&&foyer.stage<1?1-root.lr*(1-foyer.ramp(.36,.76,foyer.stage)):1
                 Item {
-                    id:roomTop;anchors.fill:parent;enabled:root.mateR<.5||m.joined
+                    id:roomTop;anchors.fill:parent;enabled:root.mateR<.5||m.joined;opacity:root.shade;visible:!m.covered&&!(m.paged&&!m.joined)
                     Icon {x:m.pad;y:18;name:m.joined?"network":"film";size:16;tint:Theme.dim}
                     PageLink {
                         id:screenLink;visible:!m.joined;objectName:"cardScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14
-                        text:m.inner-m.arrowRoom<124+root.span(f13,statusTitle.text)?"观影 ↗":"同步观影 ↗";tip:"打开同步观影";onClicked:root.shell.openPage(2)
+                        text:statusLine.x-m.keysW-x<root.span(pixels===13?f13:f14,"同步观影"+root.leads)+8?"观影"+root.leads:"同步观影"+root.leads;tip:"打开同步观影";onClicked:root.shell.openPage(2)
                     }
                     ChannelPicker {
-                        id:fusedPicker;objectName:"mergedChannelPicker";visible:m.joined;shell:root.shell;pixels:14
+                        id:fusedPicker;objectName:"mergedChannelPicker";visible:m.joined&&!root.fusing;shell:root.shell;pixels:14
                         x:m.pad+22;y:12;height:28
-                        readonly property real space:(m.extraRow?m.width-m.arrowRoom:voicePageLink.x-16)-x
+                        readonly property real space:(m.tall?m.width-m.pad-m.arrowRoom-4:statusLine.x-16-Math.min(140,serverLabel.implicitWidth))-x
                         width:Math.max(0,Math.min(implicitWidth,space))
                     }
                     Marquee {
-                        id:serverLabel;visible:m.joined&&width>40;text:root.talk.title||"";font.pixelSize:12;color:Theme.dim;height:24
-                        x:m.extraRow?m.pad:fusedPicker.x+fusedPicker.width+6;y:m.extraRow?38:14
-                        width:m.extraRow?Math.max(0,voicePageLink.x-x-8):m.tall?0:Math.max(0,Math.min(Math.ceil(implicitWidth),voicePageLink.x-x-16))
+                        id:serverLabel;visible:m.joined&&!m.tall&&width>40;text:root.talk.title||"";font.pixelSize:12;color:Theme.dim;height:24
+                        x:fusedPicker.x+fusedPicker.width+6;y:14
+                        width:m.tall?0:Math.max(0,Math.min(Math.ceil(implicitWidth),statusLine.x-x-16))
                     }
-                    readonly property real linksEnd:m.tall?m.width-m.pad-(m.extraRow?0:m.arrowRoom):
-                        Math.max(m.pad+306,Math.min(m.pad+m.copyWidth,statusLine.x-14))
-                    PageLink {id:hallPageLink;visible:m.joined;x:roomTop.linksEnd-width;y:m.extraRow?38:14;text:"影厅 ↗";pixels:12;tip:"打开同步观影";onClicked:root.shell.openPage(2)}
-                    PageLink {id:voicePageLink;visible:m.joined;x:hallPageLink.x-width-8;y:hallPageLink.y;text:"语音 ↗";pixels:12;tip:"打开语音频道";onClicked:root.shell.openPage(3)}
                     Row {
                         id:statusLine;spacing:5
-                        x:m.tall?m.pad:m.width-m.pad-(deck.side?m.arrowRoom:0)-width
-                        y:m.tall?92+m.extraRow:14;height:m.tall?30:24
+                        x:m.tall?m.pad:m.width-m.pad-m.arrowRoom-width
+                        y:m.tall?93-13*(root.simple?0:m.besideMove):14;height:24
                         Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:Theme.green}
                         Txt {
                             id:statusTitle;objectName:"cardSyncStatus";anchors.verticalCenter:parent.verticalCenter;color:Theme.green;font.pixelSize:13
-                            readonly property real space:m.plan.askX-m.pad-23
+                            readonly property real space:(m.plan.askX>m.pad?m.plan.askX-m.pad:m.copyWidth)-(m.plan.askX>m.pad?23:11)
                             // Beside its own page the row of portraits is a list: the head count moves here.
                             readonly property string whole:m.tall&&root.span(f13,m.statusLong)>space?m.statusText:m.statusLong
                             readonly property string most:" · "+m.members.length+" 人"
-                            readonly property bool counts:m.tall&&(root.crewV>.5&&m.listing||root.simple)
-                            text:!m.tall?(deck.side&&m.width<330?m.statusText:m.statusLong):
+                            readonly property bool counts:m.tall&&root.simple
+                            visible:!!text
+                            text:m.mine?m.terse?"":m.statusText+" ·":!m.tall?(m.inner-m.arrowRoom-m.keysW-22-root.span(f13,"观影"+root.leads)-19<root.span(f13,m.statusLong)?m.statusText:m.statusLong):
                                 !counts||root.span(f13,whole+most)<=space?whole:
                                 root.span(f13,m.statusText+most)<=space?m.statusText:m.members.length+" 人"
                         }
+                        HostKey {
+                            id:hostKey;visible:m.mine;sheet:m;room:root.room;talk:root.talk;motion:root.cardMotion
+                            readonly property bool stays:!deck.flying&&!root.fusing&&m.mine
+                            onStaysChanged:if(!stays)close()
+                        }
                         Txt {
                             anchors.verticalCenter:parent.verticalCenter;color:Theme.dim;font.pixelSize:13
-                            visible:statusTitle.counts&&root.span(f13,m.statusText+statusTitle.most)<=statusTitle.space
+                            visible:statusTitle.counts&&!m.mine&&root.span(f13,m.statusText+statusTitle.most)<=statusTitle.space
                             text:"· "+m.members.length+" 人"
-                        }
-                    }
-                    Repeater {
-                        model:m.plan.title.lines.length
-                        Marquee {
-                            required property int index
-                            objectName:index?"":"cardFilmTitle"
-                            readonly property var plan:m.plan.title
-                            x:plan.x;y:plan.y+index*plan.step
-                            width:index===plan.lines.length-1?plan.last:plan.space
-                            text:plan.lines[index]||"";font.bold:true;font.pixelSize:plan.size
                         }
                     }
                     Rectangle {
@@ -1019,33 +1471,50 @@ Item {
                         Txt {anchors.centerIn:parent;text:m.episode;font.pixelSize:12;color:Theme.dim}
                     }
                     Item {
-                        id:filmRow;objectName:"cardTitleRow";x:m.plan.facesX;y:m.plan.facesY;height:28
+                        id:filmRow;objectName:"cardTitleRow";x:m.placeOf("facesX");y:m.placeOf("facesY");height:28
                         width:filmFaces.used+visitorCount.implicitWidth
                         visible:!(root.simple&&m.tall)
                         Faces {
                             id:filmFaces;stage:m;objectName:"cardFilmFaces";cinema:true
-                            shown:!root.simple&&root.room.online&&!(m.listing&&root.crewV>0)
-                            readonly property real used:root.simple?0:28*maximum-5*(maximum-1)+8
+                            plain:m.joined;shown:(!root.simple||m.joined)&&root.room.online&&!(deck.side&&m.unfold>0)
+                            readonly property real used:maximum>0&&(!root.simple||m.joined)?28+root.faceStep*(maximum-1)+8:0
                             maximum:Math.min(m.plan.faces,m.members.length);entries:m.members
                         }
                         Txt {id:visitorCount;objectName:"cardVisitors";x:filmFaces.used;height:28;font.pixelSize:13;text:m.plan.label
-                            opacity:m.listing?1-foyer.ramp(0,.35,root.crewV):1}
+                            opacity:(deck.side?1-foyer.ramp(0,.35,m.unfold):1)*admitted.counted}
+                    }
+                    // On a wide home page everybody has a name, below a message if there is one.
+                    CrewList {
+                        id:homeCrew;objectName:"homeCrew";visible:m.homeNames;limit:24
+                        readonly property real from:46+(m.noted?82:0)
+                        width:m.crewWide(m.homeCopy);x:m.pad+m.copyWidth-width
+                        y:from+Math.max(0,(m.height-112-from-tall)/2);room:m.homeNames?m.height-112-from:0
+                        Behavior on y {enabled:root.cardMotion&&m.homeNames&&!root.fusing;NumberAnimation {duration:300;easing.type:Easing.OutCubic}}
+                        talk:root.talk;motion:root.cardMotion
+                        people:root.merged&&!deck.side?m.members.map(p=>Theme.roomIdentity(p,root.room,root.talk)):[]
+                    }
+                    // The merged card in the column keeps everybody's name on a plain card too.
+                    CrewList {
+                        objectName:"plainCrew";visible:root.simple&&m.tall
+                        x:m.pad;y:148;width:m.inner;room:visible?m.height-148-116:0
+                        talk:root.talk;motion:false
+                        people:visible?m.members.map(p=>Theme.roomIdentity(p,root.room,root.talk)):[]
                     }
                     CrewList {
-                        id:roomCrew;objectName:"roomCardCrew";visible:m.listing&&root.crewV>0
+                        id:roomCrew;objectName:"roomCardCrew";visible:deck.side&&!root.simple&&m.unfold>0
                         x:m.pad;y:m.crewY;width:deck.slim-2*root.padding(deck.slim)
-                        room:m.listing?deck.full-(root.besideRoom||root.time.ready?116:68)-m.crewY:0
-                        talk:root.talk;motion:root.cardMotion;unfold:root.crewV;limit:8
-                        people:m.listing?m.members.map(p=>Theme.roomIdentity(p,root.room,root.talk)):[]
+                        room:(m.joined?deck.full-m.height:deck.roomRest-m.height)+m.crewEnd-m.crewY
+                        talk:root.talk;motion:root.cardMotion&&!root.fusing;unfold:m.unfold;says:root.standing
+                        people:deck.side?m.members.map(p=>Object.assign({},Theme.roomIdentity(p,root.room,root.talk),{roomUid:p.uid})):[]
                         origin:(key,i)=>{
                             const at=people.findIndex(p=>String(p.uid??p.id)===key)
-                            return at>=0&&at<filmFaces.maximum?Qt.point(23*at,0):null
+                            return at>=0&&at<filmFaces.maximum?Qt.point(filmRow.x-x+23*at,filmRow.y-y):null
                         }
                     }
                     Row {
-                        visible:m.tall&&deck.speaking&&root.merged&&opacity>0&&width-9>0&&m.inner-filmRow.width>70
-                        opacity:1-foyer.ramp(0,.35,root.crewV)
-                        x:m.width-m.pad-width;y:m.crewY;height:28;spacing:6
+                        visible:m.tall&&deck.speaking&&opacity>0&&width-9>0&&m.inner-filmRow.width>70
+                        opacity:(1-foyer.ramp(0,.35,root.lj))*(1-m.talking)
+                        x:m.width-m.pad-width;y:filmRow.y;height:28;spacing:6
                         Rectangle {anchors.verticalCenter:parent.verticalCenter;width:7;height:7;radius:3.5;color:deck.tone}
                         Txt {
                             anchors.verticalCenter:parent.verticalCenter;font.pixelSize:12;font.bold:true;color:deck.tone
@@ -1053,12 +1522,17 @@ Item {
                         }
                     }
                     Btn {
-                        id:copyInvite;objectName:"homeInvite";kind:"flat";fill:Qt.alpha(Theme.bubble,.94)
-                        x:Math.round(m.plan.askX);y:m.plan.askY;height:30;width:m.inviteW(m.plan.ask)
+                        id:copyInvite;objectName:"homeInvite";opacity:calm?0:ready?1:.46
+                        readonly property bool calm:root.besideRoom&&!m.awake&&!copied.running||!root.room.online
+                        Behavior on opacity {enabled:root.cardMotion;NumberAnimation {duration:165}}
+                        MouseArea {anchors.fill:parent;enabled:parent.calm}
+                        kind:"flat";fill:Qt.alpha(Theme.bubble,.94)
+                        x:Math.round(m.placeOf("askX"));y:m.placeOf("askY");height:30;width:m.inviteW(m.plan.ask)
                         pixels:12;ink:copied.running?Theme.green:Theme.accent;symbol:copied.running?"check":"copy";size:14
                         readonly property bool viaChannel:!!root.room.mumble
                         text:!m.plan.ask?"":copied.running?"已复制":m.plan.ask
-                        enabled:!viaChannel||(!root.talk.guard&&!root.talk.moving&&!!root.talk.channels?.some(c=>c.id===root.room.mumbleChannel))
+                        enabled:ready
+                        readonly property bool ready:!viaChannel||(!root.talk.guard&&!root.talk.moving&&!!root.talk.channels?.some(c=>c.id===root.room.mumbleChannel))
                         tip:viaChannel?"复制 Mumble 频道链接，朋友进入同一频道后选择 Mumble 同步":"复制完整房间邀请链接，仅分享给受邀成员"
                         onClicked:{
                             if(viaChannel){
@@ -1069,21 +1543,80 @@ Item {
                         Timer {id:copied;interval:1550}
                         onVisibleChanged:if(!visible)copied.stop()
                     }
+                }
+                // ---- what the two cards and the one have in common
+                Item {
+                    id:roomStay;anchors.fill:parent;enabled:roomTop.enabled
+                    Repeater {
+                        model:m.plan.title.lines.length
+                        Marquee {
+                            visible:!root.fusing&&!m.shifting
+                            required property int index
+                            objectName:index?"":"cardFilmTitle"
+                            readonly property var plan:m.plan.title
+                            x:plan.x;y:plan.y+index*plan.step
+                            width:index===plan.lines.length-1?plan.last:plan.space
+                            text:plan.lines[index]||"";font.bold:true;font.pixelSize:plan.size
+                        }
+                    }
+                    // On the way the title is there once. It moves and changes its size.
+                    Item {
+                        id:titleTravel;visible:root.fusing||m.shifting
+                        readonly property var a:!visible?null:root.fusing?m.titleAt(false):m.ends?.[0].title??null
+                        readonly property var b:!visible?null:root.fusing?m.titleAt(true):m.ends?.[1].title??null
+                        readonly property real far:root.fusing?root.blend:m.besideMove
+                        readonly property real gone:root.fusing?1-root.ramp(.04,.42,root.seam):1-root.ramp(0,.5,m.beside)
+                        readonly property real come:root.fusing?root.ramp(.56,1,root.seam):root.ramp(.5,1,m.beside)
+                        function lerp(p,q){return p+(q-p)*far}
+                        Repeater {
+                            model:Math.max(titleTravel.a?.lines.length??0,titleTravel.b?.lines.length??0)
+                            Item {
+                                id:strip
+                                required property int index
+                                readonly property var a:titleTravel.a
+                                readonly property var b:titleTravel.b
+                                readonly property string one:a?.lines[index]??""
+                                readonly property string two:b?.lines[index]??""
+                                readonly property real size:!a||!b?18:!two?a.size:!one?b.size:titleTravel.lerp(a.size,b.size)
+                                function room(p,text){return p?Math.min(root.span(root.titleFace(p.size===15?18:p.size),text)*(p.size===15?15/18:1)+2,index===p.lines.length-1?p.last:p.space):0}
+                                visible:!!a&&!!b
+                                x:visible?titleTravel.lerp(a.x,b.x):0
+                                y:visible?titleTravel.lerp(a.y,b.y)+index*titleTravel.lerp(one?a.step:b.step,two?b.step:a.step):0
+                                width:!one?room(b,two):!two?room(a,one):titleTravel.lerp(room(a,one),room(b,two))
+                                height:letters.height*letters.scale;clip:true
+                                opacity:one&&two?1:one?titleTravel.gone:titleTravel.come
+                                Txt {
+                                    id:letters;transformOrigin:Item.TopLeft
+                                    text:strip.two.length>strip.one.length?strip.two:strip.one;font.bold:true;renderType:Text.QtRendering;elide:Text.ElideNone
+                                    font.pixelSize:strip.visible?Math.max(strip.a.size,strip.b.size):18;scale:strip.size/font.pixelSize
+                                    width:strip.width/scale
+                                }
+                            }
+                        }
+                    }
                     Item {
                         id:progress;objectName:"cardProgress";visible:root.time.ready&&shows>0
-                        readonly property bool under:deck.side&&!(!m.tall&&!root.simple&&m.printMiddle+m.printW*.75>m.height-111)
+                        readonly property bool under:deck.side&&!(!m.tall&&!root.simple&&!root.chatR&&root.lr<.5&&m.printMiddle+m.printW*.75>m.height-111)
                         readonly property bool tiny:deck.side&&!m.tall&&deck.roomRest<246&&width<110
                         readonly property bool stackTimes:width<110&&!tiny
-                        // On the shared line it is as wide as the wave and as thin.
+                        width:!root.fusing||!deck.side?under?m.inner:m.copyWidth:apart+(m.inner-apart)*root.blend
+                        readonly property real apart:{
+                            if(!root.fusing||!deck.side||root.simple)return m.inner
+                            const q=m.rests[1]
+                            return !root.chatR&&root.lr===0&&q.middle+q.w*.75>deck.roomRest-111?m.frame(false,true).copy:m.inner
+                        }
+                        // Beside the watch page it shrinks to the line of the wave and goes.
                         readonly property real shows:foyer.ramp(.2,.55,m.barShare)
                         readonly property real reach:foyer.ramp(.1,.9,m.barShare)
                         readonly property real thick:1.6+2.4*reach
-                        x:m.pad;width:under?m.inner:m.copyWidth;height:f12.height*(stackTimes?2:1)+10
-                        y:m.height-(stackTimes?110:104)+(m.shared?(m.lineY-2-(m.height-(stackTimes?110:104)+height-4))*(1-m.part):0)
-                        opacity:shows
+                        readonly property real low:m.height-(stackTimes?110:104)
+                        readonly property bool bare:m.joined&&root.levelJ<2     // no room for the times above the chat
+                        x:m.pad;height:f12.height*(stackTimes?2:1)+10
+                        y:low+(m.barTop+2-height-low)*(deck.side?m.talking:0)
+                        opacity:shows*m.fresh*admitted.given
                         Txt {
                             id:elapsedTime;text:root.stamp(root.time.position);font.pixelSize:12;height:f12.height
-                            opacity:foyer.ramp(.55,1,m.barShare)
+                            opacity:foyer.ramp(.55,1,m.barShare)*(progress.bare?1-m.talking:1)
                         }
                         Txt {
                             visible:!progress.tiny;opacity:elapsedTime.opacity;height:f12.height;color:Theme.dim;font.pixelSize:12
@@ -1102,23 +1635,39 @@ Item {
                     }
                 }
                 Item {
-                    id:roomKeys;x:m.pad;y:m.height-54;width:m.lineWidth;height:38
+                    id:roomKeys;opacity:admitted.given;x:m.pad;y:m.height-54;width:m.lineWidth;height:38
                     readonly property bool playable:!!root.time.ready&&!!root.room.canControl
-                    readonly property string exitText:m.combined?"退出":m.leaveLabel
-                    readonly property string chooseText:width<250||m.combined&&width<335?"选片":root.room.leading?"选片放映":"选择本机片源"
-                    readonly property real choose:playable?0:root.span(f14,chooseText)+(width>230?47:24)
-                    readonly property var bar:root.roomKeys(width-choose,width,playable,m.combined,exitText,root.time.playing?"暂停":"播放")
-                    Btn {objectName:"homeChooseSource";visible:!roomKeys.playable;text:roomKeys.chooseText
-                        symbol:roomKeys.width>230?"play":"";size:16;width:roomKeys.choose;height:38
+                    function row(one,width){
+                        const exitText=one?"退出":m.leaveLabel
+                        const chooseText=width<250||one&&width<335?"选片":root.room.leading?"选片放映":"选择本机片源"
+                        const choose=playable?0:root.span(f14,chooseText)+(width>230?47:24)
+                        const bar=root.roomKeys(width-choose,width,playable,one,exitText,root.time.playing?"暂停":"播放",root.mateR>.5)
+                        return {exitText,chooseText,choose,bar,wide:width>230,main:playable?bar.play?bar.playW:38:choose,
+                            next:(bar.play?bar.playW:38)+bar.next,second:bar.source?bar.sourceW:bar.side,tall:bar.source?38:bar.side,
+                            words:bar.play?1:0,more:bar.source?1:0}
+                    }
+                    readonly property var now:row(m.combined,root.fusing?frameLine(m.joined):width)
+                    function frameLine(one){const f=m.frame(one,m.standsBeside(one));return deck.side?f.inner:f.copy}
+                    // Play and film stay on the card while it changes, only their size moves.
+                    readonly property var ends:root.fusing?[row(false,frameLine(false)),row(true,frameLine(true))]:null
+                    function glide(key){return ends?ends[0][key]+(ends[1][key]-ends[0][key])*root.blend:now[key]}
+                    readonly property string exitText:now.exitText
+                    readonly property string chooseText:now.chooseText
+                    readonly property real choose:now.choose
+                    readonly property var bar:now.bar
+                    Btn {objectName:"homeChooseSource";visible:!roomKeys.playable;text:roomKeys.chooseText;opacity:m.fresh
+                        symbol:roomKeys.now.wide?"play":"";size:16;width:roomKeys.glide("main");height:38
                         kind:"primary";onClicked:source.open()}
-                    Btn {id:playButton;objectName:"cardPlay";visible:roomKeys.playable;kind:"primary";height:38;width:roomKeys.bar.play?roomKeys.bar.playW:38
-                        symbol:root.time.playing?"pause":"play";size:16
-                        text:!roomKeys.bar.play?"":root.time.playing?"暂停":"播放";tip:"同步给全厅";onClicked:screening.toggle()}
-                    Btn {objectName:"cardSource";visible:roomKeys.playable;symbol:"film";kind:"normal";size:roomKeys.bar.source?16:18;text:roomKeys.bar.source?"换片源":"";tip:"更换片源"
-                        x:playButton.width+roomKeys.bar.next;width:roomKeys.bar.source?roomKeys.bar.sourceW:roomKeys.bar.side;height:roomKeys.bar.source?38:roomKeys.bar.side
+                    // Beside the watch page the player bar has the play key.
+                    readonly property real plays:1-root.mateR
+                    Btn {id:playButton;objectName:"cardPlay";visible:roomKeys.playable&&roomKeys.plays>0;enabled:!root.besideRoom;quiet:true;kind:"primary";height:38;width:roomKeys.glide("main")
+                        symbol:root.time.playing?"pause":"play";size:16;words:roomKeys.glide("words");opacity:m.fresh*foyer.ramp(.4,1,roomKeys.plays)
+                        text:!words?"":root.time.playing?"暂停":"播放";tip:"同步给全厅";onClicked:screening.toggle()}
+                    HeadKey {objectName:"cardSource";awake:m.awake;waits:root.besideRoom;shade:m.fresh;ink:Theme.ink;visible:roomKeys.playable;symbol:"film";kind:"normal";size:words>.5?16:18;words:roomKeys.glide("more");text:words?"换片源":"";tip:"更换片源";y:0
+                        x:roomKeys.glide("next")*root.easeBoth(roomKeys.plays);width:roomKeys.glide("second");height:roomKeys.glide("tall")
                         anchors.verticalCenter:parent.verticalCenter;onClicked:source.open()}
                     CardKeys {
-                        id:roomExit;anchors.right:parent.right;talk:root.talk;shell:root.shell
+                        id:roomExit;anchors.right:parent.right;opacity:root.shade;visible:!m.covered;talk:root.talk;shell:root.shell;sheet:m
                         audio:roomKeys.bar.audio;side:roomKeys.bar.side;gap:roomKeys.bar.gap;parting:roomKeys.bar.parting
                         words:side===38&&roomKeys.bar.need+roomKeys.choose+(root.talk.mic?0:47)+(root.talk.deaf?47:0)<=roomKeys.width
                         exitName:"homeLeaveHall";exitTip:m.combined?"退出选项":m.leaveLabel;exitMenu:m.combined
@@ -1136,6 +1685,39 @@ Item {
                 }
             }
         }
+        Item {
+            id:hallTalk;objectName:"roomCardTalk"
+            readonly property bool typing:!!hallBox.item?.typing||!!channelBox.item?.typing
+            readonly property real late:root.ramp(.42,1,m.joined?root.tj:root.tr)
+            // The two conversations of the merged card, one field for each. A field
+            // never changes its receiver, so no text can go the wrong way.
+            property real way:m.joined&&root.aimVoice?1:0
+            Behavior on way {enabled:root.cardMotion&&hallTalk.visible;NumberAnimation {duration:230;easing.type:Easing.OutCubic}}
+            x:m.pad;y:m.talkTop+10*(1-late);width:m.inner;height:m.keysTop-m.talkTop
+            visible:deck.side&&(m.joined?root.tj:root.tr)>0&&!m.covered;opacity:late*root.shade
+            onTypingChanged:{root.measureR();root.measureJ()}
+            readonly property bool composing:!!hallBox.item?.composing||!!channelBox.item?.composing
+            onComposingChanged:{Qt.callLater(root.measureR);Qt.callLater(root.measureJ)}
+            readonly property bool aimed:m.joined&&root.aimVoice
+            function turn(keep){
+                root.turnAim()
+                if(keep)Qt.callLater(()=>{const box=root.aimVoice?channelBox.item:hallBox.item;if(box)box.type()})
+            }
+            Loader {
+                id:hallBox;width:parent.width;height:parent.height;x:-12*hallTalk.way;active:hallTalk.visible;visible:hallTalk.way<1||!hallTalk.aimed;opacity:1-hallTalk.way;enabled:!hallTalk.aimed
+                sourceComponent:CardChat {
+                    sheet:m;talk:root.talk;entries:screening.messages;line:root.shell.roomTalk??null;hint:"发到影厅"
+                    twoWay:m.joined&&root.pageChat!=="voice";news:(root.talk.channelBadge||0)>0;onTurned:keep=>hallTalk.turn(keep)
+                }
+            }
+            Loader {
+                id:channelBox;width:parent.width;height:parent.height;x:12*(1-hallTalk.way);active:hallTalk.visible&&m.joined;visible:hallTalk.way>0||hallTalk.aimed;opacity:hallTalk.way;enabled:hallTalk.aimed
+                sourceComponent:CardChat {
+                    sheet:m;talk:root.talk;entries:voice.channelMessages;channelOnly:true;drafts:root.shell.voiceDrafts??null;hint:"发到语音频道"
+                    twoWay:true;news:(root.shell.roomTalk?.unread||0)>0;onTurned:keep=>hallTalk.turn(keep)
+                }
+            }
+        }
         // ---- beside the watch page: the film, the invitation and how well everybody is in step
         Item {
             id:roomSheet;objectName:"roomCardSheet"
@@ -1143,9 +1725,9 @@ Item {
             readonly property real k:root.easeBoth(u)
             readonly property real late:foyer.ramp(.42,1,u)
             readonly property real first:foyer.ramp(0,.12,u)
-            readonly property real end:m.height-62
+            readonly property real end:(root.fusing?deck.roomRest:m.height)-62
             // The poster stays in its corner and only changes its size.
-            readonly property real posterW:Math.round(Math.max(58,Math.min(96,(end-110)/1.5,Math.max(58,m.inner*.42))))
+            readonly property real posterW:Math.round(Math.max(58,Math.min(120,(end-110)/1.5,Math.max(58,m.inner*.44))))
             readonly property real posterH:Math.round(posterW*1.5)
             readonly property real space:m.inner-posterW-14
             readonly property var title:{
@@ -1157,36 +1739,56 @@ Item {
             readonly property real under:48+title.length*(b18.height-2)+6
             readonly property string ask:m.inviteW(copyInvite.viaChannel?"频道邀请":"邀请码 ··"+(root.room.inviteMark||""))<=space&&(copyInvite.viaChannel||root.room.inviteMark)?
                 (copyInvite.viaChannel?"频道邀请":"邀请码 ··"+root.room.inviteMark):"邀请"
-            readonly property real askY:Math.max(under+(m.episode?29:0)+2,48+posterH-30)
-            readonly property real ruleY:Math.max(48+posterH,askY+30)+13
-            x:1;y:1;width:m.width-2;height:end-1;clip:true;visible:u>0
-            Rectangle {width:parent.width;height:parent.height+20;radius:17;color:Theme.card;opacity:foyer.ramp(0,.32,parent.u)}
+            readonly property real askY:under+(m.episode?29:0)+2
+            // Who is late stands at the foot of the card, below the poster.
+            readonly property real listTop:Math.max(48+posterH,askY+30)+14
+            // Everybody has a line when neither the voice card nor the page names them.
+            readonly property bool whole:!root.shell.filmShowsMembers&&!(root.showVoice&&!root.foldVoice&&v.named&&
+                m.members.every(p=>Theme.roomIdentity(p,root.room,root.talk).id!==undefined))
+            x:1;y:1;width:m.width-2;height:end-1;clip:true;visible:u>0;opacity:root.shade
+            Rectangle {width:parent.width;height:parent.height+20;radius:17;color:Theme.card;opacity:foyer.ramp(0,.32,parent.u);visible:!root.fusing}
             MouseArea {anchors.fill:parent;enabled:roomSheet.u>.5}
             Item {
                 x:-1;y:-1;width:m.width;height:roomSheet.end;enabled:roomSheet.u>.5
                 Icon {x:m.pad;y:18;name:"film";size:16;tint:Theme.dim;opacity:roomSheet.late}
-                Txt {id:sheetHead;x:m.pad+23;y:14;height:24;text:"放映信息";font.pixelSize:14;font.bold:true;opacity:roomSheet.late}
+                Txt {id:sheetHead;x:m.pad+23;y:14;height:24;text:"同步观影";font.pixelSize:13;color:Theme.dim;opacity:roomSheet.first}
                 Row {
+                    id:roomState
                     readonly property int away:root.lagging.length
-                    readonly property string whole:away?away+" 人没跟上":"全员同步"
-                    x:m.width-m.pad-m.arrowRoom-width;y:14;height:24;spacing:5;opacity:roomSheet.late
+                    readonly property string whole:away?away+" 人没跟上":root.time.ready?"全员同步":m.statusText
+                    x:m.width-m.pad-width;y:14;height:24;spacing:5;opacity:roomSheet.late
                     Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:syncWord.color}
                     Txt {id:syncWord;anchors.verticalCenter:parent.verticalCenter;font.pixelSize:13;color:parent.away?syncState.amber:Theme.green
-                        text:m.width-m.pad-m.arrowRoom-root.span(f13,parent.whole)-11>sheetHead.x+sheetHead.implicitWidth+8?parent.whole:parent.away?parent.away+" 人":"同步"}
+                        text:m.width-m.pad-m.keysW-root.span(f13,parent.whole)-11>sheetHead.x+sheetHead.implicitWidth+6||!root.time.ready?parent.whole:parent.away?parent.away+" 人":"同步"}
                 }
                 Item {
                     readonly property real w:m.printW+(roomSheet.posterW-m.printW)*roomSheet.k
                     x:m.width-m.printEdge-m.printW+(m.printEdge+m.printW-m.pad-roomSheet.posterW)*roomSheet.k
                     y:m.printMiddle-m.printH/2+(48-m.printMiddle+m.printH/2)*roomSheet.k
-                    width:w;height:w*1.5;opacity:roomSheet.first
-                    Rectangle {anchors.fill:parent;radius:7;color:foyer.ivory;border.color:foyer.passLine}
-                    Image {id:sheetPoster;anchors.fill:parent;anchors.margins:1;source:roomSheet.visible?foyer.printed.poster||"":"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:360;mipmap:true}
-                    Rectangle {anchors.fill:parent;radius:7;color:"transparent";border.width:2;border.color:foyer.ivory}
-                    Icon {visible:sheetPoster.status!==Image.Ready;anchors.centerIn:parent;name:"film";size:24;tint:Theme.accent}
+                    width:w;height:w*1.5;opacity:roomSheet.first;visible:!root.fusing
+                    Item {
+                        readonly property bool leans:printSway.tilted&&printSway.aside
+                        anchors.fill:parent;anchors.margins:-2;layer.enabled:leans;layer.smooth:true;scale:leans?1+.025*printSway.k:1
+                        transform:[
+                            Rotation {origin.x:roomSheet.posterW/2+2;origin.y:roomSheet.posterH/2+2;axis {x:1;y:0;z:0}angle:-7*printSway.y_},
+                            Rotation {origin.x:roomSheet.posterW/2+2;origin.y:roomSheet.posterH/2+2;axis {x:0;y:1;z:0}angle:7*printSway.x_}
+                        ]
+                        Item {
+                            anchors.fill:parent;anchors.margins:2
+                            Rectangle {anchors.fill:parent;radius:7;color:foyer.ivory;border.color:foyer.passLine}
+                            Cover {
+                                anchors.fill:parent;anchors.margins:2;visible:roomSheet.visible
+                                poster:roomSheet.visible?foyer.printed.poster||"":"";still:roomSheet.visible?foyer.printed.banner||"":"";title:foyer.printed.title||""
+                            }
+                            PrintShine {sway:printSway}
+                            Rectangle {anchors.fill:parent;radius:7;color:"transparent";border.width:2;border.color:foyer.ivory}
+                        }
+                    }
                 }
                 Repeater {
                     model:roomSheet.title.length
                     Marquee {
+                        visible:!root.fusing
                         required property int index
                         x:m.pad;y:48+index*(b18.height-2);width:roomSheet.space;font.pixelSize:18;font.bold:true;text:roomSheet.title[index]||""
                         // The title already stands there; only a new line break fades.
@@ -1200,37 +1802,54 @@ Item {
                 Btn {
                     x:Math.round(m.plan.askX+(m.pad-m.plan.askX)*roomSheet.k);y:m.plan.askY+(roomSheet.askY-m.plan.askY)*roomSheet.k
                     width:m.inviteW(roomSheet.ask);height:30;kind:"flat";fill:Theme.btn;pixels:12;size:14
-                    symbol:copyInvite.symbol;ink:copyInvite.ink;text:copyInvite.symbol==="check"?"已复制":roomSheet.ask;tip:copyInvite.tip;enabled:copyInvite.enabled
-                    // It steps back while the portraits pass in front of it.
-                    opacity:roomSheet.first*(1-.75*Math.sin(Math.PI*roomSheet.k));onClicked:copyInvite.clicked()
+                    symbol:copyInvite.symbol;ink:copyInvite.ink;text:copyInvite.symbol==="check"?"已复制":roomSheet.ask;tip:copyInvite.tip;enabled:copyInvite.ready
+                    opacity:roomSheet.first*copyInvite.opacity*(1-Math.sin(Math.PI*roomSheet.k));onClicked:copyInvite.clicked()
+                    MouseArea {anchors.fill:parent;enabled:copyInvite.calm}
                 }
-                Rectangle {x:m.pad;y:roomSheet.ruleY;width:m.inner;height:1;color:Theme.line;opacity:roomSheet.late;visible:syncState.visible}
                 SyncBrief {
-                    id:syncState;objectName:"cardSyncBrief";x:m.pad;y:roomSheet.ruleY+13;width:m.inner;height:roomSheet.end-y-2
-                    visible:height>=26;talk:root.talk;room:root.room;people:m.members;late:root.lagging;motion:root.cardMotion&&root.mateR===1
+                    id:syncState;objectName:"cardSyncBrief";x:m.pad;width:m.inner
+                    height:Math.min(roomSheet.end-roomSheet.listTop-2,all.length*36+(whole?-8:28));y:Math.max(roomSheet.listTop,Math.min(roomSheet.listTop+24,roomSheet.end-height-8))
+                    talk:root.talk;room:root.room;people:m.members;late:root.lagging;whole:roomSheet.whole;says:root.standing;motion:root.cardMotion&&root.mateR===1
                     reveal:roomSheet.late;travel:roomSheet.k
-                    origin:i=>i<filmFaces.maximum?Qt.point(m.plan.facesX+23*i-m.pad,m.plan.facesY-y):null
+                    // From the row of portraits or from the list of names.
+                    origin:key=>{
+                        const i=m.members.findIndex(p=>String(p.uid??p.id)===key),spot=m.unfold>.5?roomCrew.placeOf(key):null
+                        return spot?Qt.point(spot.x+roomCrew.x-m.pad,spot.y+roomCrew.y-y):i>=0&&i<filmFaces.maximum&&m.unfold<.5?Qt.point(m.plan.facesX+23*i-m.pad,m.plan.facesY-y):null
+                    }
                     onOpened:if(typeof root.shell.syncDetails==="function")root.shell.syncDetails()
                 }
             }
         }
-        Btn {
-            objectName:"foldRoomCard";visible:deck.side&&root.foldable;x:parent.width-31;y:13;width:26;height:26
-            symbol:"down";rotation:180;size:15;ink:Theme.dim;tip:"折叠卡片";onClicked:root.foldCard(root.merged?"Joint":"Room",true)
+        HeadKey {
+            objectName:"foldRoomCard";visible:deck.side&&root.foldable&&!m.covered;shade:root.shade;x:m.keysX;awake:m.awake
+            symbol:"down";rotation:180;tip:"折叠卡片";onClicked:root.foldCard(root.merged?"Joint":"Room",true)
+        }
+        MessageNote {
+            id:filmNote;objectName:"filmNote";z:5;news:root.news;keys:root.merged?["voice","room"]:["room"];sticky:!deck.side;motion:root.cardMotion
+            allowed:root.notes&&!!root.room.online&&!root.fusing&&!(root.docked&&(root.merged?root.foldJoint:root.foldRoom));opacity:deck.turned*root.shade;visible:deck.side||m.noteRoom>=34
+            pill:!deck.side&&m.noteRoom<66
+            x:deck.side?8:m.noteLow?m.pad:m.pad+m.copyWidth-width;y:deck.side?8:m.noteTop;width:deck.side?m.width-16:pill?Math.min(m.noteW,150):m.noteW
+            onOpened:key=>{stop();root.shell.openTalk(key)}
+        }
+        TalkKey {
+            objectName:"roomTalkKey";visible:deck.side&&(m.joined?root.canTalkJ:root.canTalkR)&&!m.covered;shade:root.shade;awake:m.awake
+            x:m.keysX-26;open:m.joined?root.chatJ:root.chatR
+            count:(root.shell.roomTalk?.unread||0)+(m.joined?root.talk.channelBadge||0:0);onClicked:root.turnTalk(m.joined?"Joint":"Room")
         }
         CardBar {
-            objectName:"roomCardBar";anchors.fill:parent;visible:deck.side&&folded>0;folded:m.joined?root.fj:root.fr
+            objectName:"roomCardBar";shell:root.shell;anchors.fill:parent;visible:deck.side&&folded>0;folded:m.joined?root.fj:root.fr;bare:root.melting;shade:root.shade
             movie:true;both:m.joined;talk:root.talk;room:root.room;time:root.time;art:root.art;film:m.filmText+(m.episode?"  "+m.episode:"")
             speaker:deck.speaker;tone:deck.tone;timeless:root.besideRoom
-            note:!root.besideRoom||m.joined?"":root.lagging.length?root.lagging[0].name+" "+root.lagging[0].text+(root.lagging.length>1?"，另有 "+(root.lagging.length-1)+" 人":""):m.members.length+" 人已对齐"
-            noteInk:root.lagging.length?syncState.amber:Theme.green
+            readonly property string words:root.barNote(m.joined?"joint":"room")
+            note:words?words:!root.besideRoom||m.joined?"":root.lagging.length?root.lagging[0].name+" "+root.lagging[0].text+(root.lagging.length>1?"，另有 "+(root.lagging.length-1)+" 人":""):m.members.length+" 人已对齐"
+            noteInk:words?Theme.accent:root.lagging.length?syncState.amber:Theme.green
             onUnfold:root.foldCard(root.merged?"Joint":"Room",false)
         }
         Grip {pair:-1;start:true}
     }
     VoiceWave {
         id:voiceTrace;objectName:"homeVoiceWave"
-        info:root.talk;visible:root.showVoice&&!root.simple&&shows>0&&(root.blend>.5?root.fj:root.fv)<.5
+        info:root.talk;visible:root.showVoice&&!root.simple&&shows>0&&(!deck.side||(root.blend>.5?root.fj:root.fv)<.5)
         animate:root.cardMotion&&root.showVoice&&(root.docked||root.viewportBottom>y&&root.viewportTop<y+height)
         readonly property real unison:root.blend
         // How much of the line is left while the merged card shares it.
@@ -1238,32 +1857,74 @@ Item {
         // Where the line rests: on the page, in the column, alone and merged.
         readonly property real way:foyer.ramp(.3,.7,deck.t)
         function between(a,b){return a+(b-a)*way}
-        readonly property bool roomyFilm:m.wideRow
+        // On a wide home page the merged line leaves the right side to the names.
+        readonly property real names:m.homeNames?m.crewWide(m.homeCopy)+16:0
+        taper:names?110*unison:0
         property real rows:v.named?crew.rows:0
         Behavior on rows {enabled:root.cardMotion&&root.docked&&deck.t===1;NumberAnimation{duration:180;easing.type:Easing.OutCubic}}
         readonly property real dockTop:rows?88+36*rows:112
-        readonly property real dockFoot:v.height-(rows?58:80)
+        readonly property real dockFoot:v.height-(rows?58:80)+(dockTop+58-v.height+(rows?58:80))*root.easeBoth(root.tv)
         readonly property real pageIdle:v.height*.5+14+(root.online&&!root.simple&&!v.wide?8:0)
-        readonly property real idleY:between(pageIdle,root.online&&!root.simple?(dockTop+dockFoot)/2:v.height*.5+14)
+        property real settled:root.online?1:0
+        NumberAnimation {id:letGo;target:voiceTrace;property:"settled";to:0;duration:420;easing.type:Easing.InOutCubic}
+        Connections {target:root;function onOnlineChanged(){letGo.stop();if(root.online||!root.cardMotion||!root.docked)voiceTrace.settled=root.online?1:0;else letGo.start()}}
+        readonly property real idleY:between(pageIdle,v.height*.5+14+((dockTop+dockFoot)/2-v.height*.5-14)*settled*(root.simple?0:1))
         readonly property real idleH:between(Math.min(136,v.height*.44),Math.min(136,v.height*.44,root.online?Math.max(30,dockFoot-dockTop):136))
-        readonly property real pageTop:roomyFilm?92:128
-        readonly property real joinedTop:m.printMiddle+m.printH/2+50
-        readonly property real centre:between((pageTop+m.height-108)/2,m.shared?m.lineY+((joinedTop+m.height-112)/2-m.lineY)*m.part:(joinedTop+m.height-112)/2)
-        readonly property real joinedH:between(Math.min(roomyFilm?84:64,m.height-102-pageTop),
-            m.shared?m.lineH+(Math.max(40,Math.min(92,m.height-112-joinedTop))-m.lineH)*m.part:Math.max(40,Math.min(92,m.height-112-joinedTop)))
-        width:Math.max(0,v.width+(deck.width-v.width-between(m.printW+m.printEdge,0))*unison)
+        readonly property real pageTop:128
+        readonly property real centre:between((pageTop+m.height-108)/2,m.lineY)
+        readonly property real joinedH:between(Math.min(64,m.height-102-pageTop),m.lineH)
+        width:Math.max(0,v.width+(deck.width-v.width-between(m.printW+m.printEdge+names,0))*unison)
         height:idleH*(1-unison)+joinedH*unison
         y:idleY*(1-unison)+centre*unison-height/2
         z:unison>.42?2:0
-        opacity:(root.merged||root.room.online?1:1-unison)*Math.max(.08,1-Math.sin(Math.PI*unison))*shows
+        opacity:(root.merged||root.room.online?1:1-unison)*Math.max(.15,1-Math.sin(Math.PI*unison))*shows
     }
     Txt {
-        objectName:"cardSpeaker";z:3;visible:deck.speaking&&!v.guard&&(root.merged||root.blend<.1)&&!(deck.side&&(m.joined||v.named))&&voiceTrace.visible
+        objectName:"cardSpeaker";z:3;visible:deck.speaking&&!v.guard&&!(deck.side&&(m.joined||v.named))&&voiceTrace.visible&&!(!m.joined&&y+height>v.height-62)
         x:voiceTrace.x+12;width:Math.max(0,voiceTrace.width-24)
         y:voiceTrace.y+voiceTrace.height/2+(m.joined?22:Math.min(56,v.height*.12))
         color:deck.tone;font.pixelSize:12;font.bold:true;elide:Text.ElideRight;horizontalAlignment:Text.AlignHCenter
         text:deck.speaker?"● "+deck.speaker.name+" 正在说话":""
-        opacity:voiceTrace.opacity
+        opacity:voiceTrace.opacity*root.shade
+    }
+    // The name of the channel, on its way from one card to the other.
+    Row {
+        id:nameTravel;objectName:"cardNameTravel";z:3;visible:root.fusing&&root.online;spacing:5
+        function lerp(p,q){return p+(q-p)*root.blend}
+        readonly property bool folded:deck.side&&root.foldVoice
+        readonly property int big:folded?15:v.titleSize
+        readonly property real pixels:lerp(big,14)
+        x:lerp(folded?52:v.pad,root.padding(deck.side?deck.slim:deck.wide)+22)
+        y:lerp(folded?21:v.titleY+v.titleH/2,26)-height/2;height:28
+        Item {
+            width:Math.max(0,Math.min(nameText.implicitWidth*nameText.scale,nameTravel.lerp(nameTravel.folded?v.width-140:channelButton.width-23,
+                deck.side?m.frame(true,true).inner-22-m.arrowRoom-24:280)));height:28;clip:true
+            Txt {
+                id:nameText;text:root.talk.room||"";font.bold:true;font.pixelSize:20;renderType:Text.QtRendering
+                transformOrigin:Item.Left;scale:nameTravel.pixels/font.pixelSize;height:28
+                width:implicitWidth*scale<=parent.width+.5?implicitWidth:parent.width/scale
+            }
+        }
+        Icon {anchors.verticalCenter:parent.verticalCenter;name:"down";size:17;tint:Theme.accent;opacity:nameTravel.folded?root.ramp(.56,1,root.seam):1}
+    }
+    RingKey {
+        id:rings;objectName:"cardRings";z:6
+        // In the middle between the cards, or at the head of the one card.
+        readonly property bool home:!deck.upright
+        readonly property real way:root.easeBoth(Math.max(0,Math.min(1,(root.seam-.2)/.76)))
+        readonly property real fromX:home?deck.homeLeft+deck.gap/2:deck.width/2
+        readonly property real fromY:home?deck.pageH/2:v.height+deck.gap/2
+        property real presence:root.mergeable?1:0
+        Behavior on presence {enabled:root.cardMotion;NumberAnimation {duration:165}}
+        seam:root.seam;lie:home;turn:home?0:90*(1-way);united:root.merged
+        start:root.simple?Theme.card:Theme.mix(Theme.card,Theme.green,home?.085:.0425)
+        width:root.seam>=.5?26:home?30:44;height:root.seam>=.5?26:home?44:30
+        x:fromX+(deck.width-root.padding(deck.width)-13-fromX)*way-width/2
+        y:fromY+(26-fromY)*way-height/2
+        opacity:presence*(1-root.ramp(0,.2,deck.flying?Math.min(deck.t,1-deck.t):0))
+        visible:opacity>0&&root.showVoice&&root.showRoom&&!(deck.side&&root.seam===1&&(root.fj>0||filmNote.on))
+        enabled:root.mergeable
+        onClicked:root.joinOrPart()
     }
     }
     Repeater {

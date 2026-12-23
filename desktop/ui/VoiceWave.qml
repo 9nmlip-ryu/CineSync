@@ -15,6 +15,7 @@ Item {
     // Layout changes never retrigger the channel animation.
     property real focusX:.5
     property real layoutGain:1
+    property real taper:0            // the line fades out over this length at its right end
     property int person:-1
     property real phase:0
     property real elapsed:10
@@ -289,6 +290,8 @@ Item {
             const unit=background?min(height/133,max(1.76,width/235)):min(1,height/121)
             const w=width/unit,h=height/unit,cy=h/2
             const strokeScale=min(1,1.26/unit),amplitudeScale=background?1.22:1
+            g.save()
+            try{
             g.scale(unit,unit)
             g.lineCap="round";g.lineJoin="round"
             const now=phase,t=live?now:0,age=elapsed
@@ -758,6 +761,15 @@ Item {
             if(!online){if(tail&&live)speaking(t,1,tail,true);return}
             speaking(t,merge)
             if(live&&age>contact-.041&&age<finish)flash(age-contact,C.glow)
+            }finally{
+                g.restore()
+                if(wave.taper>0){
+                    const veil=g.createLinearGradient(width-wave.taper,0,width,0)
+                    veil.addColorStop(0,"#00000000");veil.addColorStop(1,"#ff000000")
+                    g.globalCompositeOperation="destination-out";g.fillStyle=veil
+                    g.fillRect(width-wave.taper,0,wave.taper+2,height+2)
+                }
+            }
         }
     }
 }

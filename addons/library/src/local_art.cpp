@@ -1,5 +1,6 @@
 #include "library.h"
 #include <QBuffer>
+#include <QMessageBox>
 #include <QImageReader>
 #include "local_art.h"
 #include "art_selection.h"
@@ -206,6 +207,12 @@ QVariantMap select(const QVariantMap &query,const QJsonObject &primary,const QJs
     if(anime)add(other["countryOfOrigin"].toString());
     else for(const auto &c:other["country"].toString().split(QRegularExpression("[,，/、]")))add(c);
     if(!regions.isEmpty())result["regions"]=regions;
+    // Identity and image availability are independent. A missing portrait
+    // must not suppress a cross-checked translation (or vice versa).
+    const auto zh=primary[anime?"name_cn":series?"name":"title"].toString().simplified();
+    static const QRegularExpression han(R"(\p{Han})"),unsafe(R"([\\/\p{Katakana}\p{Hiragana}\x00-\x1f]|://)");
+    if((paired||pinnedA)&&zh.size()<=120&&han.match(zh).hasMatch()&&!unsafe.match(zh).hasMatch())
+        result["zh"]=Titles::convert(zh);
     if(!result.isEmpty()){
         if(!primary.isEmpty())result["primary"]=a;
         if(!other.isEmpty())result["other"]=b;
@@ -214,14 +221,25 @@ QVariantMap select(const QVariantMap &query,const QJsonObject &primary,const QJs
 }
 }
 
-void Library::localArtwork(QString key,QVariantMap query){
+void Library::localArtwork(QString key,QVariantMap query,std::shared_ptr<int> batch){
     const auto stamp=query["stamp"].toString();
     const auto owner=query["owner"].toString();
-    auto active=[this,key,owner]{
-        return !quitting&&!draining&&autoArtwork()&&pictures.value(key).toMap()["ownerStamp"]==owner;
+    const auto mode=query.value("mode").toString();
+    const auto cacheKey="recognition/v2/"+stamp;
+    auto active=[this,key,owner,batch]{
+        return (batch?*batch==recognitionGeneration:!lookedUp.contains("explicit/"+owner))&&!quitting&&!draining&&autoArtwork()&&pictures.value(key).toMap()["ownerStamp"]==owner;
     };
     if(!active())return;
+    auto failed=std::make_shared<bool>(false);
     auto retry=[=,this](const QString &error){
+        if(!active())return;
+        if(!error.isEmpty()){
+            *failed=true;
+            auto memo=prefs.value(cacheKey).toMap();
+            memo["until"]=QDateTime::currentSecsSinceEpoch()+300;
+            memo["status"]="temporary";prefs.setValue(cacheKey,memo);
+        }
+        if(batch)return;
         const auto attempts=query.value("attempt").toInt();
         if(attempts>=2||error.isEmpty()||error.contains("404")||error.contains("403"))return;
         const auto token="retry/"+owner+"/"+QString::number(attempts);
@@ -230,7 +248,7 @@ void Library::localArtwork(QString key,QVariantMap query){
         QTimer::singleShot(attempts?90000:15000,this,[=,this]{
             if(!active()||artQueue.contains(key))return;
             auto item=pictures.value(key).toMap();
-            if(item.contains("poster")&&item.contains("banner")&&!item["needsRegion"].toBool())return;
+            if(item.contains("poster")&&item.contains("banner")&&!item["needsRegion"].toBool()&&!item["needsName"].toBool())return;
             auto again=query;
             again["attempt"]=attempts+1;
             artQueue.insert(key,again);
@@ -250,7 +268,7 @@ void Library::localArtwork(QString key,QVariantMap query){
         if(namespaces.contains(source))return;
         namespaces.insert(source);
     }
-    const auto imdb=number("imdb"),bgm=number("bangumi"),tm=number("tmdb");
+    const auto imdb=number("imdb"),bgm=number("bangumi"),tm=number("tmdb"),ani=number("anilist");
     const auto endpoint="https://api.themoviedb.org/3/"+QString(series?"tv/":"movie/");
     const auto encoded=QString::fromLatin1(QUrl::toPercentEncoding(name));
     auto secondary=[=,this](const QJsonObject &first){
@@ -258,9 +276,13 @@ void Library::localArtwork(QString key,QVariantMap query){
         QUrl url;QByteArray body;
         if(anime){
             url=QUrl("https://graphql.anilist.co");
+            const bool useId=ani.toInt()>0;
+            const auto select=useId?QString("query($id:Int!){Page(page:1,perPage:8){media(type:ANIME,id:$id,"):
+                                    QString("query($s:String){Page(page:1,perPage:8){media(type:ANIME,search:$s,");
+            const auto variables=useId?QJsonObject{{"id",ani.toInt()}}:QJsonObject{{"s",first["name"].toString(name)}};
             body=QJsonDocument(QJsonObject{
-                {"query","query($s:String){Page(page:1,perPage:8){media(type:ANIME,search:$s,isAdult:false){id format seasonYear countryOfOrigin title{romaji english native} synonyms coverImage{large extraLarge} bannerImage}}}"},
-                {"variables",QJsonObject{{"s",first["name"].toString(name)}}}}).toJson(QJsonDocument::Compact);
+                {"query",select+"isAdult:false){id format seasonYear countryOfOrigin title{romaji english native} synonyms coverImage{large extraLarge} bannerImage}}}"},
+                {"variables",variables}}).toJson(QJsonDocument::Compact);
         }else{
             const QString kind=series?"series":"movie";
             const QString catalog="https://v3-cinemeta.strem.io/";
@@ -273,21 +295,79 @@ void Library::localArtwork(QString key,QVariantMap query){
             const auto items=anime?doc["data"].toObject()["Page"].toObject()["media"].toArray():
                               imdb.isEmpty()?doc["metas"].toArray():QJsonArray{doc["meta"]};
             const auto other=LocalArt::unique(query,anime?"anilist":"imdb",items);
-            auto apply=[=,this](QVariantMap verified,const QJsonObject &match){
+            auto apply=[=,this](QVariantMap verified,const QJsonObject &match,QJsonObject primary={}){
                 if(!active())return;
-                const auto art=LocalArt::select(verified,first,match);
+                if(primary.isEmpty())primary=first;
+                const auto art=LocalArt::select(verified,primary,match);
+                if(art.isEmpty()){
+                    // A single exact but uncorroborated record may be presented
+                    // on explicit retry. Never ask to override a source conflict.
+                    if(mode=="single"&&batch&&ids.isEmpty()&&!*failed&&primary.isEmpty()!=match.isEmpty()){
+                        const bool fromFirst=!primary.isEmpty();
+                        const QString provider=anime?(fromFirst?"bangumi":"anilist"):(fromFirst?"tmdb":"imdb");
+                        const auto &record=fromFirst?primary:match;
+                        const auto id=LocalArt::idOf(record,provider);
+                        const auto year=LocalArt::yearOf(record,provider,series);
+                        const auto label=LocalArt::labels(record,provider,series).value(0).simplified().left(100);
+                        if(!label.isEmpty()&&year.toInt()>=1888&&Titles::validId(id)){
+                            auto box=new QMessageBox(QMessageBox::Question,"确认候选作品",{},QMessageBox::Yes|QMessageBox::No);
+                            box->setTextFormat(Qt::PlainText);
+                            box->setText(QString("仅一个来源符合「%1」。使用以下资料补全缺失项？\n%2 · %3 · %4").arg(name,label,year,id));
+                            box->setDefaultButton(QMessageBox::No);
+                            box->setAttribute(Qt::WA_DeleteOnClose);
+                            connect(this,&QObject::destroyed,box,&QObject::deleteLater);
+                            connect(box,&QMessageBox::finished,this,[=,this](int choice){
+                                if(choice!=QMessageBox::Yes||!active())return;
+                                auto accepted=verified;accepted["ids"]=QStringList{id};
+                                localArtwork(key,accepted,batch);
+                            });
+                            box->open();
+                            return;
+                        }
+                    }
+                    if(!*failed){
+                        auto memo=prefs.value(cacheKey).toMap();
+                        memo["until"]=QDateTime::currentSecsSinceEpoch()+86400;
+                        memo["status"]="unconfirmed";prefs.setValue(cacheKey,memo);
+                    }
+                    return;
+                }
+                auto confirmed=QStringList{art["primary"].toString(),art["other"].toString()};
+                confirmed.removeAll(QString());
+                auto memo=prefs.value(cacheKey).toMap();
+                auto previous=memo["ids"].toStringList();
+                for(const auto &id:confirmed){
+                    const auto existing=previous.filter(QRegularExpression("^"+id.section(':',0,0)+":"));
+                    if(!existing.isEmpty()&&!existing.contains(id))return;
+                    if(!previous.contains(id))previous<<id;
+                }
+                if(memo["status"]=="verified")memo["regionRetry"]=true;
+                memo["ids"]=previous;memo["status"]="verified";
+                memo["until"]=QDateTime::currentSecsSinceEpoch()+(*failed?300:86400*7);
+                prefs.setValue(cacheKey,memo);
+                const auto zh=art["zh"].toString();
+                const auto wk="work/"+pathKey(key)+"/";
+                if(mode!="art"&&!zh.isEmpty()&&pictures.value(key).toMap()["needsName"].toBool()&&
+                   !prefs.contains(wk+"displayName")&&prefs.value(wk+"zh").toString().isEmpty()){
+                    prefs.setValue(wk+"zh",zh);
+                    auto entry=pictures.value(key).toMap();entry["needsName"]=false;pictures[key]=entry;
+                    titleRefresh.start(500);
+                }
+                if(mode=="names")return;
                 const auto regions=art["regions"].toStringList();
-                if(!regions.isEmpty()&&pictures.value(key).toMap()["needsRegion"].toBool()){
+                if(mode!="art"&&!regions.isEmpty()&&pictures.value(key).toMap()["needsRegion"].toBool()){
                     auto entry=pictures.value(key).toMap();
                     entry["needsRegion"]=false;pictures[key]=entry;
                     prefs.setValue("verifiedAreas/"+stamp,regions);
-                    render();
+                    titleRefresh.start(500);
                 }
                 auto sources=QStringList{art["primary"].toString(),art["other"].toString()};
                 sources.removeAll(QString());
                 if(verified["detailsMatched"].toBool())sources<<"tmdb:"+match["moviedb_id"].toVariant().toString();
-                for(QString kind:{"poster","banner","logo"})
-                    fetchLocalImage(key,owner,kind,art[kind].toStringList(),sources);
+                for(QString kind:{"poster","banner","logo"}){
+                    if(mode=="art"&&kind=="logo")continue;
+                    fetchLocalImage(key,owner,kind,art[kind].toStringList(),sources,0,batch);
+                }
             };
             auto review=[=,this](const QJsonObject &match,bool details){
                 if(!active())return;
@@ -306,6 +386,32 @@ void Library::localArtwork(QString key,QVariantMap query){
                     apply(verified,match);
                 });
             };
+            if(anime&&first.isEmpty()&&!other.isEmpty()&&bgm.isEmpty()){
+                // The first search may have used romanisation. A unique
+                // AniList match supplies one native spelling for Bangumi.
+                const auto native=other["title"].toObject()["native"].toString().simplified();
+                if(!native.isEmpty()&&native.size()<=120&&Titles::key(native)!=Titles::key(name)&&
+                   !native.contains("://")&&!native.contains('\\')){
+                    auto refined=query;
+                    refined["aliases"]=query["aliases"].toStringList()<<native;
+                    refined["year"]=QString::number(other["seasonYear"].toInt());
+                    const auto payload=QJsonDocument(QJsonObject{{"keyword",native},{"filter",QJsonObject{{"type",QJsonArray{2}}}}}).toJson(QJsonDocument::Compact);
+                    fetch(QUrl("https://api.bgm.tv/v0/search/subjects?limit=10"),2*1024*1024,
+                        [=](QByteArray bytes,QString error){
+                            if(!active())return;
+                            retry(error);
+                            const auto items=QJsonDocument::fromJson(bytes).object()["data"].toArray();
+                            apply(refined,other,LocalArt::unique(refined,"bangumi",items));
+                        },payload);
+                    return;
+                }
+            }
+            if(!anime&&!series&&first.isEmpty()&&other.isEmpty()&&ids.isEmpty()&&!query["known"].toBool()
+               &&query["year"].toString().isEmpty()&&name.size()>=6&&!*failed){
+                auto alt=query;alt["anime"]=true;
+                localArtwork(key,alt,batch);
+                return;
+            }
             if(!anime&&imdb.isEmpty()&&first.isEmpty()&&!other.isEmpty()){
                 const auto kind=QString(series?"series":"movie");
                 const QUrl address("https://v3-cinemeta.strem.io/meta/"+kind+"/"+other["id"].toString()+".json");
@@ -353,8 +459,9 @@ void Library::localArtwork(QString key,QVariantMap query){
     }else secondary({});
 }
 
-void Library::fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt){
-    auto wanted=[this,key,stamp,kind]{
+void Library::fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt,std::shared_ptr<int> batch){
+    auto wanted=[this,key,stamp,kind,batch]{
+        if(batch?*batch!=recognitionGeneration:lookedUp.contains("explicit/"+stamp))return false;
         const auto item=pictures.value(key).toMap();
         return !quitting&&!draining&&autoArtwork()&&item["ownerStamp"]==stamp&&!item.contains(kind);
     };
@@ -375,8 +482,8 @@ void Library::fetchLocalImage(QString key,QString stamp,QString kind,QStringList
                 return;
             }
         }
-        if(!urls.isEmpty())fetchLocalImage(key,stamp,kind,urls,sources,attempt);
-        else if(!error.isEmpty()&&attempt<2&&!error.contains("404")&&!error.contains("403")){
+        if(!urls.isEmpty())fetchLocalImage(key,stamp,kind,urls,sources,attempt,batch);
+        else if(!batch&&!error.isEmpty()&&attempt<2&&!error.contains("404")&&!error.contains("403")){
             QTimer::singleShot(attempt?60000:10000,this,[=,this]{
                 if(wanted())fetchLocalImage(key,stamp,kind,{url.toString()},sources,attempt+1);
             });

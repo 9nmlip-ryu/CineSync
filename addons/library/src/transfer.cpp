@@ -61,7 +61,7 @@ void Library::loadJobs() {
         auto job=QJsonDocument::fromJson(fp.readAll()).object();
         if (job["id"].toInt()!=id || !QDir::isAbsolutePath(job["path"].toString())) continue;
         if(removed){
-            if(job["complete"].toBool()&&job["staged"].toBool())retainedDownloads.insert(id,job);
+            if(visibleStaged(job))retainedDownloads.insert(id,job);
             continue;
         }
         if(job["complete"].toBool()&&!job["completedAt"].toInteger()){
@@ -484,10 +484,15 @@ void Library::downloadSettings(int id){
             disk->setCurrentIndex(disk->findData(transfer_policy::defaultDiskThreads));upnp->setChecked(false);natpmp->setChecked(false);
         });
     }
-    body.addWidget(buttons);connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    body.addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&d,[&]{
+        if(quitting||draining){d.reject();return;}
+        if(id||setMediaRoot(root->text(),prefs.value("sort/watch").toString()))d.accept();
+        else {root->setFocus();root->selectAll();}
+    });
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     if(!d.exec()||quitting||draining)return;
     if(!id){
-        if(!setMediaRoot(root->text(),prefs.value("sort/watch").toString()))return;
         prefs.setValue("bt/fileChoice",filesPolicy.currentIndex());
         prefs.setValue("bt/keepVersions",similarPolicy.currentIndex()==1);
         prefs.setValue("down",down->value());prefs.setValue("up",up->value());
@@ -554,9 +559,51 @@ int downloadRule(const QListWidget *list){
     }
     return all?1:mainOnly?2:0;
 }
+bool Library::hasDownloadSpace(int id,qint64 total,bool sameSelection)const{
+    if(total<=0)return true; // metadata is still pending
+    const auto current=tasks.value(id);
+    QStorageInfo disk(current["path"].toString());
+    auto free=disk.bytesAvailable();
+    if(!disk.isValid()||!disk.isReady()||free<0)return false;
+    free-=prefs.value("sort/reserve",0).toLongLong()*1024*1024*1024;
+    for(int other:workers.keys()){
+        if(other==id)continue;
+        const auto job=tasks.value(other);
+        if(QStorageInfo(job["path"].toString()).rootPath()!=disk.rootPath())continue;
+        const auto reserved=workers.value(other)->property("spaceBudget").toLongLong();
+        const auto remaining=qMax<qint64>(0,qMax(job["size"].toInteger(),reserved)-qMax<qint64>(0,job["received"].toInteger()));
+        if(remaining>free)return false;
+        free-=remaining;
+    }
+    // A different selection must not spend the bytes of the old one.
+    const auto written=sameSelection?qBound<qint64>(0,current["received"].toInteger(),total):0;
+    return total-written<=free;
+}
 void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     if(quitting||workers.value(id)!=owner||!owner||owner->property("stopping").toBool())return;
     QPointer<QProcess> process=workers[id];
+    auto start=[&](const QJsonArray &chosen){
+        if(!process||workers.value(id)!=process||process->property("stopping").toBool())return false;
+        qint64 total=0;
+        QSet<int> picks;
+        for(auto item:chosen)picks.insert(item.toInt());
+        for(const auto &v:files){
+            const auto f=v.toList();
+            if(!picks.contains(f.value(0).toInt()))continue;
+            const auto part=f.value(2).toLongLong();
+            if(part<0||part>std::numeric_limits<qint64>::max()-total){total=-1;break;}
+            total+=part;
+        }
+        const bool same=chosen==tasks.value(id)["selected"].toArray();
+        if(total<0||!hasDownloadSpace(id,total,same)){
+            process->setProperty("spaceBlocked",true);
+            stopJob(id);notify("下载已暂停，请检查目标盘可用空间及预留容量后继续");return false;
+        }
+        if(!same)tasks[id]["received"]=0;
+        process->setProperty("spaceBudget",total);
+        tasks[id]["selected"]=chosen;saveJob(id);
+        process->write(line({{"selected",chosen}}));return true;
+    };
     if(tasks[id].contains("episodeKey")&&!tasks[id]["manualFiles"].toBool()){
         auto selected=Tracker::safeSelection(files,tasks[id]["episodeKey"].toString().section('/',1).toInt());
         if(tasks[id]["episodeKey"].toString().endsWith("/upgrade")){
@@ -569,14 +616,11 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
             tasks[id]["manualFiles"]=true;
             saveJob(id);stopJob(id);return;
         }
-        tasks[id]["selected"]=selected;saveJob(id);
-        process->write(line({{"selected",selected}}));return;
+        start(selected);return;
     }
     if(!tasks[id]["manualFiles"].toBool()&&files.size()==1&&files.first().toList().size()==3){
         QJsonArray selected{files.first().toList().first().toInt()};
-        tasks[id]["selected"]=selected;
-        saveJob(id);
-        process->write(line({{"selected",selected}}));
+        start(selected);
         return;
     }
     const bool manual=tasks[id]["manualFiles"].toBool();
@@ -590,8 +634,7 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
             if(policy==1||extraVideoKind(f[1].toString()).isEmpty())chosen.append(f[0].toInt());
         }
         if(valid&&!chosen.isEmpty()){
-            tasks[id]["selected"]=chosen;saveJob(id);
-            process->write(line({{"selected",chosen}}));return;
+            start(chosen);return;
         }
     }
     QDialog dlg;
@@ -624,10 +667,9 @@ void Library::chooseFiles(int id,QVariantList files,QProcess *owner) {
     }
     if (!process || workers.value(id)!=process || process->property("stopping").toBool()) return;
     if (selected.isEmpty()) { stopJob(id); return; }
+    if(!start(selected))return;
     if(!manual&&remember.isChecked()&&downloadRule(list))prefs.setValue("bt/fileChoice",downloadRule(list));
-    tasks[id]["selected"]=selected;
-    saveJob(id);
-    process->write(line({{"selected",selected}}));
+
 }
 void Library::readJob(int id) {
     auto p=workers.value(id);
@@ -640,8 +682,9 @@ void Library::readJob(int id) {
         if (m.contains("files")) {
             auto data=m["files"].toArray().toVariantList();
             QTimer::singleShot(0,p,[this,id,data,p]{chooseFiles(id,data,p);});
-        } else if (m.contains("error")) j["state"]="错误 · "+m["error"].toString();
-        else if(m["verified"].toBool()){j["complete"]=true;j["verify"]=false;completeDownload(id);saveJob(id);applyLimits();}
+        } else if(m["spaceBlocked"].toBool())p->setProperty("spaceBlocked",true);
+        else if (m.contains("error")) j["state"]="错误 · "+m["error"].toString();
+        else if(m["verified"].toBool()){j.remove("pendingRecheck");j["complete"]=true;j["verify"]=false;completeDownload(id);saveJob(id);applyLimits();}
         else if (m.contains("stopped")){
             p->setProperty("checkpoint",m["stopped"].toBool());
             j["complete"]=m["complete"].toBool();
@@ -810,8 +853,16 @@ void Library::launchJob(int id){
     if (!j["owner"].toString().isEmpty()&&download::readFile(path+"/.cinesync-owner",128)!=j["owner"].toString().toUtf8()){
         j["state"]="下载目录已更换，请核对原保存位置";emit downloadsChanged();return;
     }
+    // An interrupted read-only check can be retried, but never authorizes
+    // writing missing pieces or claiming that they were already verified.
+    const bool wasComplete=(j["complete"].toBool()||j.value("pendingRecheck").toBool())
+        &&!j["sourceMissing"].toBool()&&!j["selected"].toArray().isEmpty()&&!j["manualFiles"].toBool();
+    // During verification received can drop to zero. A completed job must
+    // be resumable even when a second full copy would not fit on disk.
+    const bool shortOnSpace=j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger(),!wasComplete);
+    const bool checkOnly=wasComplete&&(shortOnSpace||j.value("pendingRecheck").toBool());
     if (!QFileInfo(path).isDir() || QFileInfo(path).canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0 ||
-        !QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append)) {
+        (!checkOnly&&!QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append))) {
         j["state"]="目录不可用";
         emit downloadsChanged();
         return;
@@ -820,6 +871,8 @@ void Library::launchJob(int id){
     j["mapping"]=0;
     for(const auto key:{"metadataWait","retries","peers","seeds","trackers","idleSeconds","routes","candidates","trackerReplies","trackerErrors","metadataErrors"})
         j[key]=0;
+    if(checkOnly)j["pendingRecheck"]=true;
+    else j.remove("pendingRecheck");
     j["complete"]=false;
     saveJob(id);
     auto p=new QProcess(this);
@@ -855,7 +908,22 @@ void Library::launchJob(int id){
         }
         if(p->property("unresponsive").toBool()||(code&&!p->property("stopping").toBool())||(draining&&code))
             transferAlerts.insert(id);
-        if(j["manualFiles"].toBool()&&!j.contains("selected"))j["state"]="已暂停 · 继续时请选择下载文件";
+        if(j["complete"].toBool())j.remove("pendingRecheck");
+        if(p->property("spaceBlocked").toBool()){
+            j["state"]="已暂停 · 请检查磁盘空间和预留容量";
+            if(j.take("pendingRecheck").toBool()){
+                // The worker refused to fetch missing pieces. Do not reuse
+                // pre-check byte counts when deciding if a retry can fit.
+                j["received"]=0;
+                if(hasDownloadSpace(id,j["size"].toInteger(),false))
+                    j["state"]="已暂停 · 文件不完整，继续时将下载缺失部分";
+                // Only a negative check result should hide a previously complete title.
+                if(!QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append)){
+                    transferAlerts.insert(id);j["state"]="无法写入未完成标记";
+                }
+            }
+        }
+        else if(j["manualFiles"].toBool()&&!j.contains("selected"))j["state"]="已暂停 · 继续时请选择下载文件";
         else if(p->property("unresponsive").toBool())j["state"]="下载进程未响应，已暂停，可重试";
         else if(code&&p->property("stopping").toBool())j["state"]="已停止 · 继续时将校验进度";
         else if (!code && j["complete"].toBool()) {
@@ -874,7 +942,14 @@ void Library::launchJob(int id){
     connect(p,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError err){
         if (err==QProcess::FailedToStart) finish(1);
     });
+    if(shortOnSpace&&!checkOnly){
+        p->setProperty("spaceBlocked",true);
+        p->setProperty("stopping",true);
+        finish(0);return;
+    }
     auto config=j;
+    // Force a real check while forbidding writes of missing pieces.
+    if(checkOnly){config["checkOnly"]=true;config["verify"]=true;}
     // Older queues may have serialized missing optional fields as JSON null.
     // Let the worker use its own defaults for these fields on resume.
     for(const auto &key:config.keys())if(config.value(key).isNull())config.remove(key);
@@ -961,7 +1036,7 @@ void Library::jobMenu(int id) {
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
             if(quitting||!tasks.contains(id)||workers.contains(id)||removals.contains(id))return;
         }
-        if(!tasks[id]["complete"].toBool()&&installed("organize")&&prefs.value("sort/auto",true).toBool()
+        if(!tasks[id]["complete"].toBool()&&!tasks[id].value("pendingRecheck").toBool()&&installed("organize")&&prefs.value("sort/auto",true).toBool()
            &&tasks[id]["target"].toString().isEmpty()&&requireMediaRoot().isEmpty())return;
         auto &j=tasks[id];
         j["seed"]=!missing && item==resume && (j["complete"].toBool() || j["seed"].toBool());

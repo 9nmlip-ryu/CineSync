@@ -1,3 +1,4 @@
+#include "version.h"
 #include "room.h"
 #include "sync_health.h"
 #include <QJsonDocument>
@@ -235,7 +236,7 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
         p.profile={{"uid",uid},{"chatV1",o["chatV1"].toBool()},{"seat",seat},{"name",name.isEmpty()?"朋友":name},
                    {"tz",qBound(-720,o["tz"].toInt(),840)},{"src",o["src"].toString().left(20)},
                    {"offset",0},{"offset_on",false},{"requesting",false}};
-        send(s,{{"t","welcome"},{"chatV1",true},{"you",uid},{"host",host},{"version","1.5.0"}});
+        send(s,{{"t","welcome"},{"chatV1",true},{"you",uid},{"host",host},{"version",CINESYNC_VERSION}});
         publish();
         if(!page.isEmpty()&&uid!=leader)send(s,{{"t","page"},{"from",leader},{"page",page}});
         if (!media.isEmpty() && uid!=leader) send(s,{{"t","media"},{"from",leader},{"data",media}});

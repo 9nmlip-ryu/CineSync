@@ -150,6 +150,9 @@ public:
     Q_INVOKABLE void leave();
     Q_INVOKABLE void copyInvite();
     Q_INVOKABLE void sendChat(const QString &text);
+    bool saveChat=true;
+    void expireChat(qint64 t){chat.removeIf([=](auto v){auto ms=v.toMap()["sentAt"].toLongLong();return ms>0&&ms<t;});emit chatChanged();}
+    void clearChatMemory(){chat.clear();emit chatChanged();}
     void setChatRoot(QString root){chatRoot=root;}
     Q_INVOKABLE bool sendLine(QString text,QString reference={},QString quote={},bool overlay=true);
     QString currentChatFile()const{return online()?chatFile:QString();}
@@ -161,6 +164,7 @@ public:
     Q_INVOKABLE QVariantList chatArchives() const;
     Q_INVOKABLE QVariantList searchArchive(QString id,QString query) const;
     Q_PROPERTY(bool interactionReady READ interactionReady NOTIFY changed)
+    Q_INVOKABLE int messageBudget(QString text,QString reference,QString quote,bool overlay)const;
     bool interactionReady()const{return online()&&!browser&&chatCapable;}
     Q_INVOKABLE void chooseSeat(const QString &seat);
     Q_INVOKABLE void give(const QString &id);
@@ -238,11 +242,15 @@ signals:
     void openLocal(int id,bool automatic);
     void receivedState();
 private:
+    friend struct ChatChecks;
+    bool joinedBefore=false;
+    int attemptLimit()const{return joinedBefore?12:4;}
     void startArchive();
     QString chatRoot,chatFile;
     bool chatCapable=false,chatService=false;
     QStringList recentEffects;
-    QHash<QString,qint64> lastEmoji;
+    QHash<QString,qint64> nextEmoji;
+    QJsonObject chatPacket(const QString &text,QJsonObject meta,bool overlay)const;
     bool sendEvent(QString text,QJsonObject extras,bool overlay=true);
     void chatReceived(const QJsonObject &packet);
     QList<Room*> companions;

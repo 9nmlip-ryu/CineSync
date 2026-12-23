@@ -75,13 +75,25 @@ public:
     QVariantList messages() const;
     QVariantList conversationFeed() const;
     Q_INVOKABLE QVariantList searchMessages(QString query)const;
+    bool saveChat=true;
+    void clearChatMemory(bool all){
+        if(all){chat.clear();restoredChats.clear();unread.clear();}
+        else {chat.removeIf([&](auto r){return r.toMap()["peer"].toInt()==peerId;});restoredChats.remove(peerId);unread.remove(peerId);}
+        emit textChanged();emit changed();
+    }
+    void forgetStoredLine(const QString &path,const QString &id){
+        if(path.isEmpty())return;
+        chat.removeIf([&](auto v){auto r=v.toMap();return r["lineId"]==id&&restoredChats.value(r["peer"].toInt())==path;});
+        emit textChanged();
+    }
+    void expireChat(qint64 t){chat.removeIf([=](auto v){auto ms=v.toMap()["sentAt"].toLongLong();return ms>0&&ms<t;});emit textChanged();}
     QString currentChatFile()const{return chatPath(peerId);}
     void forgetChatLine(QString id){
         chat.removeIf([&](auto v){const auto r=v.toMap();return r["lineId"]==id&&r["peer"].toInt()==peerId;});
         emit textChanged();
     }
     Q_INVOKABLE bool react(QString line,QString emoji,bool add);
-    Q_INVOKABLE bool replyTo(QString text,QString line,QString excerpt);
+    Q_INVOKABLE bool replyTo(QString text,QString line,QString excerpt,bool channelOnly=false);
     Q_PROPERTY(bool hideWelcome READ hideWelcome WRITE setHideWelcome NOTIFY textChanged)
     bool hideWelcome()const{return config.value("chat/hideWelcome",false).toBool();}
     void setHideWelcome(bool hide){config.setValue("chat/hideWelcome",hide);emit textChanged();}
@@ -197,7 +209,7 @@ private:
     };
     struct Channel {
         int order=0,capacity=0;
-        bool temporary=false,restricted=false,allowed=true,pinned=false,hasDescription=false;
+        bool temporary=false,restricted=false,allowed=true,pinned=false,hidden=false,hasDescription=false;
         QString description;
         QSet<int> links;
     };
@@ -268,6 +280,7 @@ private:
     QTimer routeTimer;
     void publishRoute();
     int jitterMs(const LinkStats &net)const{return net.active?net.jitter:tunnelPing.jitter();}
+    bool exhausted=false;
     int target=-1,peerId=-1,imageBytes=131072,messageBytes=5000,failures=0;
     quint64 generation=0;
     quint64 channelEpoch=0,moveRequest=0;

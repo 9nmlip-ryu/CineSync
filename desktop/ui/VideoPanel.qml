@@ -9,6 +9,8 @@ Window {
     property bool editing:false
     property bool failed:false
     property alias draft:input.text
+    readonly property int leftBytes:!!draft&&screening.info.mumble?screening.messageBudget(draft,"","",true):1000
+    readonly property bool over:draft.length>100||leftBytes<0
     readonly property bool held:editing||draft.length>0||section!==0
     readonly property int marginTop:Math.max(10,hud.area.top?hud.area.top+6:0)
     readonly property int bottom:Math.max(54,Math.min(hud.area.h*.84,hud.area.h-(hud.area.bottom||0)-12)||54)
@@ -43,7 +45,7 @@ Window {
         if(i===2&&hud.keyboard)marks.forceActiveFocus()
     }
     function send(){
-        if(input.inputMethodComposing||!draft.trim()||!hud.opened)return
+        if(over||input.inputMethodComposing||!draft.trim()||!hud.opened)return
         if(!screening.sendLine(draft,"","",true)){failed=true;return}
         draft="";failed=false;sent.restart()
     }
@@ -96,8 +98,8 @@ Window {
                     Rectangle {
                         height:36;width:parent.width-40;color:Theme.field;radius:9;border.color:panel.editing?Theme.accent:Theme.edge
                         TextField {
-                            id:input;objectName:"panelInput";anchors.fill:parent;leftPadding:9;rightPadding:panel.failed?84:text?34:6
-                            font.pixelSize:14;color:Theme.ink;background:null;maximumLength:100
+                            id:input;objectName:"panelInput";anchors.fill:parent;leftPadding:9;rightPadding:panel.failed||panel.over?98:text?34:6
+                            font.pixelSize:14;color:Theme.ink;background:null
                             placeholderText:"发弹幕，也会留在影厅聊天";placeholderTextColor:Theme.dim
                             enabled:hud.page.inRoom;selectByMouse:true
                             onPressed:panel.focusText(true)
@@ -107,7 +109,7 @@ Window {
                                 if(e.key===Qt.Key_Return||e.key===Qt.Key_Enter){panel.send();e.accepted=true}
                             }
                         }
-                        Btn {anchors.right:parent.right;visible:!!input.text;text:panel.failed?"没发出去":"➤";ink:panel.failed?Theme.dangerInk:Theme.accent;focusPolicy:Qt.NoFocus;onClicked:panel.send()}
+                        Btn {anchors.right:parent.right;visible:!!input.text;text:panel.over?(panel.draft.length>100?"限 100 字":"请缩短"):(panel.failed?"没发出去":"➤");ink:panel.failed||panel.over?Theme.dangerInk:Theme.accent;focusPolicy:Qt.NoFocus;onClicked:panel.send()}
                     }
                     Btn {symbol:"chatStyle";size:20;width:36;height:36;focusPolicy:Qt.NoFocus;onClicked:panel.change(1)}
                 }

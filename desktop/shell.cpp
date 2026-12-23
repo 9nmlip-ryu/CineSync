@@ -118,8 +118,7 @@ public:
         auto m=static_cast<MSG*>(raw);if(m->message!=WM_HOTKEY||!ids.contains(m->wParam))return false;
         auto &room=desk.room;auto &voice=desk.voice;
         int code=int(m->wParam)-200;
-        if(code==0)room.toggle();
-        if(code==1||code==2)room.seek(room.timeline()["position"].toDouble()+(code==1?-10:10));
+        if(code<=2)desk.playbackKey(code);
         if(code==3)room.resync(false);
         if(code==4)voice.setMic(!voice.info()["mic"].toBool());
         if(code==5)voice.setDeaf(!voice.info()["deaf"].toBool());
@@ -150,8 +149,7 @@ public:
         connect(key,&QObject::destroyed,this,[this,key]{keys.removeOne(key);});
         connect(key,&QShortcut::activated,this,[this,code]{
             auto &room=desk.room;auto &voice=desk.voice;
-            if(code==0)room.toggle();
-            if(code==1||code==2)room.seek(room.timeline()["position"].toDouble()+(code==1?-10:10));
+            if(code<=2)desk.playbackKey(code);
             if(code==3)room.resync(false);
             if(code==4)voice.setMic(!voice.info()["mic"].toBool());
             if(code==5)voice.setDeaf(!voice.info()["deaf"].toBool());
@@ -213,6 +211,8 @@ void Desktop::shell(QWindow *window){
         }
     primary=window;hotkeys=new Keys(*this);
 #ifdef Q_OS_WIN
+    extern void restoreDetachedPlayer(const QString &);
+    restoreDetachedPlayer(home);
     // The QML placement timer itself waits on embedding.available. Observe
     // player changes before the first embed request, including late binding.
     auto syncTarget=[this] {
@@ -242,8 +242,8 @@ void Desktop::shell(QWindow *window){
     }
 #endif
     if(qApp->platformName()!="offscreen"&&!qApp->arguments().contains("--demo")){
-        bool narrow=prefs.value("layout/view-00",1).toInt()==1;
-        int full=qBound(790,prefs.value("layout/full",1180).toInt(),8192);
+        bool narrow=prefs.value("layout/view-00",0).toInt()==1;
+        int full=qBound(790,prefs.value("layout/full",1240).toInt(),8192);
         int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
         auto saved=prefs.value("layout/normal").toRect();
         // Another interface scale keeps the window as large as it was on the
@@ -255,7 +255,7 @@ void Desktop::shell(QWindow *window){
             if(saved.isValid())saved=QRect((QPointF(saved.topLeft())*resized).toPoint(),(QSizeF(saved.size())*resized).toSize());
         }
         bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
-        if(expand)full=1180;
+        if(expand)full=1240;
         auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):window->screen();
         if(!screen)screen=QGuiApplication::primaryScreen();
         auto area=screen->availableGeometry();
@@ -275,6 +275,9 @@ void Desktop::shell(QWindow *window){
             rect.moveTopLeft(QPoint(left,top));
         }
         window->setGeometry(rect);
+        // First run on a smaller display: keep the rail if both panes fit.
+        if(!saved.isValid()&&!narrow&&!prefs.contains("layout/channels")&&rect.width()>=1050&&rect.width()<1200)
+            window->setProperty("narrowChoice",0);
         window->setProperty("startMaximized",!narrow&&prefs.value("layout/maximized").toBool());
         auto save=[this,scale]{
             if(primary&&!primary->property("compact").toBool()&&!primary->property("viewChanging").toBool()){

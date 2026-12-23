@@ -500,6 +500,7 @@ QVariantList Voice::profiles(){
         auto title=config.value(k+"title").toString();
         if(!address.isEmpty())list<<QVariantMap{{"id",id},
             {"recent",id==recent},{"syncRecent",id==syncRecent},
+            {"usedAt",config.value(k+"usedAt",0).toLongLong()},{"syncUsedAt",config.value(k+"syncUsedAt",0).toLongLong()},
             {"syncLastChannel",config.value(k+"syncChannel").toMap().value("name").toString()},
             {"lastChannel",config.value(k+"lastChannel").toString()},{"title",title.isEmpty()?address:title},
             {"address",address},{"nick",config.value(k+"name").toString()},{"channels",config.value(k+"channels").toList()},{"port",config.value(k+"port",64738)}};

@@ -119,10 +119,10 @@ QVariantList Voice::searchMessages(QString query)const{
     if(query.trimmed().isEmpty()||path.isEmpty())return {};
     return ChatLog::read(path,query.trimmed());
 }
-bool Voice::replyTo(QString text,QString line,QString excerpt){
-    if(text.trimmed().isEmpty()||excerpt.isEmpty()||!ChatLog::has(messages(),line))return false;
+bool Voice::replyTo(QString text,QString line,QString excerpt,bool channelOnly){
+    if(text.trimmed().isEmpty()||excerpt.isEmpty()||!ChatLog::has(channelOnly?channelMessages():messages(),line))return false;
     replyLine=line;replyExcerpt=excerpt.simplified().left(140);
-    const bool ok=submit("↪ "+replyExcerpt+"\n"+text.trimmed());
+    const bool ok=submit("↪ "+replyExcerpt+"\n"+text.trimmed(),channelOnly);
     replyLine.clear();replyExcerpt.clear();
     return ok;
 }
@@ -131,7 +131,7 @@ bool Voice::react(QString line,QString mark,bool add){
     QList<quint32> to;
     for(auto it=users.cbegin();it!=users.cend();++it)
         if(it.key()!=session&&(peerId<0?it->channel==current():it.key()==peerId))to<<quint32(it.key());
-    if(!ChatLog::react(chat,chatPath(peerId),line,mark,"self",nick,true,add,peerId))return false;
+    if(!ChatLog::react(chat,saveChat?chatPath(peerId):QString{},line,mark,"self",nick,true,add,peerId))return false;
     if(!to.isEmpty()){
         const QJsonObject data{{"line",line},{"mark",mark},{"add",add},{"channel",peerId<0?current():-1}};
         send(mumble::pluginDataType,mumble::pluginData(to,"CineSync.Chat.1",QJsonDocument(data).toJson(QJsonDocument::Compact)));
@@ -146,6 +146,6 @@ void Voice::receiveReaction(int from,const QByteArray &payload){
     int peer=channel==-1?from:-1;
     auto key=chatActor(from);
     if(key.isEmpty())key=QString("connection-%1-%2").arg(generation).arg(users.value(from).serial);
-    if(ChatLog::react(chat,chatPath(peer),data["line"].toString(),data["mark"].toString(),
+    if(ChatLog::react(chat,saveChat?chatPath(peer):QString{},data["line"].toString(),data["mark"].toString(),
         key,users.value(from).name,false,data["add"].toBool(),peer))emit textChanged();
 }

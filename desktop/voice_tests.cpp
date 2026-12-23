@@ -122,6 +122,15 @@ struct VoiceChecks {
             log.leave();
             qInfo()<<"PASS connection-only channel activity, roster, self echo, deafen, switching and reconnect";
         }
+        {
+            Voice offline(tmp.filePath("offline.ini"),true);
+            offline.fromRetry=true;offline.failures=6;offline.lost("offline");
+            CHECK(offline.info()["exhausted"].toBool()&&!offline.retry.isActive());
+            offline.retryNow();
+            CHECK(!offline.exhausted&&offline.retry.isActive());
+            offline.leave();
+            CHECK(!offline.retry.isActive()&&!offline.exhausted);
+        }
         Voice v(tmp.filePath("voice.ini"),true);
         v.endpoint="test";v.host="127.0.0.1";v.nick="Test";
         v.dispatch(0,num(1,0x010500));
@@ -133,6 +142,23 @@ struct VoiceChecks {
         v.dispatch(9,num(1,2)+str(3,"Guest")+num(5,3)+str(15,"hash2")+num(21,0)+num(21,4)+num(18,1));
         v.dispatch(5,num(1,1)+num(2,64000)+num(4,0x100));
         CHECK(v.online()&&!v.mic);
+        v.action("hide",0);
+        CHECK(!v.metadata[0].hidden);
+        v.action("hide",3);
+        CHECK(v.metadata[3].hidden&&!v.config.contains("hiddenChannels/test/3"));
+        v.action("hide",4);
+        CHECK(v.config.value("hiddenChannels/test/4")==v.channelPath(4));
+        v.metadata[4].hidden=false;v.cacheChannels();
+        CHECK(v.metadata[4].hidden);
+        v.action("hide",4);
+        CHECK(!v.config.contains("hiddenChannels/test/4"));
+        v.dispatch(7,num(1,50)+num(2,0)+str(3,"Old"));
+        v.action("hide",50);
+        v.dispatch(7,num(1,50)+str(3,"Replacement"));
+        v.cacheChannels();
+        CHECK(!v.metadata[50].hidden&&!v.config.contains("hiddenChannels/test/50"));
+        v.action("hide",50);v.dispatch(6,num(1,50));
+        CHECK(!v.config.contains("hiddenChannels/test/50"));
         using Effects=VoiceAudio::Effects;
         auto effects=[&]{
             Effects current{};
@@ -145,7 +171,13 @@ struct VoiceChecks {
         v.seats({},{});
         CHECK(v.assignedSeats.isEmpty()&&v.assignedPositions.isEmpty()&&effects()==Effects::Dry);
         v.dispatch(9,num(1,8)+str(3,"Guest")+num(5,0)+str(15,"hash8"));
-        for(auto p:v.info()["members"].toList())if(p.toMap()["id"]==7)CHECK(p.toMap()["avatarText"]=="GU");
+        for(auto p:v.info()["members"].toList())if(p.toMap()["id"]==7)CHECK(p.toMap()["avatarText"]=="G");
+        v.dispatch(9,num(1,8)+str(3,"Grete")+num(5,0)+str(15,"hash8"));
+        for(auto p:v.info()["members"].toList()){
+            const int id=p.toMap()["id"].toInt();
+            if(id==7||id==8)CHECK(p.toMap()["avatarText"]==(id==7?"U":"R"));
+        }
+        v.dispatch(9,num(1,8)+str(3,"Guest")+num(5,0)+str(15,"hash8"));
         CHECK(!v.sortedChannels.isEmpty());
         v.action("pin",3);
         CHECK(v.info()["channels"].toList().first().toMap()["id"]==3);

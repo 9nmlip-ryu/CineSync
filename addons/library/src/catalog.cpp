@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include "titles.h"
 #include "caption_io.h"
 #include "platform_paths.h"
@@ -18,6 +19,10 @@
 #include <QLocale>
 #include <QJSEngine>
 
+// Raise it when a naming rule changes: the next scan then writes the labels again
+// from the file names, without opening a video.
+static constexpr int labelVersion=12;
+
 static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &parse,QString duration){
     static const QRegularExpression year(R"((?<!\d)((?:18[89]|19\d|20[0-3])\d)(?!\d))");
     static const QRegularExpression ep(R"((?i)S(\d{1,2})[._ -]*E(\d{1,4})|第\s*(\d{1,4})\s*[集话話])");
@@ -28,13 +33,18 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     if(!ids.isEmpty()){
         row["providerIds"]=ids;row["providerId"]=ids.first();
     }
-    auto y=year.match(name);
-    const auto e=ep.match(name), q=quality.match(name);
+    // The year or quality ends the title, but not where it stands in the tags in front of it.
+    static const QRegularExpression onlyYear(R"([\[【]\s*((?:18[89]|19\d|20[0-3])\d)\s*[\]】])");
+    const auto e=ep.match(name),q=quality.match(name);
+    const auto start=qMin(qsizetype(qMax(0,parse.property("lead").call({name}).toInt())),name.size());
+    auto y=year.match(name,start);
     // Numeric film names such as 1917 and 2001 precede their release year.
-    if(y.hasMatch()&&y.capturedStart()==0)y=year.match(name,y.capturedEnd());
+    if(y.hasMatch()&&y.capturedStart()==start)y=year.match(name,y.capturedEnd());
     auto end=name.size();
-    for (const auto &m : {y,e,q}) if (m.hasMatch() && m.capturedStart()>0) end=qMin(end,m.capturedStart());
-    auto title=name.left(end).replace(QRegularExpression(R"([._]+)")," ").trimmed();
+    for(const auto &m:{y,ep.match(name,start),quality.match(name,start)})if(m.hasMatch()&&m.capturedStart()>start)end=qMin(end,m.capturedStart());
+    if(start&&!y.hasMatch())y=onlyYear.match(name.left(start));
+    static const QRegularExpression dots("[._]+");
+    auto title=name.left(end).replace(dots," ").trimmed();
     if (title.isEmpty()) title=name;
     QString episode, resolution=row["quality"].toString();
     if(resolution.isEmpty())resolution=q.captured().toUpper();
@@ -49,9 +59,9 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     QStringList sub;
     const auto releaseYear=row["numberedFilm"].toBool()?knownYear:y.captured(1);
     for(const auto &s : {releaseYear,episode,resolution,duration})if(!s.isEmpty())sub<<s;
-    row["title"]=title;row["year"]=releaseYear;row["ep"]=episode;
+    row["title"]=Titles::cleanTitle(title);row["year"]=releaseYear;row["ep"]=episode;
     row["quality"]=resolution;row["badge"]=episode.isEmpty()?"电影":"电视剧";
-    row["sub"]=sub.join("  ·  ");row["labelVersion"]=8;
+    row["sub"]=sub.join("  ·  ");row["labelVersion"]=labelVersion;
 }
 
 static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=false) {
@@ -114,7 +124,7 @@ QVariantMap oneMovie(const QString &path){
 }
 static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                                     const std::shared_ptr<std::atomic_bool> &stop,bool importing=false,bool recursive=true,
-                                    const QStringList &changes={},const QVariantList &previous={},const QStringList &priorDirs={}) {
+                                    const QStringList &changes={},const QVariantList &previous={},const QStringList &priorDirs={},const std::shared_ptr<std::atomic_int> &progress={}) {
     QJSEngine engine;
     QFile script(":/Series.js");
     if (!script.open(QIODevice::ReadOnly)) return {{},"无法加载命名规则"};
@@ -132,6 +142,37 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
     if(!lookup.prepare("SELECT id,bytes,modified,record FROM media WHERE path=?"))return {{},lookup.lastError().text()};
     if(!db.transaction())return {{},db.lastError().text()};
 
+    // Checkpoint probes separately from the last complete inventory. A cancelled
+    // scan may supply validated cache hits but must never imply removals.
+    if(!importing&&!db.tables().contains("scan_inventory")){
+        if(!q.exec("CREATE TABLE scan_inventory(id INTEGER PRIMARY KEY)")||
+           !q.exec("INSERT INTO scan_inventory SELECT id FROM media WHERE path NOT LIKE 'retired://%'"))
+            return {{},q.lastError().text()};
+    }
+    int pendingRows=0;
+    QElapsedTimer checkpoint;checkpoint.start();
+    auto unavailable=[](const QString &path){
+        QFileInfo info(path);
+        return !info.exists()||!info.isReadable()||info.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0;
+    };
+    for(const auto &root:roots)if(!importing&&unavailable(root))result.offline<<root;
+    auto offlinePath=[&](const QString &path){
+        for(const auto &dir:std::as_const(result.offline))
+            if(!path.compare(dir,Qt::CaseInsensitive)||path.startsWith(dir.endsWith('/')?dir:dir+"/",Qt::CaseInsensitive))return true;
+        return false;
+    };
+    if(!result.offline.isEmpty()){
+        if(!q.exec("SELECT id,path,modified,record FROM media JOIN scan_inventory USING(id)"))return {{},q.lastError().text()};
+        while(q.next()){
+            const auto path=q.value(1).toString();
+            if(!offlinePath(path))continue;
+            auto row=QJsonDocument::fromJson(q.value(3).toByteArray()).object().toVariantMap();
+            if(row.isEmpty())continue;
+            row["offline"]=true;row["ident"]=q.value(0).toInt();row["path"]=path;row["modified"]=q.value(2);
+            rows<<row;seen.insert(path);
+        }
+        q.finish();
+    }
     // A change to a directory may affect sidecars, exclusion markers and
     // descendant folders. Do not enumerate or stat videos in unrelated roots.
     auto dirty=[&](const QString &path){
@@ -142,30 +183,39 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
     if(!changes.isEmpty()){
         for(const auto &v:previous){
             auto path=v.toMap()["path"].toString();
-            if(!dirty(path)){rows<<v;seen.insert(path);++result.retained;}
+            if(!dirty(path)&&!offlinePath(path)){rows<<v;seen.insert(path);++result.retained;}
         }
         for(const auto &dir:priorDirs)if(!dirty(dir))folders.insert(dir);
     }
     const auto &targets=changes.isEmpty()?roots:changes;
     for (const auto &root : targets) {
+        if(offlinePath(root))continue;
         const QFileInfo base(root);
         const bool single=!importing&&base.isFile()&&base.isReadable();
         if ((!single&&!base.isDir()) || base.canonicalFilePath().compare(root,Qt::CaseInsensitive)!=0) continue;
+        bool sawFiles=false,mediaOrUnreadable=false;
         std::unique_ptr<QDirIterator> entries;
         if(!single){
             folders.insert(root);
-            entries=std::make_unique<QDirIterator>(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks|QDir::Readable,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
+            entries=std::make_unique<QDirIterator>(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
         }
         for(bool one=single;one||(entries&&entries->hasNext());one=false) {
-            if (stop->load()) return {};
+            if(stop->load()){
+                if(!importing&&!db.commit())return {{},db.lastError().text()};
+                return {};
+            }
             const auto path=one?root:entries->next();
             auto fi=one?base:entries->fileInfo();
+            if(!fi.isReadable()){mediaOrUnreadable=true;continue;}
             if(fi.isDir()){
                 if(!importing&&folders.size()<2048&&!path.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive))
                     folders.insert(path);
                 continue;
             }
-            if (!videoExtensions.contains(fi.suffix().toLower()) || fi.size()<=0 || seen.contains(path)) continue;
+            sawFiles=true;
+            if(!videoExtensions.contains(fi.suffix().toLower()))continue;
+            mediaOrUnreadable=true;
+            if(fi.size()<=0||seen.contains(path))continue;
             if (fi.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0) continue;
             if(importing && (path.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive)
                  ||QFileInfo::exists(path+".aria2")||QFileInfo::exists(path+".xltd")||QFileInfo::exists(path+".!qB")))continue;
@@ -211,7 +261,7 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             const auto changed=fi.metadataChangeTime().toMSecsSinceEpoch();
             if(changed&&row.value("changed").toLongLong()!=changed)row.clear();
             if(row.isEmpty())++result.inspected;else ++result.reused;
-            if (row["labelVersion"].toInt()!=8||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
+            if (row["labelVersion"].toInt()!=labelVersion||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
                 if(!row.contains("quality")||(!importing&&row["captionVersion"].toInt()!=1)){
                     row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;
@@ -220,7 +270,8 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                        after.metadataChangeTime().toMSecsSinceEpoch()!=changed||fileStamp(path)!=identity)continue;
                 }else{
                     // Refresh cached labels without reopening videos or changing media IDs.
-                    const auto time=QRegularExpression(R"((\d+:\d+:\d+)$)").match(row["sub"].toString()).captured(1);
+                    static const QRegularExpression clock(R"((\d+:\d+:\d+)$)");
+                    const auto time=clock.match(row["sub"].toString()).captured(1);
                     labelMovie(row,fi,parse,time);
                 }
                 if(id&&!previousSample.isEmpty()&&previousSample!=row["sample"].toString()){
@@ -244,22 +295,74 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                 if (!q.exec()) return {{},q.lastError().text()};
                 if (!id) id=q.lastInsertId().toInt();
             }
+            // JSON arrays come back as QVariantList. Keep cached and fresh
+            // rows identical so an incremental pass can actually reuse them.
+            if(row.contains("audioTracks"))row["audioTracks"]=row.value("audioTracks").toStringList();
             // Preserve numeric keys for the destructive-operation guards.
             row["scanVolume"]=identity.volume;row["scanInode"]=identity.inode;
             row["ident"]=id;
             row["modified"]=mtime;
             row["path"]=path;
             rows<<row;
+            if(progress)progress->store(rows.size());
+            if(!importing&&(++pendingRows>=24||checkpoint.elapsed()>=800)){
+                if(!db.commit()||!db.transaction())return {{},db.lastError().text()};
+                pendingRows=0;checkpoint.restart();
+            }
         }
+        // A missing, empty, offline or partially readable directory is not proof
+        // that a finished download has no video to file.
+        if(!importing&&!single&&sawFiles&&!mediaOrUnreadable&&!base.isSymLink()
+           &&!QFileInfo::exists(root+"/.cinesync-incomplete"))result.nonVideoRoots<<root;
+    }
+    if(!importing&&!stop->load()){
+        for(const auto &root:roots)if(!result.offline.contains(root)&&unavailable(root))
+            return {{},"扫描期间目录已断开，保留上次的清单"};
+        // Publish only the membership delta, in the final transaction.
+        // The previous inventory is still authoritative if a scan was cancelled.
+        const bool delta=!changes.isEmpty()&&!previous.isEmpty();
+        QSet<int> removed,added;
+        if(delta){
+            for(const auto &entry:previous)removed.insert(entry.toMap().value("ident").toInt());
+        }else if(!q.exec("DELETE FROM scan_inventory"))return {{},q.lastError().text()};
+        for(const auto &entry:std::as_const(rows)){
+            const int id=entry.toMap().value("ident").toInt();
+            if(!removed.remove(id))added.insert(id);
+        }
+        auto applyIds=[&](const QString &sql,const QSet<int> &ids){
+            if(ids.isEmpty())return true;
+            if(!q.prepare(sql))return false;
+            for(int id:ids){
+                q.bindValue(0,id);
+                if(!q.exec())return false;
+            }
+            return true;
+        };
+        if(!applyIds("DELETE FROM scan_inventory WHERE id=?",removed)||
+           !applyIds("INSERT OR IGNORE INTO scan_inventory VALUES(?)",added))return {{},q.lastError().text()};
     }
     if(!db.commit())return {{},db.lastError().text()};
     result.directories=folders.values();
     std::sort(rows.begin(),rows.end(),[](const auto &a,const auto &b){
-        return a.toMap()["ident"].toInt()>b.toMap()["ident"].toInt();
+        return a.toMap().value("ident").toInt()>b.toMap().value("ident").toInt();
     });
+    // Previous rows already carry sidecar and genre evidence. Only inspect
+    // the refreshed subtrees. Retained entries must not touch another drive.
+    if(result.retained){
+        QVariantList updated;
+        QList<qsizetype> positions;
+        for(qsizetype i=0;i<rows.size();++i){
+            const auto path=rows.at(i).toMap().value("path").toString();
+            if(!dirty(path)||offlinePath(path))continue;
+            updated<<rows.at(i);positions<<i;
+        }
+        classifyFiles(updated);selectLocalArt(updated,roots);
+        for(qsizetype i=0;i<updated.size();++i)rows[positions[i]]=updated.at(i);
+    }else{
+        classifyFiles(rows);
+        if(!importing)selectLocalArt(rows,roots);
+    }
     if(!importing)result.raw=rows;
-    classifyFiles(rows);
-    if(!importing)selectLocalArt(rows,roots);
     return result;
 }
 
@@ -268,10 +371,14 @@ ScanResult indexMovies(const QString &database,const QStringList &roots,const st
 }
 ScanResult indexChanged(const QString &database,const QStringList &roots,const std::shared_ptr<std::atomic_bool> &stop,
                         const QStringList &changes,const QVariantList &raw,const QStringList &dirs){
+    return scanProgress(database,roots,stop,changes,raw,dirs,{});
+}
+ScanResult scanProgress(const QString &database,const QStringList &roots,const std::shared_ptr<std::atomic_bool> &stop,
+                        const QStringList &changes,const QVariantList &raw,const QStringList &dirs,const std::shared_ptr<std::atomic_int> &progress){
     auto name=QUuid::createUuid().toString();
     auto db=QSqlDatabase::addDatabase("QSQLITE",name);
     db.setDatabaseName(database);
-    auto result=indexOnConnection(db,roots,stop,false,true,changes,raw,dirs);
+    auto result=indexOnConnection(db,roots,stop,false,true,changes,raw,dirs,progress);
     db.close();
     db=QSqlDatabase();
     QSqlDatabase::removeDatabase(name);

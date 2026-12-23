@@ -41,7 +41,8 @@ QString key(const QString &text){
 namespace {
 bool chinese(const QString &s){
     static const QRegularExpression han(R"(\p{Han})"),kana(R"([\x{3040}-\x{30ff}])");
-    return han.match(s).hasMatch()&&!kana.match(s).hasMatch();
+    static const QRegularExpression prefix(R"(^\s*(?:剧场版|劇場版|電影版|电影版))");
+    return han.match(QString(s).remove(prefix)).hasMatch()&&!kana.match(s).hasMatch();
 }
 struct Dictionary {
     QVariantList groups;
@@ -161,6 +162,49 @@ QString caption(const QString &display,const QString &original){
     return display+"（"+name+"）";
 }
 QVariantList aliases(){return dictionary().groups;}
+QString cleanTitle(QString title){
+    // Compare the two *whole* labels, never strip a distinct second language.
+    static const QRegularExpression film(R"((?:剧场版|劇場版|电影版|電影版))");
+    auto it=film.globalMatch(title);
+    if(it.hasNext()){
+        auto first=it.next();
+        if(first.capturedStart()==0&&it.hasNext()){
+            const auto split=it.next().capturedStart();
+            const auto a=title.left(split).trimmed();
+            if(key(a).size()>=7&&key(a)==key(title.mid(split)))return a;
+        }
+    }
+    return title;
+}
+
+// Suggestions are deliberately separate from names(): no fuzzy evidence in
+// grouping, automatic downloads, file operations or artwork identity.
+QStringList suggestion(const QString &title){
+    const auto input=key(title);
+    if(input.size()<4||input.size()>48||!chinese(input))return {};
+    QStringList match;
+    for(const auto &v:dictionary().groups){
+        const auto family=v.toStringList();
+        for(const auto &label:family){
+            const auto name=key(label);
+            if(!chinese(name)||name==input)continue;
+            bool possible=name.contains(input)||nearby(name,input);
+            if(!possible&&name.size()==input.size()&&input.size()>=5){
+                int edits=0;
+                for(int i=0;i<input.size();++i)if(name[i]!=input[i]){
+                    if(name[i].isDigit()||input[i].isDigit()){edits=2;break;}
+                    ++edits;
+                }
+                possible=edits==1;
+            }
+            if(!possible)continue;
+            if(!match.isEmpty()&&match!=family)return {};
+            match=family;
+            break;
+        }
+    }
+    return match;
+}
 QStringList names(const QString &title){return dictionary().byName.value(key(title));}
 QList<FilmEdition> editions(const QString &title,const QString &year){
     auto possible=dictionary().editions.value(key(title));
@@ -176,6 +220,18 @@ QStringList filmNames(const QString &title,const QString &year){
     const auto k=key(title);
     const auto specific=d.films.constFind(year+"/"+k);
     if(specific!=d.films.cend())return *specific;
+    // Some releases write a fractional sequel as "2.5" or "33 1 3".
+    // Only recover an exact dated title WITH its distinctive subtitle and
+    // a fractional spelling in the alias set. Never drop an ordinary number.
+    if(!year.isEmpty()){
+        static const QRegularExpression fraction(R"(^(.{4,}?\b\d{1,2})[. ](?:5|1[. ][23])[. :_-]+([\p{L}][\p{L} _-]{6,})$)");
+        auto m=fraction.match(title);
+        if(m.hasMatch()){
+            const auto variant=d.films.value(year+"/"+key(m.captured(1)+" "+m.captured(2)));
+            for(const auto &label:variant)
+                if(label.contains(u'½')||label.contains(u'⅓'))return variant;
+        }
+    }
     return d.films.value("/"+k,d.byName.value(k));
 }
 bool animated(const QString &title){return dictionary().animation.contains(key(title));}
@@ -443,6 +499,10 @@ bool matches(const QString &text,const QString &query,const QStringList &titles)
     const auto folded=key(text);
     QStringList words;
     for(const auto &name:titles)words<<key(name);
+    return matchesFolded(folded,query,words);
+}
+bool matchesFolded(const QString &folded,const QString &query,const QStringList &words){
+    if(query.isEmpty()||folded.contains(query))return true;
     // Accept a joined Chinese title and year in the local filter too.
     static const QRegularExpression withYear(R"((?<=\p{Han})((?:18[89]|19\d|20[0-3])\d)(?:年(?:版)?)?$)");
     auto clean=query.normalized(QString::NormalizationForm_KC).simplified();
@@ -461,6 +521,7 @@ QStringList queries(const QString &query,bool international,const QVariantList &
     const auto tail=suffix.match(input).captured(1);
     const auto title=input.chopped(tail.size());
     auto group=names(title);
+    if(group.isEmpty())group=suggestion(title);
     const auto exact=key(title);
     if(group.isEmpty()&&exact.size()>=2){
         for(const auto &v:publicNames){

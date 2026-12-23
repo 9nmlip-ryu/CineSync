@@ -2,15 +2,17 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-当前源码为桌面端 **v1.5.0**、影视库 **v1.3.2** 和浏览器扩展 **v1.3.1**。
+桌面端 **v1.5.1** 随附影视库 **v1.3.4** 和浏览器扩展 **v1.3.1**。本地观影时，普通表情从座位对应的位置上浮，多人一起发送 🎉 可触发撒花彩纸雨。
 
-**CineSync v1.5.0 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.0/CineSync-v1.5.0-SHA256SUMS.txt)
+[本次变更与已知限制](docs/1.5.1.md)
 
-[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.5.0) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
+**已发布版本 CineSync v1.5.1 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.1/CineSync-v1.5.1-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.1/CineSync-v1.5.1-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.1/CineSync-v1.5.1-SHA256SUMS.txt)
+
+[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.5.1) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
 
 当前提供 Windows 10 和 11 的 64 位版本。可在「设置 → 关于与更新」检查新版。macOS 暂停维护。
 
-![同步观影房间、座位与播放控制](docs/room.png)
+![同步观影房间、座位与播放控制（开发版模拟房间）](docs/room.png)
 
 ## 第一次一起看
 
@@ -41,7 +43,7 @@
 
 ## 影视库
 
-v1.5.0 安装包随附[影视库 1.3.2](addons/library/README.md)和下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
+桌面正式版 1.5.1 随附[影视库 1.3.4](addons/library/README.md)，已包含下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
 
 - **追番日历**可查看播出计划和观看记录。悬停或聚焦记录即可标记观看状态或删除记录，6 秒内可撤销删除。点击标题可查看作品。
 - **本地资源**按作品、季和集归组，双击集号播放。也能把网页收藏为观看入口，下次从同一部作品回到保存的网址。
@@ -50,13 +52,13 @@ v1.5.0 安装包随附[影视库 1.3.2](addons/library/README.md)和下载器。
 - **搜索资源**先选作品，再按字幕组、集数、版本或画质挑选。在「设置 → 影视库 → 管理网站」中管理来源。
 - **下载管理**支持种子和磁力链接。自动整理可指定目标目录，默认保留下载源。请只获取和分享已获授权的资源。
 
-![按作品归类的本地影视库](docs/library.png)
+![按作品归类的本地影视库（本地模拟资料）](docs/library.png)
 
 ## 浏览器扩展
 
 只看本地文件可以跳过此步骤。在「设置 → 浏览器扩展」找到 Chrome 或 Edge，点击「加载扩展」。在浏览器扩展管理页开启开发者模式，选择「加载已解压的扩展程序」，粘贴已复制的目录路径，再刷新视频页。
 
-v1.5.0 安装包随附浏览器扩展 1.3.1。桌面端启动时会更新固定目录下的扩展，浏览器在扩展空闲时重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
+当前正式版随附浏览器扩展 1.3.1。桌面端启动时会更新固定目录下的扩展，浏览器在扩展空闲时重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
 
 首次追剧时点击工具栏的「收藏当前页」，确认片名和分类。保持桌面影视库运行，在同一站点播放后面的集数，扩展会更新观看入口和集号。回看旧集不自动回退。可在扩展弹窗里单独关闭某部作品的自动追集。自动追集不记录播放秒数。
 
@@ -67,5 +69,22 @@ v1.5.0 安装包随附浏览器扩展 1.3.1。桌面端启动时会更新固定�
 点击齿轮图标打开设置。侧栏分为「通用」「语音与观影」「功能与扩展」「系统」四组，只显示当前启用的功能。打开「常规与外观 → 界面颜色」，可选择深色、浅色或自定义底色。主题色独立保存，切换模式时会保留。「设置 → 模组管理」中，语音聊天和同步观影为内置功能，可启用或停用。影视库包含资源搜索与下载，可独立更新、停用和卸载。Windows 还支持加载本地签名包和订阅模组，详见[模组说明](docs/desktop-addons.md)。可在「网络与自检 → 系统自检」检查连接和组件。
 
 设置、观看进度和媒体索引保存在本机。语音不录音。系统声音回环默认关闭，开启后可能处理其他应用的播放声音。缺少海报时默认按片名向在线服务检索，可在「设置 → 影视库 → 海报设置」关闭。搜索和下载会访问对应第三方服务。邀请链接含入房密钥，请勿公开。
+
+## 安装位置、个人数据和卸载
+
+| 内容 | 位置 |
+| --- | --- |
+| 安装版程序 | 默认 `%LOCALAPPDATA%\Programs\CineSync`，安装时可以更改，不需要管理员权限 |
+| 便携版程序 | 你解压到的文件夹，不写入「已安装的应用」 |
+| 个人数据 | `%LOCALAPPDATA%\CineSync\CineSync Native`，安装版和便携版共用 |
+| 浏览器扩展副本 | `%LOCALAPPDATA%\CineSync\BrowserExtension` |
+
+**卸载安装版**　先从系统托盘退出 CineSync，再打开 Windows「设置 → 应用 → 已安装的应用」，找到 CineSync 并选择卸载。默认只移除程序，个人设置、服务器、语音身份、聊天记录和影视库数据都会保留，重新安装后可以继续使用。勾选「同时删除个人数据和设置」并再次确认后，才会删除这些数据和浏览器扩展副本，此操作无法撤销。建议先在「身份与证书」导出语音身份。
+
+两种方式都不会删除影片、字幕、下载内容、自行加入的模组包和无法确认来源的文件，即使它们放在程序目录或个人数据目录里。卸载结束时会列出保留的文件。网络代理等第三方模组安装的驱动、服务和系统网络设置请在对应模组中处理。
+
+**旧版本没有卸载入口**　1.5.0 及更早版本不登记到 Windows。用新版安装程序在原位置安装一次即可补上。应用内更新也会补上，条件是程序在默认位置，或桌面快捷方式指向它。
+
+**移除便携版**　退出 CineSync，移走自己放进去的文件，再删除整个文件夹。个人数据不会随之删除。不再使用任何 CineSync 时，可以自行删除上表中的两个数据目录，删除前请确认里面没有下载的影片。
 
 客户端采用 C++20、Qt 6 和 QML，下载进程使用 libtorrent。第三方组件及授权说明见[构建指南](BUILD.md)。

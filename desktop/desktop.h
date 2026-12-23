@@ -1,5 +1,6 @@
 #pragma once
 #include "../sdk/deferred_dialog.h"
+#include "version.h"
 #include <QObject>
 #include <QUrl>
 #include <QNetworkAccessManager>
@@ -41,6 +42,8 @@ class Desktop final : public QObject {
 public:
     explicit Desktop(const QString &directory);
     ~Desktop() override;
+    Q_PROPERTY(QString clientVersion READ clientVersion CONSTANT)
+    QString clientVersion()const{return QStringLiteral(CINESYNC_VERSION);}
     double continueAt() const {return lastPosition;}
     QString diagnosis() const {return playerReading;}
     bool betaBuild() const;
@@ -73,6 +76,7 @@ public:
     // Ask the bound PotPlayer to toggle its own fullscreen.
     Q_INVOKABLE void playerFullscreen();
     QVariantMap solo() const;
+    void playbackKey(int code);
     Q_INVOKABLE void soloWatch(bool on);
     Q_INVOKABLE void soloToggle();
     Q_INVOKABLE void soloSeek(double seconds);
@@ -84,6 +88,7 @@ public:
     bool light() const { return prefs.value("light",false).toBool(); }
     QVariantMap themeColors() const;
     Q_INVOKABLE QVariantMap previewColors(int mode,QString surface,QString accent) const;
+    Q_INVOKABLE QString avatarLetter(const QString &name,const QStringList &group)const;
     Q_INVOKABLE bool setInterface(int mode,QString surface,QString accent);
     Q_INVOKABLE void resetColors();
     Q_INVOKABLE bool setThemeColor(QString hex, bool custom);
@@ -124,7 +129,19 @@ public:
     Q_INVOKABLE bool removeLocalLine(bool movie,QString id);
     Q_INVOKABLE QString chatUsage()const;
     Q_INVOKABLE bool chatUnreadable(bool movie)const;
-    int chatRequest=0;
+    Q_INVOKABLE int pendingDelete(bool movie,QString id,QString archive={});
+    Q_INVOKABLE bool finishDelete(int token,bool undo);
+    Q_INVOKABLE void chatPolicy(QString action,int days=0);
+    Q_INVOKABLE QString lastUpdateCheck()const;
+    Q_SIGNAL void historyReset();
+    Q_SIGNAL void historyOptionsChanged();
+    Q_SIGNAL void updateOptionsChanged();
+    struct PendingDelete {QString path,id;bool movie=false;};
+    QHash<int,PendingDelete> removals;
+    int chatRequest=0,deleteSerial=0,chatGeneration=0;
+    bool changeChatFile(const QString &path,const QString &id,qint64 before=0);
+    void expireHistory(int days);
+    void finishDeletes();
     Q_INVOKABLE void videoKeys(int mode);
     Q_INVOKABLE void releaseMovieSurface(QWindow *window);
     Q_INVOKABLE void videoInput(QWindow *panel,bool editing);

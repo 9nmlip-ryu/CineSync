@@ -121,7 +121,8 @@ Rectangle {
                     color: page.ink
                     selectionColor: B.Theme.deep
                     selectByMouse: true
-                    onTextChanged: debounce.restart()
+                    onTextChanged: if (!inputMethodComposing) debounce.restart()
+                    onInputMethodComposingChanged: { if (inputMethodComposing) debounce.stop(); else debounce.restart() }
                     Timer { id: debounce; interval: 140; onTriggered: page.search(query.text) }
                     Txt {
                         anchors.fill: parent

@@ -45,8 +45,13 @@ Flickable {
     }
     function restoreCardWidths(){cards.restoreWidths()}
     function widths(){return [cards.topSize,cards.first,cards.last]}
-    function cardFolds(){return [cards.foldVoice,cards.foldRoom,cards.foldJoint]}
-    function restoreFolds(values){["Voice","Room","Joint"].forEach((key,i)=>cards.foldCard(key,values[i]))}
+    readonly property bool holdsSound:cards.holdsSound
+    readonly property bool showsRoomChat:cards.showsRoomChat
+    function showTalk(key){return cards.showTalk(key)}
+    readonly property bool showsChannelChat:cards.showsChannelChat
+    readonly property bool showsVoiceChat:cards.showsVoiceChat
+    function cardHabits(){return cards.habits()}
+    function restoreHabits(all){cards.restoreHabits(all)}
     function undoWidths(w){cards.topSize=w[0];cards.first=w[1];cards.last=w[2];cards.persist()}
     function roomDraft(){return cards.roomDraft()}
     function updateDraft(d){cards.updateDraft(d)}

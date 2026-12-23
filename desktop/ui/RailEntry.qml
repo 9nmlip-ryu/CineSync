@@ -73,7 +73,7 @@ Item {
             visible:entry.count>0
             width:Math.max(16,number.implicitWidth+8);height:16;radius:8;color:Theme.brand
             x:parent.width-6;y:-7
-            Txt {id:number;anchors.centerIn:parent;text:entry.count>99?"99+":entry.count;color:Theme.brandText;font.pixelSize:10}
+            Txt {id:number;anchors.centerIn:parent;text:entry.count>9?"9+":entry.count;color:Theme.brandText;font.pixelSize:10}
         }
     }
     Txt {

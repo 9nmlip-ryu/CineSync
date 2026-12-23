@@ -27,6 +27,8 @@ internal static class Update {
                     throw new IOException("新版未就绪，已请求回退");
                 }
             },false);
+            // The new version runs. An installed copy gets its entry, or the entry its new version.
+            try{if(Registration.Installed(root))Registration.Write(root);}catch(Exception){}
             return 0;
         }catch(Exception ex){MessageBox.Show(ex.Message+"\n请从原入口启动，必要时重新运行安装器恢复。","CineSync 更新");return 1;}
     }

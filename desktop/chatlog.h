@@ -27,18 +27,46 @@ inline QString file(const QString &root,const QStringList &parts){
     return root+"/chat/"+digest(parts)+".jsonl";
 }
 inline QString clean(QString s){
-    static const QRegularExpression secret(R"((?:cinesync|mumble|https?|wss?|tcp)://[^\s]*(?:#|@|\?|/join/)[^\s]*|(?:[A-Z]:[\\/]|\\\\)[^\r\n]+)",QRegularExpression::CaseInsensitiveOption);
-    return s.replace(secret,"[链接或路径已隐藏]");
+    // Consume a complete URL before considering drive prefixes such as D:/.
+    // Treat quoted paths as a unit (including punctuation in a folder).
+    // Decimal version components must not look like file extensions.
+    static const QRegularExpression token(QStringLiteral(
+        R"rx((?:cinesync|mumble|https?|wss?|tcp)://[^\s<>，。！？；"“”]+|)rx"
+        R"rx((?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\)(?:(?:(?<=["“「『][A-Za-z]:[\\/])|(?<=["“「『]\\\\))[^\r\n"”」』]+(?=["”」』])|)rx"
+        // A file extension ends before sentence punctuation, even if the
+        // following comment contains a rating (8/10) or a name (AC/DC).
+        R"rx([^\r\n"”」』]*?(?:\.[A-Za-z][A-Za-z0-9]{0,10}(?=\s|[,;!?)），。！？；]|$)(?![^\r\n，。！？；"”:]*[\\/])|)rx"
+        // Inside an unquoted name, keep punctuation only when a Windows
+        // separator or a filename extension follows in the same path.
+        R"rx((?=\s+(?:https?|mumble|cinesync)://|[\r\n"”」』]|[，。！？；](?![^\r\n"”」』:]*?(?:\\|\.[A-Za-z][A-Za-z0-9]{0,10}(?=\s|[,;!?)），。！？；]|$)))|$))))rx"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression link(R"(^https?://)",QRegularExpression::CaseInsensitiveOption);
+    QString result;qsizetype from=0;
+    auto it=token.globalMatch(s);
+    while(it.hasNext()){
+        const auto m=it.next();const auto part=m.captured();
+        const bool ordinary=link.match(part).hasMatch()&&!part.contains('#')&&!part.contains('?')&&
+            !part.contains('@')&&!part.contains("/join/",Qt::CaseInsensitive)&&!part.contains('\\');
+        result+=s.mid(from,m.capturedStart()-from);
+        result+=ordinary?part:QStringLiteral("[链接或路径已隐藏]");
+        from=m.capturedEnd();
+    }
+    return result+s.mid(from);
 }
 inline void store(const QString &path,QVariantMap row){
-    if(path.isEmpty())return;
+    if(path.isEmpty()||row.value("sessionOnly").toBool()||QFileInfo(path).isSymLink())return;
     QFile f(path);
-    if(!QDir().mkpath(QFileInfo(f).absolutePath())||!f.open(QIODevice::Append)){qWarning("Chat history is not writable");return;}
+    if(!QDir().mkpath(QFileInfo(f).absolutePath())||!f.open(QIODevice::ReadWrite|QIODevice::Append)){qWarning("Chat history is not writable");return;}
+    if(f.size()){
+        if(!f.seek(f.size()-1)){qWarning("Chat tail unavailable");return;}
+        auto tail=f.read(1);
+        if(tail.isEmpty()||(!tail.endsWith('\n')&&f.write("\n")!=1)){qWarning("Chat separator failed");return;}
+    }
     row.remove("peer");
     if(!row.take("image").toString().isEmpty())row["body"]="[图片]";
     for(auto k:{"text","body","quote","movie","name"})if(row.contains(k))row[k]=clean(row.value(k).toString());
     auto line=QJsonDocument::fromVariant(row).toJson(QJsonDocument::Compact)+'\n';
-    if(f.write(line)!=line.size())qWarning("Chat history write failed");
+    if(f.write(line)!=line.size()||!f.flush())qWarning("Chat history write failed");
 }
 inline QVariantList read(const QString &path,QString query={},int limit=200,
                          const std::function<void(const QVariantMap &)> &visit={}){
@@ -55,7 +83,7 @@ inline QVariantList read(const QString &path,QString query={},int limit=200,
         if(!f.seek(pos))break;
         auto lines=(f.read(count)+carry).split('\n');
         carry=pos?lines.takeFirst():QByteArray{};
-        if(carry.size()>131072)carry.clear();
+        if(carry.size()>4*1024*1024)carry.clear();
         for(auto i=lines.crbegin();i!=lines.crend()&&rows.size()<limit;++i){
             if(i->isEmpty())continue;
             auto row=QJsonDocument::fromJson(*i).object().toVariantMap();

@@ -1,0 +1,52 @@
+name: Windows offline regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop, 'dev/**']
+    paths: ['desktop/**', 'addons/library/**', 'native/**', 'sdk/**', 'tools/**', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['desktop/**', 'addons/library/**', 'native/**', 'sdk/**', 'tools/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  win64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !(github.head_ref == 'develop' || github.head_ref == 'main' || startsWith(github.head_ref, 'dev/'))
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+      QML_DISABLE_DISK_CACHE: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer, update helper and uninstaller
+        shell: pwsh
+        timeout-minutes: 8
+        run: ./tools/test-install.ps1
+      - name: Restore pinned tools
+        shell: pwsh
+        run: |
+          python -m pip install --target ../Dev/toolchain cmake==4.5.1 ninja==1.13.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/prepare-qt.ps1 -Fetch
+          python ./tools/prepare-crypto.py --fetch
+      - name: Desktop and CTest
+        run: ./tools/build-desktop.ps1 -Beta
+      - name: Library and CTest
+        shell: pwsh
+        run: |
+          $dev = (Resolve-Path ../Dev).Path
+          $sdk = "$dev/qt-sdk"
+          $bin = "$sdk/Tools/mingw1310_64/bin"
+          $ninja = (Get-ChildItem "$dev/toolchain" -Recurse -Filter ninja.exe | Select-Object -First 1).FullName
+          $env:Path = "$dev/toolchain/cmake/data/bin;$bin;$sdk/bin;$env:Path"
+          $env:QT_PLUGIN_PATH = "$sdk/plugins"
+          $env:QML_IMPORT_PATH = "$sdk/qml"
+          cmake -S addons/library -B ../Dev/library-ci -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_CXX_COMPILER=$bin/g++.exe" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build ../Dev/library-ci --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir ../Dev/library-ci --output-on-failure

@@ -6,7 +6,13 @@
 #include "download_source.h"
 #include "../transfer/discovery.h"
 #include "platform_paths.h"
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include <QJsonArray>
+#include <QJsonObject>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QMessageBox>
 #include <QAbstractButton>
 #include <QApplication>
@@ -737,6 +743,12 @@ static int filmSeriesTest(Library &desk,QQuickWindow *win,QQuickItem *library,co
         const auto p=shortNames.filePath(filename);
         return writeFile(p,filename.toUtf8())?oneMovie(p):QVariantMap();
     };
+    CHECK(inspectName("[Sub] Virgin Punk - Clockwork Girl [1080p].mkv")["title"]=="Virgin Punk - Clockwork Girl");
+    CHECK(inspectName("[VCB] BanG Dream! Ave Mujica prima aurora [1080p].mkv")["title"]=="BanG Dream! Ave Mujica prima aurora");
+    CHECK(inspectName("[Sub] Suzume (2022).mkv")["title"]=="Suzume");
+    CHECK(inspectName("[Sub][Suzume][1080p].mkv")["title"]=="Suzume");
+    CHECK(inspectName("[Rec] 2 (2009) [1080p].mkv")["title"]=="[Rec] 2");
+    CHECK(inspectName("[Rec] 3 (2012) [1080p].mkv")["title"]=="[Rec] 3");
     auto sequel=inspectName("The.Naked.Gun.33.mkv");
     CHECK(sequel["year"]=="1994"&&sequel["ep"].toString().isEmpty()&&sequel["numberedFilm"].toBool());
     CHECK(inspectName("The Naked Gun 2.mp4")["year"]=="1991");
@@ -745,6 +757,94 @@ static int filmSeriesTest(Library &desk,QQuickWindow *win,QQuickItem *library,co
     CHECK(inspectName("The.Naked.Gun.mp4")["year"].toString().isEmpty());
     qInfo()<<"PASS short sequel aliases, season folder, explicit episode, ambiguous year";
     qInfo()<<"PASS movie sequels, fractional titles, audio suffixes, same film in two versions";
+    return 0;
+}
+
+// Tags, groups and site addresses around a film name go; brackets that belong to it stay.
+static int releaseNameTest(){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=QFileInfo(home.path()).canonicalFilePath()+"/片库";
+    struct Name {QString file,title,year,episode;};
+    const QList<Name> names{
+        {"【4K】流浪地球2.2023.mkv","流浪地球2","2023",""},
+        {"【字幕组】 铃芽之旅 【1080p】.mkv","铃芽之旅","",""},
+        {"【高清影视之家】流浪地球2[国语音轨].2023.2160p.WEB-DL.mkv","流浪地球2","2023",""},
+        {"阳光电影www.ygdy8.com.让子弹飞.2010.BD.720p.国语中字.mkv","让子弹飞","2010",""},
+        {"[阳光电影www.ygdy8.com]你好，李焕英.HD.1080p.国语中字.mkv","你好，李焕英","",""},
+        {"[电影天堂www.dy2018.com]误杀BD国语中字.mkv","误杀","",""},
+        {"[Sub]Suzume[1080p].mkv","Suzume","",""},
+        {"[Sub] [Suzume] [1080p].mkv","Suzume","",""},
+        {"[1080p][HEVC] Suzume.mkv","Suzume","",""},
+        {"[2022] Suzume [1080p].mkv","Suzume","2022",""},
+        {"流浪地球2【2023】【4K】.mkv","流浪地球2","2023",""},
+        {"【4K】1917.2019.mkv","1917","2019",""},
+        {"【4K】2012.mkv","2012","",""},
+        {"【动漫国字幕组】★剧场版[名侦探柯南 黑铁的鱼影][1080P][简体][MP4].mp4","名侦探柯南 黑铁的鱼影","",""},
+        {"【喵萌奶茶】★07月新番★[葬送的芙莉莲][01][1080p].mkv","葬送的芙莉莲","","S01E01"},
+        {"【幻樱字幕组】【4月新番】【鬼灭之刃 柱训练篇】【01】【BIG5_MP4】.mp4","鬼灭之刃 柱训练篇","","S01E01"},
+        // Part of the name.
+        {"[REC] (2007).mkv","[REC]","2007",""},
+        {"[Rec]².2009.1080p.mkv","[Rec]²","2009",""},
+        {"[Rec] 4 Apocalypse (2014).mkv","[Rec] 4 Apocalypse","2014",""},
+        {"【我推的孩子】 最终幕 2024 1080p.mkv","【我推的孩子】 最终幕","2024",""},
+        {"[Sub] 【我推的孩子】 [01][1080p].mkv","我推的孩子","","S01E01"},
+        {"【英雄】.2002.1080p.mkv","【英雄】","2002",""},
+        {"【中国】机长.2019.1080p.mkv","【中国】机长","2019",""},
+        {"《流浪地球2》.2023.1080p.mkv","《流浪地球2》","2023",""},
+        {"【1080p】《流浪地球2》.2023.mkv","《流浪地球2》","2023",""},
+        {"（500）日与夏天.2009.1080p.mkv","（500）日与夏天","2009",""},
+        {"花（香港版）.2001.1080p.mkv","花（香港版）","2001",""},
+        // Earlier fixes.
+        {"白头神探2½.1991.1080p.mkv","白头神探2½","1991",""},
+        {"【字幕组】白头神探33⅓.1994.mkv","白头神探33⅓","1994",""},
+        {"The.Naked.Gun.2.1.2.The.Smell.of.Fear.1991.1080p.mkv","The Naked Gun 2 1 2 The Smell of Fear","1991",""},
+        {"[VCB-Studio] Virgin Punk Clockwork Girl [Ma10p_1080p][x265_flac].mkv","Virgin Punk Clockwork Girl","",""},
+        {"[VCB] BanG Dream! Ave Mujica prima aurora [1080p].mkv","BanG Dream! Ave Mujica prima aurora","",""},
+        {"[Sub][BanG Dream! Ave Mujica][05][1080p].mkv","BanG Dream! Ave Mujica","","S01E05"},
+        {"[北宇治字幕组] 剧场版 吹响吧！上低音号 誓言的终章 (2019) [1080p].mkv","剧场版 吹响吧！上低音号 誓言的终章","2019",""},
+    };
+    for(int i=0;i<names.size();++i){
+        const auto folder=root+"/"+QString::number(i);
+        CHECK(QDir().mkpath(folder)&&writeFile(folder+"/"+names[i].file,QByteArray(200+i,char(i))));
+    }
+    const auto cache=home.filePath("names.sqlite");
+    auto stop=std::make_shared<std::atomic_bool>(false);
+    auto compare=[&](const ScanResult &found){
+        int good=0;
+        for(const auto &v:found.rows){
+            const auto r=v.toMap();
+            const auto &want=names[QFileInfo(r["path"].toString()).dir().dirName().toInt()];
+            if(r["title"]==want.title&&r["year"].toString()==want.year&&r["ep"].toString()==want.episode)++good;
+            else qWarning()<<want.file<<r["title"].toString()<<r["year"].toString()<<r["ep"].toString();
+        }
+        return good==names.size();
+    };
+    const auto first=indexMovies(cache,{root},stop);
+    CHECK(first.error.isEmpty()&&first.inspected==names.size()&&compare(first));
+    QHash<QString,int> ids;
+    for(const auto &v:first.rows)ids[v.toMap()["path"].toString()]=v.toMap()["ident"].toInt();
+    // A cache of an earlier version: the names are read again from the file names. The
+    // videos stay closed (the marks below would be gone) and the numbers stay the same.
+    {
+        auto db=QSqlDatabase::addDatabase("QSQLITE","old-labels");db.setDatabaseName(cache);CHECK(db.open());
+        QSqlQuery rows(db),write(db);CHECK(rows.exec("SELECT id,record FROM media"));
+        QList<QPair<int,QJsonObject>> old;
+        while(rows.next())old<<qMakePair(rows.value(0).toInt(),QJsonDocument::fromJson(rows.value(1).toByteArray()).object());
+        for(auto &[id,record]:old){
+            record["labelVersion"]=11;record["title"]="【";record["tracks"]="未重读";
+            write.prepare("UPDATE media SET record=? WHERE id=?");
+            write.addBindValue(QJsonDocument(record).toJson(QJsonDocument::Compact));write.addBindValue(id);CHECK(write.exec());
+        }
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("old-labels");
+    const auto second=indexMovies(cache,{root},stop);
+    CHECK(second.error.isEmpty()&&second.inspected==0&&second.reused==names.size()&&compare(second));
+    for(const auto &v:second.rows){
+        const auto r=v.toMap();
+        CHECK(r["tracks"]=="未重读"&&ids.value(r["path"].toString())==r["ident"].toInt());
+    }
+    qInfo()<<"PASS release tags and site names, brackets that belong to a title, old labels without reading videos";
     return 0;
 }
 
@@ -810,6 +910,37 @@ static int titleMetadataTest(){
     return 0;
 }
 
+// Keeping files after interrupting a recheck must survive a fresh load.
+// A never-completed or explicitly incomplete download is not a movie.
+static int retainedRecheckTest(){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=home.filePath("library");
+    for(int id:{61,62,63}){
+        const auto cfg=home.filePath("tasks/"+QString::number(id));
+        const auto dir=root+"/.CineSync-Downloads/"+QString::number(id);
+        CHECK(QDir().mkpath(dir)&&QDir().mkpath(cfg));
+        CHECK(writeFile(dir+"/.cinesync-skip","[]"));
+        CHECK(writeFile(dir+"/Film"+QString::number(id)+".mkv","sample"));
+        if(id==63)CHECK(writeFile(dir+"/.cinesync-incomplete","1"));
+        QJsonObject job{{"id",id},{"path",dir},{"staged",true},{"offline",true},
+                        {"complete",false},{"pendingRecheck",id!=62}};
+        CHECK(writeFile(cfg+"/removed.json",QJsonDocument(job).toJson()));
+    }
+#ifdef Q_OS_WIN
+    // Match transfer.cpp: an ordinary scan of the parent must not pick up
+    // the control files independently of the retained download records.
+    const auto cache=(root+"/.CineSync-Downloads").toStdWString();
+    CHECK(SetFileAttributesW(cache.c_str(),FILE_ATTRIBUTE_HIDDEN));
+#endif
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("roots",QStringList{root});prefs.sync();
+    Library desk(home.path(),home.filePath("no-worker"));
+    QSignalSpy scans(&desk,&Library::scanned);
+    desk.action("scan");CHECK(scans.wait(8000));
+    CHECK(desk.jobs().isEmpty()&&desk.movies().size()==1);
+    CHECK(desk.movies().first().toMap()["path"]==root+"/.CineSync-Downloads/61/Film61.mkv");
+    return 0;
+}
 static int residualCacheTest(bool recycle=false){
     QTemporaryDir home;CHECK(home.isValid());
     const auto root=home.filePath("影视"),cache=root+"/.CineSync-Downloads",dir=cache+"/模拟任务";
@@ -890,8 +1021,92 @@ static int residualCacheTest(bool recycle=false){
 #include "extras_cases.h"
 #include "tracker_cases.h"
 #include "diary_cases.h"
+static int caseTitleTest(){
+    QQmlEngine engine;
+    TestShell shell(nullptr);shell.colors["ink"]="#07192e";
+    engine.rootContext()->setContextProperty("desk",&shell);
+    engine.rootContext()->setContextProperty("screening",QVariantMap{{"info",QVariantMap{}}});
+    QQmlComponent component(&engine,QUrl("qrc:/addons/library/home/LibraryCard.qml"));
+    if(component.isError())qWarning()<<component.errors();
+    CHECK(component.isReady());
+    QQuickWindow win;win.setColor(QColor("#161a22"));win.resize(440,260);
+    const auto name=QStringLiteral("风过赤砂");
+    const auto sample=[&](const QString &title,const QString &url){
+        return QVariantMap{{"homeRows",QVariantList{QVariantMap{{"ident",2},{"homeTitle",title},{"title","Other"},{"poster",url}}}}};
+    };
+    std::unique_ptr<QObject> card(component.createWithInitialProperties({{"provider",sample(name,{})},{"simple",false},{"awake",false}}));
+    auto item=qobject_cast<QQuickItem*>(card.get());CHECK(item);
+    item->setParentItem(win.contentItem());item->setSize(win.size());win.show();QTest::qWait(220);
+    std::function<QQuickItem*(QQuickItem*)> label=[&](QQuickItem *node)->QQuickItem*{
+        if(node->isVisible()&&node->objectName()=="homeCaseTitle")return node;
+        for(auto child:node->childItems())if(auto found=label(child))return found;
+        return nullptr;
+    };
+    auto text=label(item);CHECK(text&&text->property("text")==name);
+    if(qEnvironmentVariableIsSet("CINESYNC_CASE_IMAGE"))CHECK(win.grabWindow().save(qEnvironmentVariable("CINESYNC_CASE_IMAGE")));
+    item->setWidth(276);item->setProperty("provider",sample(name.repeated(8),{}));QTest::qWait(80);
+    CHECK(label(item)&&label(item)->property("paintedHeight").toReal()<=label(item)->height()+1);
+    QTemporaryDir temp;CHECK(temp.isValid());
+    auto png=temp.filePath("custom.png");QImage local(100,150,QImage::Format_RGB32);local.fill(Qt::green);CHECK(local.save(png));
+    item->setProperty("provider",sample(name,QUrl::fromLocalFile(png).toString()));
+    CHECK(QTest::qWaitFor([&]{return !label(item);},1500));
+    item->setProperty("provider",QVariantMap{{"homeRows",QVariantList{}}});QTest::qWait(60);
+    CHECK(!label(item));
+    return 0;
+}
+static int inventoryTest(){
+    QTemporaryDir dir;CHECK(dir.isValid());
+    const QString root=dir.filePath("drive"),db=dir.filePath("db.sqlite");
+    CHECK(QDir().mkpath(root));
+    const auto first=root+"/Film 1.mp4",second=root+"/Film 2.mp4";
+    CHECK(writeFile(first,"one")&&writeFile(second,"two"));
+    auto stop=std::make_shared<std::atomic_bool>(false);
+    auto progress=std::make_shared<std::atomic_int>(0);
+    auto initial=scanProgress(db,{root},stop,{},{},{},progress);
+    CHECK(initial.error.isEmpty()&&initial.rows.size()==2&&progress->load()==2);
+    CHECK(initial.nonVideoRoots.isEmpty());
+    const auto docs=dir.filePath("text");
+    CHECK(QDir().mkpath(docs)&&writeFile(docs+"/info.txt","example"));
+    const auto textDb=dir.filePath("text.db");
+    CHECK(indexMovies(textDb,{docs},stop).nonVideoRoots.contains(docs));
+    CHECK(writeFile(docs+"/.cinesync-incomplete","pending"));
+    CHECK(indexMovies(textDb,{docs},stop).nonVideoRoots.isEmpty());
+    QJSEngine js;
+    QFile script(":/Series.js");CHECK(script.open(QIODevice::ReadOnly));
+    const auto mixed=js.evaluate(QString::fromUtf8(script.readAll())+R"JS(
+        ;(function(){
+            var local={groupId:"m/film",ident:7,_revision:1,title:"Local",filename:"Local.mkv"},
+                web={groupId:"web/2",ident:-2,web:true,title:"Online",filename:"",displayTitle:"Online"},
+                cache=new Map(),rows=[local,web],first=refresh(rows,[],cache);
+            web.displayTitle="Updated";
+            var second=refresh(rows,[],cache);
+            return first.length===2&&second.length===2&&first[0]===second[0]&&second[1].title==="Updated";
+        })()
+    )JS");
+    CHECK(!mixed.isError()&&mixed.toBool());
+    CHECK(QFile::remove(second));
+    auto next=indexMovies(db,{root},stop);
+    CHECK(next.rows.size()==1&&next.reused==1);
+    const auto id=next.rows.first().toMap()["ident"];
+    CHECK(QDir().rename(root,root+"-offline"));
+    auto offline=indexMovies(db,{root},stop);
+    CHECK(offline.rows.size()==1&&offline.rows.first().toMap()["offline"].toBool());
+    CHECK(offline.rows.first().toMap()["ident"]==id&&offline.offline.contains(root));
+    CHECK(QDir().rename(root+"-offline",root));
+    auto restored=indexMovies(db,{root},stop);
+    CHECK(restored.rows.size()==1&&!restored.rows.first().toMap()["offline"].toBool()&&restored.reused==1);
+    CHECK(QFile::remove(first));
+    CHECK(indexMovies(db,{root},stop).rows.isEmpty());
+    CHECK(QDir().rename(root,root+"-offline")&&indexMovies(db,{root},stop).rows.isEmpty());
+    return 0;
+}
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    if(app.arguments().contains("--case-title")){
+        QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
+        return caseTitleTest();
+    }
+    if(app.arguments().contains("--inventory"))return inventoryTest();
     const bool online = app.arguments().contains("--online-search");
 #ifdef Q_OS_WIN
     if(app.arguments().contains("--public-art")||app.arguments().contains("--film-art")||app.arguments().contains("--films")||app.arguments().contains("--history-preview")||app.arguments().contains("--queue")||app.arguments().contains("--tracking")){
@@ -908,8 +1123,11 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--extras"))return extrasCases();
     if(app.arguments().contains("--tracking"))return trackingCases();
     if(app.arguments().contains("--diary"))return diaryCases();
-    if(app.arguments().contains("--metadata"))return titleMetadataTest();
-    if(app.arguments().contains("--residual"))return residualCacheTest();
+    if(app.arguments().contains("--metadata"))return releaseNameTest()||titleMetadataTest();
+    if(app.arguments().contains("--residual")){
+        CHECK(retainedRecheckTest()==0);
+        return residualCacheTest();
+    }
     if(app.arguments().contains("--migration"))return migrationTest();
     if(app.arguments().contains("--duplicates"))return duplicateTest();
     if(argc==3&&app.arguments().at(1)=="--magnet")return magnetLoopback(app.arguments().last());

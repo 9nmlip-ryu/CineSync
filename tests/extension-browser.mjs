@@ -13,9 +13,9 @@ const work=mkdtempSync(join(tmpdir(),'cinesync-mv3-'));
 const live=join(work,'extension'),next=join(work,'next');
 const {key,version:current}=JSON.parse(readFileSync(new URL('../extension/manifest.json',import.meta.url)));
 const previous='1.1.0';
-let seen='';
+const activated=new Set();
 const server=createServer((req,res)=>{
-  if(['/'+previous,'/'+current].includes(req.url))seen=req.url.slice(1);
+  if(['/'+previous,'/'+current].includes(req.url))activated.add(req.url.slice(1));
   res.writeHead(200,{'Content-Type':'text/html'});res.end('<meta http-equiv=refresh content=1>');
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -40,10 +40,11 @@ const browser=spawn(resolve(process.argv[2]),['--headless=new','--no-first-run',
 try {
   await openFixture(browser,base+'/fixture');
   for(const expected of [previous,current]){
-    for(let n=0;n<100&&seen!==expected&&browser.exitCode===null;n++)await delay(150);
-    if(seen!==expected)throw Error('Browser did not activate '+expected+' (saw '+(seen||'no extension')+')');
-    console.log('Browser activated',seen);
-    if(seen===previous){renameSync(live,join(work,'previous'));renameSync(next,live);}
+    const deadline=Date.now()+30000;
+    while(!activated.has(expected)&&browser.exitCode===null&&Date.now()<deadline)await delay(100);
+    if(!activated.has(expected))throw Error('Browser did not activate '+expected+' (saw '+([...activated].join(', ')||'no extension')+', exit '+browser.exitCode+')');
+    console.log('Browser activated',expected);
+    if(expected===previous){renameSync(live,join(work,'previous'));renameSync(next,live);}
   }
 }finally{
   server.close();

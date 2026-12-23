@@ -14,6 +14,8 @@ class Tracker final:public QObject {
     Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
 public:
     explicit Tracker(Library *);
+    // Shared Releases.js parser. No tracking rule or download state is involved.
+    QVariantMap decode(QString name,QString author={},QString category={})const;
     QVariantMap state()const;
     bool working()const{return pending>0;}
     void start();
@@ -49,7 +51,6 @@ private:
     bool automatic=false,panel=false,scanned=false;
     QString message;
     QSet<int> reserved;
-    QVariantMap decode(QString name,QString author={})const;
     QVariantMap optionsFor(QVariantMap opts)const;
     QVariantMap saved(QString key)const;
     void store(QVariantMap rule);

@@ -2,83 +2,53 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
+// The voice page without a channel: one server, one line, the last used first.
 Flickable {
     id:start
-    property var syncForm:null
-    readonly property bool forSync:syncForm!==null
-    objectName:forSync?"syncServers":"voiceStart"
-    implicitHeight:forSync?cards.implicitHeight:0
-    clip:!forSync;interactive:!forSync
-    contentHeight:cards.implicitHeight+(forSync?0:48)
+    objectName:"voiceStart"
+    clip:true
+    contentHeight:cards.implicitHeight+48
     boundsBehavior:Flickable.StopAtBounds
-    ScrollBar.vertical:Scroll {visible:!start.forSync}
+    ScrollBar.vertical:Scroll {}
     readonly property var info:voice.info
+    // Sorted when the page opens. Nothing changes places while it is in sight.
+    property var order:[]
     readonly property var servers:{
-        if(forSync){
-            const list=voice.profiles.slice()
-            const key=list.some(p=>p.syncRecent)?"syncRecent":"recent"
-            return list.sort((a,b)=>Number(b[key])-Number(a[key]))
-        }
-        return voice.profiles.filter(p=>!info.syncOnly||!info.connected||p.address.toLowerCase()!==info.host.toLowerCase()||Number(p.port)!==Number(info.port)).sort((a,b)=>Number(b.recent)-Number(a.recent))
+        const known=order,rank=id=>{const n=known.indexOf(id);return n<0?known.length:n}
+        return voice.profiles.filter(p=>!info.syncOnly||!info.connected||p.address.toLowerCase()!==info.host.toLowerCase()||Number(p.port)!==Number(info.port))
+            .map((p,i)=>({p,i})).sort((a,b)=>rank(a.p.id)-rank(b.p.id)||a.i-b.i).map(q=>q.p)
     }
-    readonly property bool locked:forSync?(syncForm.busy||info.busy||syncForm.openedSync&&info.passwordNeeded):
-                                   !info.connected&&info.busy||info.passwordNeeded||!!info.pending
-    property bool temporary:false
-    readonly property string target:forSync?syncForm.selectedProfile:temporary?"":(servers.find(p=>p.address.toLowerCase()===info.host.toLowerCase()&&Number(p.port)===Number(info.port))?.id||"")
-    readonly property bool issue:forSync?syncForm.openedSync&&!info.connected:
-                                  !info.connected&&(locked||!!info.notice&&info.notice!=="已断开")
-    property string optionsId:""
+    property var rows:[]
+    onServersChanged:{const ids=servers.map(p=>p.id);if(ids.join()!==rows.join())rows=ids}
+    function sort(){order=Servers.sorted(voice.profiles,false).map(p=>p.id)}
+    Component.onCompleted:sort()
     Connections {
-        target:start.forSync?voice:null
-        function onProfilesChanged(){start.optionsId=""}
-    }
-    readonly property var defaultChannel:({id:-1,label:"服务器默认频道"})
-    readonly property var chooseLater:({id:-2,label:"连接后选择频道…"})
-    property var choices:[defaultChannel,chooseLater]
-    property int chosenIndex:0
-    property bool savedPassword:false
-    // Only inspect the profile that the user has explicitly selected.
-    function options(id){
-        if(locked)return
-        const p=voice.syncPreference(id)
-        if(!p.id)return
-        if(issue)syncForm.cancelSync()
-        optionsId=""
-        const cached=p.channels.filter(c=>!c.temporary)
-        const names=new Map()
-        for(const c of cached)names.set(c.name,(names.get(c.name)||0)+1)
-        const list=[defaultChannel]
-        for(const c of cached){
-            const label=names.get(c.name)>1?(c.path?decodeURIComponent(c.path):c.name+" · "+c.id):c.name
-            list.push(Object.assign({},c,{label:label}))
-        }
-        let index=0
-        if(p.channel.id>=0){
-            index=list.findIndex(c=>c.id===p.channel.id&&c.name===p.channel.name&&c.path===p.channel.path)
-            if(index<0){
-                index=list.length
-                list.push(Object.assign({},p.channel,{label:p.channel.name+"（上次选择，待核对）"}))
+        target:voice
+        function onProfilesChanged(){
+            // A server that was added stands below the others until the page opens again.
+            if(!start.order.length||!start.visible)start.sort()
+            else{
+                const ids=voice.profiles.map(p=>p.id)
+                start.order=start.order.filter(id=>ids.includes(id)).concat(ids.filter(id=>!start.order.includes(id)))
             }
         }
-        list.push(chooseLater)
-        choices=list
-        chosenIndex=index
-        savedPassword=p.hasPassword
-        optionsId=id
     }
+    readonly property bool locked:!info.connected&&info.busy||info.passwordNeeded||!!info.pending
+    property bool temporary:false
+    property bool opened:false                 // the form of a server that is not saved
+    readonly property bool guest:opened||!servers.length||issue&&!target
+    readonly property string target:temporary?"":(servers.find(p=>p.address.toLowerCase()===info.host.toLowerCase()&&Number(p.port)===Number(info.port))?.id||"")
+    readonly property bool issue:!info.connected&&(locked||!!info.notice&&info.notice!=="已断开")
     function reveal(item){
         if(!visible||!item||!item.visible)return
-        let view=start
-        if(forSync){
-            view=syncForm.parent
-            while(view&&!(view instanceof Flickable))view=view.parent
-            if(!view)return
-        }
-        const top=item.mapToItem(view.contentItem,0,0).y
-        view.contentY=Math.max(0,Math.min(top-10,Math.max(view.contentY,top+item.height-view.height+12)))
+        const top=item.mapToItem(contentItem,0,0).y
+        contentY=Math.max(0,Math.min(top-10,Math.max(contentY,top+item.height-height+12)))
     }
-    onVisibleChanged:if(!visible)temporary=false
-    component Login:ColumnLayout {
+    onVisibleChanged:{
+        if(visible){sort();contentY=0}
+        else{temporary=false;opened=false}
+    }
+    component Login:Item {
         id:login
         required property bool current
         required property bool manual
@@ -86,31 +56,15 @@ Flickable {
         readonly property bool pending:current&&!!start.info.pending
         readonly property bool verify:current&&start.info.passwordNeeded
         readonly property bool busy:current&&start.info.busy
-        readonly property bool editing:start.forSync&&!manual&&!!server.id&&server.id===start.optionsId
-        onEditingChanged:if(editing){
-            secret.clear()
-            remember.checked=start.savedPassword
-            channel.currentIndex=start.chosenIndex
-        }
-        spacing:9
+        // The keys stand in the line itself where they fit, else below.
+        property bool inLine:false
+        readonly property alias keysWidth:keys.implicitWidth
+        readonly property alias keys:keys
+        readonly property bool wordy:verify||pending||!busy&&current&&!!start.info.notice
+        readonly property bool asks:manual||wordy
+        implicitHeight:asks||!inLine?fields.implicitHeight:0
         function connectNow(){
             if(start.locked&&!current)return
-            if(start.forSync){
-                if(pending){voice.trust(start.info.pending);return}
-                if(busy)return
-                const form=start.syncForm
-                const id=manual?"":server.id
-                const p=manual?null:voice.syncPreference(id)
-                if(!manual&&!p?.id)return
-                const choice=verify?form.syncChoice:editing?start.choices[channel.currentIndex]:
-                             manual?(channel.currentIndex===1?start.chooseLater:start.defaultChannel):p.channel
-                const save=manual||editing||verify?remember.checked:p.hasPassword
-                const password=secret.text
-                secret.clear()
-                form.connectSync(id,manual?address.text:p.address,manual?Number(port.text):p.port,
-                                 manual?nick.text:p.nick,password,save,choice||start.defaultChannel)
-                return
-            }
             if(pending)voice.trust(start.info.pending)
             else if(busy)return
             else if(verify){voice.retryPassword(secret.text);voice.credentialChoice(server.id||"",remember.checked)}
@@ -123,183 +77,169 @@ Flickable {
             }
             secret.clear()
         }
+        function giveUp(){
+            secret.clear()
+            if(current)voice.leave()
+            start.temporary=false
+            if(manual)start.opened=false
+        }
+        function begin(){if(address.text)secret.forceActiveFocus();else address.forceActiveFocus()}
         onVerifyChanged:if(verify)Qt.callLater(()=>{if(secret&&secret.visible)secret.forceActiveFocus()})
-        onVisibleChanged:if(!visible&&manual&&start.forSync&&secret&&remember)clearManualSecret()
         onCurrentChanged:if(!current)secret.clear()
-        RowLayout {
-            visible:login.manual;enabled:!login.busy&&!login.verify;Layout.fillWidth:true
-            Field {id:address;objectName:start.forSync&&login.manual?"syncHost":"";Layout.fillWidth:true;placeholderText:"服务器地址或 mumble:// 频道链接";text:start.info.host;onTextEdited:login.clearManualSecret()}
-            Field {id:port;objectName:start.forSync&&login.manual?"syncPort":"";Layout.preferredWidth:86;text:String(start.info.port);placeholderText:"端口";onTextEdited:login.clearManualSecret();validator:IntValidator{bottom:1;top:65535}}
+        ColumnLayout {
+            id:fields;width:parent.width;spacing:9
+            RowLayout {
+                visible:login.manual;enabled:!login.busy&&!login.verify;Layout.fillWidth:true
+                Field {id:address;objectName:login.manual?"temporaryHost":"";Layout.fillWidth:true;Layout.minimumWidth:60;placeholderText:"服务器地址或 mumble:// 频道链接";text:start.info.host}
+                Field {id:port;Layout.preferredWidth:76;text:String(start.info.port);placeholderText:"端口";validator:IntValidator{bottom:1;top:65535}}
+            }
+            Field {id:nick;visible:login.manual;Layout.fillWidth:true;text:start.info.nick;placeholderText:"昵称";enabled:!login.busy&&!login.verify}
+            Field {
+                id:secret;visible:(login.manual||login.verify)&&!login.pending&&!login.busy
+                Layout.fillWidth:true;echoMode:TextInput.Password
+                placeholderText:login.verify?(start.info.identityRejected?"用户密码（使用证书时留空）":"服务器密码"):"服务器密码（可选）"
+                onAccepted:login.connectNow()
+            }
+            CheckBox {id:remember;visible:secret.visible;text:"在此设备记住密码";palette.windowText:Theme.ink}
+            Txt {
+                visible:login.wordy||login.manual&&login.current&&!!text;Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;font.pixelSize:13
+                text:login.pending?"请核对服务器证书 SHA-256\n"+start.info.pending:start.info.notice
+                color:login.verify?(Theme.day?"#865310":"#e3aa51"):Theme.dim
+            }
+            Btn {visible:login.verify&&start.info.identityRejected;objectName:visible?"recoverVoiceIdentity":"";text:"恢复本机 Beta 2.6 身份…";kind:"outline";Layout.fillWidth:true
+                onClicked:{secret.clear();voice.recoverIdentity()}}
+            Item {id:below;visible:!login.inLine;Layout.fillWidth:true;implicitHeight:34}
         }
-        Field {id:nick;objectName:start.forSync&&login.manual?"syncNick":"";visible:login.manual;Layout.fillWidth:true;text:start.info.nick;onTextEdited:login.clearManualSecret();placeholderText:"昵称";enabled:!login.busy&&!login.verify}
-        function clearManualSecret(){
-            if(start.forSync){secret.clear();remember.checked=false}
-        }
-        Combo {
-            id:channel;objectName:visible?"savedSyncChannel":""
-            visible:start.forSync&&(login.manual||login.editing)&&!login.pending&&!login.busy&&!login.verify
-            Layout.fillWidth:true;textRole:"label"
-            model:login.manual?[start.defaultChannel,start.chooseLater]:start.choices
-        }
-        Field {
-            id:secret;objectName:start.forSync&&visible?"syncPassword":""
-            visible:(login.manual||login.verify||login.editing)&&!login.pending&&!login.busy
-            Layout.fillWidth:true;echoMode:TextInput.Password
-            placeholderText:login.editing&&start.savedPassword&&remember.checked&&!login.verify?"密码已保存，留空使用":login.verify?(start.info.identityRejected?"用户密码（使用证书时留空）":"服务器密码"):"服务器密码（可选）"
-            onAccepted:login.connectNow()
-        }
-        CheckBox {id:remember;objectName:start.forSync&&visible?"rememberSync":"";visible:secret.visible;text:"在此设备记住密码";palette.windowText:Theme.ink}
-        Txt {
-            visible:login.current&&(!start.forSync||start.issue)&&!!text;Layout.fillWidth:true;wrapMode:Text.WrapAnywhere
-            text:login.pending?"请核对服务器证书 SHA-256\n"+start.info.pending:start.info.notice
-            color:login.verify?(Theme.day?"#865310":"#e3aa51"):Theme.dim
-        }
-        Btn {visible:login.verify&&start.info.identityRejected;objectName:visible?"recoverVoiceIdentity":"";text:"恢复本机 Beta 2.6 身份…";kind:"outline";Layout.fillWidth:true
-            onClicked:{secret.clear();voice.recoverIdentity()}}
-        Flow {
-            Layout.fillWidth:true;spacing:6;layoutDirection:Qt.RightToLeft
-            Btn {objectName:start.forSync?"syncLogin":"";visible:!login.busy||login.pending;kind:"primary"
+        property Item place:null
+        Row {
+            id:keys;spacing:8;parent:login.inLine&&login.place?login.place:below
+            anchors.right:parent.right
+            BusyIndicator {width:34;height:34;visible:login.busy&&!login.pending;running:visible}
+            Btn {visible:login.current&&start.info.retrying;implicitHeight:34;text:"立即重试";onClicked:voice.retryNow()}
+            Btn {
+                objectName:visible?"loginCancel":"";implicitHeight:34;kind:"normal";text:"取消"
+                visible:login.current&&start.locked||login.manual&&start.opened&&start.servers.length>0
+                onClicked:login.giveUp()
+            }
+            Btn {
+                objectName:login.manual?"temporaryConnect":"serverConnect"
+                implicitHeight:34;implicitWidth:Math.max(64,Math.ceil(keyFace.advanceWidth(text))+24)
+                visible:!login.busy||login.pending
+                kind:login.current||login.manual||login.server.first?"primary":"normal"
                 text:login.pending?"已核对指纹，信任并连接":login.verify?"重新验证密码":"连接"
                 enabled:(!start.locked||login.current)&&(!login.manual||port.acceptableInput||login.pending)
-                onClicked:login.connectNow()}
-            Btn {visible:login.current&&(start.locked||start.forSync);text:"取消"
-                onClicked:{
-                    secret.clear()
-                    if(start.forSync){start.optionsId="";start.syncForm.cancelSync()}
-                    else{voice.leave();start.temporary=false}
-                }}
-            Btn {visible:login.current&&start.info.retrying;text:"立即重试";onClicked:voice.retryNow()}
-            BusyIndicator {width:32;height:32;visible:login.busy&&!login.pending;running:visible}
+                onClicked:login.connectNow()
+            }
         }
     }
-    component ServerCard:Card {
-        id:tile
-        property int sequence:0
-        SequentialAnimation on opacity {
-            PropertyAction{value:0}
-            PauseAnimation{duration:Theme.still?0:Math.min(7,tile.sequence)*45}
-            NumberAnimation {to:1;duration:Theme.still?0:245}
-        }
-        transform:Translate {NumberAnimation on y {from:8;to:0;duration:Theme.still?0:245;easing.type:Easing.OutCubic}}
+    FontMetrics {id:keyFace;font.pixelSize:14}
+    component ServerRow:Rectangle {
+        id:row
         required property var server
-        property bool hero:false
-        readonly property bool wide:hero&&width>=440
-        readonly property bool active:start.issue?start.target===server.id:start.forSync&&start.optionsId===server.id
-        readonly property string lastChannel:(start.forSync?server.syncLastChannel:server.lastChannel)||""
-        objectName:start.forSync?(hero?"recentSyncServer":"syncServerTile"):(hero?"recentServer":"serverTile")
-        Layout.fillWidth:true;Layout.fillHeight:true
-        implicitHeight:Math.max(hero?100:148,box.implicitHeight+34)
-        border.color:active?Theme.accent:Theme.stroke
+        required property int index
+        readonly property bool first:index===0
+        readonly property bool active:start.issue&&start.target===server.id
+        // Something to answer or to read below the line.
+        readonly property bool open:active&&(auth.wordy||!auth.inLine)
+        readonly property int lead:tile.visible?63:14
+        objectName:first?"recentServer":"serverTile"
+        Layout.fillWidth:true
+        implicitHeight:span.value
+        radius:14;border.color:active?Theme.accent:Theme.stroke
         Behavior on border.color {ColorAnimation {duration:Theme.motion}}
         gradient:Gradient {
             orientation:Gradient.Horizontal
-            GradientStop {position:0;color:Theme.card}
-            GradientStop {position:1;color:tile.hero?Qt.tint(Theme.card,Qt.rgba(Theme.brand.r,Theme.brand.g,Theme.brand.b,.09)):Theme.card}
+            GradientStop {position:0;color:over.hovered&&!row.active?Theme.hover:Theme.card}
+            GradientStop {position:1;color:over.hovered&&!row.active?Theme.hover:row.first?Qt.tint(Theme.card,Qt.rgba(Theme.brand.r,Theme.brand.g,Theme.brand.b,.09)):Theme.card}
+        }
+        clip:unroll.running
+        QtObject {
+            id:span
+            readonly property real goal:row.open?62+2+auth.implicitHeight+14:62
+            property real value:goal
+            Behavior on value {enabled:start.visible&&!Theme.still;NumberAnimation {id:unroll;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
         }
         function enter(){if(!start.locked)auth.connectNow()}
-        onActiveChanged:if(active)Qt.callLater(start.reveal,tile)
-        onHeightChanged:if(active)Qt.callLater(start.reveal,tile)
+        onHeightChanged:if(active)Qt.callLater(start.reveal,row)
+        HoverHandler {id:over}
         TapHandler {
             acceptedButtons:Qt.RightButton
-            onTapped:point=>actions.popup(tile,point.position.x,point.position.y)
+            onTapped:point=>actions.popup(row,point.position.x,point.position.y)
         }
-        TapHandler {enabled:!tile.active;onDoubleTapped:tile.enter()}
-        Menu {
+        TapHandler {enabled:!row.active;onDoubleTapped:row.enter()}
+        ActionMenu {
             id:actions
-            MenuItem {text:"编辑";enabled:!start.forSync||!start.locked
-                onTriggered:if(start.forSync)voice.editSyncServer(tile.server.id,start.syncForm.shell.nickname,start.syncForm)
-                            else voice.server("edit",tile.server.id)}
-            MenuItem {text:"频道与密码…";visible:start.forSync;height:visible?implicitHeight:0;enabled:!start.locked
-                onTriggered:start.options(tile.server.id)}
-            MenuItem {text:"复制地址";onTriggered:voice.server("copy",tile.server.id)}
-            MenuItem {text:"移除";enabled:!start.forSync||!start.locked;onTriggered:voice.server("remove",tile.server.id)}
+            MenuItem {text:"编辑";onTriggered:voice.server("edit",row.server.id)}
+            MenuItem {text:"复制地址";onTriggered:voice.server("copy",row.server.id)}
+            MenuItem {text:"移除";onTriggered:voice.server("remove",row.server.id)}
         }
-        ColumnLayout {
-            id:box;anchors.fill:parent;anchors.margins:17;spacing:10
-            RowLayout {
-                Layout.fillWidth:true;spacing:16
-                Rectangle {
-                    visible:tile.wide;implicitWidth:56;implicitHeight:56;radius:14;color:Theme.selected
-                    Txt {anchors.centerIn:parent;text:Array.from(tile.server.title)[0]||"";font.bold:true;font.pixelSize:22;color:Theme.accent}
-                }
-                ColumnLayout {
-                    Layout.fillWidth:true;spacing:6
-                    Txt {text:tile.server.title;Layout.fillWidth:true;elide:Text.ElideRight;font.bold:true;font.pixelSize:tile.hero?20:15}
-                    Txt {Layout.fillWidth:true;color:Theme.dim;elide:Text.ElideRight
-                        text:tile.server.address+":"+tile.server.port+(tile.wide?"  ·  昵称 "+tile.server.nick+(tile.lastChannel?"  ·  上次 "+tile.lastChannel:""):"")}
-                    Txt {visible:!tile.wide;text:"昵称 "+tile.server.nick+(tile.lastChannel?"  ·  上次 "+tile.lastChannel:"");Layout.fillWidth:true;elide:Text.ElideRight;color:Theme.dim}
-                }
-                Btn {objectName:start.forSync&&visible?"connectSyncCard":"";visible:tile.wide&&!tile.active;text:"连接";kind:"primary";implicitWidth:84;implicitHeight:42;enabled:!start.locked;onClicked:tile.enter()}
-            }
-            Item {Layout.fillHeight:true;visible:!tile.wide}
-            Btn {objectName:start.forSync&&visible?"connectSyncCard":"";visible:!tile.wide&&!tile.active;Layout.alignment:Qt.AlignRight;kind:"normal";text:"连接";enabled:!start.locked;onClicked:tile.enter()}
-            Login {id:auth;Layout.fillWidth:true;manual:false;server:tile.server;visible:tile.active;current:tile.active}
+        Rectangle {
+            id:tile;visible:row.width>=300;x:12;y:12;width:38;height:38;radius:11;color:row.first?Theme.selected:Theme.btn
+            Txt {anchors.centerIn:parent;text:Servers.initial(row.server);font.bold:true;font.pixelSize:15;color:row.first?Theme.accent:Theme.dim}
         }
-    }
-    Component {
-        id:temp
-        Card {
-            id:form;objectName:start.forSync?"temporarySyncServer":"temporaryServer"
-            property bool expanded:!start.servers.length||selected
-            readonly property bool selected:start.issue&&!start.target
-            onSelectedChanged:if(selected){if(start.forSync)expanded=true;Qt.callLater(start.reveal,form)}
-            onHeightChanged:if(selected)Qt.callLater(start.reveal,form)
-            implicitHeight:fields.implicitHeight+18
-            ColumnLayout {
-                id:fields;x:14;y:9;width:parent.width-28
-                Btn {Layout.fillWidth:true;alignLeft:true;symbol:form.expanded?"down":"right";text:"临时连接…";ink:Theme.dim
-                    onClicked:if(!form.selected){
-                        form.expanded=!form.expanded
-                        if(start.forSync&&form.expanded){start.optionsId="";Qt.callLater(start.reveal,form)}
-                    }}
-                Login {Layout.fillWidth:true;manual:true;current:form.selected;server:({});visible:form.expanded}
-            }
+        Column {
+            readonly property string note:row.active&&auth.busy&&!auth.pending?start.info.notice:Servers.place(row.server,row.server.lastChannel||"")
+            x:row.lead;anchors.verticalCenter:tile.verticalCenter;spacing:2
+            width:Math.max(0,(time.visible?time.x:side.x)-x-12)
+            Txt {width:parent.width;text:row.server.title;font.bold:true;font.pixelSize:15}
+            Txt {width:parent.width;visible:!!text;text:parent.note;color:Theme.dim;font.pixelSize:13}
+        }
+        Txt {
+            id:time;visible:row.width>=430&&!!text&&!row.active
+            x:side.x-14-width;height:62;font.pixelSize:13;color:Theme.dim;text:Servers.when(row.server.usedAt)
+        }
+        Item {id:side;x:row.width-13-width;y:14;height:34;width:auth.inLine?auth.keysWidth:0}
+        Login {
+            id:auth;x:row.lead;y:64;width:row.width-x-14;manual:false;current:row.active;place:side
+            server:Object.assign({},row.server,{first:row.first})
+            inLine:keysWidth+row.lead+(row.active?70:90)<=row.width-14
         }
     }
     ColumnLayout {
-        id:cards;y:start.forSync?0:24;x:start.forSync?0:width<460?14:28;width:Math.max(1,start.width-(start.forSync?0:start.width<516?28:56));spacing:18
+        id:cards;y:18
+        readonly property int edge:start.width<516?14:20
+        width:Math.max(1,Math.min(960,start.width-2*edge));x:Math.round((start.width-width)/2);spacing:8
         Card {
-            visible:!start.forSync&&start.info.syncOnly&&start.info.connected
-            Layout.fillWidth:true;implicitHeight:96
+            visible:start.info.syncOnly&&start.info.connected
+            Layout.fillWidth:true;Layout.bottomMargin:4;implicitHeight:78
             RowLayout {
-                anchors.fill:parent;anchors.margins:18
+                anchors.fill:parent;anchors.margins:16
                 ColumnLayout {
                     Layout.fillWidth:true
-                    Txt {text:"当前同步频道 · 仅观影";color:Theme.dim}
+                    Txt {text:"当前同步频道 · 仅观影";color:Theme.dim;font.pixelSize:13}
                     Txt {text:start.info.title+" / "+start.info.room;font.bold:true;Layout.fillWidth:true;elide:Text.ElideRight}
                 }
                 Btn {text:"闭麦加入语音";kind:"primary";onClicked:voice.setAudioEnabled(true)}
             }
         }
-        Loader {active:!start.servers.length&&!start.info.connected;visible:active;Layout.fillWidth:true;sourceComponent:temp}
         Repeater {
-            model:start.servers.slice(0,1)
-            ServerCard {required property var modelData;server:modelData;hero:true}
-        }
-        GridLayout {
-            Layout.fillWidth:true;columns:Math.max(1,Math.min(3,Math.floor((width+14)/256)))
-            uniformCellWidths:true;rowSpacing:14;columnSpacing:14
-            Repeater {
-                model:start.servers.slice(1)
-                ServerCard {required property int index;required property var modelData;server:modelData;sequence:index+1}
+            model:start.rows
+            ServerRow {
+                required property string modelData
+                server:start.servers.find(p=>p.id===modelData)||({title:"",address:"",port:64738})
             }
+        }
+        Row {
+            spacing:4
+            Btn {objectName:"addVoiceServer";implicitHeight:34;symbol:"plus";size:15;ink:Theme.dim;text:"添加服务器";onClicked:desk.shellOptions("addServer")}
             Btn {
-                objectName:start.forSync?"addSyncServer":"addVoiceServer";Layout.fillWidth:true;Layout.fillHeight:true
-                implicitHeight:start.servers.length>1?148:76;ink:Theme.dim;text:"＋ 添加服务器"
-                enabled:!start.forSync||!start.locked
-                onClicked:if(start.forSync)voice.editSyncServer("",start.syncForm.shell.nickname,start.syncForm)
-                          else desk.shellOptions("addServer")
-                background:Canvas {
-                    property color stroke:parent.hovered?Theme.accent:Theme.edge
-                    onStrokeChanged:requestPaint()
-                    onPaint:{
-                        const ctx=getContext("2d")
-                        ctx.reset();ctx.strokeStyle=stroke;ctx.setLineDash([5,4])
-                        ctx.beginPath();ctx.roundedRect(1,1,width-2,height-2,14,14);ctx.stroke()
-                    }
+                objectName:"temporaryConnection";visible:start.servers.length>0;implicitHeight:34;ink:Theme.dim;text:"临时连接…";checked:start.guest;fill:"transparent"
+                enabled:!start.locked
+                onClicked:{
+                    if(start.guest){fields.giveUp();return}
+                    start.opened=true
+                    fields.begin();Qt.callLater(start.reveal,form)
                 }
             }
         }
-        Loader {active:!!start.servers.length;visible:active;Layout.fillWidth:true;sourceComponent:temp}
+        Card {
+            id:form;objectName:"temporaryServer"
+            readonly property bool selected:start.issue&&!start.target
+            visible:start.guest;Layout.fillWidth:true;implicitHeight:fields.implicitHeight+28
+            border.color:selected?Theme.accent:Theme.stroke
+            onSelectedChanged:if(selected)Qt.callLater(start.reveal,form)
+            onHeightChanged:if(selected)Qt.callLater(start.reveal,form)
+            Login {id:fields;x:14;y:14;width:parent.width-28;manual:true;current:form.selected;server:({})}
+        }
     }
 }

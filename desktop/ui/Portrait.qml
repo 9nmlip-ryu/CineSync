@@ -10,6 +10,10 @@ Rectangle {
     // Portraits enter when somebody joins or their row appears. A card that only
     // travels between the page and the column keeps them.
     property bool shown:true
+    // Closed microphone or headphones as a small badge, where nothing else says it.
+    property bool marks:false
+    readonly property bool silent:!!member.mute||!!member.deaf||member.id!==undefined&&member.id===talk.session&&!talk.mic
+    property real markShade:1
     readonly property string letter:Theme.avatarText(member,talk)
     readonly property bool speaking:!!member.talking&&!member.mute&&!member.deaf&&!member.muted
     readonly property color ring:member.id!==undefined?Theme.speakerInk(member.id,talk.session):
@@ -21,6 +25,11 @@ Rectangle {
     Txt {anchors.centerIn:parent;color:"#fff";text:portrait.letter;font.pixelSize:text.length>1?11:14;visible:photo.status!==Image.Ready}
     Image {id:photo;anchors.centerIn:parent;width:20;height:20;visible:status===Image.Ready;sourceSize.width:48
         source:portrait.member.avatar?"data:image/jpeg;base64,"+portrait.member.avatar:""}
+    Rectangle {
+        visible:portrait.marks&&portrait.silent;x:18;y:17;width:15;height:15;radius:7.5;opacity:portrait.markShade
+        color:Theme.card;border.color:Theme.line
+        Icon {anchors.centerIn:parent;size:11;name:portrait.member.deaf?"deaf":"mute";tint:Theme.dangerInk}
+    }
     function enter(){if(motion&&shown)entrance.restart()}
     Component.onCompleted:enter()
     onShownChanged:if(shown)enter();else entrance.stop()

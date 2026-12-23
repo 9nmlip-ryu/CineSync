@@ -178,17 +178,29 @@ static int checkHud(Desktop &desk,QQuickWindow *win,HWND pot,QObject *hud){
                 emit desk.room.playbackMessage(text,QString("P%1").arg(author),emoji,QString::number(author),author==1);
             };
             for(int i=0;i<20;i++)layers(i%2?"这是一条较长的弹幕 · "+QString::number(i):QString::number(i),i+1,false);
-            for(int i=1;i<=4;i++)layers("🍿",i,true);
+            for(int i=1;i<=4;i++)layers("👏",i,true);
+            // At the moment of sending: taking pictures takes long enough for tracks to come free.
+            const int tracks=hud->property("tracks").toInt();
+            auto shown=[&]{return hud->property("count").toInt();};
+            auto queued=[&]{return hud->property("waiting").value<QJSValue>().property("length").toInt();};
+            qInfo()<<"Burst"<<tracks<<shown()<<queued();
+            REQUIRE(shown()==tracks+4);
+            layers("👏",1,true);layers("👏",1,true);
+            REQUIRE(shown()==tracks+6);
+            REQUIRE(queued()==12);
             capture(140);
-            qInfo()<<"Burst"<<hud->property("tracks")<<hud->property("count")<<hud->property("waiting").value<QJSValue>().property("length").toInt();
-            REQUIRE(hud->property("count").toInt()==hud->property("tracks").toInt()+1);
-            REQUIRE(hud->property("waiting").value<QJSValue>().property("length").toInt()==12);
+            // Lines only move from the queue to the picture, and nothing gets lost.
+            qInfo()<<"Burst under way"<<shown()<<queued();
+            REQUIRE(queued()<=12&&shown()+queued()==tracks+6+12);
             capture(1100);
             REQUIRE(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,true)));
             QTest::qWait(190);
             for(int i=0;i<4;i++)layers(QStringList{"😂","🍅","👏","🍿"}[i],i+1,true);
             capture(1350);
-            REQUIRE(hud->property("count").toInt()>=4);
+            REQUIRE(hud->property("count").toInt()>=3);
+            // Everybody throws: for looking at, and for the load it makes.
+            for(int i=0;i<48;i++){layers(i%2?"🍅":"🍿",1+i%8,true);if(i%8==7)capture(180);}
+            capture(1800);
             REQUIRE(QMetaObject::invokeMethod(hud,"clear",Q_ARG(QVariant,QVariant())));
             QTest::qWait(120);
         }
@@ -365,14 +377,24 @@ static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
         REQUIRE(QTest::qWaitFor([&]{return win->findChild<QObject*>("videoChatOverlay")!=nullptr;},2800));
         auto hud=win->findChild<QObject*>("videoChatOverlay");
         qInfo()<<"Video area and readiness"<<desk.videoArea()<<hud->property("usable");
+        if(desk.room.timeline()["playing"].toBool())desk.room.toggle();
+        REQUIRE(QTest::qWaitFor([&]{return desk.room.timeline()["ready"].toBool()&&!desk.room.timeline()["playing"].toBool();},2300));
         REQUIRE(desk.room.sendLine("local fixture"));
         REQUIRE(QTest::qWaitFor([&]{return desk.room.messages().size()==1;},2000));
         REQUIRE(hud->property("usable").toBool());
         REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==1;},1200));
         if(hud->property("usable").toBool()){
-            REQUIRE(desk.room.interact("🍿"));
-            REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==2;},1200));
+            for(int i=0;i<3;++i){REQUIRE(desk.room.interact("👏"));QTest::qWait(100);}
+            REQUIRE(QTest::qWaitFor([&]{return hud->property("count").toInt()==4;},1200));
             QTest::qWait(300);
+            REQUIRE(!desk.room.timeline()["playing"].toBool());
+            qInfo()<<"Paused: one scrolling message and three independent emoji"<<hud->property("count");
+            // 🍅 and 🍿 count as one, however many there are, also while the film is paused.
+            const auto effects=hud->findChild<QObject*>("movieEffects");
+            REQUIRE(effects&&effects->property("ready").toBool());
+            REQUIRE(desk.room.interact("🍿"));QTest::qWait(100);REQUIRE(desk.room.interact("🍅"));
+            REQUIRE(QTest::qWaitFor([&]{return effects->property("busy").toBool()&&hud->property("count").toInt()==5;},1200));
+            QTest::qWait(700);
             for(auto top:QGuiApplication::topLevelWindows()){
                 auto item=qobject_cast<QQuickWindow*>(top);
                 if(item&&item->isVisible()&&item->flags().testFlag(Qt::WindowTransparentForInput)){
@@ -382,6 +404,9 @@ static int mainPageSwitches(HWND h,DWORD pid,const QFileInfo &video){
                 }
             }
         }
+        desk.room.toggle();
+        REQUIRE(QTest::qWaitFor([&]{return desk.room.timeline()["playing"].toBool();},2300));
+        REQUIRE(hud->property("count").toInt()>=1);
         if(qEnvironmentVariableIsSet("CINESYNC_HUD_RUN"))REQUIRE(checkHud(desk,win,h,hud)==0);
         const auto historyCount=desk.room.messages().size();
         auto sampleCpu=[&](QString tag){

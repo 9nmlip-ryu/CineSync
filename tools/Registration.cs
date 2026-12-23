@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32;
+
+// The entry under "Installed apps". One key per installed folder, for this account only.
+// The key, not the folder's contents, is what makes a copy an installed one: a portable
+// folder may hold the same files, and even the same file list after it was copied.
+internal static class Registration {
+    internal static string Parent=@"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    internal const string Tool="app/CineSync.Uninstall.exe";
+    const string Prefix="CineSync_";
+    internal static string Clean(string root){
+        root=Path.GetFullPath(root);
+        return Path.GetPathRoot(root)==root?root:root.TrimEnd(Path.DirectorySeparatorChar);
+    }
+    static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
+    static string Key(string root){
+        using(var sha=SHA256.Create())
+            return Parent+"\\"+Prefix+BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(root.ToLowerInvariant()))).Replace("-","").Substring(0,16);
+    }
+    internal static bool Present(string root){
+        root=Clean(root);
+        using(var key=Registry.CurrentUser.OpenSubKey(Key(root)))
+            return key!=null&&Same(key.GetValue("InstallLocation") as string,root);
+    }
+    internal static bool Beta(string root){return File.Exists(InstallTree.At(root,"docs/CineSync-Lab-141.txt"));}
+    internal static string Version(string root){
+        return FileVersionInfo.GetVersionInfo(InstallTree.At(root,"app/CineSync.exe")).ProductVersion??"";
+    }
+    // Writes the entry, or brings version, size and path of the existing one up to date.
+    internal static void Write(string root){
+        root=Clean(root);
+        string tool=InstallTree.At(root,Tool);
+        if(!File.Exists(tool))return;
+        long size=0;
+        foreach(var name in InstallTree.Read(root).Keys){
+            var file=new FileInfo(InstallTree.At(root,name));
+            if(file.Exists)size+=file.Length;
+        }
+        using(var key=Registry.CurrentUser.CreateSubKey(Key(root))){
+            key.SetValue("InstallLocation",root);
+            key.SetValue("UninstallString","\""+tool+"\"");
+            key.SetValue("DisplayIcon",InstallTree.At(root,"CineSync.exe")+",0");
+            key.SetValue("DisplayVersion",Version(root));
+            key.SetValue("Publisher","9nmLip");
+            key.SetValue("URLInfoAbout","https://github.com/9nmlip-ryu/CineSync");
+            key.SetValue("InstallDate",DateTime.Now.ToString("yyyyMMdd",CultureInfo.InvariantCulture));
+            key.SetValue("EstimatedSize",(int)Math.Min(int.MaxValue,size/1024),RegistryValueKind.DWord);
+            key.SetValue("NoModify",1,RegistryValueKind.DWord);
+            key.SetValue("NoRepair",1,RegistryValueKind.DWord);
+            // Windows lists a key only once it has a name.
+            key.SetValue("DisplayName",Beta(root)?"CineSync 测试版":"CineSync");
+        }
+    }
+    internal static void Remove(string root){
+        root=Clean(root);
+        if(Present(root))Registry.CurrentUser.DeleteSubKeyTree(Key(root),false);
+    }
+    static IEnumerable<string> Locations(){
+        var found=new List<string>();
+        using(var parent=Registry.CurrentUser.OpenSubKey(Parent)){
+            if(parent==null)return found;
+            foreach(var name in parent.GetSubKeyNames()){
+                if(!name.StartsWith(Prefix,StringComparison.OrdinalIgnoreCase))continue;
+                using(var key=parent.OpenSubKey(name)){
+                    var at=key==null?null:key.GetValue("InstallLocation") as string;
+                    if(!String.IsNullOrEmpty(at)&&Same(Key(at),Parent+"\\"+name))found.Add(at);
+                }
+            }
+        }
+        return found;
+    }
+    // Our own entries whose folder was deleted by hand. An absent drive proves nothing.
+    internal static void Prune(){
+        foreach(var root in Locations())try{
+            if(new DriveInfo(Path.GetPathRoot(root)).IsReady&&!Directory.Exists(root))Remove(root);
+        }catch(Exception){}
+    }
+    // Other installed copies that use the same personal data.
+    internal static List<string> Others(string root){
+        var found=new List<string>();root=Clean(root);
+        foreach(var at in Locations())if(!Same(at,root)&&File.Exists(Path.Combine(at,"app","CineSync.exe")))found.Add(at);
+        return found;
+    }
+    internal static string Link(bool beta){
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),beta?"CineSync Lab 141.lnk":"CineSync.lnk");
+    }
+    // The program a desktop shortcut starts, or null.
+    internal static string Target(string link){
+        try{
+            if(!File.Exists(link))return null;
+            var type=Type.GetTypeFromProgID("WScript.Shell");
+            var item=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,Activator.CreateInstance(type),new object[]{link});
+            return item.GetType().InvokeMember("TargetPath",BindingFlags.GetProperty,null,item,null) as string;
+        }catch(Exception){return null;}
+    }
+    internal static bool OwnLink(string root,string link){
+        var target=Target(link);
+        return target!=null&&Same(target,Path.Combine(Clean(root),"CineSync.exe"));
+    }
+    // For the updater. Up to 1.5.0 the installer left no entry, so an installed copy without
+    // one is only recognised by what that installer alone produced: its default folder or
+    // its desktop shortcut. Anything else may be a copied folder and stays unregistered.
+    internal static bool Installed(string root){
+        root=Clean(root);
+        if(Present(root))return true;
+        bool beta=Beta(root);
+        string usual=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",beta?"CineSync Lab 141":"CineSync");
+        return Same(root,usual)||OwnLink(root,Link(beta));
+    }
+}

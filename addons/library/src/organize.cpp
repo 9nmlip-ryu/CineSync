@@ -139,43 +139,43 @@ void Library::markDownloadSources(){
     if(changed)emit downloadsChanged();
 }
 QVariantMap Library::decorate(QVariantMap row) const{
-    auto k="items/"+row["ident"].toString()+"/";
+    auto k="items/"+row.value("ident").toString()+"/";
     auto title=prefs.value(k+"name",row["title"]).toString();
     auto series=prefs.value(k+"seriesName").toString();
     // Older builds copied the automatic title into the manual field at
     // import. Let an equivalent spelling follow the current group again.
     if(!series.isEmpty()&&!prefs.value(k+"groupPinned").toBool()&&!prefs.contains(k+"name")&&
-       !row["autoWork"].toString().isEmpty()){
+       !row.value("autoWork").toString().isEmpty()){
         const auto key=Titles::key(series);
-        const auto names=row["aliases"].toStringList();
+        const auto names=row.value("aliases").toStringList();
         if(key==Titles::key(title)||std::any_of(names.cbegin(),names.cend(),[&](const auto &n){return Titles::key(n)==key;}))
             series.clear();
     }
     bool manual=!series.isEmpty()||prefs.contains(k+"name");
     auto episode=prefs.value(k+"episode",row["ep"]).toString();
     row["ep"]=episode;row["customEpisode"]=prefs.contains(k+"episode")&&prefs.value(k+"autoEpisode").toString()!=episode;
-    row["episodeOrigin"]=row["customEpisode"].toBool()?"manual":prefs.contains(k+"episode")?"organized":"scan";
+    row["episodeOrigin"]=row.value("customEpisode").toBool()?"manual":prefs.contains(k+"episode")?"organized":"scan";
     bool show=!episode.isEmpty();
-    if(!show&&!manual&&!row["autoYear"].toString().isEmpty())row["year"]=row["autoYear"];
+    if(!show&&!manual&&!row.value("autoYear").toString().isEmpty())row["year"]=row["autoYear"];
     if(!show&&!manual)row["edition"]=row["autoEdition"];
     if(series.isEmpty()){
-        if(!manual)series=row["autoWork"].toString();
+        if(!manual)series=row.value("autoWork").toString();
         if(series.isEmpty())series=Titles::names(title).value(0,title);
     }
-    const bool known=Titles::animated(series)||(!manual&&row["autoAnime"].toBool());
-    auto id=workKey(series,show,row["year"].toString());
+    const bool known=Titles::animated(series)||(!manual&&row.value("autoAnime").toBool());
+    auto id=workKey(series,show,row.value("year").toString());
     row["legacyGroup"]=id;
-    if(!manual&&!show&&!Titles::filmNames(title,row["year"].toString()).isEmpty())
-        row["legacyGroup"]=workKey(Titles::names(title).value(0,title),false,row["year"].toString());
+    if(!manual&&!show&&!Titles::filmNames(title,row.value("year").toString()).isEmpty())
+        row["legacyGroup"]=workKey(Titles::names(title).value(0,title),false,row.value("year").toString());
     const auto ref=row.value("groupRef",row["autoId"]).toString();
-    if(!manual&&!ref.isEmpty())id=workKey("@"+ref,show,row["year"].toString());
+    if(!manual&&!ref.isEmpty())id=workKey("@"+ref,show,row.value("year").toString());
     if(!manual){
-        const auto replacement=row["filmGroup"].toString();
-        const auto oldRef=row["providerId"].toString();
-        const auto oldKey=oldRef.isEmpty()?id:workKey("@"+oldRef,show,row["year"].toString());
+        const auto replacement=row.value("filmGroup").toString();
+        const auto oldRef=row.value("providerId").toString();
+        const auto oldKey=oldRef.isEmpty()?id:workKey("@"+oldRef,show,row.value("year").toString());
         if(!show&&!replacement.isEmpty()){
             row["legacyGroup"]=id;id=replacement;
-            if(row["year"].toString().isEmpty())row["year"]=id.section('/',-1);
+            if(row.value("year").toString().isEmpty())row["year"]=id.section('/',-1);
         }
         if(!oldRef.isEmpty()&&oldRef!=ref&&oldKey!=id)row["legacyGroup"]=oldKey;
     }
@@ -186,44 +186,44 @@ QVariantMap Library::decorate(QVariantMap row) const{
         series=match["work"].toString();
         for(auto field:{"edition","year","autoId","aliases","autoOriginal"})row[field]=match[field];
         row["providerId"]=row["autoId"];
-        row["providerIds"]=QStringList{row["providerId"].toString()};
+        row["providerIds"]=QStringList{row.value("providerId").toString()};
         row["matched"]=true;
     }
     row["manualGroup"]=manual;
     row["work"]=series;row["groupId"]=id;
-    if(row["countries"].toStringList().isEmpty()){
+    if(row.value("countries").toStringList().isEmpty()){
         const auto stamp=pictures.value(id).toMap()["identityStamp"].toString();
         if(!stamp.isEmpty())row["countries"]=prefs.value("verifiedAreas/"+stamp).toStringList();
     }
-    const auto wk="work/"+pathKey(id)+"/",prior="work/"+pathKey(row["legacyGroup"].toString())+"/";
+    const auto wk="work/"+pathKey(id)+"/",prior="work/"+pathKey(row.value("legacyGroup").toString())+"/";
     // Keep group keys stable across language changes and online matches.
     auto display=prefs.value(wk+"displayName",prefs.value(prior+"displayName")).toString();
     const auto explicitName=display;
     if(display.isEmpty()&&!match.isEmpty())display=match["displayTitle"].toString();
     if(display.isEmpty()&&manual)display=prefs.value(k+"seriesName").toString().isEmpty()?title:series;
-    if(display.isEmpty())display=row["nfoName"].toString();
+    if(display.isEmpty())display=row.value("nfoName").toString();
     if(display.isEmpty())display=prefs.value(wk+"zh",prefs.value(prior+"zh")).toString();
-    if(display.isEmpty())display=row["autoDisplay"].toString();
-    if(display.isEmpty())display=localizedName(title,Titles::aliases());
+    if(display.isEmpty())display=row.value("autoDisplay").toString();
+    if(display.isEmpty())display=builtinLocalizedName(title);
     row["displayTitle"]=display.isEmpty()?series:display;
     // The shelf can localize a label without changing the work, its alias
     // index, the original filename or a user-selected spelling.
-    auto homeTitle=row["displayTitle"].toString();
+    auto homeTitle=row.value("displayTitle").toString();
     if(!manual&&explicitName.isEmpty()){
         static const QRegularExpression han(QStringLiteral("[\\p{Han}]"));
         static const QRegularExpression kana(QStringLiteral("[\\p{Hiragana}\\p{Katakana}]"));
         for(auto candidate:{prefs.value(wk+"zh",prefs.value(prior+"zh")).toString(),
-                            homeTitle,row["autoDisplay"].toString(),series})
+                            homeTitle,row.value("autoDisplay").toString(),series})
             if(han.match(candidate).hasMatch()&&!kana.match(candidate).hasMatch()){homeTitle=candidate;break;}
     }
     row["homeTitle"]=homeTitle;
-    row["bilingualTitle"]=Titles::caption(row["displayTitle"].toString(),manual&&match.isEmpty()?QString():row["autoOriginal"].toString());
+    row["bilingualTitle"]=Titles::caption(row.value("displayTitle").toString(),manual&&match.isEmpty()?QString():row.value("autoOriginal").toString());
     QString kind=show?"电视剧":"电影",why=show?"季集编号":"单片";
     int rank=1;
     auto prefer=[&](const QString &name,int level,const QString &basis){
         if(level>rank&&categories.contains(name)){kind=name;rank=level;why=basis;}
     };
-    prefer(row["typeHint"].toString(),row["typeRank"].toInt(),row["typeWhy"].toString());
+    prefer(row.value("typeHint").toString(),row.value("typeRank").toInt(),row.value("typeWhy").toString());
     // An identified episode can live in a mixed Films folder. Do not
     // override more specific genre evidence or a manual classification.
     if(show&&kind=="电影"&&why=="上级目录")prefer("电视剧",58,"季集编号");
@@ -236,21 +236,21 @@ QVariantMap Library::decorate(QVariantMap row) const{
     prefer(saved=="剧集"?QString("电视剧"):saved,110,"手动指定");
     row["category"]=kind;row["typeWhy"]=why;row["typeRank"]=rank;
     const auto parent=row.take("extraParent").toMap();
-    if(!parent.isEmpty()&&!manual&&!row["customEpisode"].toBool()){
+    if(!parent.isEmpty()&&!manual&&!row.value("customEpisode").toBool()){
         const auto main=decorate(parent);
         for(auto field:{"groupId","work","displayTitle","bilingualTitle","category","year","aliases","edition"})
             row[field]=main[field];
         row["extraSeries"]=!main["ep"].toString().isEmpty();
         row["extraKind"]=row["badge"]=row["extraLabel"];
         row["ep"]="";
-    }else if(row["extraOrphan"].toBool()&&!row["extraLabel"].toString().isEmpty()&&!manual&&!row["customEpisode"].toBool()){
+    }else if(row.value("extraOrphan").toBool()&&!row.value("extraLabel").toString().isEmpty()&&!manual&&!row.value("customEpisode").toBool()){
         // An extra without a unique work keeps its own group, listed as an
         // extra there instead of as a film or a version.
         row["extraSeries"]=false;
         row["extraKind"]=row["badge"]=row["extraLabel"];
         row["ep"]="";
     }
-    row["omitted"]=row.contains("hasLibraryCopy")?row["hasLibraryCopy"].toBool():
+    row["omitted"]=row.contains("hasLibraryCopy")?row.value("hasLibraryCopy").toBool():
                    prefs.value("filed/"+mark(row),false).toBool();
     return row;
 }
@@ -298,22 +298,29 @@ void Library::organizeSettings(){
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
     auto preview=buttons->addButton("保存并预览已有资源",QDialogButtonBox::ActionRole);
     form.addRow(buttons);
-    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QString watch;
+    const auto oldWatch=prefs.value("sort/watch").toString();
+    auto validate=[&](int code){
+        watch=QDir::fromNativeSeparators(directories["watch"]->text().trimmed());
+        for(auto it=directories.begin();it!=directories.end();++it){
+            auto path=QDir::fromNativeSeparators(it.value()->text().trimmed());
+            const QFileInfo info(path);
+            if(path.isEmpty())continue;
+            if(!info.isAbsolute()||!info.isDir()||!info.isReadable()||(it.key()!="watch"&&!info.isWritable())){
+                QMessageBox::warning(&dialog,"无法保存","请指定可访问的绝对目录 "+path);
+                it.value()->setFocus();it.value()->selectAll();return;
+            }
+            if(it.key()!="watch"&&!watch.isEmpty()&&(watch.compare(path,Qt::CaseInsensitive)==0||inside(path,watch))){
+                QMessageBox::warning(&dialog,"无法保存","整理目标不能位于监控源目录内");
+                it.value()->setFocus();return;
+            }
+        }
+        if(setMediaRoot(directories["default"]->text(),watch))dialog.done(code);
+    };
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&]{validate(1);});
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-    connect(preview,&QPushButton::clicked,&dialog,[&]{dialog.done(2);});
+    connect(preview,&QPushButton::clicked,&dialog,[&]{validate(2);});
     auto result=dialog.exec();if(!result)return;
-    auto watch=QDir::fromNativeSeparators(directories["watch"]->text().trimmed());
-    auto oldWatch=prefs.value("sort/watch").toString();
-    for(auto it=directories.begin();it!=directories.end();++it){
-        auto path=QDir::fromNativeSeparators(it.value()->text().trimmed());
-        if(!path.isEmpty()&&(!QDir::isAbsolutePath(path)||!QFileInfo(path).isDir())){
-            QMessageBox::warning(nullptr,"无法保存","请指定有效的绝对目录 "+path);return;
-        }
-        if(it.key()!="watch"&&!watch.isEmpty()&&(watch.compare(path,Qt::CaseInsensitive)==0||inside(path,watch))){
-            QMessageBox::warning(nullptr,"无法保存","整理目标不能位于监控源目录内");return;
-        }
-    }
-    if(!setMediaRoot(directories["default"]->text(),watch))return;
     filingAttempts.clear();
     directories.remove("default");
     for(auto it=directories.begin();it!=directories.end();++it)
@@ -483,6 +490,11 @@ void Library::startHistory(){
         }
         auto note=result.isEmpty()?(j.allowCopy?QString("整理完成"):taskLabel(j.mode)+"完成"):result;
         QFile log(home+"/filing.log");
+        if(log.size()>2*1024*1024){
+            const auto target=log.fileName();
+            QFile::remove(target+".previous");
+            if(log.rename(target+".previous"))log.setFileName(target);
+        }
         if(log.open(QIODevice::WriteOnly|QIODevice::Append))log.write((QDateTime::currentDateTime().toString(Qt::ISODate)+" "+note+" "+j.source+" → "+j.target+"\n").toUtf8());
         filingNote=note+"   ·   "+QFileInfo(j.source).fileName();
         prefs.sync();notify(filingNote);nextFiling();
@@ -492,21 +504,59 @@ void Library::startHistory(){
     }
 }
 void Library::scanForNew(){
-    if(!prefs.value("sort/watch").toString().isEmpty()&&!watcher.isRunning()&&!filingActive&&!paused)scan();
+    if(paused||watcher.isRunning()||filingActive||quitting||draining||(!foreground&&runMode()=="demand"))return;
+    if(refreshAvailability())return;
+    QStringList paths;
+    const auto watch=prefs.value("sort/watch").toString();
+    if(!watch.isEmpty()&&!offlineRoots.contains(watch))paths<<watch;
+    for(const auto &dir:std::as_const(pendingRoots))
+        if(!offlineRoots.contains(dir)&&QFileInfo(dir).isDir())paths<<dir;
+    if(!paths.isEmpty())scanFolders(paths,true);
 }
-void Library::automaticFiling(){
+void Library::automaticFiling(const QStringList &nonVideoRoots,bool unchanged){
     if(draining)return;
     bool automation=installed("organize");
     auto watch=prefs.value("sort/watch").toString();
     auto since=prefs.value("sort/since").toLongLong();
     QSet<QString> now,seen,pending;
+    // A watched folder can also contain a pending download. Guard both
+    // filing paths, including a retained file whose check was interrupted.
+    QStringList checking;
+    for(const auto *group:{&tasks,&retainedDownloads})for(const auto &job:std::as_const(*group)){
+        const auto path=job["path"].toString();
+        if(job["pendingRecheck"].toBool()||(!job["complete"].toBool()&&pendingRoots.contains(path))){
+            checking.append(path);
+            pending.insert(path);
+        }
+    }
     QList<Filing> plans;
-    for(auto &v:library){
-        auto r=decorate(v.toMap());
-        auto file=r["path"].toString();
+    auto available=[&](const QVariantMap &r,const QString &requested){
+        const auto folder=destination(prefs,r,requested);
+        if(prefs.value("sort/mode")=="index")return true;
+        if(!folder.isEmpty()&&QFileInfo(folder).isDir())return true;
+        notify("自动整理待处理 · 目标目录不可用");
+        return false;
+    };
+    for(const auto &v:std::as_const(library)){
+        const auto raw=v.toMap();
+        const auto file=raw.value("path").toString();
+        if(unchanged){
+            const bool watched=raw.value("modified").toLongLong()>since&&inside(file,watch);
+            const bool pendingFile=std::any_of(pendingRoots.cbegin(),pendingRoots.cend(),
+                [&](const auto &root){return inside(file,root);});
+            if(!watched&&!pendingFile)continue;
+        }
+        auto r=decorate(raw);
         for(const auto &path:std::as_const(pendingRoots))if(inside(file,path)){
             seen.insert(path);
-            if(!r["omitted"].toBool())pending.insert(path);
+            const auto target=prefs.value("filedTarget/"+mark(r)).toString();
+            if(!r["omitted"].toBool()||r.value("offline").toBool()||
+               (!target.isEmpty()&&!QFileInfo(target).isFile()))pending.insert(path);
+        }
+        if(r.value("offline").toBool()){
+            filingAttempts.remove(file);
+            if(!pending.isEmpty())notify("自动整理待处理 · 来源目录离线");
+            continue;
         }
         if(r["omitted"].toBool())continue;
         auto target="relocated/"+pathKey(file)+"/";
@@ -531,15 +581,17 @@ void Library::automaticFiling(){
             continue;
         }
         if(!automation)continue;
+        if(std::any_of(checking.cbegin(),checking.cend(),[&](const auto &dir){return inside(file,dir);}))continue;
         for(const auto &path:std::as_const(pendingRoots))if(inside(file,path)&&!filingAttempts.contains(file)){
             for(const auto &job:std::as_const(tasks))if(!removals.contains(job["id"].toInt())&&job["path"]==path&&(!job["target"].toString().isEmpty()||prefs.value("sort/auto",true).toBool())){
+                if(!available(r,job["target"].toString()))continue;
                 plans<<plan(r,job["target"].toString());
                 filingAttempts.insert(file);
             }
         }
         if(inside(file,watch)&&r["modified"].toLongLong()>since){
             auto sig=mark(r)+r["modified"].toString();now.insert(sig);
-            if(stable.contains(sig)&&QFileInfo(file).lastModified().secsTo(QDateTime::currentDateTime())>120)plans<<plan(r);
+            if(stable.contains(sig)&&QFileInfo(file).lastModified().secsTo(QDateTime::currentDateTime())>120&&available(r,{}))plans<<plan(r);
         }
     }
     stable=now;
@@ -548,7 +600,10 @@ void Library::automaticFiling(){
     // A failed copy or an interrupted shutdown must not silently mark them complete.
     for(auto id:tasks.keys()){
         const auto path=tasks[id]["path"].toString();
-        if(!seen.contains(path)||pending.contains(path))continue;
+        const bool noVideo=pendingRoots.contains(path)&&nonVideoRoots.contains(path)
+            &&tasks[id]["complete"].toBool()&&!tasks[id]["sourceMissing"].toBool()
+            &&!removals.contains(id)&&!offlineRoots.contains(path);
+        if((!seen.contains(path)&&!noVideo)||pending.contains(path))continue;
         tasks[id]["organized"]=true;saveJob(id);pendingRoots.removeAll(path);
     }
     if(pendingRoots.isEmpty())prefs.remove("sort/pending");

@@ -62,6 +62,8 @@ Rectangle {
     }
     // Clicking the entry of the page already shown folds or unfolds the
     // channel column, like an activity bar.
+    // Where the entry of a connection stands.
+    function placeOf(page){return core.y+Math.max(0,shell.railCore.indexOf(page))*step}
     function go(page){
         if(page===shell.mode&&!shell.settingsShown){shell.toggleChannels();return}
         shell.openPage(page)
@@ -221,7 +223,7 @@ Rectangle {
                 }
                 tint:live?Theme.green:selected?Theme.accent:Theme.dim
                 selected:bar.shell.mode===page&&!bar.shell.settingsShown
-                count:chat&&!selected?(bar.shell.talk.unread||0):0
+                count:chat?bar.shell.talk.online?bar.shell.talk.unread||0:0:bar.shell.roomTalk?.unread||0
                 showTip:!bar.shell.channelsFolded||(!live&&tight)
                 onHoveredChanged:if(live){if(hovered)card.offer(destination);else card.later(destination)}
                 onLiveChanged:if(!live&&card.page===page)card.close()
@@ -389,16 +391,25 @@ Rectangle {
                 x:parent.width/2+6;y:bar.tight?(parent.height-22)/2-3:6
             }
         }
-        Rectangle {width:40;height:1;color:Theme.line;anchors.horizontalCenter:parent.horizontalCenter;visible:bar.shell.hasVoice}
-        GainButton {
-            objectName:"gainInput";shell:bar.shell;input:true;visible:bar.shell.hasVoice
-            anchors.horizontalCenter:parent.horizontalCenter
-            implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
-        }
-        GainButton {
-            objectName:"gainOutput";shell:bar.shell;visible:bar.shell.hasVoice
-            anchors.horizontalCenter:parent.horizontalCenter
-            implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
+        Rectangle {width:40;height:1;color:Theme.line;anchors.horizontalCenter:parent.horizontalCenter;visible:bar.shell.hasVoice&&((bar.shell.ownSound??1)>0||bar.shell.height>=760)}
+        // Away while a card has these keys. The rest closes up behind them. They work as
+        // long as they can be seen: at any moment there is one key to mute with.
+        Item {
+            readonly property real share:bar.shell.ownSound??1
+            readonly property real full:2*Theme.controlLarge+tools.spacing
+            width:parent.width;height:Math.max(0,(full+tools.spacing)*share-tools.spacing)
+            visible:bar.shell.hasVoice&&height>0;opacity:share;clip:share<1
+            component Gain:GainButton {
+                shell:bar.shell;anchors.horizontalCenter:parent.horizontalCenter
+                implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
+            }
+            // Reveal the pair together. Each button keeps its own press animation.
+            Item {
+                width:parent.width;height:parent.full
+                transformOrigin:Item.Top;scale:parent.height/height
+                Gain {objectName:"gainInput";input:true}
+                Gain {objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
+            }
         }
         Btn {
             objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
