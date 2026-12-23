@@ -52,7 +52,7 @@ function worker(base){
     const fight=port.sender.url.includes('fight');
     port.postMessage({t:'cmd',op:'bound',desktop:true});
     const trace=[];
-    let origin=null,last=null,ahead=.4,phase=fight?'fight':'soft',since=0,jumps=0,before=0,calm=0,done=false;
+    let origin=null,last=null,steady=0,ahead=.4,phase=fight?'fight':'soft',since=0,jumps=0,before=0,calm=0,done=false;
     const room=now=>origin.pos+ahead+(now-origin.at)/1000;
     const tick=()=>{
       if(done)return;
@@ -62,7 +62,14 @@ function worker(base){
     port.onMessage.addListener(m=>{
       if(m.t!=='state'||!m.playing||m.seeking||done)return;
       const now=Date.now();
-      if(!origin){origin={pos:m.pos,at:now};since=now;tick();return;}
+      if(!origin){
+        // The media clock can stand still for a moment after play. Counted into the
+        // gap, that made the room 0.7 s ahead on a slow machine instead of 0.4 s.
+        steady=last&&Math.abs(m.pos-last.pos-(now-last.at)/1000*m.rate)<.03?steady+1:0;
+        last={pos:m.pos,at:now};
+        if(steady<3)return;
+        origin={pos:m.pos,at:now};since=now;tick();return;
+      }
       if(last&&Math.abs(m.pos-last.pos-(now-last.at)/1000*m.rate)>.25)jumps++;
       last={pos:m.pos,at:now};
       const error=room(now)-m.pos;

@@ -31,7 +31,19 @@ function call(method,params={},sessionId){
   let enabled=false;
   for(let i=0;i<45&&!enabled;i++){
     await delay(120);
-    const {result}=await call('Runtime.evaluate',{expression:'(()=>{const b=document.querySelector("extensions-manager")?.shadowRoot?.querySelector("extensions-toolbar")?.shadowRoot?.querySelector("#devMode"); if(!b)return false; if(!b.checked){b.click();return false;} return true;})()'},sessionId);
+    // The switch on the page shows "on" before the setting is stored, and the page can still
+    // put it back while it loads. Set the profile value and read it back where possible.
+    const {result}=await call('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+      const api=globalThis.chrome?.developerPrivate;
+      if(api?.updateProfileConfiguration&&api.getProfileConfiguration){
+        await api.updateProfileConfiguration({inDeveloperMode:true});
+        return (await api.getProfileConfiguration()).inDeveloperMode;
+      }
+      const b=document.querySelector("extensions-manager")?.shadowRoot?.querySelector("extensions-toolbar")?.shadowRoot?.querySelector("#devMode");
+      if(!b)return false;
+      if(!b.checked){b.click();return false;}
+      return true;
+    })()`},sessionId);
     enabled=result.value||await loaded();
   }
   if(!enabled)throw Error('Unable to enable developer mode in test profile');
