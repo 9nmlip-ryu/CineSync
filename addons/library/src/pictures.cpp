@@ -438,6 +438,10 @@ void Library::recognize(QString mode,QString single){
         const auto key=state->jobs.firstKey();
         auto query=state->jobs.take(key);
         state->busy=true;artQueue.remove(key);
+        // A title refresh can schedule the automatic missing-region pass.
+        // Keep this explicit request in control of the fields for this owner.
+        lookedUp.insert("online/"+key);
+        lookedUp.insert("explicit/"+query.value("owner").toString());
         progress->setLabelText("正在重新识别 · "+query.value("name").toString().left(48));
         const auto before=pictures.value(key);
         const auto nameKey="work/"+pathKey(key)+"/zh";

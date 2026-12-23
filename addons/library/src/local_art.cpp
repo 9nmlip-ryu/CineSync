@@ -227,7 +227,7 @@ void Library::localArtwork(QString key,QVariantMap query,std::shared_ptr<int> ba
     const auto mode=query.value("mode").toString();
     const auto cacheKey="recognition/v2/"+stamp;
     auto active=[this,key,owner,batch]{
-        return (!batch||*batch==recognitionGeneration)&&!quitting&&!draining&&autoArtwork()&&pictures.value(key).toMap()["ownerStamp"]==owner;
+        return (batch?*batch==recognitionGeneration:!lookedUp.contains("explicit/"+owner))&&!quitting&&!draining&&autoArtwork()&&pictures.value(key).toMap()["ownerStamp"]==owner;
     };
     if(!active())return;
     auto failed=std::make_shared<bool>(false);
@@ -461,7 +461,7 @@ void Library::localArtwork(QString key,QVariantMap query,std::shared_ptr<int> ba
 
 void Library::fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt,std::shared_ptr<int> batch){
     auto wanted=[this,key,stamp,kind,batch]{
-        if(batch&&*batch!=recognitionGeneration)return false;
+        if(batch?*batch!=recognitionGeneration:lookedUp.contains("explicit/"+stamp))return false;
         const auto item=pictures.value(key).toMap();
         return !quitting&&!draining&&autoArtwork()&&item["ownerStamp"]==stamp&&!item.contains(kind);
     };

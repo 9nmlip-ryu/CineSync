@@ -92,6 +92,7 @@ void Library::queueArtwork(QString key,QString title,QString year,bool animation
 }
 void Library::nextArtwork(){
     if(!autoArtwork()||quitting||draining){artQueue.clear();return;}
+    if(recognizing){artTimer.start(1000);return;}
     if(!injectedNetwork){
         if(!observingNetwork){
             observingNetwork=true;
