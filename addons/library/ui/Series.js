@@ -69,6 +69,8 @@ function parse(filename,parent,ancestor,title,ep,filmYear) {
     }
     if (!show && name.indexOf("][")>0 && (work.indexOf("][")>=0 || work.indexOf("[")===0))
         work=clean(name)||work
+    else if(!show && /^\[[^\]]+\]\s+[^\[]/.test(work))
+        work=clean(work)||work
     return {title:work||name,numberedFilm:numbered,show:show,season:season,number:n,kind:kind,
             ep:show?"S"+pad(season)+"E"+pad(n):""}
 }
@@ -77,6 +79,9 @@ function parse(filename,parent,ancestor,title,ep,filmYear) {
 function refresh(rows,aliases,cache) {
     var signatures=new Map(),changed=[],result=[],keep=new Set()
     for(let r of rows){
+        // Bookmarks have independent web/ IDs and no file revision. Refresh
+        // just those rows so they cannot invalidate the local catalogue.
+        if(r.web&&r.groupId&&r.groupId.indexOf("web/")===0)continue
         if(!r.groupId||!r._revision){cache.clear();return group(rows,aliases)}
         signatures.set(r.groupId,(signatures.get(r.groupId)||"")+r.ident+":"+r._revision+";")
     }
@@ -86,7 +91,8 @@ function refresh(rows,aliases,cache) {
     })
     for(let r of rows)if(!keep.has(r.groupId))changed.push(r)
     for(let w of group(changed,aliases)){
-        cache.set(w.id,{stamp:signatures.get(w.id),work:w});result.push(w)
+        if(signatures.has(w.id))cache.set(w.id,{stamp:signatures.get(w.id),work:w})
+        result.push(w)
     }
     cache.forEach(function(value,id){if(!signatures.has(id))cache.delete(id)})
     return result.sort(function(a,b){return a.title.localeCompare(b.title)})

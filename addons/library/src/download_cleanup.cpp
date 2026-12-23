@@ -249,8 +249,8 @@ void Library::includeDownloadRoots(QStringList &roots)const{
     }
     for(const auto &job:tasks){
         const auto path=job["path"].toString();
-        if(!removals.contains(job["id"].toInt())&&job["staged"].toBool()&&job["complete"].toBool()
-           &&!roots.contains(path,Qt::CaseInsensitive))roots.append(path);
+        if(!removals.contains(job["id"].toInt())&&job["staged"].toBool()&&
+           (job["complete"].toBool()||job["pendingRecheck"].toBool())&&!roots.contains(path,Qt::CaseInsensitive))roots.append(path);
     }
 }
 

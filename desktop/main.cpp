@@ -122,6 +122,12 @@ Desktop::Desktop(const QString &base):
                 notify("影厅已变化，请重新选择视频");return;
             }
         }
+        if(row.contains("_roomTicket")){
+            const auto stamp=row.take("_roomTicket").toULongLong();
+            if(!room.online()||stamp!=room.mediaGeneration()){
+                notify("影厅已变化，请重新选择视频");return;
+            }
+        }
         if(row.contains("_homeTicket")){
             const auto stamp=row.take("_homeTicket").toULongLong();
             const auto leader=row.take("_homeLeader").toString();
@@ -280,7 +286,7 @@ void Desktop::preference(const QString &key,bool value) {
 }
 static QVariantMap prepareManualSource(const QString &path,bool solo,quint64 generation){
     auto row=manualMedia(path);
-    if(solo&&!row.isEmpty())row["_soloTicket"]=generation;
+    if(!row.isEmpty())row[solo?"_soloTicket":"_roomTicket"]=generation;
     return row;
 }
 bool Desktop::dropSource(const QList<QUrl> &urls){

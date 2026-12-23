@@ -511,9 +511,9 @@ void Library::scanForNew(){
     if(!watch.isEmpty()&&!offlineRoots.contains(watch))paths<<watch;
     for(const auto &dir:std::as_const(pendingRoots))
         if(!offlineRoots.contains(dir)&&QFileInfo(dir).isDir())paths<<dir;
-    if(!paths.isEmpty())scanFolders(paths);
+    if(!paths.isEmpty())scanFolders(paths,true);
 }
-void Library::automaticFiling(){
+void Library::automaticFiling(const QStringList &nonVideoRoots,bool unchanged){
     if(draining)return;
     bool automation=installed("organize");
     auto watch=prefs.value("sort/watch").toString();
@@ -527,9 +527,16 @@ void Library::automaticFiling(){
         notify("自动整理待处理 · 目标目录不可用");
         return false;
     };
-    for(auto &v:library){
-        auto r=decorate(v.toMap());
-        auto file=r["path"].toString();
+    for(const auto &v:std::as_const(library)){
+        const auto raw=v.toMap();
+        const auto file=raw.value("path").toString();
+        if(unchanged){
+            const bool watched=raw.value("modified").toLongLong()>since&&inside(file,watch);
+            const bool pendingFile=std::any_of(pendingRoots.cbegin(),pendingRoots.cend(),
+                [&](const auto &root){return inside(file,root);});
+            if(!watched&&!pendingFile)continue;
+        }
+        auto r=decorate(raw);
         for(const auto &path:std::as_const(pendingRoots))if(inside(file,path)){
             seen.insert(path);
             const auto target=prefs.value("filedTarget/"+mark(r)).toString();
@@ -582,7 +589,10 @@ void Library::automaticFiling(){
     // A failed copy or an interrupted shutdown must not silently mark them complete.
     for(auto id:tasks.keys()){
         const auto path=tasks[id]["path"].toString();
-        if(!seen.contains(path)||pending.contains(path))continue;
+        const bool noVideo=pendingRoots.contains(path)&&nonVideoRoots.contains(path)
+            &&tasks[id]["complete"].toBool()&&!tasks[id]["sourceMissing"].toBool()
+            &&!removals.contains(id)&&!offlineRoots.contains(path);
+        if((!seen.contains(path)&&!noVideo)||pending.contains(path))continue;
         tasks[id]["organized"]=true;saveJob(id);pendingRoots.removeAll(path);
     }
     if(pendingRoots.isEmpty())prefs.remove("sort/pending");

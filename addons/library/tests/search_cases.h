@@ -40,11 +40,11 @@ static int publicMovie(Library &desk,QQuickItem *library,const QString &q){
 class SearchFixtureReply final: public QNetworkReply {
     QByteArray content;
 public:
-    SearchFixtureReply(const QNetworkRequest &request,QByteArray data,QObject *parent):QNetworkReply(parent),content(std::move(data)){
+    SearchFixtureReply(const QNetworkRequest &request,QByteArray data,QObject *parent,int delay=0):QNetworkReply(parent),content(std::move(data)){
         setRequest(request);setUrl(request.url());setOperation(QNetworkAccessManager::GetOperation);
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute,200);
         open(QIODevice::ReadOnly|QIODevice::Unbuffered);
-        QTimer::singleShot(0,this,[this]{
+        QTimer::singleShot(delay,this,[this]{
             if(isFinished())return;
             emit readyRead();setFinished(true);emit finished();
         });
@@ -63,6 +63,7 @@ public:
 class SearchFixtureNetwork final: public QNetworkAccessManager {
 public:
     QList<QUrl> requests;
+    int lookupDelay=0;
     QNetworkReply *createRequest(Operation,const QNetworkRequest &request,QIODevice *)override{
         const auto url=request.url();requests<<url;
         QByteArray data=R"(<rss><channel/></rss>)";
@@ -70,19 +71,29 @@ public:
             data=R"({"search":[{"id":"Q100","label":"Example Movie","description":"2020 film","match":{"language":"zh","text":"测试影片"}}]})";
         else if(url.host()=="therarbg.com"||url.host()=="rss.knaben.org")
             data=R"(<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>Example.Movie.2020.1080p</title><torznab:attr name="seeders" value="17"/><torznab:attr name="infohash" value="0011223344556677889900112233445566778899"/></item></channel></rss>)";
-        return new SearchFixtureReply(request,data,this);
+        return new SearchFixtureReply(request,data,this,url.host()=="www.wikidata.org"?lookupDelay:0);
     }
 };
-static int searchTransportTest(){
+static int searchTransportTest(int delay=0){
     QTemporaryDir dir;CHECK(dir.isValid());
     auto fake=std::make_unique<SearchFixtureNetwork>();
     auto *network=fake.get();
+    network->lookupDelay=delay;
     Library service(dir.path(),dir.filePath("no-worker"),nullptr,std::move(fake));
     QSignalSpy ready(&service,&Library::resultsReady);
     service.request("lookup","不再需要的影片",0);
     service.request("lookup","测试影片 2020",0);
     CHECK(QTest::qWaitFor([&]{return !ready.isEmpty()&&!ready.last()[2].toBool();},2000));
-    CHECK(ready.size()==1&&ready.last()[0].toList().size()==1);
+    // Slow providers can cross the 140 ms progress timer. There must be
+    // exactly one final result and no publication from the cancelled lookup.
+    int finals=0;
+    for(const auto &batch:ready){
+        if(!batch[2].toBool())++finals;
+        CHECK(!batch[1].toString().contains("不再需要的影片"));
+        CHECK(batch[0].toList().size()<=1);
+    }
+    qInfo()<<"Search snapshots"<<ready.size()<<"final"<<finals<<"lookup delay"<<delay;
+    CHECK(finals==1&&ready.last()[0].toList().size()==1);
     auto hit=ready.last()[0].toList()[0].toMap();
     CHECK(hit["seeds"].toInt()==17&&hit["provider"].toString().contains("Knaben")&&hit["provider"].toString().contains("RarBg"));
     QSet<QString> hosts;
@@ -211,7 +222,7 @@ static int roundTest(Library &desk,QQuickItem *view){
 
 static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root){
     using namespace MovieSearch;
-    CHECK(searchTransportTest()==0);
+    CHECK(searchTransportTest()==0&&searchTransportTest(260)==0);
     QDialogButtonBox buttons;
     const QStringList choices{"电影/电影.2011.mkv","电影/Extras/导演访谈.mp4","剧/新作 PV01.mkv","剧/NCED02.mkv",
         "剧/Extras/剧.SP01.mkv","电影/Extras/字幕.ass","电影/Interview.with.the.Vampire.mkv","电影/The.Interview.2014.mkv"};
@@ -244,6 +255,19 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
     for(auto term:QStringList{"蜘蛛侠崭新","崭新之日","蜘蛛侠暂新之日","魔法少女小园","进击巨人"})
         CHECK(!plan(term).suggestion.isEmpty()&&Titles::names(term).isEmpty());
     CHECK(plan("Spiderman Brand New Day").aliases.contains("蜘蛛侠：崭新之日"));
+    for(const auto &input:QStringList{"白头神探2","白头神探2½","The Naked Gun 2½","The Naked Gun 2.5"}){
+        const auto q=plan(input);
+        CHECK(q.year.isEmpty()&&q.imdb.isEmpty()&&q.matchedYears==QStringList{"1991"});
+        CHECK(q.english().contains("Smell of Fear")&&q.terms(true).size()<=8);
+        const auto rows=rank(q,{QVariantMap{{"title","The Naked Gun 2.5"},{"year","1991"}},
+            QVariantMap{{"title","The Naked Gun 2 5 The Smell of Fear"},{"year","1991"}},
+            QVariantMap{{"title","The Naked Gun 25"}},QVariantMap{{"title","The Naked Gun 33"}}},{});
+        CHECK(rows[0].toMap()["score"].toInt()&&rows[1].toMap()["score"].toInt());
+        CHECK(!rows[2].toMap()["score"].toInt()&&!rows[3].toMap()["score"].toInt());
+    }
+    CHECK(plan("白头神探3").english().contains("Final Insult"));
+    CHECK(plan("白头神探").matchedYears.isEmpty());
+    CHECK(plan("白头神探2 2025").english().isEmpty());
     CHECK(Titles::filmNames("The Naked Gun 2 5 The Smell Of Fear","1991").contains("白头神探2"));
     CHECK(Titles::filmNames("The Naked Gun 33 5 The Final Insult","1994").contains("白头神探3"));
     CHECK(Titles::filmNames("The Naked Gun 33 5 The Final Insult","1991").isEmpty());

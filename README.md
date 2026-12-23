@@ -2,7 +2,7 @@
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-开发分支的候选版本为桌面端 **v1.5.1**、影视库 **v1.3.4** 和浏览器扩展 **v1.3.1**。
+开发分支的候选版本为桌面端 **v1.5.1**、影视库 **v1.3.4** 和浏览器扩展 **v1.3.1**。本地观影时，普通表情从座位对应的位置上浮，多人一起发送 🎉 可触发撒花彩纸雨。
 
 [本次变更与已知限制](docs/1.5.1.md)
 
@@ -43,7 +43,7 @@
 
 ## 影视库
 
-当前正式版和候选版均随附[影视库 1.3.2](addons/library/README.md)和下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
+桌面正式版 1.5.0 随附影视库 1.3.2，候选版 1.5.1 随附[影视库 1.3.4](addons/library/README.md)，两者均含下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
 
 - **追番日历**可查看播出计划和观看记录。悬停或聚焦记录即可标记观看状态或删除记录，6 秒内可撤销删除。点击标题可查看作品。
 - **本地资源**按作品、季和集归组，双击集号播放。也能把网页收藏为观看入口，下次从同一部作品回到保存的网址。

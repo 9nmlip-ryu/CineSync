@@ -86,19 +86,25 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
         }
         else {
             if(!quitting&&!draining&&started)watchFolders(result.directories);
-            offlineRoots=result.offline;
-            indexedRows=std::move(result.raw);indexedDirs=result.directories;
-            library=std::move(result.rows);
-            indexTitles(library);
-            markDownloadSources();
-            subs->index();
-            note=filingNote.isEmpty()?"选中作品后，可播放、一起看或整理文件":filingNote;
-            if(!result.offline.isEmpty())note=QString("%1 个目录不可用，保留上次扫描的条目，重新连接后自动核对").arg(result.offline.size());
-            classifyWorks();
-            // A transfer may have finished after this scan took its snapshot.
-            if (!refresh&&!draining) automaticFiling();
-            refreshPictures();
-            render(result.retained>0);
+            indexedDirs=result.directories;
+            if(result.unchanged&&offlineRoots==result.offline){
+                // Unchanged files can become eligible after the stability delay.
+                if(!refresh&&!draining)automaticFiling(result.nonVideoRoots,true);
+            }else{
+                offlineRoots=result.offline;
+                indexedRows=std::move(result.raw);
+                library=std::move(result.rows);
+                indexTitles(library);
+                markDownloadSources();
+                subs->index();
+                note=filingNote.isEmpty()?"选中作品后，可播放、一起看或整理文件":filingNote;
+                if(!result.offline.isEmpty())note=QString("%1 个目录不可用，保留上次扫描的条目，重新连接后自动核对").arg(result.offline.size());
+                classifyWorks();
+                // A transfer may have finished after this scan took its snapshot.
+                if (!refresh&&!draining) automaticFiling(result.nonVideoRoots);
+                refreshPictures();
+                render(result.retained>0);
+            }
         }
         emit scanned();
         if (refresh) { refresh=false; scan(); }
@@ -402,7 +408,7 @@ bool Library::refreshAvailability(){
     return true;
 }
 void Library::scan(){scanFolders({});}
-void Library::scanFolders(QStringList dirs) {
+void Library::scanFolders(QStringList dirs,bool periodic) {
     if (!installed("library")) return;
     if (watcher.isRunning()||filingActive) {
         if(dirs.isEmpty())refresh=true;
@@ -411,6 +417,7 @@ void Library::scanFolders(QStringList dirs) {
     }
     auto roots=prefs.value("roots").toStringList();
     includeDownloadRoots(roots);
+    const bool poll=periodic&&roots==indexedRoots&&changedFolders.isEmpty();
     if(!dirs.isEmpty()){
         dirs.append(changedFolders.values());
         for(const auto &root:std::as_const(offlineRoots))if(QFileInfo(root).isReadable())dirs.append(root);
@@ -437,14 +444,21 @@ void Library::scanFolders(QStringList dirs) {
         render();
         return;
     }
-    notify("正在后台更新影视库…");
+    if(!poll)notify("正在后台更新影视库…");
     auto progress=std::make_shared<std::atomic_int>(0);
     progressTick.disconnect(this);
     connect(&progressTick,&QTimer::timeout,this,[this,progress]{
         if(watcher.isRunning()&&progress->load())notify(QString("正在后台更新影视库 · 已处理 %1 个文件").arg(progress->load()));
     });
-    progressTick.start(600);
-    watcher.setFuture(QtConcurrent::run(scanProgress,home+"/catalog.sqlite",roots,stop,dirs,indexedRows,indexedDirs,progress));
+    if(!poll)progressTick.start(600);
+    watcher.setFuture(QtConcurrent::run([db=home+"/catalog.sqlite",roots,stop=stop,dirs,raw=indexedRows,
+                                         known=indexedDirs,progress,poll]{
+        auto result=scanProgress(db,roots,stop,dirs,raw,known,progress);
+        // Compare the original rows on the worker, including local art, NFO
+        // and file identity. User-initiated refresh always rebuilds the view.
+        result.unchanged=poll&&result.raw==raw;
+        return result;
+    }));
     emit railActivityChanged();
 }
 void Library::render(bool incremental) {

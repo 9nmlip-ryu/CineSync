@@ -32,6 +32,8 @@ struct ScanResult {
     QVariantList raw;
     int retained=0;
     QStringList offline;
+    QStringList nonVideoRoots;
+    bool unchanged=false;
 };
 ScanResult indexMovies(const QString &database, const QStringList &roots,
                        const std::shared_ptr<std::atomic_bool> &stop);
@@ -236,7 +238,7 @@ private:
     void fileMenu(const QVariantMap &row);
     void filePlans(QList<Filing> plans,bool ask=true);
     void nextFiling();
-    void automaticFiling();
+    void automaticFiling(const QStringList &nonVideoRoots={},bool unchanged=false);
     void scanForNew();
     void importRoots();
     Filing plan(const QVariantMap &row,QString task={})const;
@@ -255,7 +257,7 @@ private:
     QTimer monitor,changeDelay;
     QFileSystemWatcher directoryChanges;
     void watchFolders(const QStringList &dirs);
-    void scanFolders(QStringList dirs);
+    void scanFolders(QStringList dirs,bool periodic=false);
     QSet<QString> changedFolders;
     QStringList indexedRoots,indexedDirs,offlineRoots;
     bool refreshAvailability();

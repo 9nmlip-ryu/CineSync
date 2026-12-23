@@ -52,7 +52,7 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     for(const auto &s : {releaseYear,episode,resolution,duration})if(!s.isEmpty())sub<<s;
     row["title"]=Titles::cleanTitle(title);row["year"]=releaseYear;row["ep"]=episode;
     row["quality"]=resolution;row["badge"]=episode.isEmpty()?"电影":"电视剧";
-    row["sub"]=sub.join("  ·  ");row["labelVersion"]=9;
+    row["sub"]=sub.join("  ·  ");row["labelVersion"]=10;
 }
 
 static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=false) {
@@ -184,10 +184,11 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
         const QFileInfo base(root);
         const bool single=!importing&&base.isFile()&&base.isReadable();
         if ((!single&&!base.isDir()) || base.canonicalFilePath().compare(root,Qt::CaseInsensitive)!=0) continue;
+        bool sawFiles=false,mediaOrUnreadable=false;
         std::unique_ptr<QDirIterator> entries;
         if(!single){
             folders.insert(root);
-            entries=std::make_unique<QDirIterator>(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks|QDir::Readable,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
+            entries=std::make_unique<QDirIterator>(root,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks,recursive?QDirIterator::Subdirectories:QDirIterator::NoIteratorFlags);
         }
         for(bool one=single;one||(entries&&entries->hasNext());one=false) {
             if(stop->load()){
@@ -196,12 +197,16 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             }
             const auto path=one?root:entries->next();
             auto fi=one?base:entries->fileInfo();
+            if(!fi.isReadable()){mediaOrUnreadable=true;continue;}
             if(fi.isDir()){
                 if(!importing&&folders.size()<2048&&!path.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive))
                     folders.insert(path);
                 continue;
             }
-            if (!videoExtensions.contains(fi.suffix().toLower()) || fi.size()<=0 || seen.contains(path)) continue;
+            sawFiles=true;
+            if(!videoExtensions.contains(fi.suffix().toLower()))continue;
+            mediaOrUnreadable=true;
+            if(fi.size()<=0||seen.contains(path))continue;
             if (fi.canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0) continue;
             if(importing && (path.split('/').contains(".CineSync-Downloads",Qt::CaseInsensitive)
                  ||QFileInfo::exists(path+".aria2")||QFileInfo::exists(path+".xltd")||QFileInfo::exists(path+".!qB")))continue;
@@ -247,7 +252,7 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             const auto changed=fi.metadataChangeTime().toMSecsSinceEpoch();
             if(changed&&row.value("changed").toLongLong()!=changed)row.clear();
             if(row.isEmpty())++result.inspected;else ++result.reused;
-            if (row["labelVersion"].toInt()!=9||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
+            if (row["labelVersion"].toInt()!=10||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
                 if(!row.contains("quality")||(!importing&&row["captionVersion"].toInt()!=1)){
                     row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;
@@ -295,6 +300,10 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                 pendingRows=0;checkpoint.restart();
             }
         }
+        // A missing, empty, offline or partially readable directory is not proof
+        // that a finished download has no video to file.
+        if(!importing&&!single&&sawFiles&&!mediaOrUnreadable&&!base.isSymLink()
+           &&!QFileInfo::exists(root+"/.cinesync-incomplete"))result.nonVideoRoots<<root;
     }
     if(!importing&&!stop->load()){
         for(const auto &root:roots)if(!result.offline.contains(root)&&unavailable(root))

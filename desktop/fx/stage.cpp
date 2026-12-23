@@ -94,6 +94,9 @@ void Stage::play(Kind kind,const QString &actor,const QString &name,bool mine,qu
         waiting.clear();
         if(!still){
             if(!rain||now>=rainStart+rain->stop+Together){
+                // A new shower starts after a short delay. Keep the previous
+                // shower on its original clock until its last flakes fall.
+                if(rain){tail=std::move(rain);tailStart=rainStart;}
                 rain=partyRain(seed,aspect,subtitles);
                 rainStart=now+.35;
             }
@@ -104,6 +107,7 @@ void Stage::play(Kind kind,const QString &actor,const QString &name,bool mine,qu
 }
 void Stage::step(double seconds){
     now+=seconds;
+    if(tail&&(still||now-tailStart>=tail->length()))tail.reset();
     if(rain&&(still||now-rainStart>=rain->length()))rain.reset();
     if(!waiting.isEmpty()&&now-waiting.last().first>=Together)waiting.clear();
     std::erase_if(acts,[&](const Act &a){return now-a.born>=length(a)||now-a.dry>=Drying;});
@@ -137,11 +141,12 @@ void Stage::draw(Sprites &out)const{
         }else a.effect->draw(out,age);
     }
     out.fade=1;
+    if(tail&&!still)tail->draw(out,now-tailStart);
     if(rain&&!still&&now>=rainStart)rain->draw(out,now-rainStart);
     out.trim();
 }
 void Stage::clear(){
-    acts.clear();rain.reset();waiting.clear();seats.clear();aims.clear();
+    acts.clear();rain.reset();tail.reset();waiting.clear();seats.clear();aims.clear();
     for(auto &t:tags)t={};
     for(auto &w:waves)w={};
     words();

@@ -19,8 +19,8 @@ public:
     void step(double seconds);
     void draw(Sprites &out)const;
     void clear();
-    bool busy()const{return !acts.empty()||rain||talking;}
-    bool raining()const{return bool(rain);}
+    bool busy()const{return !acts.empty()||rain||tail||talking;}
+    bool raining()const{return rain||tail;}
     // By seat; empty where nobody sent anything lately.
     QStringList names()const{return shownNames;}
     QString crowd()const{return shownCrowd;}
@@ -37,8 +37,8 @@ private:
     struct Tag {QString actor,name;Kind kind=Tomatoes;double when=-9;int times=0;};
     struct Wave {double last=-9,shown=-9;int times=0;QSet<QString> actors;};
     std::vector<Act> acts;
-    std::unique_ptr<Rain> rain;
-    double rainStart=0;
+    std::unique_ptr<Rain> rain,tail;
+    double rainStart=0,tailStart=0;
     // Before the third distinct participant, count just the rolling window.
     QList<QPair<double,QString>> waiting;
     QHash<QString,int> seats;

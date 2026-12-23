@@ -195,7 +195,9 @@ static bool run(json job) {
     const auto path=job.at("path").get<std::string>();
     const auto dest=utf8Path(path);
     const auto resume=config/"resume.bin";
-    if (!dest.is_absolute() || !fs::is_directory(dest) || !fs::exists(dest/".cinesync-incomplete"))
+    const bool checkOnly=job.value("checkOnly",false);
+    const bool readonlyRetry=checkOnly&&job.value("verify",false)&&job.value("pendingRecheck",false);
+    if (!dest.is_absolute() || !fs::is_directory(dest) || (!readonlyRetry&&!fs::exists(dest/".cinesync-incomplete")))
         throw std::runtime_error("下载目录不可用");
     lt::add_torrent_params params;
     if (fs::exists(config/"meta.torrent")) {
@@ -237,7 +239,6 @@ static bool run(json job) {
     const bool publicDht=!offline && !(params.ti&&params.ti->priv()) && !(params.flags & lt::torrent_flags::disable_dht);
     const auto routingPath=config.parent_path()/"dht-nodes-v1.json";
     const int trackers=int(params.trackers.size());
-    const bool checkOnly=job.value("checkOnly",false);
     if (checkOnly&&waiting){report({{"spaceBlocked",true}});return false;}
     if (waiting) params.flags|=lt::torrent_flags::upload_mode;
     else {

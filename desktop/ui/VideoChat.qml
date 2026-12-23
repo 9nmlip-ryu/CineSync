@@ -14,6 +14,7 @@ Item {
     property bool blockHover:false
     property bool danEnabled:true
     property bool markEnabled:true
+    property bool stillReactions:Theme.still
     Component.onCompleted:{danEnabled=cfg.danmaku;markEnabled=cfg.emoji}
     property bool exclusive:false
     property bool pressed:false
@@ -178,7 +179,7 @@ Item {
             if(places[key]===undefined)places[key]=nextPlace++
             props.slot=places[key]%columns
         }
-        if(!special&&!Theme.still){
+        if(!special&&!hud.stillReactions){
             // Mumble can deliver a whole burst at once. Start the flights in
             // quick succession, alternating sides instead of pushing a stack.
             const last=departures[column]
@@ -210,6 +211,7 @@ Item {
     readonly property real markWidth:Math.max(56,markSize*1.6)
     Component {id:face
         FloatingMark {
+            still:hud.stillReactions
             size:hud.markSize;width:hud.markWidth
             safeBottom:Math.max(hud.area.bottom||0,canvas.height*(hud.cfg.subtitles?.22:.10))
             id:flightItem;onEnded:flightItem.destroy()
@@ -268,7 +270,7 @@ Item {
         FxLayer {
             // The window itself has no size before it is first shown.
             id:fx;objectName:"movieEffects";width:hud.area.w||0;height:hud.area.h||0
-            still:Theme.still;subtitles:hud.cfg.subtitles;named:hud.cfg.names
+            still:hud.stillReactions;subtitles:hud.cfg.subtitles;named:hud.cfg.names
             onMissed:(mark,actor,name,mine)=>{if(hud.usable&&hud.cfg.emoji)hud.reaction(mark,name,actor,mine)}
             onBusyChanged:hud.count=Math.max(0,hud.count+(busy?1:-1))
             readonly property real unit:Math.max(.92,height/720)
@@ -279,7 +281,7 @@ Item {
                 property real beat:1
                 onWordsChanged:{
                     if(!words)return
-                    if(text&&opacity>0&&words.indexOf("×")>0&&!Theme.still)pulse.restart()
+                    if(text&&opacity>0&&words.indexOf("×")>0&&!hud.stillReactions)pulse.restart()
                     text=words
                 }
                 color:"white";style:Text.Outline;styleColor:Qt.rgba(0,0,0,.72)
@@ -298,7 +300,8 @@ Item {
             }
             Caption {objectName:"movieCrowd";words:fx.crowd;font.pixelSize:Math.round(17*fx.unit);font.bold:true;anchors.horizontalCenter:parent.horizontalCenter;y:fx.height*.075-height/2}
         }
-        Item {id:canvas;anchors.fill:parent;clip:true}
+        // A first burst can arrive before the window has a content size.
+        Item {id:canvas;width:hud.area.w||0;height:hud.area.h||0;clip:true}
         Rectangle {visible:hud.trace;x:pos.cx-width/2;y:pos.cy-height/2;width:5;height:44;radius:3;color:"white";opacity:.42;border.color:"black"}
         Item {
             id:guides;anchors.fill:parent;opacity:pos.dragging?1:0

@@ -2417,6 +2417,20 @@ static bool checkEffects(){
         CHECK(!group.raining());
         send(1);CHECK(group.raining());
         group.clear();CHECK(!group.busy()&&!group.raining());
+        for(double gap:{4.,5.}){
+            send(1);send(2);send(3);group.step(gap);
+            fx::Sprites oldFrame,newFrame;
+            group.draw(oldFrame);
+            CHECK(!oldFrame.list.isEmpty());
+            send(1);send(2);send(3);
+            group.draw(newFrame);
+            CHECK(newFrame.list.size()>=oldFrame.list.size());
+            const auto &flake=oldFrame.list.last();
+            CHECK(std::any_of(newFrame.list.cbegin(),newFrame.list.cend(),[&](const auto &s){
+                return s.x==flake.x&&s.y==flake.y&&s.alpha==flake.alpha;
+            }));
+            group.clear();CHECK(!group.busy());
+        }
         group.still=true;send(1);send(2);send(3);
         CHECK(!group.raining());
         fx::Sprites first,last;group.step(.45);group.draw(first);group.step(.8);group.draw(last);
@@ -2453,7 +2467,7 @@ static bool checkEffects(){
     return true;
 }
 // The same through the overlay: which way each emoji goes, words, switches, clearing.
-static bool checkEffectLayer(const QString &path,bool snapshots){
+static bool checkEffectLayer(const QString &path,bool snapshots,bool invertMotion=false){
     Desktop desk(path);
     QStringList warnings;
     QQmlEngine engine;
@@ -2480,6 +2494,10 @@ Item {
     poll->setProperty("running",false);
     auto paint=hud->findChild<QQuickWindow*>("moviePaint");
     auto layer=hud->findChild<FxLayer*>("movieEffects");CHECK(paint&&layer);
+    const bool still=desk.reduceMotion()!=invertMotion;
+    if(invertMotion)CHECK(hud->setProperty("stillReactions",still));
+    CHECK(layer->property("still").toBool()==still);
+    qInfo()<<"Overlay reduced motion:"<<still;
     hud->setProperty("area",QVariantMap{{"x",0},{"y",0},{"w",1280},{"h",720},{"top",0},{"bottom",0},{"full",false},{"embedded",true}});
     CHECK(hud->property("usable").toBool());
     auto send=[&](const char *mark,int who){emit desk.room.playbackMessage(mark,QString("成员%1").arg(who),true,QString::number(who),who==1);};
@@ -2515,7 +2533,11 @@ Item {
     QList<QQuickItem*> moved;
     for(auto m:marks())if(m->property("slot")==4)moved<<m;
     CHECK(moved.size()==3&&moved.first()->property("row")==1);
-    if(!desk.reduceMotion()){
+    if(still){
+        QTest::qWait(40);
+        CHECK(count()==8&&marks().size()==8);
+        for(auto item:moved)CHECK(item->isVisible()&&item->y()>=0);
+    }else{
         for(auto item:moved)CHECK(item->y()>=canvas->height());
         CHECK(moved[0]->property("side").toInt()==-moved[1]->property("side").toInt());
         CHECK(moved[0]->property("crowded").toBool()&&moved[2]->property("delay").toInt()>0);
@@ -2574,7 +2596,7 @@ Item {
     send("🎉",1);CHECK(count()==1&&!layer->busy());wipe();
     layer->rehearsal=true;
     send("🎉",1);send("🎉",2);send("🎉",3);
-    CHECK(layer->busy()&&layer->stage.raining()&&count()==1);
+    CHECK(layer->busy()&&layer->stage.raining()==!still&&count()==1);
     CHECK(layer->crowd()=="3 人一起撒花 🎉 ×3");
     desk.configureInteraction("emoji",false);
     send("🎉",1);CHECK(!layer->stage.raining()&&!layer->busy()&&count()==0&&!paint->isVisible());
@@ -2640,7 +2662,11 @@ int main(int argc,char **argv){
     }
     if(app.arguments().contains("--effects")){
         QTemporaryDir profile;
-        return profile.isValid()&&checkEffects()&&checkEffectLayer(profile.path(),app.arguments().contains("--snapshot"))?0:1;
+        const bool snapshot=app.arguments().contains("--snapshot");
+        if(!profile.isValid()||!checkEffects()||!checkEffectLayer(profile.path(),snapshot))return 1;
+        if(snapshot)return 0;
+        QTemporaryDir other;
+        return other.isValid()&&checkEffectLayer(other.path(),false,true)?0:1;
     }
     if(app.arguments().contains("--joining")){
         QTemporaryDir profile;

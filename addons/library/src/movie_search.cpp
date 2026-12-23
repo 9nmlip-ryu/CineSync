@@ -21,6 +21,17 @@ void append(QStringList &list,QString s){
     s=s.simplified();
     if(!s.isEmpty()&&s.size()<=80&&!list.contains(s,Qt::CaseInsensitive))list<<s;
 }
+// Release parsing turns dots into spaces. Restore only a known fractional
+// sequel, so "2.5" cannot also become a match for a film numbered "25".
+QString sequelName(const QString &s){
+    static const QRegularExpression fraction(R"((\d)(?:[. ]5|[. ]1[. ]2)(?=$|[. :_-]))");
+    if(!s.contains('5')&&!s.contains('2'))return s;
+    const auto m=fraction.match(s);
+    if(!m.hasMatch())return s;
+    const auto prefix=s.left(m.capturedStart()+1);
+    if(Titles::numberedFilmYear(prefix+"½").isEmpty())return s;
+    return prefix+"½"+s.mid(m.capturedEnd());
+}
 QString normalizeQuality(QString q){
     q=q.toLower();
     return q=="4k"||q=="uhd"||q=="2160p"?"4K":q;
@@ -48,13 +59,14 @@ Query plan(const QString &input,const QVariantList &publicRecords){
     Query q;
     q.input=input.simplified().left(80);
     q.title=q.input.normalized(QString::NormalizationForm_KC);
+    q.title.replace("1⁄2","½").replace("1⁄3","⅓");
     static const QRegularExpression episode(R"((?i)(?:^|[\s._-])(?:s(\d{1,2})(?:e(\d{1,4}))?|ep?(\d{1,4}))$|第\s*(\d{1,4})\s*([集话話季])$)");
     static const QRegularExpression suffix(R"((?i)(?:^|[\s.,(\[]+|(?<=\p{Han}))((?:18[89]|19\d|20[0-3])\d|(?:2160|1080|720|480)p|4k|uhd)(?:年(?:版)?)?[)\]]?$)");
     // Strip qualifiers from the end only. Never eat 1917 or the 2049 in
     // Blade Runner 2049 when they are part of a known title.
     static const QRegularExpression numbered(R"(\s+(\d{2,3})$)");
     while(!q.title.isEmpty()){
-        if(!Titles::filmNames(q.title,q.year).isEmpty())break;
+        if(!Titles::filmNames(q.title,q.year).isEmpty()||!Titles::numberedFilmYear(q.title).isEmpty())break;
         static const QRegularExpression type(R"(\s+(动画|動畫|动漫|動漫|电影|電影|电视剧|電視劇)$)");
         auto t=type.match(q.title);
         if(t.hasMatch()&&t.capturedStart()>0&&q.kind.isEmpty()){
@@ -85,7 +97,15 @@ Query plan(const QString &input,const QVariantList &publicRecords){
         }
         q.title.truncate(m.capturedStart());q.title=q.title.trimmed();
     }
+    if(!q.episodic)q.title=sequelName(q.title);
     q.aliases=q.episodic?Titles::names(q.title):Titles::filmNames(q.title,q.year);
+    if(!q.episodic&&q.year.isEmpty()&&q.aliases.isEmpty()){
+        const auto unique=Titles::numberedFilmYear(q.title);
+        if(!unique.isEmpty()){
+            q.aliases=Titles::filmNames(q.title,unique);
+            q.matchedYears<<unique;
+        }
+    }
     if(!q.year.isEmpty()&&!q.aliases.isEmpty()&&Titles::filmNames(q.title).isEmpty())q.matchedYears<<q.year;
     if(!q.episodic){
         const auto possible=Titles::editions(q.title,q.year);
@@ -171,6 +191,7 @@ QStringList Query::terms(bool international)const{
     }
     auto en=english();
     if(international&&!en.isEmpty())append(out,en+suffix);
+    if(en.contains(u'½'))append(out,QString(en).replace(u'½',".5")+suffix);
     for(const auto &name:aliases)if(han(name)&&Titles::key(name)!=Titles::key(title)){
         append(out,Titles::convert(name)+suffix);break;
     }
@@ -219,7 +240,8 @@ bool Query::exactRelease(const QVariantMap &row,const QSet<QString> &wanted)cons
     if(!episodic&&row.value("explicitSeries").toBool()&&!Titles::animated(title)&&!english().isEmpty())return false;
     auto names=row.value("names").toStringList();
     names<<row.value("primary").toString();
-    return std::any_of(names.cbegin(),names.cend(),[&](const auto &s){return wanted.contains(Titles::key(s));});
+    const bool half=english().contains(u'½');
+    return std::any_of(names.cbegin(),names.cend(),[&](const auto &s){return wanted.contains(Titles::key(half?sequelName(s):s));});
 }
 
 QVariantList rank(const Query &q,const QVariantList &entries,const QVariantList &references){
@@ -236,12 +258,14 @@ QVariantList rank(const Query &q,const QVariantList &entries,const QVariantList 
     auto phrase=[](QString name){return name.normalized(QString::NormalizationForm_KC).toCaseFolded().replace(words," ").trimmed();};
     QSet<QString> phrases;
     for(const auto &name:q.aliases)if(latin(name))phrases.insert(" "+phrase(name)+" ");
+    const bool half=q.english().contains(u'½');
     QVariantList scoped;
     for(const auto &v:entries){
         auto row=v.toMap();
         const auto year=row["year"].toString();
         auto names=row["alternates"].toStringList();
         names.prepend(row["title"].toString());
+        if(half)for(auto &name:names)name=sequelName(name);
         // A local release title may end in "(Original Title" when
         // the parser cut at the following year inside parentheses.
         const auto secondary=row["title"].toString().section('(',-1).trimmed();
@@ -276,7 +300,7 @@ QVariantList rank(const Query &q,const QVariantList &entries,const QVariantList 
             }
         }
         for(const auto &name:std::as_const(names)){
-            const auto key=Titles::key(name);
+            const auto key=Titles::key(half?sequelName(name):name);
             if(wanted.contains(key)){score=1000;break;}
             for(const auto &token:wanted){
                 if(token.size()<2||!han(token))continue;

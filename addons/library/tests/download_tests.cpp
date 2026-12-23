@@ -737,6 +737,10 @@ static int filmSeriesTest(Library &desk,QQuickWindow *win,QQuickItem *library,co
         const auto p=shortNames.filePath(filename);
         return writeFile(p,filename.toUtf8())?oneMovie(p):QVariantMap();
     };
+    CHECK(inspectName("[Sub] Virgin Punk - Clockwork Girl [1080p].mkv")["title"]=="Virgin Punk - Clockwork Girl");
+    CHECK(inspectName("[VCB] BanG Dream! Ave Mujica prima aurora [1080p].mkv")["title"]=="BanG Dream! Ave Mujica prima aurora");
+    CHECK(inspectName("[Sub] Suzume (2022).mkv")["title"]=="Suzume");
+    CHECK(inspectName("[Sub][Suzume][1080p].mkv")["title"]=="Suzume");
     auto sequel=inspectName("The.Naked.Gun.33.mkv");
     CHECK(sequel["year"]=="1994"&&sequel["ep"].toString().isEmpty()&&sequel["numberedFilm"].toBool());
     CHECK(inspectName("The Naked Gun 2.mp4")["year"]=="1991");
@@ -933,6 +937,26 @@ static int inventoryTest(){
     auto progress=std::make_shared<std::atomic_int>(0);
     auto initial=scanProgress(db,{root},stop,{},{},{},progress);
     CHECK(initial.error.isEmpty()&&initial.rows.size()==2&&progress->load()==2);
+    CHECK(initial.nonVideoRoots.isEmpty());
+    const auto docs=dir.filePath("text");
+    CHECK(QDir().mkpath(docs)&&writeFile(docs+"/info.txt","example"));
+    const auto textDb=dir.filePath("text.db");
+    CHECK(indexMovies(textDb,{docs},stop).nonVideoRoots.contains(docs));
+    CHECK(writeFile(docs+"/.cinesync-incomplete","pending"));
+    CHECK(indexMovies(textDb,{docs},stop).nonVideoRoots.isEmpty());
+    QJSEngine js;
+    QFile script(":/Series.js");CHECK(script.open(QIODevice::ReadOnly));
+    const auto mixed=js.evaluate(QString::fromUtf8(script.readAll())+R"JS(
+        ;(function(){
+            var local={groupId:"m/film",ident:7,_revision:1,title:"Local",filename:"Local.mkv"},
+                web={groupId:"web/2",ident:-2,web:true,title:"Online",filename:"",displayTitle:"Online"},
+                cache=new Map(),rows=[local,web],first=refresh(rows,[],cache);
+            web.displayTitle="Updated";
+            var second=refresh(rows,[],cache);
+            return first.length===2&&second.length===2&&first[0]===second[0]&&second[1].title==="Updated";
+        })()
+    )JS");
+    CHECK(!mixed.isError()&&mixed.toBool());
     CHECK(QFile::remove(second));
     auto next=indexMovies(db,{root},stop);
     CHECK(next.rows.size()==1&&next.reused==1);

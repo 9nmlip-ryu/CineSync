@@ -684,7 +684,7 @@ void Library::readJob(int id) {
             QTimer::singleShot(0,p,[this,id,data,p]{chooseFiles(id,data,p);});
         } else if(m["spaceBlocked"].toBool())p->setProperty("spaceBlocked",true);
         else if (m.contains("error")) j["state"]="错误 · "+m["error"].toString();
-        else if(m["verified"].toBool()){j["complete"]=true;j["verify"]=false;completeDownload(id);saveJob(id);applyLimits();}
+        else if(m["verified"].toBool()){j.remove("pendingRecheck");j["complete"]=true;j["verify"]=false;completeDownload(id);saveJob(id);applyLimits();}
         else if (m.contains("stopped")){
             p->setProperty("checkpoint",m["stopped"].toBool());
             j["complete"]=m["complete"].toBool();
@@ -853,8 +853,14 @@ void Library::launchJob(int id){
     if (!j["owner"].toString().isEmpty()&&download::readFile(path+"/.cinesync-owner",128)!=j["owner"].toString().toUtf8()){
         j["state"]="下载目录已更换，请核对原保存位置";emit downloadsChanged();return;
     }
+    // An interrupted read-only check can be retried, but never authorizes
+    // writing missing pieces or claiming that they were already verified.
+    const bool wasComplete=(j["complete"].toBool()||j.value("pendingRecheck").toBool())
+        &&!j["sourceMissing"].toBool()&&!j["selected"].toArray().isEmpty()&&!j["manualFiles"].toBool();
+    const bool shortOnSpace=j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger());
+    const bool checkOnly=wasComplete&&(shortOnSpace||j.value("pendingRecheck").toBool());
     if (!QFileInfo(path).isDir() || QFileInfo(path).canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0 ||
-        !QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append)) {
+        (!checkOnly&&!QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append))) {
         j["state"]="目录不可用";
         emit downloadsChanged();
         return;
@@ -863,8 +869,8 @@ void Library::launchJob(int id){
     j["mapping"]=0;
     for(const auto key:{"metadataWait","retries","peers","seeds","trackers","idleSeconds","routes","candidates","trackerReplies","trackerErrors","metadataErrors"})
         j[key]=0;
-    const bool wasComplete=j["complete"].toBool()&&!j["sourceMissing"].toBool()
-        &&!j["selected"].toArray().isEmpty()&&!j["manualFiles"].toBool();
+    if(checkOnly)j["pendingRecheck"]=true;
+    else j.remove("pendingRecheck");
     j["complete"]=false;
     saveJob(id);
     auto p=new QProcess(this);
@@ -900,7 +906,16 @@ void Library::launchJob(int id){
         }
         if(p->property("unresponsive").toBool()||(code&&!p->property("stopping").toBool())||(draining&&code))
             transferAlerts.insert(id);
-        if(p->property("spaceBlocked").toBool())j["state"]="已暂停 · 请检查磁盘空间和预留容量";
+        if(j["complete"].toBool())j.remove("pendingRecheck");
+        if(p->property("spaceBlocked").toBool()){
+            j["state"]="已暂停 · 请检查磁盘空间和预留容量";
+            if(j.take("pendingRecheck").toBool()){
+                // Only a negative check result should hide a previously complete title.
+                if(!QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append)){
+                    transferAlerts.insert(id);j["state"]="无法写入未完成标记";
+                }
+            }
+        }
         else if(j["manualFiles"].toBool()&&!j.contains("selected"))j["state"]="已暂停 · 继续时请选择下载文件";
         else if(p->property("unresponsive").toBool())j["state"]="下载进程未响应，已暂停，可重试";
         else if(code&&p->property("stopping").toBool())j["state"]="已停止 · 继续时将校验进度";
@@ -920,15 +935,14 @@ void Library::launchJob(int id){
     connect(p,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError err){
         if (err==QProcess::FailedToStart) finish(1);
     });
-    const bool shortOnSpace=j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger());
-    if(shortOnSpace&&!wasComplete){
+    if(shortOnSpace&&!checkOnly){
         p->setProperty("spaceBlocked",true);
         p->setProperty("stopping",true);
         finish(0);return;
     }
     auto config=j;
     // Force a real check while forbidding writes of missing pieces.
-    if(shortOnSpace){config["checkOnly"]=true;config["verify"]=true;}
+    if(checkOnly){config["checkOnly"]=true;config["verify"]=true;}
     // Older queues may have serialized missing optional fields as JSON null.
     // Let the worker use its own defaults for these fields on resume.
     for(const auto &key:config.keys())if(config.value(key).isNull())config.remove(key);
@@ -1015,7 +1029,7 @@ void Library::jobMenu(int id) {
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
             if(quitting||!tasks.contains(id)||workers.contains(id)||removals.contains(id))return;
         }
-        if(!tasks[id]["complete"].toBool()&&installed("organize")&&prefs.value("sort/auto",true).toBool()
+        if(!tasks[id]["complete"].toBool()&&!tasks[id].value("pendingRecheck").toBool()&&installed("organize")&&prefs.value("sort/auto",true).toBool()
            &&tasks[id]["target"].toString().isEmpty()&&requireMediaRoot().isEmpty())return;
         auto &j=tasks[id];
         j["seed"]=!missing && item==resume && (j["complete"].toBool() || j["seed"].toBool());
