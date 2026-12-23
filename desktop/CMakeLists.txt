@@ -18,7 +18,7 @@ add_custom_target(refresh-icons COMMAND CineSyncIcons "${CMAKE_CURRENT_SOURCE_DI
 add_library(synchronization STATIC chat_image.cpp cloud.cpp room_tools.cpp alignment.cpp routes.cpp room.cpp diagnostics.cpp room_host.cpp room.h timeline.cpp mumble_sync.cpp mumble_sync.h mumble_room.cpp mumble_wire.h ../core/media.cpp)
 target_link_libraries(synchronization PUBLIC Qt6::WebSockets Qt6::Network Qt6::Gui Qt6::Concurrent)
 target_compile_definitions(synchronization PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-add_library(cinesyncObjects OBJECT frozenframe.h main.cpp desktop.h audio.cpp voice_quality.cpp voice_quality.h schedule.cpp legacy.cpp apm.cpp voice.cpp voice_features.cpp voice_detail.cpp voice_access.cpp voice.h modules.cpp)
+add_library(cinesyncObjects OBJECT frozenframe.h dotglobe.cpp dotglobe.h main.cpp desktop.h audio.cpp voice_quality.cpp voice_quality.h schedule.cpp legacy.cpp apm.cpp voice.cpp voice_features.cpp voice_detail.cpp voice_access.cpp voice.h modules.cpp)
 if(APPLE)
   include(mac/platform.cmake)
 else()

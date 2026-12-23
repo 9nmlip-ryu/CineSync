@@ -1,6 +1,7 @@
 #include "platform_paths.h"
 #include "desktop.h"
 #include "frozenframe.h"
+#include "dotglobe.h"
 #include "fx/layer.h"
 #include "vault.h"
 #include <QApplication>
@@ -36,8 +37,9 @@ Desktop::Desktop(const QString &base):
     if(prefs.value("chat/retention").toInt()>0)QTimer::singleShot(0,this,expiry);
     connect(qApp,&QCoreApplication::aboutToQuit,this,&Desktop::finishDeletes);
     static const int animationType=qmlRegisterType<FrozenFrame>("CineSync.Frames",1,0,"FrozenFrame");
+    static const int globeType=qmlRegisterType<DotGlobe>("CineSync.Frames",1,0,"DotGlobe");
     static const int effectType=qmlRegisterType<FxLayer>("CineSync.Frames",1,0,"FxLayer");
-    Q_UNUSED(animationType);Q_UNUSED(effectType);
+    Q_UNUSED(animationType);Q_UNUSED(globeType);Q_UNUSED(effectType);
     // Capture the previous release hint before refreshing the bundled extension.
     QSettings registry(base+"/addon-host.ini",QSettings::IniFormat);
     if(!registry.contains("profile/origin")){
