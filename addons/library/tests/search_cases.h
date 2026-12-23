@@ -64,6 +64,7 @@ class SearchFixtureNetwork final: public QNetworkAccessManager {
 public:
     QList<QUrl> requests;
     int lookupDelay=0;
+    int obsoleteReplies=0;
     QNetworkReply *createRequest(Operation,const QNetworkRequest &request,QIODevice *)override{
         const auto url=request.url();requests<<url;
         QByteArray data=R"(<rss><channel/></rss>)";
@@ -71,6 +72,12 @@ public:
             data=R"({"search":[{"id":"Q100","label":"Example Movie","description":"2020 film","match":{"language":"zh","text":"测试影片"}}]})";
         else if(url.host()=="therarbg.com"||url.host()=="rss.knaben.org")
             data=R"(<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>Example.Movie.2020.1080p</title><torznab:attr name="seeders" value="17"/><torznab:attr name="infohash" value="0011223344556677889900112233445566778899"/></item></channel></rss>)";
+        if(url.toEncoded().toLower().contains("obsolete")&&data.contains("Example.Movie")){
+            ++obsoleteReplies;
+            data.replace("Example.Movie.2020","Obsolete.Movie.2019");
+            data.replace("00112233","aabbccdd");
+            return new SearchFixtureReply(request,data,this,30);
+        }
         return new SearchFixtureReply(request,data,this,url.host()=="www.wikidata.org"?lookupDelay:0);
     }
 };
@@ -81,19 +88,23 @@ static int searchTransportTest(int delay=0){
     network->lookupDelay=delay;
     Library service(dir.path(),dir.filePath("no-worker"),nullptr,std::move(fake));
     QSignalSpy ready(&service,&Library::resultsReady);
-    service.request("lookup","不再需要的影片",0);
+    service.request("lookup","Obsolete Movie 2019",0);
+    CHECK(network->obsoleteReplies>0);
     service.request("lookup","测试影片 2020",0);
     CHECK(QTest::qWaitFor([&]{return !ready.isEmpty()&&!ready.last()[2].toBool();},2000));
+    // Watch for late emissions beyond two refresh intervals.
+    QTest::qWait(300);
     // Slow providers can cross the 140 ms progress timer. There must be
     // exactly one final result and no publication from the cancelled lookup.
     int finals=0;
     for(const auto &batch:ready){
         if(!batch[2].toBool())++finals;
-        CHECK(!batch[1].toString().contains("不再需要的影片"));
+        for(const auto &row:batch[0].toList())
+            CHECK(row.toMap().value("title").toString().startsWith("Example.Movie.2020"));
         CHECK(batch[0].toList().size()<=1);
     }
     qInfo()<<"Search snapshots"<<ready.size()<<"final"<<finals<<"lookup delay"<<delay;
-    CHECK(finals==1&&ready.last()[0].toList().size()==1);
+    CHECK(finals==1&&!ready.last()[2].toBool()&&ready.last()[0].toList().size()==1);
     auto hit=ready.last()[0].toList()[0].toMap();
     CHECK(hit["seeds"].toInt()==17&&hit["provider"].toString().contains("Knaben")&&hit["provider"].toString().contains("RarBg"));
     QSet<QString> hosts;

@@ -125,7 +125,7 @@ Desktop::Desktop(const QString &base):
         if(row.contains("_roomTicket")){
             const auto stamp=row.take("_roomTicket").toULongLong();
             if(!room.online()||stamp!=room.mediaGeneration()){
-                notify("影厅已变化，请重新选择视频");return;
+                notify("影厅或片源已变化，请重新选择视频");return;
             }
         }
         if(row.contains("_homeTicket")){

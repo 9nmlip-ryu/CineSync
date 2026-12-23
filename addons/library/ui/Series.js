@@ -69,8 +69,11 @@ function parse(filename,parent,ancestor,title,ep,filmYear) {
     }
     if (!show && name.indexOf("][")>0 && (work.indexOf("][")>=0 || work.indexOf("[")===0))
         work=clean(name)||work
-    else if(!show && /^\[[^\]]+\]\s+[^\[]/.test(work))
-        work=clean(work)||work
+    else if(!show && /^\[[^\]]+\]\s+[^\[]/.test(work)){
+        var stripped=clean(work)
+        // The bracketed part of "[Rec] 2" belongs to the title.
+        if(stripped && !/^\d+$/.test(stripped))work=stripped
+    }
     return {title:work||name,numberedFilm:numbered,show:show,season:season,number:n,kind:kind,
             ep:show?"S"+pad(season)+"E"+pad(n):""}
 }

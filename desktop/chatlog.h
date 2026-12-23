@@ -33,7 +33,12 @@ inline QString clean(QString s){
     static const QRegularExpression token(QStringLiteral(
         R"rx((?:cinesync|mumble|https?|wss?|tcp)://[^\s<>，。！？；"“”]+|)rx"
         R"rx((?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\)(?:(?:(?<=["“「『][A-Za-z]:[\\/])|(?<=["“「『]\\\\))[^\r\n"”」』]+(?=["”」』])|)rx"
-        R"rx((?:[^\r\n"”」』，。！？；]|[，。！？；](?=[^\r\n"”」』，。！？；:]*[\\/]))*?(?:\.[A-Za-z][A-Za-z0-9]{0,10}(?=\s|[,;!?)）]|$)(?![^\r\n，。！？；"”:]*[\\/])|(?=\s+(?:https?|mumble|cinesync)://|[\r\n"”」』]|[，。！？；](?![^\r\n"”」』，。！？；:]*[\\/])|$))))rx"),
+        // A file extension ends before sentence punctuation, even if the
+        // following comment contains a rating (8/10) or a name (AC/DC).
+        R"rx([^\r\n"”」』]*?(?:\.[A-Za-z][A-Za-z0-9]{0,10}(?=\s|[,;!?)），。！？；]|$)(?![^\r\n，。！？；"”:]*[\\/])|)rx"
+        // Inside an unquoted name, keep punctuation only when a Windows
+        // separator or a filename extension follows in the same path.
+        R"rx((?=\s+(?:https?|mumble|cinesync)://|[\r\n"”」』]|[，。！？；](?![^\r\n"”」』:]*?(?:\\|\.[A-Za-z][A-Za-z0-9]{0,10}(?=\s|[,;!?)），。！？；]|$)))|$))))rx"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression link(R"(^https?://)",QRegularExpression::CaseInsensitiveOption);
     QString result;qsizetype from=0;

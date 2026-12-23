@@ -6,6 +6,9 @@
 #include "download_source.h"
 #include "../transfer/discovery.h"
 #include "platform_paths.h"
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include <QJsonArray>
 #include <QMessageBox>
 #include <QAbstractButton>
@@ -741,6 +744,8 @@ static int filmSeriesTest(Library &desk,QQuickWindow *win,QQuickItem *library,co
     CHECK(inspectName("[VCB] BanG Dream! Ave Mujica prima aurora [1080p].mkv")["title"]=="BanG Dream! Ave Mujica prima aurora");
     CHECK(inspectName("[Sub] Suzume (2022).mkv")["title"]=="Suzume");
     CHECK(inspectName("[Sub][Suzume][1080p].mkv")["title"]=="Suzume");
+    CHECK(inspectName("[Rec] 2 (2009) [1080p].mkv")["title"]=="[Rec] 2");
+    CHECK(inspectName("[Rec] 3 (2012) [1080p].mkv")["title"]=="[Rec] 3");
     auto sequel=inspectName("The.Naked.Gun.33.mkv");
     CHECK(sequel["year"]=="1994"&&sequel["ep"].toString().isEmpty()&&sequel["numberedFilm"].toBool());
     CHECK(inspectName("The Naked Gun 2.mp4")["year"]=="1991");
@@ -814,6 +819,37 @@ static int titleMetadataTest(){
     return 0;
 }
 
+// Keeping files after interrupting a recheck must survive a fresh load.
+// A never-completed or explicitly incomplete download is not a movie.
+static int retainedRecheckTest(){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=home.filePath("library");
+    for(int id:{61,62,63}){
+        const auto cfg=home.filePath("tasks/"+QString::number(id));
+        const auto dir=root+"/.CineSync-Downloads/"+QString::number(id);
+        CHECK(QDir().mkpath(dir)&&QDir().mkpath(cfg));
+        CHECK(writeFile(dir+"/.cinesync-skip","[]"));
+        CHECK(writeFile(dir+"/Film"+QString::number(id)+".mkv","sample"));
+        if(id==63)CHECK(writeFile(dir+"/.cinesync-incomplete","1"));
+        QJsonObject job{{"id",id},{"path",dir},{"staged",true},{"offline",true},
+                        {"complete",false},{"pendingRecheck",id!=62}};
+        CHECK(writeFile(cfg+"/removed.json",QJsonDocument(job).toJson()));
+    }
+#ifdef Q_OS_WIN
+    // Match transfer.cpp: an ordinary scan of the parent must not pick up
+    // the control files independently of the retained download records.
+    const auto cache=(root+"/.CineSync-Downloads").toStdWString();
+    CHECK(SetFileAttributesW(cache.c_str(),FILE_ATTRIBUTE_HIDDEN));
+#endif
+    QSettings prefs(home.filePath("native.ini"),QSettings::IniFormat);
+    prefs.setValue("roots",QStringList{root});prefs.sync();
+    Library desk(home.path(),home.filePath("no-worker"));
+    QSignalSpy scans(&desk,&Library::scanned);
+    desk.action("scan");CHECK(scans.wait(8000));
+    CHECK(desk.jobs().isEmpty()&&desk.movies().size()==1);
+    CHECK(desk.movies().first().toMap()["path"]==root+"/.CineSync-Downloads/61/Film61.mkv");
+    return 0;
+}
 static int residualCacheTest(bool recycle=false){
     QTemporaryDir home;CHECK(home.isValid());
     const auto root=home.filePath("影视"),cache=root+"/.CineSync-Downloads",dir=cache+"/模拟任务";
@@ -997,7 +1033,10 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--tracking"))return trackingCases();
     if(app.arguments().contains("--diary"))return diaryCases();
     if(app.arguments().contains("--metadata"))return titleMetadataTest();
-    if(app.arguments().contains("--residual"))return residualCacheTest();
+    if(app.arguments().contains("--residual")){
+        CHECK(retainedRecheckTest()==0);
+        return residualCacheTest();
+    }
     if(app.arguments().contains("--migration"))return migrationTest();
     if(app.arguments().contains("--duplicates"))return duplicateTest();
     if(argc==3&&app.arguments().at(1)=="--magnet")return magnetLoopback(app.arguments().last());

@@ -276,6 +276,11 @@ private:
     std::shared_ptr<std::atomic_bool> stop=std::make_shared<std::atomic_bool>(false);
     bool refresh=false, quitting=false;
     QMap<int,QJsonObject> tasks,retainedDownloads;
+    // Previously verified files stay visible during a read-only recheck.
+    // This never grants permission to file, delete or seed them.
+    static bool visibleStaged(const QJsonObject &job){
+        return job["staged"].toBool()&&(job["complete"].toBool()||job["pendingRecheck"].toBool());
+    }
     void includeDownloadRoots(QStringList &roots) const;
     void markDownloadSources();
     void localVideoDeleted(const QString &path);

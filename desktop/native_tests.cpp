@@ -48,6 +48,12 @@ struct ChatChecks {
         ENSURE(ChatLog::clean(R"(D:\电影，合集\私密.mkv)")=="[链接或路径已隐藏]");
         ENSURE(ChatLog::clean(R"(D:\电影\片.mkv，今晚看)")=="[链接或路径已隐藏]，今晚看");
         ENSURE(ChatLog::clean(R"(D:\电影，合集\片.mkv，今晚看)")=="[链接或路径已隐藏]，今晚看");
+        ENSURE(ChatLog::clean(R"(D:\电影\你好，李焕英.mkv)")=="[链接或路径已隐藏]");
+        ENSURE(ChatLog::clean(R"(D:\电影，合集，私密\片.mkv)")=="[链接或路径已隐藏]");
+        ENSURE(ChatLog::clean(R"(D:\电影\片.mkv，8/10 晚上看)")=="[链接或路径已隐藏]，8/10 晚上看");
+        ENSURE(ChatLog::clean(R"(D:\电影\片.mkv，明天 AC/DC 演唱会)")=="[链接或路径已隐藏]，明天 AC/DC 演唱会");
+        ENSURE(ChatLog::clean(R"(\\server\电影，合集，私密\你好，李焕英.mkv。8/10)")=="[链接或路径已隐藏]。8/10");
+        ENSURE(ChatLog::clean(R"(D:/电影，合集/片名.mkv；见 https://example.org/ok)")=="[链接或路径已隐藏]；见 https://example.org/ok");
         ENSURE(ChatLog::clean(R"(“D:\片，名\我的电影.mkv”，没问题。)")=="“[链接或路径已隐藏]”，没问题。");
         ENSURE(ChatLog::clean("D:/a b.mp4 见 https://example.org/ok")=="[链接或路径已隐藏] 见 https://example.org/ok");
         ENSURE(ChatLog::clean("文件 movie.1.mkv 下一集")=="文件 movie.1.mkv 下一集");

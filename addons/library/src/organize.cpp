@@ -519,6 +519,16 @@ void Library::automaticFiling(const QStringList &nonVideoRoots,bool unchanged){
     auto watch=prefs.value("sort/watch").toString();
     auto since=prefs.value("sort/since").toLongLong();
     QSet<QString> now,seen,pending;
+    // A watched folder can also contain a pending download. Guard both
+    // filing paths, including a retained file whose check was interrupted.
+    QStringList checking;
+    for(const auto *group:{&tasks,&retainedDownloads})for(const auto &job:std::as_const(*group)){
+        const auto path=job["path"].toString();
+        if(job["pendingRecheck"].toBool()||(!job["complete"].toBool()&&pendingRoots.contains(path))){
+            checking.append(path);
+            pending.insert(path);
+        }
+    }
     QList<Filing> plans;
     auto available=[&](const QVariantMap &r,const QString &requested){
         const auto folder=destination(prefs,r,requested);
@@ -571,6 +581,7 @@ void Library::automaticFiling(const QStringList &nonVideoRoots,bool unchanged){
             continue;
         }
         if(!automation)continue;
+        if(std::any_of(checking.cbegin(),checking.cend(),[&](const auto &dir){return inside(file,dir);}))continue;
         for(const auto &path:std::as_const(pendingRoots))if(inside(file,path)&&!filingAttempts.contains(file)){
             for(const auto &job:std::as_const(tasks))if(!removals.contains(job["id"].toInt())&&job["path"]==path&&(!job["target"].toString().isEmpty()||prefs.value("sort/auto",true).toBool())){
                 if(!available(r,job["target"].toString()))continue;

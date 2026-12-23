@@ -61,7 +61,7 @@ void Library::loadJobs() {
         auto job=QJsonDocument::fromJson(fp.readAll()).object();
         if (job["id"].toInt()!=id || !QDir::isAbsolutePath(job["path"].toString())) continue;
         if(removed){
-            if(job["complete"].toBool()&&job["staged"].toBool())retainedDownloads.insert(id,job);
+            if(visibleStaged(job))retainedDownloads.insert(id,job);
             continue;
         }
         if(job["complete"].toBool()&&!job["completedAt"].toInteger()){
@@ -857,7 +857,9 @@ void Library::launchJob(int id){
     // writing missing pieces or claiming that they were already verified.
     const bool wasComplete=(j["complete"].toBool()||j.value("pendingRecheck").toBool())
         &&!j["sourceMissing"].toBool()&&!j["selected"].toArray().isEmpty()&&!j["manualFiles"].toBool();
-    const bool shortOnSpace=j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger());
+    // During verification received can drop to zero. A completed job must
+    // be resumable even when a second full copy would not fit on disk.
+    const bool shortOnSpace=j.contains("selected")&&!hasDownloadSpace(id,j["size"].toInteger(),!wasComplete);
     const bool checkOnly=wasComplete&&(shortOnSpace||j.value("pendingRecheck").toBool());
     if (!QFileInfo(path).isDir() || QFileInfo(path).canonicalFilePath().compare(path,Qt::CaseInsensitive)!=0 ||
         (!checkOnly&&!QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append))) {
@@ -910,6 +912,11 @@ void Library::launchJob(int id){
         if(p->property("spaceBlocked").toBool()){
             j["state"]="已暂停 · 请检查磁盘空间和预留容量";
             if(j.take("pendingRecheck").toBool()){
+                // The worker refused to fetch missing pieces. Do not reuse
+                // pre-check byte counts when deciding if a retry can fit.
+                j["received"]=0;
+                if(hasDownloadSpace(id,j["size"].toInteger(),false))
+                    j["state"]="已暂停 · 文件不完整，继续时将下载缺失部分";
                 // Only a negative check result should hide a previously complete title.
                 if(!QFile(path+"/.cinesync-incomplete").open(QIODevice::WriteOnly|QIODevice::Append)){
                     transferAlerts.insert(id);j["state"]="无法写入未完成标记";

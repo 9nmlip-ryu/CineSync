@@ -249,8 +249,8 @@ void Library::includeDownloadRoots(QStringList &roots)const{
     }
     for(const auto &job:tasks){
         const auto path=job["path"].toString();
-        if(!removals.contains(job["id"].toInt())&&job["staged"].toBool()&&
-           (job["complete"].toBool()||job["pendingRecheck"].toBool())&&!roots.contains(path,Qt::CaseInsensitive))roots.append(path);
+        if(!removals.contains(job["id"].toInt())&&visibleStaged(job)&&
+           !roots.contains(path,Qt::CaseInsensitive))roots.append(path);
     }
 }
 
@@ -322,7 +322,7 @@ void Library::retired(int id,QString error){
     pendingRoots.removeAll(path);prefs.setValue("sort/pending",pendingRoots);
     transferAlerts.remove(id);
     const auto removed=tasks.take(id);
-    if(!clean&&removed["complete"].toBool()&&removed["staged"].toBool())retainedDownloads.insert(id,removed);
+    if(!clean&&visibleStaged(removed))retainedDownloads.insert(id,removed);
     if(clean){
         auto roots=prefs.value("roots").toStringList();
         if(roots.removeAll(path))prefs.setValue("roots",roots);
@@ -334,7 +334,7 @@ void Library::retired(int id,QString error){
         QDir().rmdir(cfg); // succeeds only if empty
     }
     if(!quitting){
-        if(clean||removed["complete"].toBool())scan();
+        if(clean||removed["complete"].toBool()||removed["pendingRecheck"].toBool())scan();
         emit downloadsChanged();
         emit toast(clean?"已移除任务并清理下载目录":"已移除任务，文件已保留",true);
     }
