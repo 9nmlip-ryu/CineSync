@@ -397,13 +397,19 @@ Rectangle {
         Item {
             readonly property real share:bar.shell.ownSound??1
             readonly property real full:2*Theme.controlLarge+tools.spacing
-            width:parent.width;height:(full+tools.spacing)*share-tools.spacing;visible:bar.shell.hasVoice&&share>0;opacity:share;clip:share<1
+            width:parent.width;height:Math.max(0,(full+tools.spacing)*share-tools.spacing)
+            visible:bar.shell.hasVoice&&height>0;opacity:share;clip:share<1
             component Gain:GainButton {
                 shell:bar.shell;anchors.horizontalCenter:parent.horizontalCenter
                 implicitWidth:Theme.controlLarge;implicitHeight:Theme.controlLarge;size:20
             }
-            Gain {objectName:"gainInput";input:true}
-            Gain {objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
+            // Reveal the pair together. Each button keeps its own press animation.
+            Item {
+                width:parent.width;height:parent.full
+                transformOrigin:Item.Top;scale:parent.height/height
+                Gain {objectName:"gainInput";input:true}
+                Gain {objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
+            }
         }
         Btn {
             objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760

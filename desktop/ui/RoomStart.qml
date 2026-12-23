@@ -266,9 +266,11 @@ ColumnLayout {
         view.contentY=Math.max(0,Math.min(view.contentHeight-view.height,pick.temporary?top-6:end-view.height+2,Math.max(view.contentY,end-view.height+2)))
     }
     component Label:Txt {Layout.preferredWidth:60;visible:!dialog.flat;color:Theme.dim}
-    // One control for the way to connect. In a flat form it stands beside the server.
+    // On short, narrow cards use the spare space in the heading for the method.
+    // Keep the existing control (and its selection) as the sheet changes size.
+    readonly property bool methodInHeader:flat&&viaServer&&createBox.width<276
     RowLayout {
-        parent:dialog.flat&&dialog.viaServer?pick.first:methodSlot
+        parent:dialog.methodInHeader?headingSlot:dialog.flat&&dialog.viaServer?pick.first:methodSlot
         Layout.fillWidth:true;Layout.minimumWidth:0;spacing:8
         Label {text:"连接方式"}
         Combo {
@@ -337,12 +339,18 @@ ColumnLayout {
         visible:dialog.inlineView;Layout.fillWidth:true;spacing:11
         Layout.preferredHeight:dialog.snug?28:38;Layout.bottomMargin:dialog.snug?0:2
         Rectangle {
+            visible:!header.hosting||!dialog.methodInHeader||createBox.width>=208
             implicitWidth:dialog.snug?26:30;implicitHeight:implicitWidth;radius:9;color:Theme.selected
             Icon {anchors.centerIn:parent;name:header.hosting?"film":"route";size:16;tint:Theme.accent}
         }
         ColumnLayout {
             Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
-            Txt {text:header.hosting?"创建房间":"加入房间";Layout.fillWidth:true;font.pixelSize:16;font.bold:true}
+            Txt {
+                objectName:header.hosting?"createRoomHeading":""
+                text:header.hosting?"创建房间":"加入房间";Layout.fillWidth:true
+                font.pixelSize:header.hosting&&dialog.methodInHeader&&createBox.width<168?15:16
+                font.bold:true
+            }
             Txt {visible:!dialog.snug;text:header.hint;Layout.fillWidth:true;font.pixelSize:13;color:Theme.dim}
         }
         Btn {
@@ -412,7 +420,15 @@ ColumnLayout {
                 columnSpacing:8;rowSpacing:dialog.rowGap
                 // Flat: 昵称 takes 42 % beside the method.
                 readonly property real part:Math.floor((width-8)*.42)
-                Header {hosting:true;hint:dialog.viaServer?"频道里有人在看时，直接加入":"自己开一间，再邀请朋友";Layout.row:0;Layout.columnSpan:2}
+                RowLayout {
+                    visible:dialog.inlineView;Layout.row:0;Layout.columnSpan:2;Layout.fillWidth:true
+                    spacing:createBox.width<168?4:8
+                    Header {hosting:true;hint:dialog.viaServer?"频道里有人在看时，直接加入":"自己开一间，再邀请朋友";Layout.minimumWidth:0}
+                    ColumnLayout {
+                        id:headingSlot;visible:dialog.methodInHeader
+                        Layout.preferredWidth:90;Layout.maximumWidth:90;Layout.minimumWidth:90
+                    }
+                }
                 // The way to connect stays in the first line whatever is chosen.
                 ColumnLayout {
                     id:methodSlot;visible:!(dialog.flat&&dialog.viaServer);Layout.fillWidth:true;Layout.minimumWidth:0

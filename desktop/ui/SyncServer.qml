@@ -109,12 +109,20 @@ GridLayout {
     readonly property alias first:firstCell
     // It keeps room for its one word.
     ColumnLayout {
-        id:firstCell;visible:pick.flat
+        id:firstCell;visible:pick.flat&&!pick.form.methodInHeader
         readonly property real part:Math.max(90,Math.floor((pick.width-pick.columnSpacing)/2))
         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:part;Layout.maximumWidth:part
     }
     component Label:Txt {Layout.preferredWidth:60;visible:!pick.flat;color:Theme.dim}
-    component Line:RowLayout {spacing:8;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.columnSpan:pick.flat?1:2}
+    component ServerTip:ToolTip {
+        id:tip
+        delay:500;padding:9;margins:6
+        x:parent.width-width
+        width:Math.min(296,Math.ceil(label.implicitWidth)+2*padding)
+        contentItem:Txt {id:label;text:tip.text;wrapMode:Text.Wrap;elide:Text.ElideNone}
+        background:Rectangle {color:Theme.card;border.color:Theme.edge;radius:8}
+    }
+    component Line:RowLayout {spacing:8;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.columnSpan:pick.flat&&!pick.form.methodInHeader?1:2}
 
     Line {
         Label {text:"服务器"}
@@ -129,6 +137,10 @@ GridLayout {
             onModelChanged:currentIndex=here
             Component.onCompleted:currentIndex=here
             displayText:pick.current?.title||"临时连接";tight:width<100
+            ServerTip {
+                visible:server.visible&&(server.hovered||server.visualFocus)&&!server.popup.visible&&server.contentItem.truncated
+                text:server.displayText
+            }
             onActivated:index=>{const e=entries[index];currentIndex=here;pick.choose(e)}
             // The arrows open the list. They must not open a window by passing 添加服务器.
             Keys.onPressed:event=>{
@@ -142,10 +154,11 @@ GridLayout {
                 readonly property int over:modelData.line?9:0
                 width:server.width-10;height:33+over;topPadding:over;bottomPadding:0;highlighted:server.highlightedIndex===index
                 Accessible.name:modelData.text
+                ServerTip {visible:server.popup.visible&&entry.highlighted&&serverTitle.truncated;text:entry.modelData.text}
                 contentItem:Item {
-                    Txt {width:parent.width-(when.visible?when.width+10:0);height:parent.height;text:entry.modelData.text
+                    Txt {id:serverTitle;width:parent.width-(when.visible?when.width+10:0);height:parent.height;text:entry.modelData.text
                         color:entry.highlighted||entry.index===server.here?Theme.accent:Theme.ink}
-                    Txt {id:when;visible:!!text;anchors.right:parent.right;height:parent.height;text:entry.modelData.note||"";font.pixelSize:12;color:Theme.dim}
+                    Txt {id:when;visible:!!text&&parent.width>=implicitWidth+100;anchors.right:parent.right;height:parent.height;text:entry.modelData.note||"";font.pixelSize:12;color:Theme.dim}
                 }
                 background:Item {
                     Rectangle {visible:entry.over>0;x:6;y:4;width:parent.width-12;height:1;color:Theme.line}
@@ -165,7 +178,12 @@ GridLayout {
         }
         RowLayout {
             visible:pick.linked;spacing:7;Layout.fillWidth:true;Layout.preferredHeight:pick.form.fieldH;Layout.minimumWidth:0
-            Txt {objectName:"syncLinked";text:pick.info.title||pick.info.host;Layout.maximumWidth:implicitWidth;Layout.fillWidth:true;Layout.minimumWidth:0}
+            Txt {
+                id:linkedTitle;objectName:"syncLinked";text:pick.info.title||pick.info.host
+                Layout.maximumWidth:implicitWidth;Layout.fillWidth:true;Layout.minimumWidth:0
+                HoverHandler {id:linkedHover}
+                ServerTip {visible:linkedHover.hovered&&linkedTitle.truncated;text:linkedTitle.text}
+            }
             Rectangle {implicitWidth:7;implicitHeight:7;radius:4;color:Theme.green}
             Txt {visible:!pick.flat;text:"已连接";color:Theme.dim;font.pixelSize:13}
             Item {Layout.fillWidth:true;Layout.preferredWidth:1}

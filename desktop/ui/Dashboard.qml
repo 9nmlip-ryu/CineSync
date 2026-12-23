@@ -142,7 +142,18 @@ Item {
     // Between the two pages the cards keep their own frames.
     readonly property bool melting:fusing&&!deck.flying&&!simple
     Carry {id:blendCarry;goal:0;value:root.blendBase;span:640}
-    NumberAnimation {id:fuseMove;target:root;property:"blendBase"}
+    // A busy scene can deliver frames late. Keep the original path on elapsed time.
+    FrameAnimation {
+        id:fuseMove
+        property real from:0
+        property real to:0
+        property int duration:640
+        onTriggered:{
+            const t=fuseMove.elapsedTime*1000/fuseMove.duration
+            root.blendBase=t>=1?fuseMove.to:fuseMove.from+(fuseMove.to-fuseMove.from)*t
+            if(t>=1)stop()
+        }
+    }
     function ramp(a,b,n){const r=Math.max(0,Math.min(1,(n-a)/(b-a)));return r*r*(3-2*r)}
     function fuse(){
         if(!awake)return
@@ -156,10 +167,11 @@ Item {
         fuseMove.duration=Math.round(Math.max(.35,way)*(goal?640:540))
         blendCarry.pace=pace?pace-(goal-blendBase)/fuseMove.duration:0
         blendCarry.goal=goal
+        fuseMove.reset()
         fuseMove.start()
     }
     onMergedChanged:fuse()
-    onCardMotionChanged:if(!cardMotion&&fusing)fuse()
+    onCardMotionChanged:if(!cardMotion&&(fusing||fuseMove.running))fuse()
     readonly property real topH:!showVoice&&!showRoom?0:rowH+(stacked&&showVoice&&showRoom?(rowH+gap)*(1-blend):0)
     readonly property real secondY:topH+(topH>0&&count?gap:0)
     implicitHeight:secondY+lowerRows*lowerH+Math.max(0,lowerRows-1)*gap
@@ -193,7 +205,7 @@ Item {
         // The window has its own transition. The cards are simply there.
         switching=true
         readHabits()
-        if(fusing)fuse()
+        if(fusing||fuseMove.running)fuse()
         switching=false
     }
     onHabitChanged:if(awake)loadHabits()
@@ -847,7 +859,9 @@ Item {
                 visible:root.tv>0&&deck.side;opacity:late
                 onTypingChanged:root.measureV()
                 readonly property bool composing:!!voiceTalkBox.item?.composing
-                onComposingChanged:root.measureV()
+                // A commit clears composing before the editor finishes saving the draft.
+                // Without transitions, resizing here would unload the editor mid-event.
+                onComposingChanged:Qt.callLater(root.measureV)
                 Loader {
                     id:voiceTalkBox;anchors.fill:parent;active:voiceTalk.visible
                     sourceComponent:CardChat {
@@ -1654,7 +1668,7 @@ Item {
             visible:deck.side&&(m.joined?root.tj:root.tr)>0&&!m.covered;opacity:late*root.shade
             onTypingChanged:{root.measureR();root.measureJ()}
             readonly property bool composing:!!hallBox.item?.composing||!!channelBox.item?.composing
-            onComposingChanged:{root.measureR();root.measureJ()}
+            onComposingChanged:{Qt.callLater(root.measureR);Qt.callLater(root.measureJ)}
             readonly property bool aimed:m.joined&&root.aimVoice
             function turn(keep){
                 root.turnAim()

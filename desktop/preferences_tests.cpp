@@ -387,7 +387,18 @@ struct VoiceChecks {
             return a.width()>=60&&b.width()>=150&&view.adjusted(-1,-1,1,1).contains(a)&&view.adjusted(-1,-1,1,1).contains(b);
         };
         CHECK(both("wide"));
-        for(const auto size:{QSize(1000,700),QSize(900,600),QSize(820,520)}){win->resize(size);QTest::qWait(360);CHECK(both("small"));}
+        for(const auto size:{QSize(1000,700),QSize(900,600),QSize(790,520),QSize(820,520)}){
+            win->resize(size);QTest::qWait(360);CHECK(both("small"));
+            auto server=get("syncServer"),method=get("roomMethod"),picker=get("syncServers");
+            CHECK(server&&method&&picker);
+            if(picker->property("flat").toBool()&&picker->width()<276){
+                auto heading=get("createRoomHeading");
+                CHECK(heading&&heading->isVisible()&&!heading->property("truncated").toBool());
+                const auto a=method->mapRectToScene(method->boundingRect());
+                const auto b=server->mapRectToScene(server->boundingRect());
+                CHECK(a.width()>=85&&a.bottom()<=b.top()+1&&b.width()>=picker->width()-1);
+            }
+        }
         if(snapshots)CHECK(win->grabWindow().save("sync-narrow.png"));
         win->resize(1440,920);QTest::qWait(320);
         const auto profile=QVariantMap{{"id",v.profileKey("studio1.example",64738)}};
@@ -708,7 +719,18 @@ struct VoiceChecks {
             QElapsedTimer watch;watch.start();
             win->setProperty("foldedByUser",folding);
             const int moment=QList<int>{40,90,140}[i/2];
-            while(watch.elapsed()<moment)QTest::qWait(4);
+            while(watch.elapsed()<moment){
+                QTest::qWait(4);
+                // Both centres must fit the revealed part of the rail, including the lower key.
+                const auto share=win->property("ownSound").toReal();
+                if(share<.35||share>.8)continue;
+                for(auto name:{"gainInput","gainOutput"}){
+                    auto key=get(name);CHECK(key&&key->isEnabled());
+                    const auto center=key->mapToScene(key->boundingRect().center());
+                    for(auto p=key->parentItem();p;p=p->parentItem())
+                        if(p->clip())CHECK(p->boundingRect().contains(p->mapFromScene(center)));
+                }
+            }
             const bool mic=v.mic;int tried=0;
             // On a busy machine a key can slide away between press and release: try
             // again, but only for as long as the keys are still on their way.
@@ -1902,7 +1924,8 @@ Window {
     readonly property Item channelDock:dock
     readonly property Item flightLayer:layer
     property var people:[{id:1,uid:"a",name:"甲"},{id:2,uid:"b",name:"乙"}]
-    property var talk:({online:true,busy:false,title:"测试服务器",room:"大厅",channel:7,channelTarget:"",session:1,mic:true,deaf:false,members:people,channels:[{id:7,name:"大厅"}]})
+    // Match Voice::channelTarget(). An empty key disables drafts when the editor is unloaded.
+    property var talk:({online:true,busy:false,title:"测试服务器",room:"大厅",channel:7,channelTarget:"channel/1/7/1",session:1,mic:true,deaf:false,members:people,channels:[{id:7,name:"大厅"}]})
     property var room:({online:inRoom,mumble:true,canControl:true,leading:true,me:"a",leader:"a",mumbleChannel:roomChannel,members:inRoom?people:[],film:inRoom?"测试影片":"",ep:""})
     readonly property bool hasLibrary:false
     readonly property bool settingsShown:false
@@ -2045,6 +2068,8 @@ Window {
         QInputMethodEvent done;done.setCommitString("中");
         QCoreApplication::sendEvent(find("voiceMessage"),&done);
         CHECK(QTest::qWaitFor([&]{return !shown();},1500));
+        // Let the collapsed card really unload, even with animations enabled.
+        CHECK(QTest::qWaitFor([&]{return !board->findChild<QObject*>("voiceMessage");},1500));
         view->setProperty("dockHeight",1300);
         CHECK(QTest::qWaitFor([&]{return shown()==1&&find("voiceMessage")&&find("voiceMessage")->property("text")=="中";},1500));
         QTest::qWait(400);
