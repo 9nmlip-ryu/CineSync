@@ -17,16 +17,20 @@
 #endif
 
 QString workKey(const QString &name,bool show,const QString &year){
-    auto key=Titles::convert(name).toCaseFolded().remove(QRegularExpression(R"([\s._・·,，:：!！?？()（）【】\[\]'’\-—])"));
+    // Asked for every entry on each refresh: compile the pattern once.
+    static const QRegularExpression marks(R"([\s._・·,，:：!！?？()（）【】\[\]'’\-—])");
+    const auto key=Titles::convert(name).toCaseFolded().remove(marks);
     return (show?"series/":"film/")+key+(show?QString():"/"+year);
 }
 QString pathKey(const QString &path){
     return QString::fromLatin1(QCryptographicHash::hash(path.toCaseFolded().toUtf8(),QCryptographicHash::Sha256).toHex());
 }
 QString cleanName(QString name){
-    name.replace(QRegularExpression(R"([<>:"/\\|?*\x00-\x1F])"),"_");
-    name=name.trimmed().remove(QRegularExpression("[. ]+$"));
-    if(name.contains(QRegularExpression("(?i)^(CON|NUL|AUX|PRN|COM[1-9]|LPT[1-9])(\\.|$)")))return {};
+    static const QRegularExpression forbidden(R"([<>:"/\\|?*\x00-\x1F])"),ending("[. ]+$"),
+        device("(?i)^(CON|NUL|AUX|PRN|COM[1-9]|LPT[1-9])(\\.|$)");
+    name.replace(forbidden,"_");
+    name=name.trimmed().remove(ending);
+    if(name.contains(device))return {};
     return name;
 }
 QString destination(QSettings &prefs,const QVariantMap &r,const QString &task){

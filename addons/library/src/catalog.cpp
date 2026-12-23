@@ -19,6 +19,10 @@
 #include <QLocale>
 #include <QJSEngine>
 
+// Raise it when a naming rule changes: the next scan then writes the labels again
+// from the file names, without opening a video.
+static constexpr int labelVersion=12;
+
 static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &parse,QString duration){
     static const QRegularExpression year(R"((?<!\d)((?:18[89]|19\d|20[0-3])\d)(?!\d))");
     static const QRegularExpression ep(R"((?i)S(\d{1,2})[._ -]*E(\d{1,4})|第\s*(\d{1,4})\s*[集话話])");
@@ -29,13 +33,18 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     if(!ids.isEmpty()){
         row["providerIds"]=ids;row["providerId"]=ids.first();
     }
-    auto y=year.match(name);
-    const auto e=ep.match(name), q=quality.match(name);
+    // The year or quality ends the title, but not where it stands in the tags in front of it.
+    static const QRegularExpression onlyYear(R"([\[【]\s*((?:18[89]|19\d|20[0-3])\d)\s*[\]】])");
+    const auto e=ep.match(name),q=quality.match(name);
+    const auto start=qMin(qsizetype(qMax(0,parse.property("lead").call({name}).toInt())),name.size());
+    auto y=year.match(name,start);
     // Numeric film names such as 1917 and 2001 precede their release year.
-    if(y.hasMatch()&&y.capturedStart()==0)y=year.match(name,y.capturedEnd());
+    if(y.hasMatch()&&y.capturedStart()==start)y=year.match(name,y.capturedEnd());
     auto end=name.size();
-    for (const auto &m : {y,e,q}) if (m.hasMatch() && m.capturedStart()>0) end=qMin(end,m.capturedStart());
-    auto title=name.left(end).replace(QRegularExpression(R"([._]+)")," ").trimmed();
+    for(const auto &m:{y,ep.match(name,start),quality.match(name,start)})if(m.hasMatch()&&m.capturedStart()>start)end=qMin(end,m.capturedStart());
+    if(start&&!y.hasMatch())y=onlyYear.match(name.left(start));
+    static const QRegularExpression dots("[._]+");
+    auto title=name.left(end).replace(dots," ").trimmed();
     if (title.isEmpty()) title=name;
     QString episode, resolution=row["quality"].toString();
     if(resolution.isEmpty())resolution=q.captured().toUpper();
@@ -52,7 +61,7 @@ static void labelMovie(QVariantMap &row,const QFileInfo &fi,const QJSValue &pars
     for(const auto &s : {releaseYear,episode,resolution,duration})if(!s.isEmpty())sub<<s;
     row["title"]=Titles::cleanTitle(title);row["year"]=releaseYear;row["ep"]=episode;
     row["quality"]=resolution;row["badge"]=episode.isEmpty()?"电影":"电视剧";
-    row["sub"]=sub.join("  ·  ");row["labelVersion"]=11;
+    row["sub"]=sub.join("  ·  ");row["labelVersion"]=labelVersion;
 }
 
 static QVariantMap inspect(const QFileInfo &fi,const QJSValue &parse,bool quick=false) {
@@ -252,7 +261,7 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
             const auto changed=fi.metadataChangeTime().toMSecsSinceEpoch();
             if(changed&&row.value("changed").toLongLong()!=changed)row.clear();
             if(row.isEmpty())++result.inspected;else ++result.reused;
-            if (row["labelVersion"].toInt()!=11||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
+            if (row["labelVersion"].toInt()!=labelVersion||!row.contains("stamp")||(!importing&&row["captionVersion"].toInt()!=1)) {
                 if(!row.contains("quality")||(!importing&&row["captionVersion"].toInt()!=1)){
                     row=inspect(fi,parse,importing);
                     if(row.isEmpty())continue;
@@ -261,7 +270,8 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
                        after.metadataChangeTime().toMSecsSinceEpoch()!=changed||fileStamp(path)!=identity)continue;
                 }else{
                     // Refresh cached labels without reopening videos or changing media IDs.
-                    const auto time=QRegularExpression(R"((\d+:\d+:\d+)$)").match(row["sub"].toString()).captured(1);
+                    static const QRegularExpression clock(R"((\d+:\d+:\d+)$)");
+                    const auto time=clock.match(row["sub"].toString()).captured(1);
                     labelMovie(row,fi,parse,time);
                 }
                 if(id&&!previousSample.isEmpty()&&previousSample!=row["sample"].toString()){

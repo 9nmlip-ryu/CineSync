@@ -10,6 +10,9 @@
 #include <qt_windows.h>
 #endif
 #include <QJsonArray>
+#include <QJsonObject>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QMessageBox>
 #include <QAbstractButton>
 #include <QApplication>
@@ -757,6 +760,94 @@ static int filmSeriesTest(Library &desk,QQuickWindow *win,QQuickItem *library,co
     return 0;
 }
 
+// Tags, groups and site addresses around a film name go; brackets that belong to it stay.
+static int releaseNameTest(){
+    QTemporaryDir home;CHECK(home.isValid());
+    const auto root=QFileInfo(home.path()).canonicalFilePath()+"/片库";
+    struct Name {QString file,title,year,episode;};
+    const QList<Name> names{
+        {"【4K】流浪地球2.2023.mkv","流浪地球2","2023",""},
+        {"【字幕组】 铃芽之旅 【1080p】.mkv","铃芽之旅","",""},
+        {"【高清影视之家】流浪地球2[国语音轨].2023.2160p.WEB-DL.mkv","流浪地球2","2023",""},
+        {"阳光电影www.ygdy8.com.让子弹飞.2010.BD.720p.国语中字.mkv","让子弹飞","2010",""},
+        {"[阳光电影www.ygdy8.com]你好，李焕英.HD.1080p.国语中字.mkv","你好，李焕英","",""},
+        {"[电影天堂www.dy2018.com]误杀BD国语中字.mkv","误杀","",""},
+        {"[Sub]Suzume[1080p].mkv","Suzume","",""},
+        {"[Sub] [Suzume] [1080p].mkv","Suzume","",""},
+        {"[1080p][HEVC] Suzume.mkv","Suzume","",""},
+        {"[2022] Suzume [1080p].mkv","Suzume","2022",""},
+        {"流浪地球2【2023】【4K】.mkv","流浪地球2","2023",""},
+        {"【4K】1917.2019.mkv","1917","2019",""},
+        {"【4K】2012.mkv","2012","",""},
+        {"【动漫国字幕组】★剧场版[名侦探柯南 黑铁的鱼影][1080P][简体][MP4].mp4","名侦探柯南 黑铁的鱼影","",""},
+        {"【喵萌奶茶】★07月新番★[葬送的芙莉莲][01][1080p].mkv","葬送的芙莉莲","","S01E01"},
+        {"【幻樱字幕组】【4月新番】【鬼灭之刃 柱训练篇】【01】【BIG5_MP4】.mp4","鬼灭之刃 柱训练篇","","S01E01"},
+        // Part of the name.
+        {"[REC] (2007).mkv","[REC]","2007",""},
+        {"[Rec]².2009.1080p.mkv","[Rec]²","2009",""},
+        {"[Rec] 4 Apocalypse (2014).mkv","[Rec] 4 Apocalypse","2014",""},
+        {"【我推的孩子】 最终幕 2024 1080p.mkv","【我推的孩子】 最终幕","2024",""},
+        {"[Sub] 【我推的孩子】 [01][1080p].mkv","我推的孩子","","S01E01"},
+        {"【英雄】.2002.1080p.mkv","【英雄】","2002",""},
+        {"【中国】机长.2019.1080p.mkv","【中国】机长","2019",""},
+        {"《流浪地球2》.2023.1080p.mkv","《流浪地球2》","2023",""},
+        {"【1080p】《流浪地球2》.2023.mkv","《流浪地球2》","2023",""},
+        {"（500）日与夏天.2009.1080p.mkv","（500）日与夏天","2009",""},
+        {"花（香港版）.2001.1080p.mkv","花（香港版）","2001",""},
+        // Earlier fixes.
+        {"白头神探2½.1991.1080p.mkv","白头神探2½","1991",""},
+        {"【字幕组】白头神探33⅓.1994.mkv","白头神探33⅓","1994",""},
+        {"The.Naked.Gun.2.1.2.The.Smell.of.Fear.1991.1080p.mkv","The Naked Gun 2 1 2 The Smell of Fear","1991",""},
+        {"[VCB-Studio] Virgin Punk Clockwork Girl [Ma10p_1080p][x265_flac].mkv","Virgin Punk Clockwork Girl","",""},
+        {"[VCB] BanG Dream! Ave Mujica prima aurora [1080p].mkv","BanG Dream! Ave Mujica prima aurora","",""},
+        {"[Sub][BanG Dream! Ave Mujica][05][1080p].mkv","BanG Dream! Ave Mujica","","S01E05"},
+        {"[北宇治字幕组] 剧场版 吹响吧！上低音号 誓言的终章 (2019) [1080p].mkv","剧场版 吹响吧！上低音号 誓言的终章","2019",""},
+    };
+    for(int i=0;i<names.size();++i){
+        const auto folder=root+"/"+QString::number(i);
+        CHECK(QDir().mkpath(folder)&&writeFile(folder+"/"+names[i].file,QByteArray(200+i,char(i))));
+    }
+    const auto cache=home.filePath("names.sqlite");
+    auto stop=std::make_shared<std::atomic_bool>(false);
+    auto compare=[&](const ScanResult &found){
+        int good=0;
+        for(const auto &v:found.rows){
+            const auto r=v.toMap();
+            const auto &want=names[QFileInfo(r["path"].toString()).dir().dirName().toInt()];
+            if(r["title"]==want.title&&r["year"].toString()==want.year&&r["ep"].toString()==want.episode)++good;
+            else qWarning()<<want.file<<r["title"].toString()<<r["year"].toString()<<r["ep"].toString();
+        }
+        return good==names.size();
+    };
+    const auto first=indexMovies(cache,{root},stop);
+    CHECK(first.error.isEmpty()&&first.inspected==names.size()&&compare(first));
+    QHash<QString,int> ids;
+    for(const auto &v:first.rows)ids[v.toMap()["path"].toString()]=v.toMap()["ident"].toInt();
+    // A cache of an earlier version: the names are read again from the file names. The
+    // videos stay closed (the marks below would be gone) and the numbers stay the same.
+    {
+        auto db=QSqlDatabase::addDatabase("QSQLITE","old-labels");db.setDatabaseName(cache);CHECK(db.open());
+        QSqlQuery rows(db),write(db);CHECK(rows.exec("SELECT id,record FROM media"));
+        QList<QPair<int,QJsonObject>> old;
+        while(rows.next())old<<qMakePair(rows.value(0).toInt(),QJsonDocument::fromJson(rows.value(1).toByteArray()).object());
+        for(auto &[id,record]:old){
+            record["labelVersion"]=11;record["title"]="【";record["tracks"]="未重读";
+            write.prepare("UPDATE media SET record=? WHERE id=?");
+            write.addBindValue(QJsonDocument(record).toJson(QJsonDocument::Compact));write.addBindValue(id);CHECK(write.exec());
+        }
+        db.close();
+    }
+    QSqlDatabase::removeDatabase("old-labels");
+    const auto second=indexMovies(cache,{root},stop);
+    CHECK(second.error.isEmpty()&&second.inspected==0&&second.reused==names.size()&&compare(second));
+    for(const auto &v:second.rows){
+        const auto r=v.toMap();
+        CHECK(r["tracks"]=="未重读"&&ids.value(r["path"].toString())==r["ident"].toInt());
+    }
+    qInfo()<<"PASS release tags and site names, brackets that belong to a title, old labels without reading videos";
+    return 0;
+}
+
 static int titleMetadataTest(){
     QTemporaryDir home;CHECK(home.isValid());
     const auto root=home.filePath("媒体库");
@@ -1032,7 +1123,7 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--extras"))return extrasCases();
     if(app.arguments().contains("--tracking"))return trackingCases();
     if(app.arguments().contains("--diary"))return diaryCases();
-    if(app.arguments().contains("--metadata"))return titleMetadataTest();
+    if(app.arguments().contains("--metadata"))return releaseNameTest()||titleMetadataTest();
     if(app.arguments().contains("--residual")){
         CHECK(retainedRecheckTest()==0);
         return residualCacheTest();
