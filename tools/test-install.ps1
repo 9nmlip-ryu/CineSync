@@ -86,4 +86,6 @@ try{
     for($i=0;$i -lt 40 -and (Test-Path -LiteralPath $self);$i++){Start-Sleep 1}
     if(Test-Path -LiteralPath $self){throw 'The temporary uninstaller is still there'}
     Write-Output 'Installer, update helper and uninstaller passed'
+    # The last program call was meant to answer no. That must not become the result of this script.
+    $global:LASTEXITCODE=0
 }finally{Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue}
