@@ -159,6 +159,52 @@ internal static class InstallTests {
         new PersonalData(empty).Delete(Quiet);Check(!Directory.Exists(P(empty,"CineSync")),"nothing left behind");
         new PersonalData(P(area,"never")).Delete(Quiet);
     }
+    static void Unreadable(){
+        int reads=0;
+        Check(Occupied.ProgramPath(()=>{if(++reads<3)throw new NullReferenceException();return "a";},()=>false)=="a"&&reads==3,"a starting process is read again");
+        reads=0;
+        Check(Occupied.ProgramPath(()=>{reads++;throw new NullReferenceException();},()=>true)==null&&reads==1,"a process that has just ended");
+        Check(Occupied.ProgramPath(()=>{throw new NullReferenceException();},()=>false)==null,"a process that stays unreadable");
+        Check(Occupied.ProgramPath(()=>{throw new InvalidOperationException();},()=>false)==null,"an ended process");
+        Check(Refused(()=>Occupied.ProgramPath(()=>{throw new IOException("other");},()=>false))=="other","other errors are not hidden");
+        // What cannot be seen as a process is still found by its open file.
+        var root=Copy("in use");
+        Check(Refused(()=>Occupied.Require(root))==null,"free");
+        using(new FileStream(P(root,"app/CineSync.exe"),FileMode.Open,FileAccess.Read,FileShare.Read)){
+            Check(Occupied.Running(root).Count==0,"nobody is running");
+            Check((Refused(()=>Occupied.Require(root))??"").Contains("CineSync.exe"),"an open file stops the work");
+        }
+        Check(Refused(()=>Occupied.Require(root))==null,"free again");
+    }
+    // Programs start and end all the time while the list of processes is read. Windows only.
+    static void Churn(string tools){
+        var root=P(area,"churn");Directory.CreateDirectory(root);
+        var brief=P(root,"Brief.exe");File.Copy(P(tools,"FakeApp-1.3.0.exe"),brief);
+        var stays=P(root,"Stays.exe");File.Copy(brief,stays);
+        bool stop=false;int started=0;Exception broken=null;
+        var threads=new List<Thread>();
+        for(int i=0;i<3;i++){
+            var thread=new Thread(()=>{
+                try{
+                    while(!Volatile.Read(ref stop)){
+                        using(var p=Process.Start(new ProcessStartInfo(brief){UseShellExecute=false}))p.WaitForExit();
+                        Interlocked.Increment(ref started);
+                    }
+                }catch(Exception ex){broken=ex;}
+            });
+            thread.Start();threads.Add(thread);
+        }
+        try{
+            using(var p=Process.Start(new ProcessStartInfo(stays,"--stay"){UseShellExecute=false}))try{
+                bool always=true;int rounds=0;
+                Thread.Sleep(500);
+                for(var clock=Stopwatch.StartNew();clock.ElapsedMilliseconds<10000;rounds++)always&=Occupied.Running(root).Contains("Stays.exe");
+                Check(always&&rounds>2,"a running program is always found");
+            }finally{p.Kill();p.WaitForExit();}
+        }finally{Volatile.Write(ref stop,true);foreach(var thread in threads)thread.Join();}
+        Check(broken==null&&started>10,"short programs ran meanwhile");
+        Check(Occupied.Running(root).Count==0,"all have ended");
+    }
     // The real update helper replaces one folder of stand-ins by the next. Windows only.
     static string Version(string root){return Registration.Version(root);}
     static string Tree(string tools,string name,string version){
@@ -208,9 +254,9 @@ internal static class InstallTests {
         Registration.Parent=own;
         try{
             Entry();Registry.CurrentUser.DeleteSubKeyTree(own,false);
-            Program();Trouble();Links();Data();
+            Unreadable();Program();Trouble();Links();Data();
             // The helper is a program of its own and knows only the real list. It gets one entry, for this folder.
-            if(args.Length==3&&args[0]=="--tools"){Registration.Parent=real;Update(args[1]);}
+            if(args.Length==3&&args[0]=="--tools"){Churn(args[1]);Registration.Parent=real;Update(args[1]);}
             Console.WriteLine("Installed copies: "+checks+" checks passed");return 0;
         }catch(Exception ex){Console.WriteLine(ex);return 1;}
         finally{

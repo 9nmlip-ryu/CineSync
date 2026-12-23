@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 
 // Looks only. Nothing here ends a process or changes a file.
 internal static class Occupied {
@@ -11,14 +12,27 @@ internal static class Occupied {
         using(var me=Process.GetCurrentProcess())self=me.Id;
         string prefix=root.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
         foreach(var process in Process.GetProcesses())using(process){
-            try{
-                if(process.Id==self)continue;
-                string path=process.MainModule.FileName;
-                if(path!=null&&path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&!found.Contains(Path.GetFileName(path)))
-                    found.Add(Path.GetFileName(path));
-            }catch(Win32Exception){}catch(InvalidOperationException){}catch(NotSupportedException){}
+            if(process.Id==self)continue;
+            string path=ProgramPath(()=>process.MainModule.FileName,()=>process.HasExited);
+            if(path!=null&&path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&!found.Contains(Path.GetFileName(path)))
+                found.Add(Path.GetFileName(path));
         }
         return found;
+    }
+    // Null for a process that has ended or may not be looked at. While a process starts or ends its
+    // module list can be empty, and .NET Framework then fails with a NullReferenceException. A live
+    // one gets a moment to finish starting; Locked() covers one that stays unreadable.
+    internal static string ProgramPath(Func<string> read,Func<bool> ended){
+        for(int i=0;i<5;i++){
+            try{
+                string path=read();
+                if(path!=null)return path;
+            }catch(NullReferenceException){}
+            catch(Win32Exception){return null;}catch(InvalidOperationException){return null;}catch(NotSupportedException){return null;}
+            try{if(ended())return null;}catch(Win32Exception){return null;}catch(InvalidOperationException){return null;}
+            Thread.Sleep(20);
+        }
+        return null;
     }
     // A program that is mapped into memory or open elsewhere cannot be opened for writing.
     internal static string Locked(IEnumerable<string> paths){
