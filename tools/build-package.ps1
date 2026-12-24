@@ -8,13 +8,13 @@ if($OutputDirectory){
 }
 $folder=(Resolve-Path -LiteralPath $Deployment).Path
 if(Test-Path -LiteralPath "$folder\app\addon"){throw "Only a clean standard desktop can be packaged"}
-foreach ($entry in 'CineSync.exe','app\CineSync.exe','app\CineSync.Uninstall.exe','app\Qt6Core.dll','extension\local-update.js','extension\manifest.json','docs\README.md') {
+foreach ($entry in 'MnC.exe','app\MnC.exe','app\MnC.Uninstall.exe','app\Qt6Core.dll','extension\local-update.js','extension\manifest.json','docs\README.md') {
     if (!(Test-Path -LiteralPath "$folder\$entry" -PathType Leaf)) {throw "Missing deployed file $entry"}
 }
-$version=(Get-Item -LiteralPath "$folder\app\CineSync.exe").VersionInfo.ProductVersion
-if($version -notmatch '^\d+\.\d+\.\d+$' -or (Get-Item -LiteralPath "$folder\CineSync.exe").VersionInfo.ProductVersion -ne $version){throw "Invalid or mismatched deployment version"}
+$version=(Get-Item -LiteralPath "$folder\app\MnC.exe").VersionInfo.ProductVersion
+if($version -notmatch '^\d+\.\d+\.\d+$' -or (Get-Item -LiteralPath "$folder\MnC.exe").VersionInfo.ProductVersion -ne $version){throw "Invalid or mismatched deployment version"}
 $label=if($Beta){"$version-beta.1"}else{$version}
-$packageName="CineSync-v$label"
+$packageName="MnC-v$label"
 $zip="$dist\$packageName-win64.zip"
 $exe="$dist\$packageName-Setup.exe"
 $hashes="$dist\$packageName-SHA256SUMS.txt"

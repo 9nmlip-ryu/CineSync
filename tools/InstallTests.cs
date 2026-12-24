@@ -25,7 +25,7 @@ internal static class InstallTests {
         info.UseShellExecute=false;info.CreateNoWindow=true;
         using(var p=Process.Start(info)){p.WaitForExit();if(p.ExitCode!=0)throw new Exception("link");}
     }
-    static readonly string[] Files={"CineSync.exe","app/CineSync.exe","app/CineSync.Update.exe","app/CineSync.Uninstall.exe","app/qml/deep/a.qml",
+    static readonly string[] Files={"MnC.exe","app/MnC.exe","app/MnC.Update.exe","app/MnC.Uninstall.exe","app/qml/deep/a.qml",
         "app/addons/library.csaddon","docs/README.md","extension/manifest.json"};
     static string Copy(string name){
         var root=P(area,name);
@@ -47,7 +47,7 @@ internal static class InstallTests {
         using(var key=parent.OpenSubKey(parent.GetSubKeyNames()[0])){
             Check((string)key.GetValue("DisplayName")=="M&C"&&(string)key.GetValue("Publisher")=="9nmLip","name and publisher");
             Check((int)key.GetValue("NoModify")==1&&(int)key.GetValue("NoRepair")==1,"no change or repair");
-            Check(((string)key.GetValue("UninstallString")).EndsWith("CineSync.Uninstall.exe\""),"command is quoted");
+            Check(((string)key.GetValue("UninstallString")).EndsWith("MnC.Uninstall.exe\""),"command is quoted");
             Check(key.GetValue("DisplayVersion")!=null&&key.GetValue("EstimatedSize")!=null&&key.GetValue("DisplayIcon")!=null,"version, size, icon");
         }
         // The same files, list included, in another folder are not an installed copy.
@@ -60,23 +60,68 @@ internal static class InstallTests {
         foreach(var file in Files)Check(Has(root,file)&&Has(copy,file),"files of the others");
         Directory.Delete(root,true);Registration.Prune();
         Check(Entries()==0,"entry of a deleted folder");
-        var old=Copy("entry old");File.Delete(P(old,"app/CineSync.Uninstall.exe"));Registration.Write(old);
+        var old=Copy("entry old");File.Delete(P(old,"app/MnC.Uninstall.exe"));Registration.Write(old);
         Check(Entries()==0,"no entry without an uninstaller");
     }
     static void Places(){
         var games=P(area,"games");Directory.CreateDirectory(games);
-        string own=P(games,"CineSync");
+        string own=P(games,"MnC");
         Check(Registration.Inside(games,false)==own,"the folder name is added");
         Check(Registration.Inside(own,false)==own,"but only once");
         Check(Registration.Typed(P(games,"Mine"),false)==P(games,"Mine")&&Registration.Typed(games,false)==games,"a new or empty folder is taken as typed");
         Put(games,"other.txt","mine");
         Check(Registration.Typed(games,false)==own,"next to other files a folder of its own");
         Put(own,"other.txt","mine");
-        Check(Registration.Inside(own,false)==P(own,"CineSync"),"a folder of the same name with other files");
+        Check(Registration.Inside(own,false)==P(own,"MnC"),"a folder of the same name with other files");
         var drive=Path.GetPathRoot(area);
-        Check(Registration.Inside(drive,false)==Path.Combine(drive,"CineSync"),"a whole drive");
+        Check(Registration.Inside(drive,false)==Path.Combine(drive,"MnC"),"a whole drive");
         var root=Copy("anywhere");
         Check(Registration.Inside(root,false)==root&&Registration.Typed(root,false)==root,"an installed copy is upgraded in place");
+        var past=P(area,"past");Former("past/CineSync");
+        Check(Registration.Inside(past,false)==P(past,"CineSync")&&Registration.Typed(P(past,"CineSync"),false)==P(past,"CineSync"),"a copy under the former name too");
+    }
+    // An installed copy as version 1.5.1 left it, with its entry.
+    static string Before(string file){return file.StartsWith("app/MnC")||file=="MnC.exe"?file.Replace("MnC","CineSync"):file;}
+    static string Former(string name){
+        var root=P(area,name);
+        // The entry is only written next to an uninstaller; the key is the same in both versions.
+        Put(root,Registration.Tool,"x");
+        foreach(var file in Files)Put(root,Before(file),"former "+file);
+        InstallTree.Inventory(root);
+        File.Delete(P(root,InstallTree.Index));File.Delete(P(root,Registration.Tool));
+        InstallTree.Inventory(root);return root;
+    }
+    static void Renamed(){
+        var root=Former("renamed");int before=Entries();
+        Put(root,Registration.Tool,"x");Registration.Write(root);File.Delete(P(root,Registration.Tool));
+        Check(Entries()==before+1&&InstallTree.Name(root)==InstallTree.Old,"a copy under the former name");
+        Check(Registration.Others(P(area,"elsewhere")).Contains(root),"it counts as an installed copy");
+        Put(root,"My films/a.mp4","mine");Put(root,"CineSync.ini","mine");
+        Registration.Desktop=P(area,"desk");Directory.CreateDirectory(Registration.Desktop);
+        string old=Registration.FormerLink(false),link=Registration.Link(false);
+        if(!unix)Check(Registration.Point(root,old)&&Registration.OwnLink(root,old),"its shortcut");
+        InstallTree.Apply(root,Copy("renamed stage"),null,false);
+        foreach(var file in Files)Check(Has(root,file)&&(Before(file)==file||!Has(root,Before(file))),"only the present name: "+file);
+        Check(Has(root,"My films/a.mp4")&&Has(root,"CineSync.ini"),"the user's files stay");
+        Registration.Write(root);
+        Check(Entries()==before+1&&Registration.Present(root),"still one entry");
+        using(var parent=Registry.CurrentUser.OpenSubKey(Registration.Parent))foreach(var name in parent.GetSubKeyNames())using(var key=parent.OpenSubKey(name))
+            if((string)key.GetValue("InstallLocation")==root)
+                Check(((string)key.GetValue("UninstallString")).EndsWith("MnC.Uninstall.exe\"")&&((string)key.GetValue("DisplayIcon")).EndsWith("MnC.exe,0"),"the entry names the present files");
+        if(unix){Registration.Remove(root);return;}
+        Registration.Rename(root);
+        Check(!File.Exists(old)&&Registration.Target(link).EndsWith("\\MnC.exe",StringComparison.OrdinalIgnoreCase),"one shortcut, renamed");
+        Registration.Rename(root);Check(Registration.Point(root,link)&&Registration.OwnLinks(root).Count==1,"and it stays one");
+        // Shortcuts of another copy are left alone; ours keeps its name then, but works.
+        var other=Fresh("renamed other");Registration.Point(other,old);
+        Registration.Rename(root);Check(File.Exists(old)&&Registration.OwnLink(other,old),"another copy's shortcut");
+        File.Delete(old);File.Delete(link);
+        Registration.Point(other,link);Registration.Point(root,old);
+        Registration.Rename(root);
+        Check(Registration.OwnLink(other,link)&&Registration.Target(old).EndsWith("\\MnC.exe",StringComparison.OrdinalIgnoreCase),"the name is taken");
+        Remove(root);Removal.Finish(root);
+        Check(!File.Exists(old)&&File.Exists(link),"uninstalling removes only its own shortcut");
+        Registration.Remove(other);
     }
     static void Program(){
         var root=Fresh("program");
@@ -102,28 +147,28 @@ internal static class InstallTests {
         Check(Registration.Present(root),"entry stays");
         // Stopped by a power cut while files were being set aside.
         Directory.CreateDirectory(P(root,".cinesync-uninstall/old/app"));
-        File.Move(P(root,"app/CineSync.exe"),P(root,".cinesync-uninstall/old/app/CineSync.exe"));
+        File.Move(P(root,"app/MnC.exe"),P(root,".cinesync-uninstall/old/app/MnC.exe"));
         bool stopped=Refused(delegate{Removal.Program(root,Quiet,delegate{throw new OperationCanceledException();},delegate{});})!=null;
-        Check(stopped&&Has(root,"app/CineSync.exe")&&!Directory.Exists(P(root,".cinesync-uninstall")),"restored, then cancelled");
+        Check(stopped&&Has(root,"app/MnC.exe")&&!Directory.Exists(P(root,".cinesync-uninstall")),"restored, then cancelled");
         // Stopped after that, while the files were being deleted.
         Directory.CreateDirectory(P(root,".cinesync-uninstall/old/app"));
-        File.Move(P(root,"app/CineSync.exe"),P(root,".cinesync-uninstall/old/app/CineSync.exe"));
+        File.Move(P(root,"app/MnC.exe"),P(root,".cinesync-uninstall/old/app/MnC.exe"));
         Put(root,".cinesync-uninstall/done","ok");
         Remove(root);Removal.Finish(root);Check(!Directory.Exists(root),"continued and finished");
 
         var odd=Fresh("odd");Put(odd,".cinesync-uninstall/film.mkv","mine");
-        Check(Refused(delegate{Remove(odd);})!=null&&Has(odd,"app/CineSync.exe")&&Has(odd,".cinesync-uninstall/film.mkv"),"unknown content in our folder");
+        Check(Refused(delegate{Remove(odd);})!=null&&Has(odd,"app/MnC.exe")&&Has(odd,".cinesync-uninstall/film.mkv"),"unknown content in our folder");
         foreach(var row in new[]{"../outside.txt","app/addons/mine.csaddon","My films/a.mp4","app/../../x"}){
             var bad=Fresh("bad"+checks);Put(bad,"app/addons/mine.csaddon","mine");
             File.AppendAllText(P(bad,InstallTree.Index),new string('0',64)+"\t"+row+"\n");
-            Check(Refused(delegate{Remove(bad);})!=null&&Has(bad,"app/CineSync.exe"),"list naming "+row);
+            Check(Refused(delegate{Remove(bad);})!=null&&Has(bad,"app/MnC.exe"),"list naming "+row);
         }
         Check(Refused(delegate{Remove(Path.GetPathRoot(area));})!=null,"a drive");
         Check(Refused(delegate{Remove(P(area,"missing"));})!=null,"a missing folder");
         using(var held=new Mutex(false,InstallTree.Task)){
             var busy=Fresh("busy");string answer=null;held.WaitOne();
             var other=new Thread(delegate(){answer=Refused(delegate{Remove(busy);});});other.Start();other.Join();held.ReleaseMutex();
-            Check(answer!=null&&Has(busy,"app/CineSync.exe"),"another installation is running");
+            Check(answer!=null&&Has(busy,"app/MnC.exe"),"another installation is running");
         }
     }
     static void Links(){
@@ -134,9 +179,9 @@ internal static class InstallTests {
         // A component folder replaced by a link to somewhere else.
         var swapped=Fresh("swapped");var away=P(area,"away");
         Directory.Move(P(swapped,"docs"),away);Link(P(swapped,"docs"),away);
-        Check(Refused(delegate{Remove(swapped);})!=null&&Has(away,"README.md")&&Has(swapped,"app/CineSync.exe"),"links inside the program");
+        Check(Refused(delegate{Remove(swapped);})!=null&&Has(away,"README.md")&&Has(swapped,"app/MnC.exe"),"links inside the program");
         var real=Fresh("real");Link(P(area,"alias"),real);
-        Check(!Registration.Present(P(area,"alias"))&&Refused(delegate{Remove(P(area,"alias"));})!=null&&Has(real,"CineSync.exe"),"the folder itself is a link");
+        Check(!Registration.Present(P(area,"alias"))&&Refused(delegate{Remove(P(area,"alias"));})!=null&&Has(real,"MnC.exe"),"the folder itself is a link");
     }
     static void Data(){
         string local=P(area,"local"),own="CineSync/CineSync Native/",hash=new string('a',64);
@@ -214,9 +259,9 @@ internal static class InstallTests {
         // What cannot be seen as a process is still found by its open file.
         var root=Copy("in use");
         Check(Refused(()=>Occupied.Require(root))==null,"free");
-        using(new FileStream(P(root,"app/CineSync.exe"),FileMode.Open,FileAccess.Read,FileShare.Read)){
+        using(new FileStream(P(root,"app/MnC.exe"),FileMode.Open,FileAccess.Read,FileShare.Read)){
             Check(Occupied.Running(root).Count==0,"nobody is running");
-            Check((Refused(()=>Occupied.Require(root))??"").Contains("CineSync.exe"),"an open file stops the work");
+            Check((Refused(()=>Occupied.Require(root))??"").Contains("MnC.exe"),"an open file stops the work");
         }
         Check(Refused(()=>Occupied.Require(root))==null,"free again");
     }
@@ -251,10 +296,10 @@ internal static class InstallTests {
     }
     // The real update helper replaces one folder of stand-ins by the next. Windows only.
     static string Version(string root){return Registration.Version(root);}
-    static string Tree(string tools,string name,string version){
+    static string Tree(string tools,string name,string version,bool former=false){
         var root=P(area,"up date/"+name);
-        foreach(var file in Files)Put(root,file,version+" "+file);
-        File.Copy(P(tools,"FakeApp-"+version+".exe"),P(root,"app/CineSync.exe"),true);
+        foreach(var file in Files)Put(root,former?Before(file):file,version+" "+file);
+        File.Copy(P(tools,"FakeApp-"+version+".exe"),P(root,former?"app/CineSync.exe":"app/MnC.exe"),true);
         InstallTree.Inventory(root);return root;
     }
     static Process Helper(string tools,string root,string stage){
@@ -264,9 +309,9 @@ internal static class InstallTests {
         return Process.Start(new ProcessStartInfo(run,"\""+root+"\" \""+stage+"\" "+InstallTree.Hash(P(stage,InstallTree.Index))+" 2147483000"){UseShellExecute=false,WorkingDirectory=area});
     }
     static void Update(string tools){
-        var root=Tree(tools,"CineSync","1.0.0");
+        var root=Tree(tools,"CineSync","1.0.0",true);
         using(var p=Helper(tools,root,Tree(tools,"CineSync-1.1.0-a","1.1.0")))Check(p.WaitForExit(60000)&&p.ExitCode==0,"update runs");
-        Check(Version(root)=="1.1.0"&&!Registration.Present(root),"updated; a copy without proof of an installer gets no entry");
+        Check(Version(root)=="1.1.0"&&!Registration.Present(root)&&!Has(root,"CineSync.exe")&&!Has(root,"app/CineSync.exe"),"updated; a copy without proof of an installer gets no entry");
         Registration.Write(root);
         try{
             using(var p=Helper(tools,root,Tree(tools,"CineSync-1.2.0-b","1.2.0")))Check(p.WaitForExit(60000)&&p.ExitCode==0,"second update runs");
@@ -300,7 +345,7 @@ internal static class InstallTests {
         Registration.Parent=own;
         try{
             Entry();Registry.CurrentUser.DeleteSubKeyTree(own,false);
-            Unreadable();RolledBack();Places();Program();Trouble();Links();Data();
+            Unreadable();RolledBack();Places();Renamed();Program();Trouble();Links();Data();
             // The helper is a program of its own and knows only the real list. It gets one entry, for this folder.
             if(args.Length==3&&args[0]=="--tools"){Churn(args[1]);Registration.Parent=real;Update(args[1]);}
             Console.WriteLine("Installed copies: "+checks+" checks passed");return 0;

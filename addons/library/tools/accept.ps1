@@ -68,7 +68,7 @@ if($worker.Count -ne 1){throw 'Missing or duplicate signed worker'}
 Write-InstallHashes before
 $expected=@(Get-Content -LiteralPath $ExpectedManifest)
 if(!$expected.Count -or (Compare-Object $expected @(Get-Content "$Scratch/before.sha256"))){throw 'Installation differs from the reference manifest'}
-& "$Install/CineSync.exe" --smoke --require-workspace --show-settings 12 | Out-Host
+& "$Install/MnC.exe" --smoke --require-workspace --show-settings 12 | Out-Host
 if($LASTEXITCODE){throw 'Installed host smoke failed'}
 Invoke-ModuleCase main init $oldVersion
 & "$PSScriptRoot/lifecycle.ps1" -Scratch $Scratch -Install $Install -BaselineVersion $oldVersion -Version $version -WorkerHash $worker[0].sha256

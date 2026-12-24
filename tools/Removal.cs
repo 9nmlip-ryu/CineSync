@@ -115,11 +115,11 @@ internal static class Removal {
         root=Registration.Clean(root);
         Exclusive(delegate{
             var owned=Owned(root);string tool=InstallTree.At(root,Registration.Tool),expected;
-            var link=Registration.Link(Registration.Beta(root));
+            var links=Registration.OwnLinks(root);
             string list=InstallTree.At(root,InstallTree.Index);
             var mine=File.Exists(tool)&&owned.TryGetValue(Registration.Tool,out expected)&&InstallTree.Hash(tool)==expected;
             byte[] program=mine?File.ReadAllBytes(tool):null,rows=File.ReadAllBytes(list);
-            if(Registration.OwnLink(root,link))File.Delete(link);
+            foreach(var link in links)File.Delete(link);
             try{
                 if(mine)File.Delete(tool);
                 File.Delete(list);Registration.Remove(root);

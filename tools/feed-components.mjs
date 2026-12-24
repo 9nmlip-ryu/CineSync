@@ -21,7 +21,7 @@ function scan(root) {
             continue;
         }
         if(rel.startsWith("app/addons/")||rel.startsWith("app/worker/"))throw Error("Unexpected file "+rel);
-        if (!stat.isFile() || !/^(CineSync\.exe$|app\/|docs\/|extension\/)/.test(rel) ||
+        if (!stat.isFile() || !/^(MnC\.exe$|app\/|docs\/|extension\/)/.test(rel) ||
             /^(app\/addon\/)|(?:^|\/)(?:provider\.dll|Bridge\.exe|PersonalRuntime\.exe|private-build\.json|runtime-approval\.json)$/i.test(rel) ||
             /\.(ini|pem|pfx|key|dpapi|csaddon|csmodule|sys|sqlite|db|log|py|pyd|torrent|dmp|pdb)$/i.test(rel)) throw Error("Unexpected file "+rel);
         // The inventory contains the channel-specific executable hash.
@@ -29,14 +29,14 @@ function scan(root) {
             (/\.exe$/i.test(rel) && rel!=="app/ffmpeg.exe");
         groups[app?"app":"runtime"][rel] = hash(readFileSync(path));
     }
-    if (!groups.app["CineSync.exe"] || !groups.app["app/CineSync.exe"] || !groups.runtime["app/Qt6Core.dll"])
+    if (!groups.app["MnC.exe"] || !groups.app["app/MnC.exe"] || !groups.runtime["app/Qt6Core.dll"])
         throw Error("Incomplete deployment");
     return groups;
 }
 
 export function componentsFor(source, output, version, previous) {
     const groups = scan(source);
-    if (previous && previous.app.files["app/CineSync.exe"]===groups.app["app/CineSync.exe"])
+    if (previous && previous.app.files["app/MnC.exe"]===groups.app["app/MnC.exe"])
         throw Error("Beta executable must differ from the stable build");
     function archive(name,files) {
         const paths = Object.keys(files).sort();

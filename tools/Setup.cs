@@ -45,7 +45,7 @@ internal sealed class Setup : InstallWindow {
         try {
             string typed = Registration.Clean(folder.Text.Trim()), path = Registration.Typed(typed, Beta);
             if (path != typed) moved = "\n这里已有其他文件，将安装到新文件夹 " + path;
-            var exe = Path.Combine(path,"app","CineSync.exe");
+            var exe = Path.Combine(path,"app",InstallTree.Name(path));
             if (File.Exists(exe)) present = FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "";
         } catch (Exception) { }
         accept.Text = present != null ? "安装新版" : "安装";
@@ -84,23 +84,15 @@ internal sealed class Setup : InstallWindow {
         string remark = "";
         try { Registration.Write(path); Registration.Prune(); }
         catch (Exception ex) { remark = "\n未能登记到 Windows「已安装的应用」：" + ex.Message; }
+        try { Registration.Rename(path); } catch (Exception ex) { remark += "\n未能更新旧的快捷方式：" + ex.Message; }
         if (shortcut.Checked) {
             try {
-                string link = Registration.Link(Product.Contains("-beta."));
-                InstallTree.Check(link);
-                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                dynamic item = shell.CreateShortcut(link);
-                if (!File.Exists(link)||String.Equals(item.TargetPath,Path.Combine(path,"CineSync.exe"),StringComparison.OrdinalIgnoreCase)) {
-                    item.TargetPath = Path.Combine(path,"CineSync.exe");
-                    item.IconLocation = item.TargetPath + ",0";
-                    item.WorkingDirectory = path;
-                    item.Save();
-                } else remark += "\n桌面上已有指向其他位置的同名快捷方式，已保留。";
+                if (!Registration.Point(path, Registration.Link(Beta))) remark += "\n桌面上已有指向其他位置的同名快捷方式，已保留。";
             } catch (Exception ex) { remark += "\n未创建快捷方式：" + ex.Message; }
         }
         Show("安装完成", "已安装到 " + path + remark, false, 1000);
         Actions("打开 M&&C", delegate {
-            try { Process.Start(new ProcessStartInfo(Path.Combine(path, "CineSync.exe")) {WorkingDirectory = path}); Close(); }
+            try { Process.Start(new ProcessStartInfo(Path.Combine(path, InstallTree.Exe)) {WorkingDirectory = path}); Close(); }
             catch (Exception ex) { note.Text = "没能打开 M&C：" + ex.Message; }
         }, "完成", delegate { Close(); });
     }
@@ -115,8 +107,8 @@ internal sealed class Setup : InstallWindow {
         if(occupied && Product.Contains("-beta.") && !File.Exists(InstallTree.At(target,"docs/CineSync-Lab-141.txt")))
             throw new IOException("测试版请选择空目录或同一测试版目录。");
         target=target.TrimEnd(Path.DirectorySeparatorChar);
-        if(occupied&&File.Exists(InstallTree.At(target,"app/CineSync.exe"))){
-            var info=FileVersionInfo.GetVersionInfo(InstallTree.At(target,"app/CineSync.exe"));
+        if(occupied&&InstallTree.Holds(target)){
+            var info=FileVersionInfo.GetVersionInfo(InstallTree.At(target,"app/"+InstallTree.Name(target)));
             Version existing;
             if(Version.TryParse(info.ProductVersion,out existing)&&existing>new Version(Digest.Version))
                 throw new IOException("当前版本较新，请使用最新版安装包。");
@@ -124,7 +116,7 @@ internal sealed class Setup : InstallWindow {
         // An open program would only fail later, halfway through replacing its files.
         if(occupied)Occupied.Require(target);
         bool legacy=occupied&&!File.Exists(InstallTree.At(target,InstallTree.Index))&&!Directory.Exists(InstallTree.At(target,".cinesync-rollback"));
-        if(legacy&&(!File.Exists(InstallTree.At(target,"CineSync.exe"))||!File.Exists(InstallTree.At(target,"app/CineSync.exe"))))
+        if(legacy&&(!File.Exists(InstallTree.At(target,InstallTree.Old))||!File.Exists(InstallTree.At(target,"app/"+InstallTree.Old))))
             throw new IOException("此目录已有其他文件。请选择空目录或新的安装目录。");
         var parent = Directory.GetParent(target);
         if (parent == null) throw new IOException("请指定安装子目录。");
@@ -164,7 +156,7 @@ internal sealed class Setup : InstallWindow {
                                 report("正在解压", 150 + (int)(650 * done / total));
                             }
                     }
-                    if (!File.Exists(Path.Combine(temp,"CineSync.exe")) || !File.Exists(Path.Combine(temp,"app","CineSync.exe")))
+                    if (!File.Exists(Path.Combine(temp,InstallTree.Exe)) || !File.Exists(Path.Combine(temp,"app",InstallTree.Exe)))
                         throw new IOException("未找到启动器或主程序。");
                     report("正在核对文件", 820);
                     InstallTree.Inventory(temp);

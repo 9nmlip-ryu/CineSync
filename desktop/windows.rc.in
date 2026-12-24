@@ -14,7 +14,7 @@ BEGIN
             VALUE "FileDescription", "M&C\0"
             VALUE "FileVersion", "@PROJECT_VERSION@.0\0"
             VALUE "InternalName", "CineSync\0"
-            VALUE "OriginalFilename", "CineSync.exe\0"
+            VALUE "OriginalFilename", "MnC.exe\0"
             VALUE "ProductName", "M&C\0"
             VALUE "ProductVersion", "@PROJECT_VERSION@\0"
         END
