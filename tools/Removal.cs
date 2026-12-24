@@ -172,7 +172,7 @@ internal sealed class PersonalData {
     };
     static readonly Regex Copy=Rule(@"BrowserExtension(\.previous(-[0-9a-f]{32})?|\.new-\w{6})?");
     // Every file name the extension has had so far. A new one has to be added here, or it is kept and listed.
-    static readonly Regex Bundled=Rule(@"(background|bookmark|content|local-update|panel|popup|sampler|server|video-id|watch)\.js|manifest\.json|popup\.html|icon(16|32|48|128)\.png");
+    static readonly Regex Bundled=Rule(@"(background|bookmark|content|loading|local-update|panel|popup|sampler|server|video-id|watch)\.js|manifest\.json|popup\.html|logo\.svg|icon(16|32|48|128)\.png");
     internal static bool Ships(string name){return Bundled.IsMatch(name);}
     static Regex Rule(string text){return new Regex("^("+text+")$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);}
     internal PersonalData(string local){
@@ -188,7 +188,7 @@ internal sealed class PersonalData {
         var names=Occupied.Running(Profile);
         if(names.Count!=0)throw new IOException("还有后台任务在使用个人数据（"+String.Join("、",names.ToArray())+"）。\n请等它结束后重试。");
         if(Occupied.Locked(new[]{Path.Combine(Profile,"desktop.lock")})!=null)
-            throw new IOException("另一份 CineSync 正在使用同一份个人数据，可能是便携版。\n请从系统托盘退出后重试。");
+            throw new IOException("另一份 M&C 正在使用同一份个人数据，可能是便携版。\n请从系统托盘退出后重试。");
     }
     internal void Delete(Action<string,int> report){
         Require();Kept.Clear();

@@ -60,6 +60,8 @@ Flickable {
         property bool inLine:false
         readonly property alias keysWidth:keys.implicitWidth
         readonly property alias keys:keys
+        readonly property alias slow:waiting.slow
+        readonly property alias patience:waiting.patience
         readonly property bool wordy:verify||pending||!busy&&current&&!!start.info.notice
         readonly property bool asks:manual||wordy
         implicitHeight:asks||!inLine?fields.implicitHeight:0
@@ -114,7 +116,7 @@ Flickable {
         Row {
             id:keys;spacing:8;parent:login.inLine&&login.place?login.place:below
             anchors.right:parent.right
-            BusyIndicator {width:34;height:34;visible:login.busy&&!login.pending;running:visible}
+            LoadingMark {id:waiting;objectName:"loginWaiting";anchors.verticalCenter:parent.verticalCenter;running:login.busy&&!login.pending}
             Btn {visible:login.current&&start.info.retrying;implicitHeight:34;text:"立即重试";onClicked:voice.retryNow()}
             Btn {
                 objectName:visible?"loginCancel":"";implicitHeight:34;kind:"normal";text:"取消"
@@ -126,7 +128,7 @@ Flickable {
                 implicitHeight:34;implicitWidth:Math.max(64,Math.ceil(keyFace.advanceWidth(text))+24)
                 visible:!login.busy||login.pending
                 kind:login.current||login.manual||login.server.first?"primary":"normal"
-                text:login.pending?"已核对指纹，信任并连接":login.verify?"重新验证密码":"连接"
+                text:login.pending?"已核对指纹，信任并连接":login.verify?"重新验证密码":login.current&&start.issue&&!start.info.retrying?"重试":"连接"
                 enabled:(!start.locked||login.current)&&(!login.manual||port.acceptableInput||login.pending)
                 onClicked:login.connectNow()
             }
@@ -178,7 +180,7 @@ Flickable {
             Txt {anchors.centerIn:parent;text:Servers.initial(row.server);font.bold:true;font.pixelSize:15;color:row.first?Theme.accent:Theme.dim}
         }
         Column {
-            readonly property string note:row.active&&auth.busy&&!auth.pending?start.info.notice:Servers.place(row.server,row.server.lastChannel||"")
+            readonly property string note:row.active&&auth.busy&&!auth.pending?start.info.notice+(auth.slow?"  ·  "+auth.patience:""):Servers.place(row.server,row.server.lastChannel||"")
             x:row.lead;anchors.verticalCenter:tile.verticalCenter;spacing:2
             width:Math.max(0,(time.visible?time.x:side.x)-x-12)
             Txt {width:parent.width;text:row.server.title;font.bold:true;font.pixelSize:15}

@@ -292,7 +292,7 @@ Popup {
                         Btn {
                             required property var modelData
                             Layout.fillWidth:true;Layout.preferredWidth:1;implicitHeight:37
-                            symbol:"network";size:16;text:modelData.title;pixels:13
+                            symbol:"voice";size:16;text:modelData.title;pixels:13
                             tip:text+" · "+modelData.address+":"+modelData.port
                             checked:modelData.id===panel.selectedId
                             kind:checked?"outline":"normal"

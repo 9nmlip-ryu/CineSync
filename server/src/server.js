@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {WebSocketServer} from 'ws';
 import {Room} from './room.js';
 import {CodeBook} from './codes.js';
+import {LOGO, LOGO_STYLE} from './logo.js';
 
 export const VERSION = '1.1.0';
 const EXTENSION_ID = 'kaefmodcghmfdebcmpjefhkbecekhgmc';
@@ -115,8 +116,8 @@ export function start(cfg = config(), {now = Date.now} = {}) {
     return req.socket.remoteAddress || 'local';
   };
   const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CineSync · 一起看</title><style>body{background:#101216;color:#eef1f5;font:16px/1.8 system-ui;margin:16vh auto;padding:30px;max-width:520px}b{color:#ff903f}p{color:#abb2bf}</style>
-<h1><b>▶</b> CineSync</h1><p id="note">请安装或更新 CineSync 扩展后刷新本页，也可在桌面版「加入房间」中粘贴完整邀请链接。</p>
+<meta name="color-scheme" content="dark light"><title>M&amp;C · 一起看</title><style>body{background:#101216;color:#eef1f5;font:16px/1.8 system-ui;margin:16vh auto;padding:30px;max-width:520px}h1{line-height:0;margin:0 0 28px}p{color:#abb2bf}@media(prefers-color-scheme:light){body{background:#f3f5f8;color:#192232}p{color:#536174}}${LOGO_STYLE}</style>
+<h1>${LOGO}</h1><p id="note">请安装或更新 M&amp;C 扩展后刷新本页，也可在桌面版「加入房间」中粘贴完整邀请链接。</p>
 <p id="info"></p></html>`;
 
   const server = createServer((req, res) => {

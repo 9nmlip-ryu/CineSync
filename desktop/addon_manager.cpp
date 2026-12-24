@@ -408,7 +408,7 @@ bool AddonManager::importFile(QString path,QByteArray expected,bool confirmed){
     if(!staged.isEmpty()&&staged!=header&&authenticate(staged)["serial"].toInteger()>=doc["serial"].toInteger())
         return fail("已准备相同或更新版本，请先重启。");
     if(!isolated&&!confirmed&&QMessageBox::question(window?QApplication::activeWindow():nullptr,"加载签名模组",
-        QString("加载 %1（%2）？\n已验证 CineSync 发行签名。此模组可在当前用户权限下运行本机代码。")
+        QString("加载 %1（%2）？\n已验证 M&C 发行签名。此模组可在当前用户权限下运行本机代码。")
          .arg(doc["label"].toString()).arg(doc["serial"].toInteger()),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)
         return fail("已取消，未加载。");
     say("正在核对并解包…",true);

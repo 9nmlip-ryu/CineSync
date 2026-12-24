@@ -175,7 +175,7 @@ function invite(link){
      !/^#[a-f0-9]{32}\.[a-f0-9]{32}$/.test(u.hash))throw Error('请粘贴完整的网页房间邀请链接');
   if(!isTrusted(u.origin)){
     lastUntrusted=u.origin;
-    throw Error('邀请来自尚未确认的同步服务器 '+u.origin+'。请点击工具栏的 CineSync 图标，在「同步服务器」里确认后再加入');
+    throw Error('邀请来自尚未确认的同步服务器 '+u.origin+'。请点击工具栏的 M&C 图标，在「同步服务器」里确认后再加入');
   }
   return u;
 }
@@ -295,7 +295,7 @@ async function beginCloud(msg,id){
     const headers={'X-Member':token};
     if(entry?.needsCode){
       const code=entry.code&&await unseal(entry.code);
-      if(!code)throw Error('这台服务器需要建房码，请点击工具栏的 CineSync 图标，在「同步服务器」里填写');
+      if(!code)throw Error('这台服务器需要建房码，请点击工具栏的 M&C 图标，在「同步服务器」里填写');
       headers['X-Create-Code']=code;
     }
     let res;
@@ -451,7 +451,7 @@ async function manage(m){
       const res=await fetch(origin+'/health',{signal:AbortSignal.timeout(8000),redirect:'error'});
       info=await res.json();
     }catch{return {ok:false,text:'无法连接该服务器，请检查地址或网络'};}
-    if(info?.service!=='CineSync'||!info.ready)return {ok:false,text:'该地址不是可用的 CineSync 同步服务'};
+    if(info?.service!=='CineSync'||!info.ready)return {ok:false,text:'该地址不是可用的 M&C 同步服务'};
     const code=normalCode(m.code);
     if(code&&!CODE_PATTERN.test(code))return {ok:false,text:'建房码格式不对，应形如 CS-XXXXX-XXXXX-XXXXX-XXXXX'};
     trusted.push({origin,title:String(m.title||'').trim().slice(0,24)||new URL(origin).host,needsCode:!!info.requireCode,
@@ -474,7 +474,7 @@ async function handle(m,sender){
   const id=sender.tab?.id??m.tab;
   const privileged=!sender.tab&&sender.id===chrome.runtime.id&&String(sender.url||'').startsWith(chrome.runtime.getURL(''));
   if(['addServer','removeServer','setCode'].includes(m.op))
-    return privileged?manage(m):{ok:false,text:'请在工具栏的 CineSync 弹窗中管理服务器'};
+    return privileged?manage(m):{ok:false,text:'请在工具栏的 M&C 弹窗中管理服务器'};
   if(m.op==='servers'){
     const {pick}=await prefs.get('pick');
     return {ok:true,servers:serverList(),pick:isTrusted(pick)?pick:DEFAULT_SERVER,untrusted:privileged?lastUntrusted:''};

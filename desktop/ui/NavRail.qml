@@ -209,7 +209,7 @@ Rectangle {
                 readonly property bool live:chat?!!bar.shell.talk.online:!!bar.shell.room.online
                 objectName:chat?"voiceTab":"movieTab"
                 title:bar.shell.railName(page)
-                glyph:chat?"chat":"film"
+                glyph:chat?"voice":"film"
                 connected:live
                 filled:bar.away
                 bare:bar.tucking&&live

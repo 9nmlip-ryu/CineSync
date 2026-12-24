@@ -132,8 +132,8 @@
     roomOnline=!!on;
     if(!indicator)return;
     indicator.hidden=!roomOnline;
-    button.title='CineSync · '+(roomOnline?'已连接':'未连接')+' · 可拖动';
-    button.ariaLabel=(open?'收起':'展开')+' CineSync，'+(roomOnline?'已连接':'未连接');
+    button.title='M&C · '+(roomOnline?'已连接':'未连接')+' · 可拖动';
+    button.ariaLabel=(open?'收起':'展开')+' M&C，'+(roomOnline?'已连接':'未连接');
   }
   function stopSample(){
     attempt=0;track?.stop();track=null;ac?.close().catch(()=>{});ac=null;
@@ -359,12 +359,12 @@
     const note=document.querySelector('#note'), info=document.querySelector('#info');
     if(!note||!info)return;
     const invite=location.href;
-    const ui=op=>chrome.runtime.sendMessage({t:'ui',op,link:invite,title:'CineSync 邀请'});
+    const ui=op=>chrome.runtime.sendMessage({t:'ui',op,link:invite,title:'M&C 邀请'});
     async function enter(){
       const t=await chrome.runtime.sendMessage({t:'ui',op:'trusted',origin:location.origin});
       if(!t?.trusted){
         note.textContent='这台同步服务器还没有在扩展中确认：'+location.origin;
-        info.textContent='请点击浏览器工具栏的 CineSync 图标，在「同步服务器」里确认后刷新本页。';
+        info.textContent='请点击浏览器工具栏的 M&C 图标，在「同步服务器」里确认后刷新本页。';
         return;
       }
       note.textContent='正在加入房间…';
@@ -374,7 +374,7 @@
         if(s.link!==invite){note.textContent='已在其他房间，请先退出原房间。';return;}
         await ui(s.active?'rebind':'bind');
       }else{
-        const res=await chrome.runtime.sendMessage({t:'ui',op:'join',name:s.name,link:invite,title:'CineSync 邀请'});
+        const res=await chrome.runtime.sendMessage({t:'ui',op:'join',name:s.name,link:invite,title:'M&C 邀请'});
         if(!res.ok){note.textContent=res.text;return;}
       }
       for(let i=0;i<36;i++){

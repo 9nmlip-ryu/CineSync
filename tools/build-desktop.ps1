@@ -35,7 +35,7 @@ if ($Deploy) {
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/out:$target\CineSync.Update.exe" "$PSScriptRoot\Update.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs"
     if ($LASTEXITCODE) { throw 'Update helper build failed' }
     # Part of the signed files like the updater. In a portable folder it only explains how to remove it.
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" "/win32manifest:$PSScriptRoot\installer.manifest" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll "/out:$target\CineSync.Uninstall.exe" "$PSScriptRoot\Uninstall.cs" "$PSScriptRoot\InstallWindow.cs" "$PSScriptRoot\Removal.cs" "$PSScriptRoot\Occupied.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs"
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" "/resource:$source\assets\brand\setup-logo.png,logo.png" "/win32manifest:$PSScriptRoot\installer.manifest" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll "/out:$target\CineSync.Uninstall.exe" "$PSScriptRoot\Uninstall.cs" "$PSScriptRoot\InstallWindow.cs" "$PSScriptRoot\Removal.cs" "$PSScriptRoot\Occupied.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs"
     if ($LASTEXITCODE) { throw 'Uninstaller build failed' }
     if ($LocalAddon) {
         Copy-Item -LiteralPath "$build\addon" -Destination "$target\addon" -Recurse

@@ -140,7 +140,7 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
             if(code.isEmpty())code=QString::fromUtf8(vault(prefs.value(key).toByteArray(),true));
             else if(save->isChecked())prefs.setValue(key,vault(code.toUtf8()));
         }else if(server.isEmpty()||!invite.contains('#')){
-            QMessageBox::warning(nullptr,"邀请","请粘贴完整的 CineSync 房间邀请");return false;
+            QMessageBox::warning(nullptr,"邀请","请粘贴完整的 M&C 房间邀请");return false;
         }
         if(!trust(prefs,server))return false;
         if(!ready())return false;

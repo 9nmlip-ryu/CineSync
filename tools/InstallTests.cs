@@ -45,7 +45,7 @@ internal static class InstallTests {
         if(!unix){Registration.Write(root.ToUpperInvariant());Check(Entries()==1,"spelling of the folder");}
         using(var parent=Registry.CurrentUser.OpenSubKey(Registration.Parent))
         using(var key=parent.OpenSubKey(parent.GetSubKeyNames()[0])){
-            Check((string)key.GetValue("DisplayName")=="CineSync"&&(string)key.GetValue("Publisher")=="9nmLip","name and publisher");
+            Check((string)key.GetValue("DisplayName")=="M&C"&&(string)key.GetValue("Publisher")=="9nmLip","name and publisher");
             Check((int)key.GetValue("NoModify")==1&&(int)key.GetValue("NoRepair")==1,"no change or repair");
             Check(((string)key.GetValue("UninstallString")).EndsWith("CineSync.Uninstall.exe\""),"command is quoted");
             Check(key.GetValue("DisplayVersion")!=null&&key.GetValue("EstimatedSize")!=null&&key.GetValue("DisplayIcon")!=null,"version, size, icon");
@@ -62,6 +62,21 @@ internal static class InstallTests {
         Check(Entries()==0,"entry of a deleted folder");
         var old=Copy("entry old");File.Delete(P(old,"app/CineSync.Uninstall.exe"));Registration.Write(old);
         Check(Entries()==0,"no entry without an uninstaller");
+    }
+    static void Places(){
+        var games=P(area,"games");Directory.CreateDirectory(games);
+        string own=P(games,"CineSync");
+        Check(Registration.Inside(games,false)==own,"the folder name is added");
+        Check(Registration.Inside(own,false)==own,"but only once");
+        Check(Registration.Typed(P(games,"Mine"),false)==P(games,"Mine")&&Registration.Typed(games,false)==games,"a new or empty folder is taken as typed");
+        Put(games,"other.txt","mine");
+        Check(Registration.Typed(games,false)==own,"next to other files a folder of its own");
+        Put(own,"other.txt","mine");
+        Check(Registration.Inside(own,false)==P(own,"CineSync"),"a folder of the same name with other files");
+        var drive=Path.GetPathRoot(area);
+        Check(Registration.Inside(drive,false)==Path.Combine(drive,"CineSync"),"a whole drive");
+        var root=Copy("anywhere");
+        Check(Registration.Inside(root,false)==root&&Registration.Typed(root,false)==root,"an installed copy is upgraded in place");
     }
     static void Program(){
         var root=Fresh("program");
@@ -285,7 +300,7 @@ internal static class InstallTests {
         Registration.Parent=own;
         try{
             Entry();Registry.CurrentUser.DeleteSubKeyTree(own,false);
-            Unreadable();RolledBack();Program();Trouble();Links();Data();
+            Unreadable();RolledBack();Places();Program();Trouble();Links();Data();
             // The helper is a program of its own and knows only the real list. It gets one entry, for this folder.
             if(args.Length==3&&args[0]=="--tools"){Churn(args[1]);Registration.Parent=real;Update(args[1]);}
             Console.WriteLine("Installed copies: "+checks+" checks passed");return 0;

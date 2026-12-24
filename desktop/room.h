@@ -276,6 +276,7 @@ private:
     int attempts=0,alignTrack=-1;
     QJsonObject snapshot,schedule,page;
     bool calibrating=false,waiting=false,resume=false;
+    int comparing=0;                    // audio comparisons under way, only for display
     double scheduled=0,deltaUtc=0,threshold=.3;
     qint64 networkAt=-1;
     double networkOffset=0;

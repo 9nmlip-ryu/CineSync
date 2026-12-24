@@ -159,6 +159,7 @@ Item {
             id:rightPanel;anchors.left:leftPanel.right;anchors.right:parent.right;height:parent.height;clip:true
             Column {
                 visible:!root.work;anchors.centerIn:parent;spacing:11;width:parent.width-36
+                Searching {objectName:"searchWaiting";side:40;running:library.waiting&&!root.work;anchors.horizontalCenter:parent.horizontalCenter}
                 B.Txt {objectName:"searchEmptyMessage";text:library.waiting?"正在搜索…":root.works.length?"当前分类没有匹配的作品":"未找到结果";anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:17}
                 Fine {visible:library.waiting||!library.results.length;text:library.response;width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;elide:Text.ElideNone}
                 SearchButton {anchors.horizontalCenter:parent.horizontalCenter;visible:!library.waiting&&root.works.length>0;text:"清除分类";onClicked:category.currentIndex=0}
@@ -236,8 +237,9 @@ Item {
                 }
             }
             DragBar {view:detail;day:library.day;visible:!!root.work&&detail.contentHeight>detail.height}
+            Searching {id:more;objectName:"searchMore";side:18;running:library.waiting&&!!root.work;x:13;anchors.bottom:parent.bottom;anchors.bottomMargin:5}
             Fine {
-                visible:!!root.work;anchors.bottom:parent.bottom;x:13;height:28;width:parent.width-25;text:library.response
+                visible:!!root.work;anchors.bottom:parent.bottom;x:13+(more.visible?more.width*1.3:0);height:28;width:parent.width-12-x;text:library.response
                 MouseArea {anchors.fill:parent;hoverEnabled:true;acceptedButtons:Qt.NoButton;ToolTip.visible:containsMouse;ToolTip.text:library.response}
             }
         }

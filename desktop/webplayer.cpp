@@ -53,7 +53,7 @@ void WebPlayer::selectBrowser(bool on){
 }
 void WebPlayer::listen(quint16 port){
     if(server.isListening())return;
-    note=server.listen(QHostAddress::LocalHost,port)?"请用扩展绑定当前视频标签页":"无法监听扩展端口，请退出其他版本的 CineSync";
+    note=server.listen(QHostAddress::LocalHost,port)?"请用扩展绑定当前视频标签页":"无法监听扩展端口，请退出其他版本的 M&C";
     emit changed();
 }
 void WebPlayer::send(const QJsonObject &msg){

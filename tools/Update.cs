@@ -30,6 +30,6 @@ internal static class Update {
             // The new version runs. An installed copy gets its entry, or the entry its new version.
             try{if(Registration.Installed(root))Registration.Write(root);}catch(Exception){}
             return 0;
-        }catch(Exception ex){MessageBox.Show(ex.Message+"\n请从原入口启动，必要时重新运行安装器恢复。","CineSync 更新");return 1;}
+        }catch(Exception ex){MessageBox.Show(ex.Message+"\n请从原入口启动，必要时重新运行安装器恢复。","M&C 更新");return 1;}
     }
 }

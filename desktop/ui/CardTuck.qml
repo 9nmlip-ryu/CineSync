@@ -50,6 +50,6 @@ Item {
         y:tuck.line?tuck.mix(tuck.line.y1,tuck.line.y)-32:0
         span:tuck.line?tuck.mix(42,tuck.line.w):42
         big:tuck.v;loud:tuck.loud;clock:tuck.clock
-        ink:Theme.mix(Theme.green,Theme.day?"#107f83":"#47dbcf",tuck.v)
+        ink:Theme.mix(Theme.green,Theme.logoGreen,tuck.v)
     }
 }

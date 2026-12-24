@@ -1,4 +1,5 @@
 #include "voice.h"
+#include "brand.h"
 #include "mumble_wire.h"
 #include <QCheckBox>
 #include <QComboBox>
@@ -91,7 +92,9 @@ void Voice::accessEditor(int room){
     auto valid=[&]{return stamp==generation&&online()&&!dataOnly&&channels.contains(room)&&(permissions.value(room)&1);};
     if(!valid())return;
     QDialog d;d.setMinimumWidth(480);d.setWindowTitle("频道权限与用户组");QVBoxLayout l(&d);
-    auto state=new QLabel("正在读取权限…");state->setTextFormat(Qt::PlainText);l.addWidget(state);
+    auto state=new WaitingLine("正在读取权限…");l.addWidget(state);
+    state->setPatience("比平时久一些，可以继续等，也可以关闭窗口");
+    auto again=new QPushButton("重试");again->hide();l.addWidget(again);
     auto inherit=new QCheckBox("继承上级权限");l.addWidget(inherit);
     auto list=new QListWidget;l.addWidget(list);
     auto actions=new QHBoxLayout;l.addLayout(actions);
@@ -109,6 +112,8 @@ void Voice::accessEditor(int room){
         if(inherited)item->setFlags(Qt::NoItemFlags);
     };
     auto query=[&]{send(13,num(1,room)+num(5,1));};
+    connect(state,&WaitingLine::slow,again,[&]{again->setVisible(!received);});
+    connect(again,&QPushButton::clicked,&d,[&]{again->hide();state->setText("正在读取权限…",true);query();});
     connect(this,&Voice::administrativeReply,&d,[&](int type,QByteArray raw){
         if(type!=13||!valid())return;
         Packet p;if(!p.parse(raw)||!p.n.contains(1)||int(p.n[1])!=room)return;
@@ -118,7 +123,7 @@ void Voice::accessEditor(int room){
             return;
         }
         if(received)return;
-        received=true;original=raw;state->setText(channels.value(room)+"   ·   双击编辑，继承的规则只读");
+        received=true;original=raw;again->hide();state->setText(channels.value(room)+"   ·   双击编辑，继承的规则只读");
         inherit->setChecked(p.n.value(2,1));
         for(int k:{3,4})for(auto field:p.fields.value(k))append(k,field);
         save->setEnabled(true);
@@ -161,7 +166,7 @@ void Voice::accessEditor(int room){
             if(kind==3&&p.n.value(2,1)&&p.n.value(3,1)&&p.n.value(4,1)&&!p.n.contains(5)&&!p.n.contains(6))continue;
             pending+=bytes(kind,field);
         }
-        save->setEnabled(false);state->setText("核对服务器最新权限…");query();
+        save->setEnabled(false);state->setText("核对服务器最新权限…",true);query();
     });
     connect(this,&Voice::changed,&d,[&]{if(!valid())d.reject();});
     query();d.exec();
@@ -173,10 +178,14 @@ void Voice::registry(int type){
     if(!valid())return;
     QDialog d;d.setMinimumWidth(440);d.setWindowTitle(bans?"封禁列表":"已注册用户");QVBoxLayout l(&d);
     auto list=new QListWidget;l.addWidget(list);
-    auto label=new QLabel("正在读取…");l.addWidget(label);
+    auto label=new WaitingLine("正在读取…");l.addWidget(label);
+    label->setPatience("比平时久一些，可以继续等，也可以关闭窗口");
+    auto again=new QPushButton("重试");again->hide();l.addWidget(again);
     auto remove=new QPushButton(bans?"解除所选封禁…":"注销所选账号…");l.addWidget(remove);
     QList<QByteArray> entries;int pending=-1;
     auto query=[&]{send(type,bans?num(2,1):QByteArray());};
+    connect(label,&WaitingLine::slow,again,[&]{again->setVisible(pending<0);});
+    connect(again,&QPushButton::clicked,&d,[&]{again->hide();label->setText("正在读取…",true);query();});
     connect(this,&Voice::administrativeReply,&d,[&](int kind,QByteArray raw){
         if(kind!=type||!valid())return;
         Packet p;if(!p.parse(raw))return;
@@ -189,7 +198,7 @@ void Voice::registry(int type){
             }else label->setText("名单已变化，未写入。请重新打开。");
             return;
         }
-        entries=p.fields.value(1);list->clear();
+        again->hide();entries=p.fields.value(1);list->clear();
         for(auto entry:entries){
             Packet e;e.parse(entry);list->addItem(bans?e.text(3)+"  "+e.text(5)+"  "+e.text(6):
                 "#"+QString::number(e.n[1])+"  "+e.text(2)+"  "+e.text(3));
@@ -201,7 +210,7 @@ void Voice::registry(int type){
         auto selected=entries[i];
         if(QMessageBox::warning(&d,"确认服务器操作",remove->text()+"\n"+list->item(i)->text(),
             QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes||!valid()||entries.value(i)!=selected)return;
-        pending=i;remove->setEnabled(false);label->setText("正在核对最新名单…");query();
+        pending=i;remove->setEnabled(false);label->setText("正在核对最新名单…",true);query();
     });
     connect(this,&Voice::changed,&d,[&]{if(!valid())d.reject();});
     query();d.exec();

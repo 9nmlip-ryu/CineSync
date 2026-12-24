@@ -11,7 +11,7 @@ Image {
     sourceSize.height: Math.ceil(size*Screen.devicePixelRatio)
     source: !name ? "" : "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
         '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path stroke="'+tint+
-        '" stroke-width="'+(name==="pause"?3.6:1.8)+'" stroke-linejoin="round" stroke-linecap="round" fill="'+
+        '" stroke-width="'+(name==="pause"?3.6:name==="voice"?3.4:1.8)+'" stroke-linejoin="round" stroke-linecap="round" fill="'+
         (name==="play"?tint:"none")+'" d="'+(Theme.paths[name]||'')+'"/></svg>')
     Text {
         visible: glyph.name==="back"||glyph.name==="next"

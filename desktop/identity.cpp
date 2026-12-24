@@ -267,7 +267,7 @@ void Voice::manageIdentity(QString id,QString op){
     }
     auto path="identity/"+id;Identity identity;
     bool saving=op.startsWith("导出");
-    auto file=saving?QFileDialog::getSaveFileName(nullptr,"备份身份","CineSync.p12","PKCS#12 (*.p12)"):
+    auto file=saving?QFileDialog::getSaveFileName(nullptr,"备份身份","MnC.p12","PKCS#12 (*.p12)"):
         QFileDialog::getOpenFileName(nullptr,"恢复身份",{},"PKCS#12 (*.p12 *.pfx)");
     if(file.isEmpty())return;
     auto pass=QInputDialog::getText(nullptr,"身份密码","备份密码",QLineEdit::Password,{},&ok).toUtf8();

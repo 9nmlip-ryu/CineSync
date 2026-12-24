@@ -43,7 +43,7 @@ void AddonManager::openFile(){
     if(working||isolated||importingLocal)return;
     auto dir=settings.value("drop/last").toString();
     if(dir.isEmpty()||!QDir(dir).exists())dir=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    auto path=QFileDialog::getOpenFileName(nullptr,"加载本地模组",dir,"CineSync 模组 (*.csaddon)");
+    auto path=QFileDialog::getOpenFileName(nullptr,"加载本地模组",dir,"M&C 模组 (*.csaddon)");
     if(path.isEmpty())return;
     settings.setValue("drop/last",QFileInfo(path).absolutePath());
     QFile f(path);auto header=headerFrom(f);f.close();
