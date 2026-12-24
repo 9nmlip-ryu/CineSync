@@ -47,6 +47,10 @@ async function until(fn, ms = 3000) {
 test('健康检查与 CORS', async () => {
   const s = await boot();
   try {
+    const page = await (await fetch(s.base + '/join')).text();
+    assert.match(page, /<title>M&amp;C/);
+    assert.match(page, /<svg[^]*prefers-color-scheme|prefers-color-scheme[^]*<svg/);
+    assert.match(page, /id="note"[^]*id="info"/);
     const h = await (await fetch(s.base + '/health')).json();
     assert.equal(h.ready, true);
     assert.equal(h.requireCode, true);
