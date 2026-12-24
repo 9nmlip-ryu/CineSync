@@ -474,7 +474,7 @@ void Library::cacheCleanup(){
     const auto plan=pending.result();
     QDialog d;d.setWindowTitle("残留缓存清理计划");d.resize(870,500);
     QVBoxLayout layout(&d);
-    auto intro=new QLabel("只扫描 CineSync 下载缓存。入库文件也可能被移走，勾选前请核对路径。清理会保留下载历史。");
+    auto intro=new QLabel("只扫描 M&C 下载缓存。入库文件也可能被移走，勾选前请核对路径。清理会保留下载历史。");
     intro->setWordWrap(true);layout.addWidget(intro);
     auto tree=new QTreeWidget;tree->setRootIsDecorated(false);
     tree->setHeaderLabels({"文件或目录","状态","大小"});tree->setTextElideMode(Qt::ElideMiddle);
@@ -500,7 +500,7 @@ void Library::cacheCleanup(){
             (e.directory?"\n只清理任务标记，随后尝试移除空目录。":""));
     });
     if(!plan.isEmpty())tree->setCurrentItem(tree->topLevelItem(0));
-    else detail->setPlainText("未发现 CineSync 下载缓存。");
+    else detail->setPlainText("未发现 M&C 下载缓存。");
     auto label=new QLabel;label->setWordWrap(true);layout.addWidget(label);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);layout.addWidget(buttons);
     auto trash=buttons->addButton("移至回收站…",QDialogButtonBox::ActionRole);

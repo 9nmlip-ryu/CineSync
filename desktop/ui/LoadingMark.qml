@@ -14,6 +14,7 @@ Item {
     property bool slow:false
     readonly property string patience:"比平时久一些，可以继续等，也可以取消"
     readonly property real strength:sign.strength
+    readonly property bool active:sign.active
     readonly property bool live:(parent?.visible??false)&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden
     visible:sign.active
     implicitWidth:side*strength;implicitHeight:side
