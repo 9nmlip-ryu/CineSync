@@ -63,6 +63,21 @@ internal static class InstallTests {
         var old=Copy("entry old");File.Delete(P(old,"app/CineSync.Uninstall.exe"));Registration.Write(old);
         Check(Entries()==0,"no entry without an uninstaller");
     }
+    static void Places(){
+        var games=P(area,"games");Directory.CreateDirectory(games);
+        string own=P(games,"CineSync");
+        Check(Registration.Inside(games,false)==own,"the folder name is added");
+        Check(Registration.Inside(own,false)==own,"but only once");
+        Check(Registration.Typed(P(games,"Mine"),false)==P(games,"Mine")&&Registration.Typed(games,false)==games,"a new or empty folder is taken as typed");
+        Put(games,"other.txt","mine");
+        Check(Registration.Typed(games,false)==own,"next to other files a folder of its own");
+        Put(own,"other.txt","mine");
+        Check(Registration.Inside(own,false)==P(own,"CineSync"),"a folder of the same name with other files");
+        var drive=Path.GetPathRoot(area);
+        Check(Registration.Inside(drive,false)==Path.Combine(drive,"CineSync"),"a whole drive");
+        var root=Copy("anywhere");
+        Check(Registration.Inside(root,false)==root&&Registration.Typed(root,false)==root,"an installed copy is upgraded in place");
+    }
     static void Program(){
         var root=Fresh("program");
         string[] own={"app/Film 2024.mkv","docs/notes.txt","My films/a.mp4","My films/a.srt","app/addons/mine.csaddon","Addons-Inbox/new.csaddon","CineSync.ini"};
@@ -285,7 +300,7 @@ internal static class InstallTests {
         Registration.Parent=own;
         try{
             Entry();Registry.CurrentUser.DeleteSubKeyTree(own,false);
-            Unreadable();RolledBack();Program();Trouble();Links();Data();
+            Unreadable();RolledBack();Places();Program();Trouble();Links();Data();
             // The helper is a program of its own and knows only the real list. It gets one entry, for this folder.
             if(args.Length==3&&args[0]=="--tools"){Churn(args[1]);Registration.Parent=real;Update(args[1]);}
             Console.WriteLine("Installed copies: "+checks+" checks passed");return 0;

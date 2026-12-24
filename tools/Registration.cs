@@ -88,6 +88,33 @@ internal static class Registration {
         foreach(var at in Locations())if(!Same(at,root)&&File.Exists(Path.Combine(at,"app","CineSync.exe")))found.Add(at);
         return found;
     }
+    static string Folder(bool beta){return beta?"CineSync Lab 141":"CineSync";}
+    static bool Program(string at){return File.Exists(Path.Combine(at,"app","CineSync.exe"));}
+    // What the installer suggests: the copy that is already installed, or the usual place.
+    internal static string Suggested(bool beta){
+        string usual=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Folder(beta));
+        if(Program(usual))return usual;
+        foreach(var at in Locations())if(Program(at)&&Beta(at)==beta)return at;
+        return usual;
+    }
+    // The program folder for a place that was picked. A folder that holds the program is taken as it
+    // is, any other gets a folder of our own inside. It need not exist, installing creates it.
+    internal static string Inside(string picked,bool beta){
+        picked=Clean(picked);
+        if(Program(picked))return picked;
+        if(Same(Path.GetFileName(picked),Folder(beta))&&Free(picked))return picked;
+        return Path.Combine(picked,Folder(beta));
+    }
+    // A path that was typed counts as it stands, unless other files are in there already.
+    internal static string Typed(string path,bool beta){
+        path=Clean(path);
+        return Path.GetPathRoot(path)!=path&&(Free(path)||Program(path))?path:Inside(path,beta);
+    }
+    static bool Free(string at){
+        // An installation that was interrupted continues in its own folder.
+        try{return !Directory.Exists(at)||Directory.GetFileSystemEntries(at).Length==0||Directory.Exists(Path.Combine(at,".cinesync-rollback"));}
+        catch(Exception){return false;}
+    }
     internal static string Link(bool beta){
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),beta?"CineSync Lab 141.lnk":"CineSync.lnk");
     }
