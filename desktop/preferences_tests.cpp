@@ -1,7 +1,7 @@
+#include "brand.h"
 #include "desktop.h"
 #include "mumble_wire.h"
 #include "avatar_letters.h"
-#include "brand.h"
 #include "fx/layer.h"
 #include <QApplication>
 #include <QClipboard>
