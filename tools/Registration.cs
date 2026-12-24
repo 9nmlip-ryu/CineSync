@@ -55,7 +55,7 @@ internal static class Registration {
             key.SetValue("NoModify",1,RegistryValueKind.DWord);
             key.SetValue("NoRepair",1,RegistryValueKind.DWord);
             // Windows lists a key only once it has a name.
-            key.SetValue("DisplayName",Beta(root)?"CineSync 测试版":"CineSync");
+            key.SetValue("DisplayName",Beta(root)?"M&C 测试版":"M&C");
         }
     }
     internal static void Remove(string root){

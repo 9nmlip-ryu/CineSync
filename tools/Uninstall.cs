@@ -5,7 +5,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 
-[assembly:AssemblyTitle("CineSync 卸载")]
+[assembly:AssemblyTitle("M&C 卸载")]
 internal sealed class Uninstall : InstallWindow {
     readonly string root;
     readonly Label where=new Label(),place=new Label(),plan=new Label(),shared=new Label();
@@ -16,7 +16,7 @@ internal sealed class Uninstall : InstallWindow {
     bool programGone;
     const string Keep="卸载后将保留你的个人设置、服务器配置、聊天记录和影视库数据，重新安装后可以继续使用。";
     const string Lose="个人设置、语音身份、聊天记录、观看记录及模组数据将被永久删除，此操作无法撤销。";
-    Uninstall(string at,string version,bool beta):base("CineSync  ·  卸载","CineSync"+(version.Length!=0?" v"+version:""),beta?"Windows 64 位测试版":"Windows 64 位正式版",360){
+    Uninstall(string at,string version,bool beta):base("M&C  ·  卸载",version.Length!=0?"v"+version:"",beta?"Windows 64 位测试版":"Windows 64 位正式版",360){
         root=at;calm=note.ForeColor;
         where.Text="程序位置";
         place.ForeColor=calm;place.Text=root;
@@ -47,7 +47,7 @@ internal sealed class Uninstall : InstallWindow {
         Actions("卸载",delegate{if(personal.Checked)Confirm();else Begin();},"取消",Close);
     }
     void Confirm(){
-        Show("确认永久删除个人数据？","将删除 "+data.Profile+" 中由 CineSync 写入的内容：\n"+
+        Show("确认永久删除个人数据？","将删除 "+data.Profile+" 中由 M&C 写入的内容：\n"+
             "个人设置、自定义颜色、已保存的服务器、语音身份、聊天记录、影视库索引、观看记录和模组数据。\n"+
             "没有导出备份的语音身份无法找回。影片、字幕、下载内容和无法确认来源的文件会保留。",true);
         Actions("删除并卸载",Begin,"返回",Choose);
@@ -92,10 +92,10 @@ internal sealed class Uninstall : InstallWindow {
         other.Visible=left.Count!=0;
     }
     static void Explain(){
-        MessageBox.Show("这个文件夹没有登记为已安装的 CineSync，通常是便携版或安装目录的副本，这里不会删除任何内容。\n\n"+
-            "要移除它：先退出 CineSync，移走自己放进来的文件，再直接删除整个文件夹。\n"+
-            "个人数据位于 "+PersonalData.Current().Profile+"，与其他 CineSync 共用，不会随文件夹删除。\n\n"+
-            "如果它确实是用安装程序安装的旧版本，请用新版安装程序在原位置安装一次，再从 Windows「已安装的应用」卸载。","CineSync");
+        MessageBox.Show("这个文件夹没有登记为已安装的 M&C，通常是便携版或安装目录的副本，这里不会删除任何内容。\n\n"+
+            "要移除它：先退出 M&C，移走自己放进来的文件，再直接删除整个文件夹。\n"+
+            "个人数据位于 "+PersonalData.Current().Profile+"，与其他 M&C 共用，不会随文件夹删除。\n\n"+
+            "如果它确实是用安装程序安装的旧版本，请用新版安装程序在原位置安装一次，再从 Windows「已安装的应用」卸载。","M&C");
     }
     // A program cannot delete itself while it runs, so the copy in the temporary folder is
     // removed by the command processor. The path travels in a variable, not in the command.
@@ -128,7 +128,7 @@ internal sealed class Uninstall : InstallWindow {
             try{using(var parent=Process.GetProcessById(int.Parse(args[2])))parent.WaitForExit(10000);}catch(ArgumentException){}
             Application.Run(new Uninstall(root,Registration.Version(root),Registration.Beta(root)));
             return 0;
-        }catch(Exception ex){MessageBox.Show(ex.Message,"CineSync 卸载");return 1;}
+        }catch(Exception ex){MessageBox.Show(ex.Message,"M&C 卸载");return 1;}
         finally{if(copy&&Path.GetFileName(self).StartsWith("CineSync-Uninstall-",StringComparison.Ordinal))Vanish(self);}
     }
 }

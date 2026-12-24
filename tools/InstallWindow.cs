@@ -31,7 +31,7 @@ internal class InstallWindow : Form {
     // Replacing files is a transaction that has to reach its end or its rollback.
     volatile bool committing;
 
-    protected InstallWindow(string caption,string product,string subtitle,int height){
+    protected InstallWindow(string caption,string version,string subtitle,int height){
         using(var g=Graphics.FromHwnd(IntPtr.Zero))factor=g.DpiX/96*Zoom;
         least=height;
         AutoScaleMode=AutoScaleMode.None;
@@ -39,18 +39,24 @@ internal class InstallWindow : Form {
         StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedDialog;
         MaximizeBox=false;ClientSize=page=new Size(S(Wide+2*Side),S(height));
         try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch(Exception){}
-        var mark=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom};
-        mark.SetBounds(S(Side),S(24),S(48),S(48));
-        try{if(Icon!=null)using(var large=new Icon(Icon,64,64))mark.Image=large.ToBitmap();}catch(Exception){}
+        // Icon without its tile, the drawn name and beside it the version.
+        var mark=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom,AccessibleName="M&C"};
+        mark.SetBounds(S(Side),S(24),S(LogoWide),S(48));
+        mark.Image=Logo();
         Controls.Add(mark);
-        Controls.Add(new Label{Text=product,Font=Letters(17,FontStyle.Bold),Left=S(Side+58),Top=S(18),AutoSize=true});
-        Controls.Add(new Label{Text=subtitle,ForeColor=Quiet,Left=S(Side+61),Top=S(56),AutoSize=true});
+        Controls.Add(new Label{Text=version,Font=Letters(12,FontStyle.Regular),ForeColor=Quiet,Left=S(Side+LogoWide+8),Top=S(23),AutoSize=true});
+        Controls.Add(new Label{Text=subtitle,ForeColor=Quiet,Left=S(Side+LogoWide+9),Top=S(49),AutoSize=true});
         body.SetBounds(0,S(Head),page.Width,S(height-Head-Foot));Controls.Add(body);
         line.BackColor=Color.FromArgb(226,230,236);Controls.Add(line);
         Controls.Add(accept);Controls.Add(other);AcceptButton=accept;
         heading.Font=new Font(Font,FontStyle.Bold);note.ForeColor=Quiet;bar.Maximum=1000;
         Add(heading,0,Wide,4);Add(note,0,Wide,8);
         bar.SetBounds(S(Side),0,S(Wide),S(8));body.Controls.Add(bar);
+    }
+    const int LogoWide=136;
+    static Image Logo(){
+        using(var stream=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png"))
+        using(var image=Image.FromStream(stream))return new Bitmap(image);
     }
     protected int S(int value){return (int)Math.Round(value*factor);}
     // In pixels, so that the text follows the same factor as everything around it.
@@ -162,7 +168,7 @@ internal class InstallWindow : Form {
         var io=ex as IOException;
         if(io!=null){
             int code=io.HResult&0xffff;
-            if(code==32||code==33)return "有文件正被其他程序使用。请退出 CineSync 和相关程序后重试。\n"+ex.Message;
+            if(code==32||code==33)return "有文件正被其他程序使用。请退出 M&C 和相关程序后重试。\n"+ex.Message;
             if(code==112||code==39)return "磁盘空间不足，请清理后重试。\n"+ex.Message;
         }
         return ex.Message;

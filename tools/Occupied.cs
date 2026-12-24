@@ -45,8 +45,8 @@ internal static class Occupied {
     }
     internal static void Require(string root){
         var names=Running(root);
-        if(names.Count!=0)throw new IOException("CineSync 正在运行（"+string.Join("、",names.ToArray())+"）。\n"+
-            "请在系统托盘右键 CineSync 选择退出，等它完全关闭后重试。");
+        if(names.Count!=0)throw new IOException("M&C 正在运行（"+string.Join("、",names.ToArray())+"）。\n"+
+            "请在系统托盘右键 M&C 选择退出，等它完全关闭后重试。");
         string locked=Locked(new[]{Path.Combine(root,"CineSync.exe"),Path.Combine(root,"app","CineSync.exe"),Path.Combine(root,"app","CineSync.Update.exe")});
         if(locked!=null)throw new IOException("文件正被其他程序使用："+Path.GetFileName(locked)+"\n请关闭相关程序后重试。");
     }

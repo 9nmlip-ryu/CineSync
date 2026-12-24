@@ -6,7 +6,8 @@ $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $work=Join-Path ([IO.Path]::GetTempPath()) ('cinesync-tools-'+[guid]::NewGuid().ToString('N').Substring(0,8))
 [void][IO.Directory]::CreateDirectory($work)
 $common='/nologo','/codepage:65001','/platform:x64','/optimize+','/warnaserror+','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.dll','/reference:Microsoft.CSharp.dll'
-$look="/win32icon:$source\assets\icon.ico","/win32manifest:$PSScriptRoot\installer.manifest"
+$look="/win32icon:$source\assets\icon.ico","/win32manifest:$PSScriptRoot\installer.manifest","/resource:$source\assets\brand\setup-logo.png,logo.png"
+$logo="/resource:$source\assets\brand\setup-logo.png,logo.png"
 $legacy="/resource:$PSScriptRoot\legacy-132.txt,legacy-132"
 function Build([string]$name,[string[]]$options,[string[]]$files){
     & $csc @common @options "/out:$work\$name.exe" @($files|ForEach-Object{if([IO.Path]::IsPathRooted($_)){$_}else{"$PSScriptRoot\$_.cs"}})
@@ -54,11 +55,11 @@ try{
     try{foreach($f in Get-ChildItem $stage -File -Recurse){
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$f.FullName,[IO.Path]::GetRelativePath("$work\payload",$f.FullName).Replace('\','/'))
     }}finally{$archive.Dispose()}
-    Set-Content -LiteralPath "$work\Digest.cs" -Encoding ascii -Value ('static class Digest {public const string Value="'+(Get-FileHash "$work\client.zip").Hash+'", Version="1.0.0.0", Product="CineSync v1.0.0", Folder="CineSync-vtest";}')
+    Set-Content -LiteralPath "$work\Digest.cs" -Encoding ascii -Value ('static class Digest {public const string Value="'+(Get-FileHash "$work\client.zip").Hash+'", Version="1.0.0.0", Label="1.0.0", Product="M&C v1.0.0", Folder="CineSync-vtest";}')
     Build Setup (@('/target:winexe',$legacy,"/resource:$work\client.zip,client.zip")+$look) @('Setup','InstallWindow','Registration','Occupied','InstallTree',"$work\Digest.cs")
     # Every page of both windows at 100 to 200 %: nothing covered, nothing cut off.
-    Build PagesUninstall @('/target:exe','/main:WindowTests') @('WindowTests','Uninstall','InstallWindow','Removal','Occupied','Registration','InstallTree')
-    Build PagesSetup @('/target:exe','/main:WindowTests',$legacy,"/resource:$work\client.zip,client.zip") @('WindowTests','Setup','InstallWindow','Registration','Occupied','InstallTree',"$work\Digest.cs")
+    Build PagesUninstall @('/target:exe','/main:WindowTests',$logo) @('WindowTests','Uninstall','InstallWindow','Removal','Occupied','Registration','InstallTree')
+    Build PagesSetup @('/target:exe','/main:WindowTests',$logo,$legacy,"/resource:$work\client.zip,client.zip") @('WindowTests','Setup','InstallWindow','Registration','Occupied','InstallTree',"$work\Digest.cs")
     foreach($pages in 'PagesUninstall','PagesSetup'){& "$work\$pages.exe"; if($LASTEXITCODE){throw "$pages failed"}}
     $target="$work\Installed here\CineSync"
     foreach($round in 1,2){
@@ -70,7 +71,7 @@ try{
 
     # The window itself opens, stays responsive and closes without installing.
     $setup=Start-Process "$work\Setup.exe" -PassThru
-    try{Press (Find-Window 'CineSync v1.0.0  ·  安装') '取消'; if(!$setup.WaitForExit(20000)){throw 'Installer did not close'}}
+    try{Press (Find-Window 'M&C v1.0.0  ·  安装') '取消'; if(!$setup.WaitForExit(20000)){throw 'Installer did not close'}}
     finally{if(!$setup.HasExited){$setup.Kill()}}
 
     # A whole uninstall by hand, with a film in the folder. Personal data is not selected.
@@ -78,7 +79,7 @@ try{
     & "$work\Tests.exe" --register $target
     if($LASTEXITCODE){throw 'Not registered'}
     Start-Process "$target\app\CineSync.Uninstall.exe"
-    $window=Find-Window 'CineSync  ·  卸载'
+    $window=Find-Window 'M&C  ·  卸载'
     $helper=Get-Process -Id $window.Current.ProcessId
     $self=$helper.Path
     Press $window '卸载'

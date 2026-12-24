@@ -188,7 +188,7 @@ internal sealed class PersonalData {
         var names=Occupied.Running(Profile);
         if(names.Count!=0)throw new IOException("还有后台任务在使用个人数据（"+String.Join("、",names.ToArray())+"）。\n请等它结束后重试。");
         if(Occupied.Locked(new[]{Path.Combine(Profile,"desktop.lock")})!=null)
-            throw new IOException("另一份 CineSync 正在使用同一份个人数据，可能是便携版。\n请从系统托盘退出后重试。");
+            throw new IOException("另一份 M&C 正在使用同一份个人数据，可能是便携版。\n请从系统托盘退出后重试。");
     }
     internal void Delete(Action<string,int> report){
         Require();Kept.Clear();

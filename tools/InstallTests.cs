@@ -45,7 +45,7 @@ internal static class InstallTests {
         if(!unix){Registration.Write(root.ToUpperInvariant());Check(Entries()==1,"spelling of the folder");}
         using(var parent=Registry.CurrentUser.OpenSubKey(Registration.Parent))
         using(var key=parent.OpenSubKey(parent.GetSubKeyNames()[0])){
-            Check((string)key.GetValue("DisplayName")=="CineSync"&&(string)key.GetValue("Publisher")=="9nmLip","name and publisher");
+            Check((string)key.GetValue("DisplayName")=="M&C"&&(string)key.GetValue("Publisher")=="9nmLip","name and publisher");
             Check((int)key.GetValue("NoModify")==1&&(int)key.GetValue("NoRepair")==1,"no change or repair");
             Check(((string)key.GetValue("UninstallString")).EndsWith("CineSync.Uninstall.exe\""),"command is quoted");
             Check(key.GetValue("DisplayVersion")!=null&&key.GetValue("EstimatedSize")!=null&&key.GetValue("DisplayIcon")!=null,"version, size, icon");

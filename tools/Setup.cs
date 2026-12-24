@@ -18,12 +18,12 @@ internal sealed class Setup : InstallWindow {
     static string AvailableFolder(string parent) {
         return Path.Combine(parent,Product.Contains("-beta.")?"CineSync Lab 141":"CineSync");
     }
-    Setup() : base(Product + "  ·  安装", Product, Product.Contains("-beta.") ? "Windows 64 位测试版" : "Windows 64 位正式版", 330) {
+    Setup() : base(Product + "  ·  安装", "v" + Digest.Label, Product.Contains("-beta.") ? "Windows 64 位测试版" : "Windows 64 位正式版", 330) {
         where.Text = "安装位置";
         folder.Text = AvailableFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"));
         browse.SetBounds(S(Side+Wide-80), 0, S(80), S(30)); browse.Text = "浏览…";
         browse.Click += delegate {
-            using (var dlg = new FolderBrowserDialog {Description = "选择 CineSync 安装目录"}) {
+            using (var dlg = new FolderBrowserDialog {Description = "选择 M&C 安装目录"}) {
                 if (dlg.ShowDialog(this) == DialogResult.OK) folder.Text = dlg.SelectedPath;
             }
         };
@@ -41,7 +41,7 @@ internal sealed class Setup : InstallWindow {
             if (File.Exists(exe)) present = FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "";
         } catch (Exception) { }
         accept.Text = present != null ? "安装新版" : "安装";
-        hint.Text = (present != null ? "此处已有 CineSync " + present + "，将在原位置升级，个人数据保留。请先从系统托盘退出。" : "已有版本和个人数据将保留。") +
+        hint.Text = (present != null ? "此处已有 M&C " + present + "，将在原位置升级，个人数据保留。请先从系统托盘退出。" : "已有版本和个人数据将保留。") +
             "\n播放本地影片需要另外安装 PotPlayer。";
     }
     void Actions(string yes, EventHandler run, string no, EventHandler decline) {
@@ -91,9 +91,9 @@ internal sealed class Setup : InstallWindow {
             } catch (Exception ex) { remark += "\n未创建快捷方式：" + ex.Message; }
         }
         Show("安装完成", "已安装到 " + path + remark, false, 1000);
-        Actions("打开 CineSync", delegate {
+        Actions("打开 M&&C", delegate {
             try { Process.Start(new ProcessStartInfo(Path.Combine(path, "CineSync.exe")) {WorkingDirectory = path}); Close(); }
-            catch (Exception ex) { note.Text = "没能打开 CineSync：" + ex.Message; }
+            catch (Exception ex) { note.Text = "没能打开 M&C：" + ex.Message; }
         }, "完成", delegate { Close(); });
     }
     static bool HasContents(string target) {
