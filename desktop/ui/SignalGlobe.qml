@@ -1,7 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic
-import CineSync.Frames 1.0
-import "Land.js" as Land
 
 Item {
     id:net
@@ -16,20 +14,13 @@ Item {
     readonly property int pad:Math.max(14,Math.min(24,width*.055))
     readonly property int textWidth:simple?Math.max(0,width-2*pad):Math.max(120,width-pad-298)
 
-    // The globe is a local illustration, independent of the provider state.
-    DotGlobe {
-        id:globe;objectName:"dotGlobe"
+    // Turns on its own until a module says where it is connected.
+    PlaceGlobe {
+        objectName:"networkGlobe"
         anchors.fill:parent;anchors.margins:1
-        visible:!net.simple
-        longitude:93
-        color:Theme.day?"#4b4b4b":"#cecece"
+        visible:!net.simple;awake:net.awake
+        place:net.activity.state==="running"?net.activity.place||null:null
         textEnd:net.pad+net.textWidth
-        land:net.simple?[]:Land.points
-        Timer {
-            interval:50;repeat:true
-            running:net.awake&&globe.visible&&!Theme.still&&globe.Window.visibility!==Window.Minimized
-            onTriggered:globe.longitude=(globe.longitude+4.9*interval/1000)%360
-        }
     }
 
     Txt {

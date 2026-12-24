@@ -2,6 +2,7 @@
 #include "mumble_wire.h"
 #include "avatar_letters.h"
 #include "dotglobe.h"
+#include "voiceline.h"
 #include "fx/layer.h"
 #include <QApplication>
 #include <QClipboard>
@@ -2932,6 +2933,11 @@ public:
         };
         const int wide=win->grabWindow().width()/2;
         const bool still=stage.desk.reduceMotion();
+        // Waiting for a channel needs no canvas either, and keeps moving. The
+        // strands leave the middle open.
+        const auto first=win->grabWindow();
+        CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide/8);
+        QTest::qWait(400);CHECK((win->grabWindow()!=first)!=still);
         line->setProperty("info",joined);QTest::qWait(still?200:1500);
         CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide*.98);
         // Talking uses the same painter.
@@ -2945,7 +2951,9 @@ public:
         for(int pause:{30,120,700,1500}){
             line->setProperty("info",away);
             for(QElapsedTimer t;!t.isValid()||t.elapsed()<pause;){if(!t.isValid())t.start();QTest::qWait(8);CHECK(inked()>wide/8);}
-            CHECK(QTest::qWaitFor([&]{return sheet->isVisible()&&!steady->isVisible();},500));
+            // The canvas has the departure, the painter what is left of it.
+            const bool over=still||pause>1210;
+            CHECK(QTest::qWaitFor([&]{return sheet->isVisible()!=over&&steady->isVisible()==over;},500));
             line->setProperty("info",joined);
             for(QElapsedTimer t;!t.isValid()||t.elapsed()<1500;){if(!t.isValid())t.start();QTest::qWait(8);CHECK(inked()>wide/8);}
             CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide*.98);
@@ -2956,6 +2964,78 @@ public:
         QTest::qWait(300);CHECK(frames==0&&inked()>wide*.98);
         CHECK(stage.quiet());
         qInfo()<<"PASS voice line without a gap";
+        return true;
+    }
+    // The strands on their own: the same moment gives the same picture, at any scale.
+    static bool strands(){
+        VoiceLine line;
+        line.setProperty("area",QSizeF(560,121));line.setProperty("warm",QColor("#5a9cff"));line.setProperty("calm",QColor("#47dbcf"));
+        auto ink=[](const QImage &image,int from,int to){double sum=0;for(int y=0;y<image.height();++y)for(int x=from;x<to;++x)sum+=qAlpha(image.pixel(x,y));return sum;};
+        qreal top=0;
+        line.wait(1.5);const auto plain=line.picture({560,121},1,&top);
+        CHECK(!plain.isNull()&&plain.width()==560&&top>=0&&top+plain.height()<=121);
+        CHECK(ink(plain,0,200)>5000&&ink(plain,360,560)>5000);
+        // Blue comes from the left, green from the right.
+        const auto a=plain.pixelColor(30,qRound(60.5-top)),b=plain.pixelColor(530,qRound(60.5-top));
+        CHECK(a.blue()>a.green()&&b.green()>b.blue());
+        line.wait(3);CHECK(line.picture({560,121},1,&top)!=plain);
+        line.wait(1.5);CHECK(line.picture({560,121},1,&top)==plain);
+        for(double ratio:{1.25,1.5,2.}){
+            const auto sharp=line.picture({560,121},ratio,&top);
+            CHECK(qAbs(ink(sharp,0,sharp.width())/ratio/ratio/ink(plain,0,560)-1)<.02);
+        }
+        // Back to the connected line.
+        line.show(1.5,.88,0,{});const auto flat=line.picture({560,121},1,&top);
+        CHECK(flat.height()<8&&ink(flat,200,360)>20000);
+        qInfo()<<"PASS waiting strands";
+        return true;
+    }
+    // A module that knows where it is connected: the globe goes there once and rests.
+    static bool place(const QString &path){
+        Stage stage(path,R"(
+            import QtQuick
+            import "qrc:/ui" as B
+            Window {
+                visible:true;width:560;height:250;color:B.Theme.card
+                property alias card:card
+                property QtObject source:QtObject {
+                    property bool dormant:false
+                    property QtObject plugin:QtObject {property var railActivity:({state:"running",detail:"26 ms"})}
+                }
+                function tell(place){source.plugin.railActivity=Object.assign({state:"running",detail:"26 ms"},place?{place:place}:{})}
+                function stop(){source.plugin.railActivity={}}
+                B.SignalGlobe {id:card;anchors.fill:parent;provider:source;awake:true;simple:false}
+            })");
+        CHECK(stage.ready());
+        auto win=stage.win;auto card=win->property("card").value<QQuickItem*>();CHECK(card);
+        auto view=card->findChild<QQuickItem*>("networkGlobe"),globe=card->findChild<QQuickItem*>("dotGlobe"),mark=card->findChild<QQuickItem*>("placeMark");
+        CHECK(view&&globe&&mark);
+        const bool still=stage.desk.reduceMotion();
+        const auto turned=[&]{return globe->property("longitude").toDouble();};
+        const auto there=[&](double to){return qAbs(std::remainder(turned()-to,360))<.01;};
+        const auto tell=[&](const QVariant &where){QMetaObject::invokeMethod(win,"tell",Q_ARG(QVariant,where));};
+        const auto start=turned();
+        QTest::qWait(300);CHECK((turned()!=start)!=still);CHECK(!mark->isVisible());
+        const QVariantMap japan{{"name","日本"},{"longitude",138.2},{"latitude",36.2}},america{{"name","美国"},{"longitude",-98.6},{"latitude",39.8}};
+        for(const auto &where:{japan,america}){
+            tell(where);
+            if(!still){QTest::qWait(300);CHECK(!there(where["longitude"].toDouble())&&!mark->isVisible());}
+            CHECK(QTest::qWaitFor([&]{return there(where["longitude"].toDouble())&&mark->opacity()==1;},3000));
+            // On the visible side, in the right part of the card.
+            CHECK(mark->x()>view->width()/2&&mark->x()<view->width()&&mark->y()>0&&mark->y()<view->height());
+        }
+        // The same place again, with another delay, and nothing is drawn any more.
+        QTest::qWait(200);int frames=0;QObject::connect(win,&QQuickWindow::frameSwapped,win,[&]{++frames;});
+        tell(america);QTest::qWait(400);CHECK(there(-98.6)&&frames<3);
+        // Nonsense and nothing at all: no mark, the slow turn goes on.
+        for(const QVariant &where:{QVariant(QVariantMap{{"name","?"},{"longitude",900},{"latitude",0}}),QVariant(QVariantMap{{"name",""}}),QVariant()}){
+            tell(where);CHECK(QTest::qWaitFor([&]{return !mark->isVisible();},1000));
+            const auto now=turned();QTest::qWait(200);CHECK((turned()!=now)!=still);
+        }
+        tell(japan);QTest::qWait(100);QMetaObject::invokeMethod(win,"stop");QTest::qWait(100);
+        CHECK(!mark->isVisible()&&!view->property("placed").toBool());
+        CHECK(stage.quiet());
+        qInfo()<<"PASS place on the globe";
         return true;
     }
     static bool globe(){
@@ -3064,7 +3144,7 @@ int main(int argc,char **argv){
     }
     if(app.arguments().contains("--first-use")){
         QTemporaryDir profile;
-        return profile.isValid()&&FirstUse::globe()&&FirstUse::wave(profile.filePath("wave"))&&FirstUse::popups(profile.filePath("popups"))&&
+        return profile.isValid()&&FirstUse::globe()&&FirstUse::strands()&&FirstUse::place(profile.filePath("place"))&&FirstUse::wave(profile.filePath("wave"))&&FirstUse::popups(profile.filePath("popups"))&&
                FirstUse::settings(profile.filePath("settings"))&&FirstUse::leaving(profile.filePath("leaving"))?0:1;
     }
     if(app.arguments().contains("--card-chat")){
