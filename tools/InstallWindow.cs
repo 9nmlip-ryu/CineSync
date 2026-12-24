@@ -35,6 +35,8 @@ internal class InstallWindow : Form {
         using(var g=Graphics.FromHwnd(IntPtr.Zero))factor=g.DpiX/96*Zoom;
         least=height;
         AutoScaleMode=AutoScaleMode.None;
+        // Left to itself, Windows Forms reads the & as a shortcut mark and announces "MC".
+        AccessibleName=caption;
         Text=caption;Font=Letters(10,FontStyle.Regular);BackColor=Color.White;ForeColor=Ink;
         StartPosition=FormStartPosition.CenterScreen;FormBorderStyle=FormBorderStyle.FixedDialog;
         MaximizeBox=false;ClientSize=page=new Size(S(Wide+2*Side),S(height));

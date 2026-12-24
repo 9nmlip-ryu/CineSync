@@ -21,7 +21,7 @@ function Find-Window([string]$title){
         foreach($w in $root.FindAll('Children',[Windows.Automation.Condition]::TrueCondition)){if($w.Current.Name -eq $title){return $w}}
         Start-Sleep -Milliseconds 200
     }
-    throw "No window: $title"
+    throw "No window: $title. Open: $(@($root.FindAll('Children',[Windows.Automation.Condition]::TrueCondition)|ForEach-Object{$_.Current.Name}) -join ' | ')"
 }
 function Press($window,[string]$text){
     $named=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$text)
