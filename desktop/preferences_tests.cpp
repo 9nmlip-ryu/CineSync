@@ -2252,8 +2252,14 @@ static bool checkBrand(const QString &path,bool light,const QString &shots){
     desk.logoStyle(0,"");
     CHECK(QMetaObject::invokeMethod(prefs,"go",Q_ARG(QVariant,QVariant(10))));
     QPointer about=findVisible(prefs->contentItem(),"aboutLogo");CHECK(about);
-    CHECK(QTest::qWaitFor([&]{return about->property("seconds").toDouble()>.3;},2000));
-    CHECK(shot(prefs,"about-start"));
+    if(!desk.reduceMotion()){
+        CHECK(QTest::qWaitFor([&]{return about->property("seconds").toDouble()>.3;},2000));
+        CHECK(shot(prefs,"about-start"));
+    }else{
+        // Windows shows no animations: the whole logo from the start, also after a click.
+        CHECK(QMetaObject::invokeMethod(about->parentItem()->parentItem(),"play"));
+        QTest::qWait(100);CHECK(about->property("seconds").toDouble()<0);
+    }
     CHECK(QTest::qWaitFor([&]{return about->property("seconds").toDouble()<0;},8000));
     CHECK(shot(prefs,"about"));
     // Closed: the page may be gone, or it shows the whole logo with no clock left running.
