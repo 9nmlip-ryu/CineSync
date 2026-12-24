@@ -172,7 +172,7 @@ internal sealed class PersonalData {
     };
     static readonly Regex Copy=Rule(@"BrowserExtension(\.previous(-[0-9a-f]{32})?|\.new-\w{6})?");
     // Every file name the extension has had so far. A new one has to be added here, or it is kept and listed.
-    static readonly Regex Bundled=Rule(@"(background|bookmark|content|local-update|panel|popup|sampler|server|video-id|watch)\.js|manifest\.json|popup\.html|icon(16|32|48|128)\.png");
+    static readonly Regex Bundled=Rule(@"(background|bookmark|content|loading|local-update|panel|popup|sampler|server|video-id|watch)\.js|manifest\.json|popup\.html|logo\.svg|icon(16|32|48|128)\.png");
     internal static bool Ships(string name){return Bundled.IsMatch(name);}
     static Regex Rule(string text){return new Regex("^("+text+")$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);}
     internal PersonalData(string local){
