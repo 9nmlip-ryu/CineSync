@@ -1,4 +1,5 @@
 #pragma once
+#include "brand.h"
 #include <QApplication>
 #include <QDialog>
 #include <QHBoxLayout>
@@ -31,9 +32,9 @@ public:
     // Left behind when the program quits with this window open.
     std::function<void()> abandon;
     UpdateWindow(){
-        setWindowTitle("CineSync 更新");setMinimumWidth(430);
+        setWindowTitle("M&C 更新");setMinimumWidth(430);
         setAttribute(Qt::WA_QuitOnClose,false);
-        auto all=new QVBoxLayout(this);
+        auto all=new QVBoxLayout(this);all->addWidget(new LogoLine);
         headline=new QLabel;headline->setObjectName("updateHeadline");headline->setStyleSheet("font-weight:600");
         detail=new QLabel;detail->setObjectName("updateDetail");
         for(auto text:{headline,detail}){text->setTextFormat(Qt::PlainText);text->setWordWrap(true);all->addWidget(text);}

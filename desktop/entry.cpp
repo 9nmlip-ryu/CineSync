@@ -168,7 +168,7 @@ static int runClient(QApplication &app){
 #else
     app.setApplicationName("CineSync Native");
 #endif // Keep the existing AppLocalDataLocation.
-    app.setApplicationDisplayName("CineSync");
+    app.setApplicationDisplayName("M&C");
     app.setOrganizationName("CineSync");
     app.setWindowIcon(QIcon(":/icon.ico"));
 #ifdef Q_OS_WIN
@@ -209,7 +209,7 @@ static int runClient(QApplication &app){
         }
     }
     if(!lock.isLocked()){
-        if(!temp)QMessageBox::information(nullptr,"CineSync","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
+        if(!temp)QMessageBox::information(nullptr,"M&C","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
         return 2;
     }
 #ifdef CINESYNC_ADDON_MANAGER

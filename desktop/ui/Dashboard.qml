@@ -800,7 +800,7 @@ Item {
             id:voiceBody;objectName:"voiceCardBody";anchors.fill:parent;opacity:deck.turned;visible:!v.covered
             Item {
                 id:voiceTop;anchors.fill:parent;enabled:!v.beside
-                Icon {x:v.pad;y:18;name:"network";size:16;tint:Theme.dim}
+                Icon {x:v.pad;y:18;name:"voice";size:16;tint:Theme.dim}
                 PageLink {
                     id:voiceLink;objectName:"homeVoicePage";x:v.pad+22;y:14;quiet:v.quiet||!!root.shell.compact
                     text:(v.inner<300?"语音":"语音频道")+root.leads;pixels:v.brief?13:14;tip:"打开语音频道";onClicked:root.shell.openPage(3)
@@ -1420,7 +1420,7 @@ Item {
                 opacity:deck.side&&!root.simple&&!root.fusing&&foyer.stage<1?1-root.lr*(1-foyer.ramp(.36,.76,foyer.stage)):1
                 Item {
                     id:roomTop;anchors.fill:parent;enabled:root.mateR<.5||m.joined;opacity:root.shade;visible:!m.covered&&!(m.paged&&!m.joined)
-                    Icon {x:m.pad;y:18;name:m.joined?"network":"film";size:16;tint:Theme.dim}
+                    Icon {x:m.pad;y:18;name:m.joined?"voice":"film";size:16;tint:Theme.dim}
                     PageLink {
                         id:screenLink;visible:!m.joined;objectName:"cardScreenPage";x:m.pad+22;y:14;pixels:deck.side?13:14
                         text:statusLine.x-m.keysW-x<root.span(pixels===13?f13:f14,"同步观影"+root.leads)+8?"观影"+root.leads:"同步观影"+root.leads;tip:"打开同步观影";onClicked:root.shell.openPage(2)

@@ -9,7 +9,7 @@ ApplicationWindow {
     minimumWidth: compact||viewTransition.resizing?260:theaterOnly?560:790
     minimumHeight: 520
     visible: false
-    title: "CineSync v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")
+    title: "M&C v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
     color: B.Theme.bg
     font.pixelSize:B.Theme.textBody
@@ -337,8 +337,8 @@ ApplicationWindow {
     }
     B.Decision {
         id:quitConfirm
-        title:"退出 CineSync";confirmText:"退出"
-        message:win.room.host&&win.room.members.length>1?"你是直连房主，退出会结束所有成员的同步。确定退出？":"断开语音并退出 CineSync？"
+        title:"退出 M&C";confirmText:"退出"
+        message:win.room.host&&win.room.members.length>1?"你是直连房主，退出会结束所有成员的同步。确定退出？":"断开语音并退出 M&C？"
         onAccepted:{win.closingConfirmed=true;win.close()}
     }
     Component.onCompleted:{
@@ -767,8 +767,7 @@ ApplicationWindow {
             anchors.fill:parent;anchors.bottomMargin:1
             anchors.leftMargin:16*header.fullFraction+header.panelInset*(1-header.fullFraction)
             anchors.rightMargin:6*header.fullFraction+header.panelInset*(1-header.fullFraction);spacing:5
-            Image {source:"qrc:/icon64.png";Layout.preferredWidth:32;Layout.preferredHeight:32}
-            B.Txt {text:"CineSync";font.pixelSize:B.Theme.textHeading;visible:!header.miniTools&&!win.shortHeader;Layout.leftMargin:3}
+            B.Logo {objectName:"titleLogo";surface:B.Theme.side;named:!header.miniTools&&!win.shortHeader}
             B.Btn {
                 objectName:"toggleCardDock";visible:!header.miniTools&&!win.homeActive&&!win.theaterOnly
                 symbol:"sidebar";checked:win.channelsShown;tip:win.channelsShown?"收起频道栏  Ctrl+B":"展开频道栏  Ctrl+B"
@@ -779,7 +778,7 @@ ApplicationWindow {
                 symbol:side.directory?"layout":"users";checked:side.directory;tip:side.directory?"返回频道卡片":"频道列表与成员管理"
                 onClicked:side.directory=!side.directory
             }
-            Item {visible:!header.miniTools&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(viewTransition.pageEdge-261,win.width-1055));Layout.minimumWidth:0}
+            Item {visible:!header.miniTools&&!win.theaterOnly&&!win.shortHeader;Layout.preferredWidth:Math.max(0,Math.min(viewTransition.pageEdge-224,win.width-1018));Layout.minimumWidth:0}
             RowLayout {
                 visible:!header.miniTools;spacing:win.shortHeader?5:12;Layout.fillHeight:true;Layout.fillWidth:true;Layout.leftMargin:win.shortHeader?0:win.theaterOnly?29:14
                 B.Txt {visible:win.theaterOnly&&!win.shortHeader;text:"同步观影";font.pixelSize:B.Theme.textTitle}
@@ -1076,8 +1075,8 @@ ApplicationWindow {
         }
         Timer {id:handoverReset;interval:8000;onTriggered:alertBar.handover=""}
         readonly property var issue:
-            win.talk.exhausted&&!win.talk.online?{tone:"bad",icon:"network",text:win.compact?"语音已断开":win.talk.notice,action:"重新连接",run:()=>voice.retryNow()}:
-            win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"network",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
+            win.talk.exhausted&&!win.talk.online?{tone:"bad",icon:"voice",text:win.compact?"语音已断开":win.talk.notice,action:"重新连接",run:()=>voice.retryNow()}:
+            win.talk.retrying&&!win.talk.online?{tone:"bad",icon:"voice",text:"语音连接断开，正在重连",action:"立即重连",run:()=>voice.retryNow()}:
             win.room.retrying&&!win.room.online?{tone:win.movieSession?"bad":"",icon:"network",text:win.movieSession?"和影厅的连接断开，正在重连":"正在联系影厅 · 第 "+(win.room.attempt||1)+" 次尝试，共 "+(win.room.attemptLimit||4)+" 次",action:"",run:null}:
             win.room.online&&(webPlayer.selected||webPlayer.interrupted)&&!webPlayer.linked?{tone:"bad",icon:"browser",text:"浏览器扩展未连接",action:"扩展设置",run:()=>win.preferences(13)}:
             win.room.online&&!webPlayer.selected&&sawPlayer&&players===0?{tone:"bad",icon:"play",text:"PotPlayer 已关闭",action:win.hasLibrary?"打开影视库":"选择片源",run:()=>win.hasLibrary?win.openPage(0):desk.action("manual")}:
@@ -1109,7 +1108,7 @@ ApplicationWindow {
     Window {
         id:mini;transientParent:null;visible:win.floating&&!win.closingConfirmed&&(win.talk.online||win.room.online)
         flags:Qt.FramelessWindowHint|Qt.Tool|Qt.WindowStaysOnTopHint
-        width:miniControls.width+18;height:44;color:B.Theme.side;title:"CineSync"
+        width:miniControls.width+18;height:44;color:B.Theme.side;title:"M&C"
         MouseArea {anchors.fill:parent;onPositionChanged:if(pressed)mini.startSystemMove();onDoubleClicked:{win.showNormal();win.raise();win.requestActivate()}}
         Row {
             id:miniControls;anchors.centerIn:parent;spacing:4

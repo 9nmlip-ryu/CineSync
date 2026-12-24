@@ -14,7 +14,7 @@ Window {
     function go(n){requestedPage=Number(n)||0;if(pane.item)pane.item.go(requestedPage)}
     width:Math.min(772,screen.width);height:Math.min(692,screen.height-30)
     minimumWidth:650;minimumHeight:588
-    title:"设置  ·  CineSync"
+    title:"设置  ·  M&C"
     color:Theme.bg
     transientParent:shell
     modality:Qt.WindowModal

@@ -295,7 +295,7 @@ Item {
         Layout.fillWidth:true;implicitHeight:fields.implicitHeight+30
         ColumnLayout {
             id:fields;x:17;y:14;width:parent.width-34;spacing:10
-            Txt {text:parent.parent.title;font.pixelSize:Theme.textSubtitle}
+            Txt {visible:!!text;text:parent.parent.title;font.pixelSize:Theme.textSubtitle}
         }
     }
     component Line:RowLayout {
@@ -1033,7 +1033,8 @@ Item {
                 }
             }
             Group {
-                searchPage:10;visible:prefs.page===10;title:"CineSync v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")
+                searchPage:10;visible:prefs.page===10
+                AboutLogo {Layout.fillWidth:true;caption:"v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")}
                 Flag {label:"每天自动检查桌面更新，仅提示";key:"updates/auto"}
                 Line {label:"上次成功检查";Txt {color:Theme.dim;text:{let rev=prefs.serial;return prefs.page===10?desk.lastUpdateCheck():""}}}
                 Link {label:"C++  /  Qt 6  /  QML";caption:Qt.platform.os==="osx"?"查看发行页":"检查更新";onRun:prefs.action("update")}

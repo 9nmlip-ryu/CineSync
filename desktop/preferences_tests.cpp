@@ -1,6 +1,7 @@
 #include "desktop.h"
 #include "mumble_wire.h"
 #include "avatar_letters.h"
+#include "brand.h"
 #include "fx/layer.h"
 #include <QApplication>
 #include <QClipboard>
@@ -2202,6 +2203,81 @@ Window {
     return true;
 }
 
+// Icon, name and the & of a wait: when it may be seen, its colours, and that nothing runs unseen.
+static bool checkBrand(const QString &path,bool light,const QString &shots){
+    const auto run=[](Brand::Waiting &wait,double seconds){for(double t=0;t<seconds-1e-9;t+=.01)wait.step(.01);};
+    {
+        Brand::Waiting wait;
+        wait.set(true);run(wait,.2);CHECK(wait.active()&&wait.strength()==0);
+        wait.set(false);run(wait,.02);CHECK(!wait.active());
+        wait.set(true);run(wait,.45);CHECK(wait.strength()==1);
+        // Once seen it stays for its shortest time and then fades.
+        wait.set(false);run(wait,.05);CHECK(wait.strength()==1);
+        run(wait,.5);CHECK(!wait.active()&&wait.strength()==0);
+        wait.set(true);wait.settle();CHECK(wait.strength()==1);
+        wait.set(false);wait.settle();CHECK(!wait.active());
+    }
+    for(auto file:{":/icon.ico",":/icon64.png",":/brand/tray-dark.ico",":/brand/tray-light.ico"})CHECK(!QIcon(file).pixmap(16,16).isNull());
+    {QSettings config(path+"/native.ini",QSettings::IniFormat);config.setValue("light",light);}
+    Desktop desk(path);
+    QStringList warnings;
+    QQmlApplicationEngine engine;
+    QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+    auto context=engine.rootContext();
+    context->setContextProperty("desk",&desk);context->setContextProperty("voice",&desk.voice);
+    context->setContextProperty("screening",&desk.room);context->setContextProperty("webPlayer",&desk.web);
+    engine.load(QUrl("qrc:/Main.qml"));CHECK(!engine.rootObjects().isEmpty());
+    auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());CHECK(win);
+    win->resize(1280,760);win->show();QTest::qWait(300);
+    const auto shot=[&](QQuickWindow *window,const QString &name){
+        return shots.isEmpty()||window->grabWindow().save(shots+(light?"/light-":"/dark-")+name+".png");
+    };
+    auto logo=findVisible(win->contentItem(),"titleLogo");CHECK(logo);
+    CHECK(logo->property("green").value<QColor>()==QColor(light?"#18a866":"#3fcf8e"));
+    CHECK(shot(win,"home"));
+    desk.logoStyle(1,"#a98bf0");
+    CHECK(logo->property("green").value<QColor>()==QColor("#a98bf0")&&logo->property("blue").value<QColor>()==QColor("#a98bf0"));
+    CHECK(QSettings(path+"/native.ini",QSettings::IniFormat).value("ui/logoTint").toInt()==1);
+    CHECK(QMetaObject::invokeMethod(win,"preferencesWindow",Q_ARG(QVariant,QVariant(0))));
+    auto prefs=win->findChild<QQuickWindow*>("optionsWindow");CHECK(prefs);
+    QTest::qWait(300);CHECK(shot(prefs,"settings"));
+    auto pane=findVisible(prefs->contentItem(),"optionsPane");CHECK(pane);
+    pane->setProperty("colorEditor",true);QTest::qWait(200);
+    auto colours=findVisible(prefs->contentItem(),"logoColours");CHECK(colours);
+    for(auto item=colours->parentItem();item;item=item->parentItem())if(item->property("contentY").isValid()){
+        const double most=item->property("contentHeight").toDouble()-item->height();
+        item->setProperty("contentY",qBound(0.,colours->mapToItem(item,QPointF()).y()+item->property("contentY").toDouble()-40,qMax(0.,most)));break;
+    }
+    QTest::qWait(150);CHECK(shot(prefs,"colours"));
+    desk.logoStyle(0,"");
+    CHECK(QMetaObject::invokeMethod(prefs,"go",Q_ARG(QVariant,QVariant(10))));
+    QPointer about=findVisible(prefs->contentItem(),"aboutLogo");CHECK(about);
+    CHECK(QTest::qWaitFor([&]{return about->property("seconds").toDouble()>.3;},2000));
+    CHECK(shot(prefs,"about-start"));
+    CHECK(QTest::qWaitFor([&]{return about->property("seconds").toDouble()<0;},8000));
+    CHECK(shot(prefs,"about"));
+    // Closed: the page may be gone, or it shows the whole logo with no clock left running.
+    CHECK(QMetaObject::invokeMethod(about->parentItem()->parentItem(),"play"));
+    prefs->hide();
+    CHECK(QTest::qWaitFor([&]{return !about||about->property("seconds").toDouble()<0;},400));
+    QQmlComponent sign(&engine);
+    sign.setData("import QtQuick\nimport \"qrc:/ui\" as B\nItem{property alias running:mark.running;property alias shown:mark.visible;property alias wide:mark.implicitWidth;width:60;height:60;B.LoadingMark{id:mark}}",QUrl("qrc:/sign.qml"));
+    std::unique_ptr<QObject> made(sign.create(context));
+    auto holder=qobject_cast<QQuickItem*>(made.get());CHECK(holder);holder->setParentItem(win->contentItem());
+    CHECK(!holder->property("shown").toBool());
+    holder->setProperty("running",true);
+    CHECK(holder->property("wide").toDouble()==0);
+    CHECK(QTest::qWaitFor([&]{return holder->property("wide").toDouble()==26;},3000));
+    holder->setProperty("running",false);
+    CHECK(QTest::qWaitFor([&]{return !holder->property("shown").toBool();},3000));
+    holder->setProperty("running",true);QTest::qWait(500);holder->setVisible(false);holder->setProperty("running",false);
+    holder->setVisible(true);CHECK(!holder->property("shown").toBool());
+    if(!warnings.isEmpty())qWarning()<<warnings;
+    CHECK(warnings.isEmpty());
+    qInfo()<<"PASS logo colours, motion in the about page, waiting sign"<<light;
+    return true;
+}
+
 static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool library,bool snapshot){
     qInfo()<<"Settings profile"<<voice<<sync<<installed<<library;
     QSettings config(path+"/native.ini",QSettings::IniFormat);
@@ -2840,6 +2916,11 @@ int main(int argc,char **argv){
         if(snapshot)return 0;
         QTemporaryDir other;
         return other.isValid()&&checkEffectLayer(other.path(),false,true)?0:1;
+    }
+    if(app.arguments().contains("--brand")){
+        QTemporaryDir dark,light;
+        const auto shots=qEnvironmentVariable("CINESYNC_BRAND_SHOTS");
+        return dark.isValid()&&light.isValid()&&checkBrand(dark.path(),false,shots)&&checkBrand(light.path(),true,shots)?0:1;
     }
     if(app.arguments().contains("--joining")){
         QTemporaryDir profile;

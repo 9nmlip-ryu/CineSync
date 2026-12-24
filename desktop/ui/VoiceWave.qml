@@ -24,8 +24,8 @@ Item {
     property real originCharge:0
     property int transitionKind:0
     readonly property bool ready:previousStage!==""
-    readonly property color warm:Theme.brand
-    readonly property color cool:Theme.day?"#107f83":"#47dbcf"
+    readonly property color warm:Theme.logoBlue
+    readonly property color cool:Theme.logoGreen
     readonly property color tone:person<0?cool:Theme.speakerInk(person,info.session)
     opacity:background ? .64:1
 
@@ -312,7 +312,7 @@ Item {
             }
             const translucent=(c,a)=>Qt.rgba(c.r,c.g,c.b,sat(a))
             const C={warm:ink(warm),cool:ink(cool),
-                glow:ink(Theme.day?"#009e88":"#59ffda"),spark:ink(Theme.day?"#fffef9":"#efffff"),
+                glow:ink(Theme.day?"#0c9a58":"#6df2b4"),spark:ink(Theme.day?"#fffef9":"#f0fff7"),
                 bad:ink(Theme.day?"#ce382d":"#ff5969"),beacon:ink(Theme.day?"#e1372e":"#ff564c"),
                 hot:ink(Theme.day?"#fff0dd":"#fff0e7")}
             function line(paint,thick,alpha=1){

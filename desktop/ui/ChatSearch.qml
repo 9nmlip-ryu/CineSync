@@ -100,10 +100,15 @@ Rectangle {
                 }
             }
         }
-        Txt {
-            Layout.fillWidth:true;font.pixelSize:12;color:Theme.dim;wrapMode:Text.WrapAnywhere
-            text:search.matches.error?"以前的聊天记录读不出来，原文件已保留。新消息照常保存。":
-                !search.filtered?"输入文字，或选择成员、日期、影片":search.busy?"正在查找…":search.matches.total?"找到 "+search.matches.total+" 条":"没有找到相符的消息"
+        RowLayout {
+            Layout.fillWidth:true;spacing:6
+            LoadingMark {side:20;running:search.filtered&&search.busy}
+            Txt {
+                Layout.fillWidth:true;font.pixelSize:12;color:Theme.dim;wrapMode:Text.WrapAnywhere
+                text:search.matches.error?"以前的聊天记录读不出来，原文件已保留。新消息照常保存。":
+                    !search.filtered?"输入文字，或选择成员、日期、影片":search.busy?"正在查找…":search.matches.total?"找到 "+search.matches.total+" 条":"没有找到相符的消息"
+            }
+            Btn {objectName:"retrySearch";visible:!!search.matches.error&&!search.busy;text:"重试";pixels:12;onClicked:search.run(false)}
         }
         Btn {visible:search.filtered&&!search.busy&&!search.matches.total;text:"清除条件";onClicked:search.open(false)}
         ListView {

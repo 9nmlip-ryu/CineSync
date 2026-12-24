@@ -1006,6 +1006,7 @@ Item {
         RowLayout {
             x:5;y:parent.height-24;width:parent.width-5;height:24;spacing:8
             B.Txt {MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.shell.preferences(8)} text:"●  "+roomPage.status+(roomPage.info.demo||!roomPage.inRoom?"":"  "+Math.max(0,roomPage.info.rtt)+" ms");color:roomPage.inRoom?B.Theme.green:B.Theme.dim;font.pixelSize:B.Theme.textSmall}
+            B.LoadingMark {objectName:"compareWaiting";side:18;running:roomPage.inRoom&&!!roomPage.info.comparing}
             B.Txt {text:roomPage.inRoom||roomPage.info.connecting?roomPage.info.status:"";Layout.fillWidth:true;color:B.Theme.dim;font.pixelSize:B.Theme.textSmall}
 
         }

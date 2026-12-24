@@ -112,6 +112,26 @@ QtObject {
     readonly property color dangerInk: personal?colors.red:(day ? "#ac2734" : "#ff8a8a")
     readonly property color red: personal?colors.red:(day ? "#b5323e" : "#ff9386")
     readonly property color outline: colors.outline
+    // The logo: green for voice, blue for watching, in the set that shows better
+    // on the surface it stands on. The person may choose one colour instead.
+    readonly property int logoTint:{let rev=revision;return Number(desk.preferenceText("ui/logoTint"))}
+    readonly property string logoMono:{let rev=revision;return desk.preferenceText("ui/logoMono")}
+    function logoPair(surface){
+        const dark=["#3fcf8e","#4f9cff","#48b7c4"],light=["#18a866","#2f7ae5","#2391a6"]
+        const least=set=>Math.min(contrast(set[0],surface),contrast(set[1],surface))
+        return least(dark)>=least(light)?dark:light
+    }
+    function logoColors(surface){
+        const ink=contrast("#f4f6fa",surface)>=contrast("#14181f",surface)?"#f4f6fa":"#14181f",set=logoPair(surface)
+        if(!logoTint)return {green:set[0],blue:set[1],blend:set[2],ink:ink}
+        const one=logoMono||ink
+        if(logoTint===1)return {green:one,blue:one,blend:one,ink:ink}
+        const pale=set[0]==="#3fcf8e",a=mix(one,"white",pale?.5:.18),b=mix(one,"black",pale?0:.38)
+        return {green:a,blue:b,blend:mix(a,b,.5),ink:ink}
+    }
+    // The voice line and the two rings between the cards always keep the two colours.
+    readonly property color logoGreen:logoPair(card)[0]
+    readonly property color logoBlue:logoPair(card)[1]
     readonly property color bubble: personal?colors.button:(day ? "#e9edf2" : "#1f232c")
     readonly property color segment: personal?colors.field:(day ? "#e6eaf0" : "#0b0d11")
     readonly property color checked: personal?colors.checked:(day ? "#ffffff" : "#262b35")
@@ -159,6 +179,7 @@ QtObject {
     "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",
     "browser": "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2 M3 9h18 M6 6.5h.1 M9 6.5h.1",
     "network": "M3 9q9-9 18 0 M6 12.5q6-6 12 0 M9 16q3-3 6 0 M12 19h.1",
+    "voice": "M5.6 8.7v6.2 M12 4.2v15.6 M18.4 7.4v9.2",
     "test": "M9 3h6 M10 3v6l-6 10q-1 2 2 2h12q3 0 2-2L14 9V3 M8 14h8",
     "info": "M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0 M12 11v5 M12 8h.1",
     "bell": "M5 12V9a7 7 0 0 1 14 0v3l2 5H3z M10 20q2 3 4 0",

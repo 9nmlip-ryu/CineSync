@@ -130,6 +130,30 @@ public:
 private:
     Desktop &desk;QSet<int> ids;
 };
+// The task bar has its own light or dark setting, apart from that of the programs.
+class TaskbarColours final:public QObject,public QAbstractNativeEventFilter{
+public:
+    explicit TaskbarColours(QSystemTrayIcon *tray):QObject(tray),tray(tray){
+        qApp->installNativeEventFilter(this);follow();
+    }
+    ~TaskbarColours()override{if(qApp)qApp->removeNativeEventFilter(this);}
+    bool nativeEventFilter(const QByteArray &,void *raw,qintptr *)override{
+        const auto m=static_cast<MSG*>(raw);
+        if(m->message==WM_SETTINGCHANGE&&m->lParam&&!wcscmp(reinterpret_cast<const wchar_t*>(m->lParam),L"ImmersiveColorSet"))
+            QTimer::singleShot(0,this,[this]{follow();});
+        return false;
+    }
+private:
+    void follow(){
+        DWORD light=0,size=sizeof light;
+        RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
+        if(int(light!=0)==shown)return;
+        shown=light!=0;
+        tray->setIcon(QIcon(shown?":/brand/tray-light.ico":":/brand/tray-dark.ico"));
+    }
+    QSystemTrayIcon *tray;int shown=-1;
+};
 #else
 class Keys final:public QObject{
     Desktop &desk;
@@ -302,11 +326,17 @@ void Desktop::shell(QWindow *window){
         connect(qApp,&QCoreApplication::aboutToQuit,this,save);
     }
     applyKeys();
-    auto tray=new QSystemTrayIcon(QApplication::windowIcon(),this);tray->setToolTip("CineSync · 个人版");
+#ifdef Q_OS_WIN
+    // Without the tile, in the colours that show on the task bar.
+    auto tray=new QSystemTrayIcon(this);new TaskbarColours(tray);
+#else
+    auto tray=new QSystemTrayIcon(QApplication::windowIcon(),this);
+#endif
+    tray->setToolTip("M&C · 个人版");
     auto menu=new QMenu;
     connect(tray,&QObject::destroyed,menu,&QMenu::deleteLater);
     auto show=[window]{window->showNormal();window->raise();window->requestActivate();};
-    menu->addAction("显示 CineSync",this,show);
+    menu->addAction("显示 M&&C",this,show);
     menu->addAction("切换闭麦",this,[this]{voice.setMic(!voice.info()["mic"].toBool());});
     menu->addAction("退出",this,[this]{
         if((room.online()||voice.online())&&QMessageBox::question(nullptr,"退出","断开当前语音和观影连接并退出？")!=QMessageBox::Yes)return;
@@ -452,9 +482,9 @@ void Desktop::shellOptions(QString op){
         finish->setObjectName("brand");row->addStretch();row->addWidget(save);row->addWidget(finish);form.addRow(row);
         connect(finish,&QPushButton::clicked,&d,&QDialog::accept);
         connect(save,&QPushButton::clicked,&d,[&]{
-            auto file=QFileDialog::getSaveFileName(&d,"保存自检报告","CineSync-自检.txt","文本 (*.txt)");
+            auto file=QFileDialog::getSaveFileName(&d,"保存自检报告","MnC-自检.txt","文本 (*.txt)");
             if(file.isEmpty())return;
-            QStringList lines{"CineSync   "+QDateTime::currentDateTime().toString(Qt::ISODate)};
+            QStringList lines{"M&C   "+QDateTime::currentDateTime().toString(Qt::ISODate)};
             for(int i=0;i<form.rowCount();++i){
                 auto label=form.itemAt(i,QFormLayout::LabelRole),value=form.itemAt(i,QFormLayout::FieldRole);
                 if(!label||!value)continue;

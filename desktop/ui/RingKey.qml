@@ -35,8 +35,8 @@ AbstractButton {
             property color card:Theme.card
             property color start:key.start
             property color line:Theme.line
-            property color first:Theme.green
-            property color second:Theme.accent
+            property color first:Theme.logoGreen
+            property color second:Theme.logoBlue
             onHoverChanged:requestPaint()
             onSeamChanged:requestPaint()
             onTurnChanged:requestPaint()

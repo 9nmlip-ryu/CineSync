@@ -300,4 +300,5 @@ ColumnLayout {
     }
     ColourBlock {which:0;visible:Theme.personal}
     ColourBlock {which:1}
+    LogoColours {Layout.fillWidth:true}
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "../sdk/deferred_dialog.h"
 #include "version.h"
+#include <QColor>
 #include <QObject>
 #include <QUrl>
 #include <QNetworkAccessManager>
@@ -119,6 +120,12 @@ public:
             prefs.setValue("layout/memberView",value);
         if(QStringList{"homeWidths","homeHidden","roomMethod","roomAddress","tabs","pins","entries","lastPage","hallTab","embedPanel"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
+    }
+    // Colours of the logo: 0 its own, 1 one colour, 2 lighter and darker. No colour: that of the text.
+    Q_INVOKABLE void logoStyle(int tint,QString mono){
+        prefs.setValue("ui/logoTint",qBound(0,tint,2));
+        prefs.setValue("ui/logoMono",QColor::isValidColorName(mono)?QColor(mono).name():QString());
+        emit updated();
     }
     Q_INVOKABLE void layoutValue(QString key,int v){if(key.startsWith("hall-")||key=="rail"||key=="split"||key=="channels"||key.startsWith("view-"))prefs.setValue("layout/"+key,v);}
     Q_PROPERTY(QVariantMap interaction READ interaction NOTIFY interactionChanged)

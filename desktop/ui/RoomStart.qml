@@ -65,6 +65,9 @@ ColumnLayout {
     property string syncName:""
     property var syncChoice:({})
     property bool continueSync:false
+    // The last attempt did not succeed: its reason is shown and the button offers another one.
+    property bool failed:false
+    onNoticeChanged:if(!notice)failed=false
     property bool openedSync:false
     function beginSync(id,address,port,name,choice){
         join=false
@@ -101,14 +104,14 @@ ColumnLayout {
     }
     Timer {
         id:deadline;interval:200;repeat:true;property int remaining:30000
-        onTriggered:{if(voice.info.pending)return; remaining-=interval; if(remaining<=0){dialog.cancelSync();dialog.notice="连接超时，请重试"}}
+        onTriggered:{if(voice.info.pending)return; remaining-=interval; if(remaining<=0){dialog.cancelSync();dialog.notice="连接超时，请重试";dialog.failed=true}}
     }
     Timer {
         id:resumeSync;interval:100;repeat:true;running:dialog.continueSync
         onTriggered:{
             if(!dialog.viaMumble||!dialog.openedSync){dialog.cancelSync();return}
             if(!voice.info.connected){
-                if(!voice.info.busy){dialog.continueSync=false;deadline.stop();dialog.notice=voice.info.notice}
+                if(!voice.info.busy){dialog.continueSync=false;deadline.stop();dialog.notice=voice.info.notice;dialog.failed=true}
                 return
             }
             if(!voice.info.syncOnly||voice.info.host.toLowerCase()!==dialog.syncAddress.toLowerCase()||
@@ -249,7 +252,7 @@ ColumnLayout {
         target:screening
         function onChanged(){
             if(dialog.waiting&&screening.info.online)dialog.arrived()
-            else if(dialog.waiting&&!screening.info.connecting){dialog.notice=screening.info.status;dialog.waiting=false;dialog.pendingVoice=null}
+            else if(dialog.waiting&&!screening.info.connecting){dialog.notice=screening.info.status;dialog.failed=true;dialog.waiting=false;dialog.pendingVoice=null}
         }
     }
     onImplicitHeightChanged:revealing.restart()
@@ -396,10 +399,11 @@ ColumnLayout {
                     readonly property bool cancelable:dialog.join&&dialog.busy
                     Layout.row:dialog.joinBeside?3:7;Layout.column:dialog.joinBeside?1:0;Layout.columnSpan:dialog.joinBeside?1:2
                     Layout.fillWidth:!dialog.joinBeside;Layout.preferredWidth:dialog.joinBeside&&!cancelable?72:-1
-                    BusyIndicator {visible:joinAction.cancelable;running:visible;implicitWidth:32;implicitHeight:32}
+                    LoadingMark {id:joining;objectName:"joinWaiting";running:joinAction.cancelable}
+                    Txt {visible:joinAction.cancelable&&!dialog.joinBeside;Layout.fillWidth:true;color:Theme.dim;wrapMode:Text.Wrap;text:"正在联系影厅"+(joining.slow?"\n"+joining.patience:"")}
                     Btn {
                         objectName:"joinRoomNow";Layout.fillWidth:true;implicitHeight:dialog.joinBeside?dialog.fieldH:40;visible:!joinAction.cancelable
-                        text:dialog.inlineView&&!dialog.joinBeside?"加入房间":"加入"
+                        text:dialog.failed&&dialog.join?"重试":dialog.inlineView&&!dialog.joinBeside?"加入房间":"加入"
                         kind:!dialog.inlineView||dialog.leadJoin?"primary":"outline"
                         enabled:!dialog.busy;onClicked:dialog.start(true)
                     }
@@ -471,17 +475,17 @@ ColumnLayout {
                 RowLayout {
                     id:createAction;Layout.row:8;Layout.columnSpan:2;Layout.fillWidth:true
                     readonly property bool working:!dialog.join&&dialog.busy||dialog.viaServer&&pick.working
-                    BusyIndicator {visible:createAction.working;running:visible;implicitWidth:32;implicitHeight:32}
+                    LoadingMark {id:creating;objectName:"createWaiting";running:createAction.working}
                     Btn {
                         objectName:"createRoomNow"
                         Layout.fillWidth:true;implicitHeight:dialog.snug?36:40;visible:!createAction.working
-                        text:dialog.viaServer?pick.actionLabel:dialog.inlineView?"创建房间":"创建"
+                        text:dialog.failed&&!dialog.join&&!pick.trying?"重试":dialog.viaServer?pick.actionLabel:dialog.inlineView?"创建房间":"创建"
                         symbol:dialog.inlineView&&!dialog.viaServer?"plus":""
                         kind:dialog.leadJoin&&!pick.trying?"outline":"primary"
                         enabled:!dialog.busy&&(!dialog.viaServer||pick.allowed)
                         onClicked:if(dialog.viaServer&&!voice.info.connected)pick.submit();else dialog.start(false)
                     }
-                    Txt {visible:createAction.working;Layout.fillWidth:true;color:Theme.dim;text:pick.working?voice.info.notice||"正在连接…":"正在进入…"}
+                    Txt {visible:createAction.working;Layout.fillWidth:true;color:Theme.dim;wrapMode:Text.Wrap;text:(pick.working?voice.info.notice||"正在连接…":"正在进入…")+(creating.slow?"\n"+creating.patience:"")}
                     Btn {
                         objectName:visible?"cancelCreate":"";visible:createAction.working||dialog.viaServer&&(pick.pending||pick.verify)
                         text:"取消";kind:"normal";implicitHeight:dialog.snug?36:40

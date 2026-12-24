@@ -217,7 +217,7 @@ QVariantMap Voice::info()const{
 }
 void Voice::preview(){
     if(socket||online()||retry.isActive())return;
-    previewing=true;session=1;host="CineSync 演示";nick="我";mic=true;html=true;
+    previewing=true;session=1;host="M&C 演示";nick="我";mic=true;html=true;
     channels[0]="大厅";users[1].name=nick;users[2].name="小林";users[3].name="阿哲";speaking.insert(2);
     serverVersion=0x010500;
     for(auto &u:users)u.serial=++nextSerial;
@@ -458,7 +458,7 @@ QString Voice::summary()const{
     };
     auto ms=[](int t){return t<0?QString("—"):QString::number(t)+" ms";};
     const auto net=link.stats();
-    return QString("CineSync v" CINESYNC_VERSION " · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
+    return QString("M&C v" CINESYNC_VERSION " · 语音诊断 · %1\n线路 %2 · TCP %3 · UDP %4\n最近 60 秒 · 上行丢包 %5 · 下行丢包 %6\n累计发送 UDP %7 / TCP %8 · 接收 UDP %9 / TCP %10 · 切换 %11 次\n%12")
         .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"),net.active?"UDP":"TCP",ms(tunnelPing.ms),ms(net.ping),line("up"),line("down"))
         .arg(net.sentUdp).arg(net.sent-net.sentUdp).arg(net.received).arg(tunnelCount).arg(net.switches).arg(net.history.mid(0,20).join("\n"))+"\n"+qualitySummary+"\n当前线路往返抖动 "+ms(jitterMs(net))+" · 语音包抖动 "+ms(elapsed.elapsed()-audioJitterAt<=2200?audioJitter:-1);
 }
@@ -527,7 +527,7 @@ void Voice::setMic(bool on){
             return;
         }
         if(state!=Qt::PermissionStatus::Granted){
-            notice="请在系统设置的隐私与安全性中允许 CineSync 访问麦克风";emit changed();return;
+            notice="请在系统设置的隐私与安全性中允许 M&C 访问麦克风";emit changed();return;
         }
     }
 #endif

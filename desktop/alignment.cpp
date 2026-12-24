@@ -268,7 +268,8 @@ void Room::autoSync(const QJsonObject &o){
     auto stamp=epoch->load();
     connect(job,&QFutureWatcher<QJsonObject>::finished,this,[=,this]{
         job->deleteLater();
-        if(runId!=run||stamp!=epoch->load()||!online())return;
+        --comparing;
+        if(runId!=run||stamp!=epoch->load()||!online()){emit changed();return;}
         auto r=job->result();
         if(generate){
             if(r.isEmpty())return dialogMessage("音轨不可用或太短，请检查音轨选择");
@@ -285,6 +286,7 @@ void Room::autoSync(const QJsonObject &o){
         }else autoSync({{"t","reverse"},{"run",run}});
     });
     int track=alignTrack;double pos=state.position;
+    ++comparing;
     job->setFuture(QtConcurrent::run([=]()mutable{
         if(samples.isEmpty()){
             auto result=generate?audioSignature(src,track,pos):matchSignature(src,track,pos,o);

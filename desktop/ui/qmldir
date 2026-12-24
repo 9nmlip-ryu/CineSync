@@ -52,6 +52,10 @@ Composer 1.0 Composer.qml
 Split 1.0 Split.qml
 HallStyle 1.0 HallStyle.qml
 Seat 1.0 Seat.qml
+Logo 1.0 Logo.qml
+AboutLogo 1.0 AboutLogo.qml
+LogoColours 1.0 LogoColours.qml
+LoadingMark 1.0 LoadingMark.qml
 ScreenLight 1.0 ScreenLight.qml
 Sheet 1.0 Sheet.qml
 Schedule 1.0 Schedule.qml

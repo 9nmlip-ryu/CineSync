@@ -404,8 +404,8 @@ void offerRestart(Desktop *desk,UpdateWindow *window,const QString &path,const Q
     };
     window->abandon=[=]{discardStage(stage,expected);};
     window->state(QString("新版 %1 已通过校验和自检").arg(m["version"].toString()),online()
-        ?"你正在语音或房间中。选择退出后安装，会在你正常退出 CineSync 时替换程序文件并重启。"
-        :"现在会关闭 CineSync，替换程序文件后自动重启。新版启动异常时恢复当前版本。",1000);
+        ?"你正在语音或房间中。选择退出后安装，会在你正常退出 M&C 时替换程序文件并重启。"
+        :"现在会关闭 M&C，替换程序文件后自动重启。新版启动异常时恢复当前版本。",1000);
     window->actions(online()?"退出后安装":"立即更新并重启",[=]{
         window->abandon={};window->hide();window->deleteLater();if(current==window)current=nullptr;
         qApp->setProperty("upgradeIndex",digest(canonical));
@@ -525,7 +525,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         desk->setProperty("updateDialog",true);
         const auto finished=qScopeGuard([desk]{desk->setProperty("updateDialog",false);});
         QDialog d;d.setWindowTitle("关于与更新");d.setMinimumWidth(460);QFormLayout l(&d);
-        l.addRow(new QLabel(QString("CineSync  %1   ·   %2   ·   Qt %3").arg(version,desk->betaBuild()?"测试版":"正式版",qVersion())));
+        l.addRow(new QLabel(QString("M&C  %1   ·   %2   ·   Qt %3").arg(version,desk->betaBuild()?"测试版":"正式版",qVersion())));
         auto folder=new QPushButton("打开当前版本目录");
         QObject::connect(folder,&QPushButton::clicked,&d,[]{
             QDesktopServices::openUrl(QUrl::fromLocalFile(packageRoot(QCoreApplication::applicationDirPath())));

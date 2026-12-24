@@ -124,7 +124,7 @@ bool pictureDialog(QImage image,QString dest){
     if(dest.isEmpty()){
         button("复制",[&]{QApplication::clipboard()->setImage(image);});
         button("另存为",[&]{
-            auto path=QFileDialog::getSaveFileName(&d,"保存图片","CineSync.png","PNG (*.png)");
+            auto path=QFileDialog::getSaveFileName(&d,"保存图片","MnC.png","PNG (*.png)");
             if(!path.isEmpty()&&!image.save(path,"PNG"))QMessageBox::warning(&d,"保存失败","请检查目标目录");
         });
     }else button("取消",[&]{d.reject();});
