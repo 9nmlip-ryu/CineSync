@@ -30,12 +30,12 @@ if ($Deploy) {
     $target = "$package\app"
     $docs = "$package\docs"
     New-Item -Path $package,$target,$docs -ItemType Directory | Out-Null
-    Copy-Item -LiteralPath "$build\launcher\CineSync.exe" -Destination $package
-    Copy-Item -LiteralPath "$build\CineSync.exe" -Destination $target
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/out:$target\CineSync.Update.exe" "$PSScriptRoot\Update.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs"
+    Copy-Item -LiteralPath "$build\launcher\MnC.exe" -Destination $package
+    Copy-Item -LiteralPath "$build\MnC.exe" -Destination $target
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/out:$target\MnC.Update.exe" "$PSScriptRoot\Update.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs"
     if ($LASTEXITCODE) { throw 'Update helper build failed' }
     # Part of the signed files like the updater. In a portable folder it only explains how to remove it.
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" "/resource:$source\assets\brand\setup-logo.png,logo.png" "/win32manifest:$PSScriptRoot\installer.manifest" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll "/out:$target\CineSync.Uninstall.exe" "$PSScriptRoot\Uninstall.cs" "$PSScriptRoot\InstallWindow.cs" "$PSScriptRoot\Removal.cs" "$PSScriptRoot\Occupied.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs"
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" "/resource:$source\assets\brand\setup-logo.png,logo.png" "/win32manifest:$PSScriptRoot\installer.manifest" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll "/out:$target\MnC.Uninstall.exe" "$PSScriptRoot\Uninstall.cs" "$PSScriptRoot\InstallWindow.cs" "$PSScriptRoot\Removal.cs" "$PSScriptRoot\Occupied.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs"
     if ($LASTEXITCODE) { throw 'Uninstaller build failed' }
     if ($LocalAddon) {
         Copy-Item -LiteralPath "$build\addon" -Destination "$target\addon" -Recurse
@@ -44,7 +44,7 @@ if ($Deploy) {
     Copy-Item -LiteralPath "$build\libcrypto-4-x64.dll","$build\rnnoise.dll","$build\livekit_ffi.dll","$build\vcruntime140.dll" -Destination $target
     Copy-Item -LiteralPath "$source\native\LICENSE-livekit.md","$source\native\LICENSE-pyrnnoise.txt","$source\native\LICENSE-Opus.txt","$source\LICENSE-Mumble.txt" -Destination $docs
     Copy-Item -LiteralPath "$source\native\LICENSE-SpeexDSP.txt" -Destination $docs
-    & "$sdk\bin\windeployqt.exe" --release --qmldir "$source\desktop" --no-translations --no-opengl-sw --no-system-d3d-compiler --dir $target "$target\CineSync.exe"
+    & "$sdk\bin\windeployqt.exe" --release --qmldir "$source\desktop" --no-translations --no-opengl-sw --no-system-d3d-compiler --dir $target "$target\MnC.exe"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     # ToolTip resolves QtQuick.Controls at runtime. The scanner only sees Basic.
     Copy-Item -LiteralPath "$sdk\plugins\imageformats\qwebp.dll" -Destination "$target\imageformats" -Force
@@ -93,18 +93,18 @@ if ($Deploy) {
         $env:QT_QPA_PLATFORM = "offscreen"
         $env:QT_QUICK_BACKEND = "software"
         $env:QT_FORCE_STDERR_LOGGING = "1"
-        $messages = & "$package\CineSync.exe" --smoke --show-room --preview 2>&1 | Out-String
+        $messages = & "$package\MnC.exe" --smoke --show-room --preview 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0 -or $messages -match 'QQmlComponent|QQmlApplicationEngine|qrc:/|\.qml:\d+|is not installed') {
             throw "Packaged desktop smoke test failed $LASTEXITCODE $messages"
         }
         if($Bundle){
-            $messages = & "$package\CineSync.exe" --smoke --require-workspace --show-settings 12 2>&1 | Out-String
+            $messages = & "$package\MnC.exe" --smoke --require-workspace --show-settings 12 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -or $messages -match 'QQmlComponent|QQmlApplicationEngine|qrc:/|is not installed') {
                 throw "Bundled module smoke failed $LASTEXITCODE $messages"
             }
         }
         if ($LocalAddon) {
-            $messages = & "$package\CineSync.exe" --smoke --smoke-addon 2>&1 | Out-String
+            $messages = & "$package\MnC.exe" --smoke --smoke-addon 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -or $messages -match 'QQmlComponent|QQmlApplicationEngine|qrc:/|\.qml:\d+|is not installed') {
                 throw "Packaged addon smoke test failed $LASTEXITCODE $messages"
             }

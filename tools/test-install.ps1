@@ -45,10 +45,10 @@ try{
 
     $stage="$work\payload\CineSync-vtest"
     foreach($d in 'app','docs','extension'){[void][IO.Directory]::CreateDirectory("$stage\$d")}
-    Copy-Item "$work\FakeApp-1.0.0.exe" "$stage\CineSync.exe"
-    Copy-Item "$work\FakeApp-1.0.0.exe" "$stage\app\CineSync.exe"
-    Copy-Item "$work\Update.exe" "$stage\app\CineSync.Update.exe"
-    Copy-Item "$work\Uninstall.exe" "$stage\app\CineSync.Uninstall.exe"
+    Copy-Item "$work\FakeApp-1.0.0.exe" "$stage\MnC.exe"
+    Copy-Item "$work\FakeApp-1.0.0.exe" "$stage\app\MnC.exe"
+    Copy-Item "$work\Update.exe" "$stage\app\MnC.Update.exe"
+    Copy-Item "$work\Uninstall.exe" "$stage\app\MnC.Uninstall.exe"
     Set-Content "$stage\docs\README.md" 'test'; Set-Content "$stage\extension\manifest.json" '{}'
     Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
     $archive=[IO.Compression.ZipFile]::Open("$work\client.zip",'Create')
@@ -78,7 +78,7 @@ try{
     Set-Content "$target\Film.mkv" 'mine'
     & "$work\Tests.exe" --register $target
     if($LASTEXITCODE){throw 'Not registered'}
-    Start-Process "$target\app\CineSync.Uninstall.exe"
+    Start-Process "$target\app\MnC.Uninstall.exe"
     $window=Find-Window 'M&C  ·  卸载'
     $helper=Get-Process -Id $window.Current.ProcessId
     $self=$helper.Path

@@ -145,7 +145,7 @@ $HostBuild = 'D:\build\cinesync-host'
 $Package = 'D:\dist\example.csaddon'
 ctest --test-dir $HostBuild -R '^module-coexistence$' --no-tests=error --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw '宿主共存测试失败' }
-$check = Start-Process -FilePath (Join-Path $HostBuild 'CineSync.exe') -Wait -PassThru `
+$check = Start-Process -FilePath (Join-Path $HostBuild 'MnC.exe') -Wait -PassThru `
     -WindowStyle Hidden -ArgumentList @('--smoke-addon', '--test-package', ('"{0}"' -f $Package))
 if ($check.ExitCode -ne 0) { throw "目标面板包自检失败，退出码 $($check.ExitCode)" }
 ```

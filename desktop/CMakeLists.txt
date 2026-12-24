@@ -142,9 +142,9 @@ set_tests_properties(mumble-import PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offsc
 configure_file(windows.rc.in windows.rc @ONLY)
 set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/windows.rc" PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../assets/icon.ico")
 qt_add_executable(CineSyncNative WIN32 entry.cpp duck.cpp dialogs.cpp "${CMAKE_CURRENT_BINARY_DIR}/windows.rc")
-set_target_properties(CineSyncNative PROPERTIES OUTPUT_NAME CineSync)
+set_target_properties(CineSyncNative PROPERTIES OUTPUT_NAME MnC)
 add_executable(CineSyncLauncher WIN32 launcher.cpp "${CMAKE_CURRENT_BINARY_DIR}/windows.rc")
-set_target_properties(CineSyncLauncher PROPERTIES AUTOMOC OFF OUTPUT_NAME CineSync
+set_target_properties(CineSyncLauncher PROPERTIES AUTOMOC OFF OUTPUT_NAME MnC
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/launcher")
 if(MINGW)
   target_link_options(CineSyncLauncher PRIVATE -municode -static -s)

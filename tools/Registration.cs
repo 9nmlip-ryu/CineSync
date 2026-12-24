@@ -13,7 +13,7 @@ using Microsoft.Win32;
 // folder may hold the same files, and even the same file list after it was copied.
 internal static class Registration {
     internal static string Parent=@"Software\Microsoft\Windows\CurrentVersion\Uninstall";
-    internal const string Tool="app/CineSync.Uninstall.exe";
+    internal const string Tool="app/MnC.Uninstall.exe";
     const string Prefix="CineSync_";
     internal static string Clean(string root){
         root=Path.GetFullPath(root);
@@ -31,7 +31,7 @@ internal static class Registration {
     }
     internal static bool Beta(string root){return File.Exists(InstallTree.At(root,"docs/CineSync-Lab-141.txt"));}
     internal static string Version(string root){
-        return FileVersionInfo.GetVersionInfo(InstallTree.At(root,"app/CineSync.exe")).ProductVersion??"";
+        return FileVersionInfo.GetVersionInfo(InstallTree.At(root,"app/"+InstallTree.Name(root))).ProductVersion??"";
     }
     // Writes the entry, or brings version, size and path of the existing one up to date.
     internal static void Write(string root){
@@ -46,7 +46,7 @@ internal static class Registration {
         using(var key=Registry.CurrentUser.CreateSubKey(Key(root))){
             key.SetValue("InstallLocation",root);
             key.SetValue("UninstallString","\""+tool+"\"");
-            key.SetValue("DisplayIcon",InstallTree.At(root,"CineSync.exe")+",0");
+            key.SetValue("DisplayIcon",InstallTree.At(root,InstallTree.Name(root))+",0");
             key.SetValue("DisplayVersion",Version(root));
             key.SetValue("Publisher","9nmLip");
             key.SetValue("URLInfoAbout","https://github.com/9nmlip-ryu/CineSync");
@@ -85,15 +85,20 @@ internal static class Registration {
     // Other installed copies that use the same personal data.
     internal static List<string> Others(string root){
         var found=new List<string>();root=Clean(root);
-        foreach(var at in Locations())if(!Same(at,root)&&File.Exists(Path.Combine(at,"app","CineSync.exe")))found.Add(at);
+        foreach(var at in Locations())if(!Same(at,root)&&InstallTree.Holds(at))found.Add(at);
         return found;
     }
-    static string Folder(bool beta){return beta?"CineSync Lab 141":"CineSync";}
-    static bool Program(string at){return File.Exists(Path.Combine(at,"app","CineSync.exe"));}
+    // Folder names: for new installations, and up to 1.5.1.
+    static string Folder(bool beta){return beta?"CineSync Lab 141":"MnC";}
+    static string Former(bool beta){return beta?"CineSync Lab 141":"CineSync";}
+    static bool Program(string at){return InstallTree.Holds(at);}
+    static string Usual(string name){
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",name);
+    }
     // What the installer suggests: the copy that is already installed, or the usual place.
     internal static string Suggested(bool beta){
-        string usual=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Folder(beta));
-        if(Program(usual))return usual;
+        string usual=Usual(Folder(beta));
+        foreach(var name in new[]{Folder(beta),Former(beta)})if(Program(Usual(name)))return Usual(name);
         foreach(var at in Locations())if(Program(at)&&Beta(at)==beta)return at;
         return usual;
     }
@@ -103,6 +108,8 @@ internal static class Registration {
         picked=Clean(picked);
         if(Program(picked))return picked;
         if(Same(Path.GetFileName(picked),Folder(beta))&&Free(picked))return picked;
+        // A copy under the former name stays where it is.
+        if(!Program(Path.Combine(picked,Folder(beta)))&&Program(Path.Combine(picked,Former(beta))))return Path.Combine(picked,Former(beta));
         return Path.Combine(picked,Folder(beta));
     }
     // A path that was typed counts as it stands, unless other files are in there already.
@@ -115,9 +122,9 @@ internal static class Registration {
         try{return !Directory.Exists(at)||Directory.GetFileSystemEntries(at).Length==0||Directory.Exists(Path.Combine(at,".cinesync-rollback"));}
         catch(Exception){return false;}
     }
-    internal static string Link(bool beta){
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),beta?"CineSync Lab 141.lnk":"CineSync.lnk");
-    }
+    internal static string Desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    internal static string Link(bool beta){return Path.Combine(Desktop,beta?"CineSync Lab 141.lnk":"M&C.lnk");}
+    internal static string FormerLink(bool beta){return Path.Combine(Desktop,Former(beta)+".lnk");}
     // The program a desktop shortcut starts, or null.
     internal static string Target(string link){
         try{
@@ -129,7 +136,32 @@ internal static class Registration {
     }
     internal static bool OwnLink(string root,string link){
         var target=Target(link);
-        return target!=null&&Same(target,Path.Combine(Clean(root),"CineSync.exe"));
+        return target!=null&&(Same(target,Path.Combine(Clean(root),InstallTree.Exe))||Same(target,Path.Combine(Clean(root),InstallTree.Old)));
+    }
+    // Both names a desktop shortcut to this copy can have.
+    internal static List<string> OwnLinks(string root){
+        var found=new List<string>();
+        foreach(var link in new[]{Link(Beta(root)),FormerLink(Beta(root))})if(!found.Contains(link)&&OwnLink(root,link))found.Add(link);
+        return found;
+    }
+    // Lets a shortcut start the program of this folder. One with the same name for another place stays.
+    internal static bool Point(string root,string link){
+        root=Clean(root);
+        InstallTree.Check(link);
+        if(File.Exists(link)&&!OwnLink(root,link))return false;
+        var type=Type.GetTypeFromProgID("WScript.Shell");
+        var item=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,Activator.CreateInstance(type),new object[]{link});
+        string exe=Path.Combine(root,InstallTree.Name(root));
+        Action<string,string> set=(name,value)=>item.GetType().InvokeMember(name,BindingFlags.SetProperty,null,item,new object[]{value});
+        set("TargetPath",exe);set("IconLocation",exe+",0");set("WorkingDirectory",root);
+        item.GetType().InvokeMember("Save",BindingFlags.InvokeMethod,null,item,null);
+        return true;
+    }
+    // After an upgrade from the former name: one shortcut, with the present name, that works.
+    internal static void Rename(string root){
+        string old=FormerLink(Beta(root)),link=Link(Beta(root));
+        if(old==link||!OwnLink(root,old))return;
+        if(Point(root,link))File.Delete(old);else Point(root,old);
     }
     // For the updater. Up to 1.5.0 the installer left no entry, so an installed copy without
     // one is only recognised by what that installer alone produced: its default folder or
@@ -138,7 +170,6 @@ internal static class Registration {
         root=Clean(root);
         if(Present(root))return true;
         bool beta=Beta(root);
-        string usual=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",beta?"CineSync Lab 141":"CineSync");
-        return Same(root,usual)||OwnLink(root,Link(beta));
+        return Same(root,Usual(Folder(beta)))||Same(root,Usual(Former(beta)))||OwnLinks(root).Count!=0;
     }
 }

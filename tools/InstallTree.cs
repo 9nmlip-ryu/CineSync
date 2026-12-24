@@ -11,6 +11,13 @@ using System.Threading;
 internal static class InstallTree {
     internal const string Index=".cinesync-install";
     internal const string Task=@"Local\CineSync.FixedInstall";
+    // The program, and its name up to 1.5.1. An older copy is upgraded where it is: its files
+    // are on its own list, so the ones with the old name go away with the update.
+    internal const string Exe="MnC.exe",Old="CineSync.exe";
+    internal static bool Holds(string root){return File.Exists(Path.Combine(root,"app",Exe))||File.Exists(Path.Combine(root,"app",Old));}
+    internal static string Name(string root){
+        return !File.Exists(Path.Combine(root,"app",Exe))&&File.Exists(Path.Combine(root,"app",Old))?Old:Exe;
+    }
     internal static readonly StringComparer Fold=StringComparer.OrdinalIgnoreCase;
     internal static string Hash(string path) {
         using(var input=File.OpenRead(path))
@@ -32,7 +39,7 @@ internal static class InstallTree {
         Check(path);return path;
     }
     internal static void Managed(string name){
-        if(name==Index||Fold.Equals(name,"CineSync.exe"))return;
+        if(name==Index||Fold.Equals(name,Exe)||Fold.Equals(name,Old))return;
         if(name.StartsWith("app/addon/",StringComparison.OrdinalIgnoreCase)||name.StartsWith("app/worker/",StringComparison.OrdinalIgnoreCase)||
            (name.StartsWith("app/addons/",StringComparison.OrdinalIgnoreCase)&&!Fold.Equals(name,"app/addons/library.csaddon")))
             throw new IOException("非标准组件路径");
@@ -49,7 +56,7 @@ internal static class InstallTree {
             if(v.Length!=2||v[0].Length!=64||Fold.Equals(v[1],Index))throw new IOException("安装记录无效");
             Managed(v[1]);At(dir,v[1]);result.Add(v[1],v[0]);
         }
-        if(!result.ContainsKey("CineSync.exe")||!result.ContainsKey("app/CineSync.exe"))throw new IOException("缺少安装标识");
+        if(!(result.ContainsKey(Exe)&&result.ContainsKey("app/"+Exe))&&!(result.ContainsKey(Old)&&result.ContainsKey("app/"+Old)))throw new IOException("缺少安装标识");
         return result;
     }
     // Only the exact public v1.3.2 tree may be adopted, never a guessed sibling.

@@ -74,10 +74,10 @@ static bool prepareLegacy(QApplication &app,const QString &root){
     if(!manifest.open(QFile::ReadOnly)||manifest.size()>1024*1024)return false;
     auto bytes=manifest.readAll();
     auto hash=[](const QByteArray &b){return QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex();};
-    QFile helper(stage+"/app/CineSync.Update.exe");
+    QFile helper(stage+"/app/MnC.Update.exe");
     if(!helper.open(QFile::ReadOnly))return false;
     const auto helperHash=hash(helper.readAll());
-    if(!bytes.startsWith("CineSync/1")||!bytes.contains(helperHash+"\tapp/CineSync.Update.exe"))return false;
+    if(!bytes.startsWith("CineSync/1")||!bytes.contains(helperHash+"\tapp/MnC.Update.exe"))return false;
     bytes+=hash(bytes)+"\tdocs/install-tree.txt\n";
     QFile marker(stage+"/.cinesync-install");
     if(!marker.open(QFile::WriteOnly|QFile::NewOnly)||marker.write(bytes)!=bytes.size()||!marker.flush())return false;
@@ -146,7 +146,7 @@ int main(int argc,char **argv) {
         auto root=legacy.isEmpty()?QDir::cleanPath(app.applicationDirPath()+"/.."):legacy;
         QStringList args{root,stage,app.property("upgradeIndex").toString(),QString::number(app.applicationPid())};
         if(!legacy.isEmpty())args<<"legacy132";
-        QFile helper(stage+"/app/CineSync.Update.exe");
+        QFile helper(stage+"/app/MnC.Update.exe");
         const auto file=QDir::tempPath()+"/CineSync-"+QUuid::createUuid().toString(QUuid::Id128)+".exe";
         if(helper.copy(file)){
             QFile check(file);
