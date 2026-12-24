@@ -20,6 +20,7 @@ Item {
         anchors.fill:parent;anchors.margins:1
         visible:!net.simple;awake:net.awake
         place:net.activity.state==="running"?net.activity.place||null:null
+        origin:net.activity.state==="running"?net.activity.origin||null:null
         textEnd:net.pad+net.textWidth
     }
 

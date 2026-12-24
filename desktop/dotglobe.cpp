@@ -1,4 +1,5 @@
 #include "dotglobe.h"
+#include <QFile>
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <algorithm>
@@ -36,7 +37,15 @@ DotGlobe::DotGlobe(QQuickItem *parent):QQuickItem(parent){
 void DotGlobe::setLongitude(qreal value){if(turned!=value){turned=value;emit changed();}}
 void DotGlobe::setColor(const QColor &value){if(ink!=value){ink=value;emit changed();}}
 void DotGlobe::setTextEnd(qreal value){if(reach!=value){reach=value;emit changed();}}
-void DotGlobe::renew(){fresh=true;update();}
+void DotGlobe::renew(){
+    if(mixed<=0)coast.clear();
+    else if(coast.isEmpty()){
+        QFile file(":/ui/land.mask");
+        if(file.open(QIODevice::ReadOnly))coast=qUncompress(file.readAll());
+        if(coast.size()!=900*1800/8)coast.clear();
+    }
+    fresh=true;update();
+}
 void DotGlobe::geometryChange(const QRectF &now,const QRectF &before){
     QQuickItem::geometryChange(now,before);
     if(now.size()!=before.size())renew();
@@ -66,17 +75,57 @@ void DotGlobe::setLand(const QList<qreal> &value){
     emit changed();
 }
 
+DotGlobe::View DotGlobe::view(QSizeF size,double textEnd,double longitude,double latitude,double tilt,double zoom,double centred){
+    const double width=size.width(),height=size.height(),rest=height*.424;
+    const double margin=17*ease(431,478,width)+26*ease(478,613,width);
+    const double crop=44*ease(431,332,width);
+    View v;
+    v.r=rest*zoom;v.cx=width-rest-margin+crop;v.cy=height*.5;
+    v.fadeStart=std::min(textEnd,width-90);v.fadeEnd=v.fadeStart+49;
+    if(centred>0)v.cx+=((v.fadeEnd+width-14)/2-v.cx)*centred;
+    const double angle=longitude*pi/180,pitch=latitude*pi/180;
+    v.ca=std::cos(angle);v.sa=std::sin(angle);
+    v.cb=std::cos(pitch);v.sb=std::sin(pitch);
+    v.ct=std::cos(tilt);v.st=std::sin(tilt);
+    return v;
+}
+QPointF DotGlobe::spot(QSizeF size,qreal textEnd,QPointF place,const QVariantMap &from){
+    const auto part=[&](const char *name){return from.value(name).toDouble();};
+    const auto v=view(size,textEnd,part("longitude"),part("latitude"),part("tilt"),part("zoom"),part("centred"));
+    const double lon=place.x()*pi/180,lat=place.y()*pi/180,co=std::cos(lat);
+    const double x=co*std::cos(lon),y=co*std::sin(lon),z=std::sin(lat);
+    const double along=v.ca*x+v.sa*y,east=v.ca*y-v.sa*x,south=v.sb*along-v.cb*z;
+    return {v.cx+v.r*(v.ct*east-v.st*south),v.cy+v.r*(v.ct*south+v.st*east)};
+}
+QVariantMap DotGlobe::frame(QSizeF size,qreal textEnd,QPointF place,QPointF other){
+    struct Way{double x,y,z;};
+    const auto way=[](QPointF p){const double lon=p.x()*pi/180,lat=p.y()*pi/180;return Way{std::cos(lat)*std::cos(lon),std::cos(lat)*std::sin(lon),std::sin(lat)};};
+    const Way a=way(place),b=way(other);
+    double x=a.x+b.x,y=a.y+b.y,z=a.z+b.z;
+    // Opposite ends of the earth have no middle: look from the side.
+    if(std::sqrt(x*x+y*y+z*z)<.05){x=-a.y;y=a.x;z=0;if(std::hypot(x,y)<.05)x=1;}
+    const double lon=std::atan2(y,x),lat=std::atan2(z,std::hypot(x,y));
+    const double along=std::cos(lon)*a.x+std::sin(lon)*a.y;
+    const double east=std::abs(std::cos(lon)*a.y-std::sin(lon)*a.x),south=std::abs(std::sin(lat)*along-std::cos(lat)*a.z);
+    // Half of what is free, less the names beside and below the places.
+    const double left=std::min(textEnd,size.width()-90)+49,rest=size.height()*.424;
+    const double wide=std::max(20.,(size.width()-14-left)/2-34),tall=std::max(20.,size.height()/2-46);
+    const double fit=std::min(wide/std::max(east,1e-6),tall/std::max(south,1e-6))/std::max(rest,1.);
+    // One place for both ends: its surroundings are enough.
+    const bool same=std::hypot(east,south)<1e-4;
+    const double zoom=same?3.2:std::min(fit,9.);
+    QVariantMap out{{"longitude",lon*180/pi},{"latitude",lat*180/pi}};
+    // Very far apart, the whole globe is the map.
+    const bool local=zoom>=1.3&&a.x*b.x+a.y*b.y+a.z*b.z>std::cos(100*pi/180);
+    out["tilt"]=local?0.:-.19;out["zoom"]=local?zoom:1.;out["centred"]=local?1.:0.;out["blend"]=local?1.:0.;
+    out["grain"]=local?std::clamp(4.5/std::max(rest*zoom,1.)*180/pi,.24,1.66):0.;
+    return out;
+}
+
 QImage DotGlobe::picture(QSizeF size,qreal ratio,qreal *left)const{
     const double width=size.width(),height=size.height();
     if(width<2||height<2||ratio<=0||dots.empty())return {};
-    const double r=height*.424,cy=height*.5;
-    const double margin=17*ease(431,478,width)+26*ease(478,613,width);
-    const double crop=44*ease(431,332,width);
-    const double cx=width-r-margin+crop;
-    const double fadeStart=std::min(reach,width-90),fadeEnd=fadeStart+49;
-    const double angle=turned*pi/180,ca=std::cos(angle),sa=std::sin(angle);
-    const double pitch=17*pi/180,cb=std::cos(pitch),sb=std::sin(pitch);
-    const double ct=std::cos(-.19),st=std::sin(-.19);
+    const auto [r,cx,cy,fadeStart,fadeEnd,ca,sa,cb,sb,ct,st]=view(size,reach,turned,leaning,rolled,closer,moved);
     // Nothing is drawn left of the fade, so the picture starts there.
     const int skipped=std::max(0,int(std::floor((std::max(fadeStart,cx-r)-4)*ratio)));
     const int across=int(std::ceil(width*ratio))-skipped,down=int(std::ceil(height*ratio));
@@ -88,16 +137,18 @@ QImage DotGlobe::picture(QSizeF size,qreal ratio,qreal *left)const{
     auto line=[&](int y){return reinterpret_cast<QRgb*>(out.bits()+y*out.bytesPerLine());};
     // Front-facing dots have more weight. A soft fade at the limb gives the
     // sphere depth without latitude/longitude lines.
-    for(const auto &dot:dots){
+    const auto put=[&](const auto &dot,double weight,double swell){
         const double along=ca*dot.x+sa*dot.y,depth=along*cb+sb*dot.z;
-        if(depth<.025)continue;
+        if(depth<.025)return;
         const double east=ca*dot.y-sa*dot.x,south=sb*along-cb*dot.z;
         const double xx=ct*east-st*south,yy=ct*south+st*east,px=cx+r*xx;
-        if(px<fadeStart||px>width+2)continue;
+        if(px<fadeStart||px>width+2)return;
         const double shade=std::clamp(.52+.35*depth-.24*xx-.27*yy,0.,1.);
-        const double alpha=(dot.ground?.49+.45*shade:.19+.19*shade)*ease(.025,.235,depth)*ease(fadeStart,fadeEnd,px);
-        if(alpha<.02)continue;
-        const double a=(dot.ground?1.09+.15*shade:.63+.10*shade)*(.53+.47*std::sqrt(depth))*ratio;
+        double alpha=(dot.ground?.49+.45*shade:.19+.19*shade)*ease(.025,.235,depth)*ease(fadeStart,fadeEnd,px)*weight;
+        // The zoomed map has no edge of its own and runs out before the card does.
+        if(moved>0){const double py=cy+r*yy;alpha*=1-moved+moved*ease(2,26,py)*ease(2,26,height-py)*ease(2,26,width-px);}
+        if(alpha<.02)return;
+        const double a=(dot.ground?1.09+.15*shade:.63+.10*shade)*(.53+.47*std::sqrt(depth))*ratio*swell;
         const double x=px*ratio-skipped,y=(cy+r*yy)*ratio;
         const QRgb colour=qPremultiply(qRgba(ink.red(),ink.green(),ink.blue(),qRound(ink.alpha()*alpha)));
         const double half=dot.ground?a:.85*a;
@@ -125,6 +176,31 @@ QImage DotGlobe::picture(QSizeF size,qreal ratio,qreal *left)const{
                 double cover=0;
                 for(int k=0;k<strips;++k)cover+=inside(from[k],to[k],n);
                 lay(pixels[n],colour,cover/strips);
+            }
+        }
+    };
+    const double fine=coast.isEmpty()||mesh<=0?0:std::clamp(mixed,0.,1.);
+    if(fine<1)for(const auto &dot:dots)put(dot,1-fine,1);
+    if(fine>0){
+        // The same bands as above, closer together, and only around the middle of the view.
+        const double rad=pi/180,reachable=std::hypot(std::max(cx-fadeStart,width+2-cx),std::max(cy,height-cy))/r;
+        const double span=reachable<1?std::asin(reachable):pi/2,middle=std::atan2(sb,cb);
+        const bool pole=std::abs(middle)+span>=pi/2-.01;
+        const double aside=pole?pi:std::asin(std::min(1.,std::sin(span)/std::cos(middle)));
+        const double swell=mesh*rad*r/2.9*.9,home=std::atan2(sa,ca);
+        const auto *cell=reinterpret_cast<const uchar*>(coast.constData());
+        const int first=std::max(0,int(((middle-span)/rad+90)/mesh)),last=int(((middle+span)/rad+90)/mesh);
+        for(int row=first;row<=last;++row){
+            const double degree=-90+(row+.5)*mesh;
+            if(degree>=90)break;
+            const double lat=degree*rad,co=std::cos(lat),si=std::sin(lat);
+            const int count=std::max(1,int(std::floor(360/mesh*co+.5))),line=std::min(899,int((degree+90)*5))*1800;
+            const int from=int(std::floor(((home-aside)/(2*pi)+.5)*count)),many=std::min(count,int(std::ceil(aside/pi*count))+2);
+            for(int k=0;k<many;++k){
+                const int j=((from+k)%count+count)%count;
+                const double part=(j+.5)/count,lon=(part-.5)*2*pi;
+                const int bit=line+std::min(1799,int(part*1800));
+                put(Dot{float(co*std::cos(lon)),float(co*std::sin(lon)),float(si),bool(cell[bit>>3]&(128>>(bit&7)))},fine,swell);
             }
         }
     }

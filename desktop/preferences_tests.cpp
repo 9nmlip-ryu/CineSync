@@ -3003,6 +3003,7 @@ public:
                     property QtObject plugin:QtObject {property var railActivity:({state:"running",detail:"26 ms"})}
                 }
                 function tell(place){source.plugin.railActivity=Object.assign({state:"running",detail:"26 ms"},place?{place:place}:{})}
+                function join(origin,place){source.plugin.railActivity={state:"running",detail:"26 ms",origin:origin,place:place}}
                 function stop(){source.plugin.railActivity={}}
                 B.SignalGlobe {id:card;anchors.fill:parent;provider:source;awake:true;simple:false}
             })");
@@ -3020,7 +3021,7 @@ public:
         for(const auto &where:{japan,america}){
             tell(where);
             if(!still){QTest::qWait(300);CHECK(!there(where["longitude"].toDouble())&&!mark->isVisible());}
-            CHECK(QTest::qWaitFor([&]{return there(where["longitude"].toDouble())&&mark->opacity()==1;},3000));
+            CHECK(QTest::qWaitFor([&]{return there(where["longitude"].toDouble())&&mark->isVisible()&&mark->parentItem()->opacity()==1;},3000));
             // On the visible side, in the right part of the card.
             CHECK(mark->x()>view->width()/2&&mark->x()<view->width()&&mark->y()>0&&mark->y()<view->height());
         }
@@ -3034,6 +3035,37 @@ public:
         }
         tell(japan);QTest::qWait(100);QMetaObject::invokeMethod(win,"stop");QTest::qWait(100);
         CHECK(!mark->isVisible()&&!view->property("placed").toBool());
+        // Both ends known: closer until they fill the free part of the card, joined by a line.
+        auto near_=card->findChild<QQuickItem*>("originMark");CHECK(near_);
+        const auto join=[&](const QVariant &a,const QVariant &b){QMetaObject::invokeMethod(win,"join",Q_ARG(QVariant,a),Q_ARG(QVariant,b));};
+        const auto zoom=[&]{return globe->property("zoom").toDouble();};
+        const auto rest=[&]{return QTest::qWaitFor([&]{return view->property("settled").toBool()&&mark->isVisible()&&mark->parentItem()->opacity()==1;},4000);};
+        const auto line=[&]{return view->findChild<QQuickItem*>("placeLine");};
+        const auto within=[&](QQuickItem *pin){return pin->isVisible()&&pin->x()>view->width()/2&&pin->x()<view->width()-5&&pin->y()>5&&pin->y()<view->height()-40;};
+        const QVariantMap china{{"name","中国"},{"longitude",103.8},{"latitude",36.6}},britain{{"name","英国"},{"longitude",-2.},{"latitude",54.}},brazil{{"name","巴西"},{"longitude",-53.1},{"latitude",-10.8}};
+        for(const auto &pair:QList<QPair<QVariantMap,QVariantMap>>{{china,japan},{japan,china},{britain,america}}){
+            join(pair.first,pair.second);
+            if(!still){QTest::qWait(200);CHECK(!mark->isVisible()&&!near_->isVisible());}
+            CHECK(rest()&&within(mark)&&within(near_)&&line()&&zoom()>1.3);
+            CHECK(QLineF(mark->position(),near_->position()).length()>90);
+            // West is left of east.
+            CHECK((mark->x()<near_->x())==(pair.second["longitude"].toDouble()<pair.first["longitude"].toDouble()));
+        }
+        QTest::qWait(600);frames=0;join(britain,america);QTest::qWait(400);CHECK(frames<3);
+        // Another size of the card keeps both on it, without a new move.
+        win->setWidth(470);QTest::qWait(60);CHECK(view->property("settled").toBool()&&within(mark)&&within(near_));win->setWidth(560);
+        // Too far apart for a local map: the whole globe, still joined.
+        join(china,brazil);CHECK(rest()&&zoom()==1&&near_->isVisible()&&line());
+        // The same country at both ends: its surroundings, one mark, no line.
+        join(japan,japan);CHECK(rest()&&zoom()>2&&!near_->isVisible()&&!line());
+        // One end missing or nonsense: no line and no made-up place.
+        for(const auto &odd:{QVariantMap{},QVariantMap{{"name","?"},{"longitude",900},{"latitude",0}}}){
+            join(odd,japan);CHECK(rest()&&zoom()==1&&!near_->isVisible()&&!line()&&there(138.2));
+            join(japan,odd);CHECK(QTest::qWaitFor([&]{return !mark->isVisible()&&!near_->isVisible()&&!line();},1000));
+        }
+        // Off in the middle of it all, and back to the free globe.
+        join(china,japan);CHECK(rest());QMetaObject::invokeMethod(win,"stop");CHECK(QTest::qWaitFor([&]{return !mark->isVisible()&&!line();},500));
+        CHECK(QTest::qWaitFor([&]{return zoom()==1&&globe->property("blend").toDouble()==0&&globe->property("latitude").toDouble()==17;},4000));
         CHECK(stage.quiet());
         qInfo()<<"PASS place on the globe";
         return true;
@@ -3056,6 +3088,21 @@ public:
             CHECK(sharp.height()==qCeil(250*ratio)&&qAbs(ink(sharp)/ratio/ratio/ink(plain)-1)<.04);
         }
         CHECK(globe.picture({0,0},1,&left).isNull()&&globe.picture({560,250},0,&left).isNull());
+        // Closer: the fine coastline is read, both places are where the view says, whichever comes first.
+        const QPointF tokyo(139.7,35.7),shanghai(121.5,31.2);
+        const auto near_=DotGlobe::frame({560,250},120,tokyo,shanghai),back=DotGlobe::frame({560,250},120,shanghai,tokyo);
+        CHECK(near_["zoom"].toDouble()>3&&near_["zoom"].toDouble()<=9&&qAbs(near_["zoom"].toDouble()-back["zoom"].toDouble())<1e-6);
+        for(const auto &p:{tokyo,shanghai}){const auto at=DotGlobe::spot({560,250},120,p,near_);CHECK(at.x()>169&&at.x()<560&&at.y()>0&&at.y()<250);}
+        CHECK(DotGlobe::frame({560,250},120,{0,0},{180,0})["zoom"].toDouble()==1&&DotGlobe::frame({560,250},120,{0,90},{0,-90})["zoom"].toDouble()==1);
+        CHECK(DotGlobe::frame({0,0},0,tokyo,shanghai)["zoom"].toDouble()>0);
+        const auto whole=globe.picture({560,250},1,&left);
+        for(auto i=near_.cbegin();i!=near_.cend();++i)CHECK(globe.setProperty(i.key().toUtf8().constData(),i.value()));
+        const auto close=globe.picture({560,250},1,&left);CHECK(close!=whole&&ink(close)>10000);
+        // Yokohama's side of the bay is land, the sea south of it is not.
+        const auto weight=[&](QPointF p){const auto at=DotGlobe::spot({560,250},120,p,near_);double sum=0;for(int y=-6;y<=6;++y)for(int x=-6;x<=6;++x)sum+=qAlpha(close.pixel(qRound(at.x()-left)+x,qRound(at.y())+y));return sum;};
+        CHECK(weight({138.2,35.9})>2*weight({137,32.5}));
+        for(const auto &pair:{qMakePair("zoom",1.),qMakePair("centred",0.),qMakePair("blend",0.),qMakePair("longitude",0.),qMakePair("latitude",17.),qMakePair("tilt",-.19)})globe.setProperty(pair.first,pair.second);
+        CHECK(globe.picture({560,250},1,&left)==whole);
         qInfo()<<"PASS dotted globe";
         return true;
     }
