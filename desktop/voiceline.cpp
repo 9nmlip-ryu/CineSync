@@ -34,7 +34,14 @@ const std::array<std::array<float,4>,769> &table(){
     return made;
 }
 
-struct Stroke{std::vector<QPointF> line;double half=0;QColor color;double alpha=0;};
+// "tail" above zero: the stroke loses its ink from there to its end.
+struct Stroke{std::vector<QPointF> line;double half=0;QColor color;double alpha=0,tail=0;};
+double inkAt(double r,double tail){
+    const double at[]={0,.42,tail,.855,1},ink[]={.94,1,.84,.52,0};
+    if(r<=0)return ink[0];
+    for(int i=1;i<5;++i)if(r<at[i])return mix(ink[i-1],ink[i],(r-at[i-1])/(at[i]-at[i-1]));
+    return 0;
+}
 
 // How much of every pixel a shape covers. Its outline is added edge by edge and
 // summed up from the top of a column to the bottom. A line touches only a few
@@ -108,12 +115,16 @@ void VoiceLine::itemChange(ItemChange change,const ItemChangeData &data){
     if(change==ItemVisibleHasChanged||change==ItemDevicePixelRatioHasChanged||change==ItemSceneChange)renew();
 }
 void VoiceLine::show(qreal now,qreal strength,qreal hush,const QVariantList &list){
-    time=now;rest=strength;breath=hush;
+    time=now;rest=strength;breath=hush;waiting=false;
     voices.clear();
     for(const auto &entry:list){
         const auto v=entry.toMap();
         voices.push_back({v.value("id").toInt(),v.value("at").toDouble(),v.value("level").toDouble(),v.value("share").toDouble(),v.value("color").value<QColor>()});
     }
+    renew();
+}
+void VoiceLine::wait(qreal now){
+    time=now;waiting=true;voices.clear();
     renew();
 }
 
@@ -131,7 +142,33 @@ QImage VoiceLine::picture(QSizeF size,qreal ratio,qreal *top)const{
         if(alpha>=.002)strokes.push_back({std::move(points),thick*thin*scale/2,color,std::min(1.,alpha)});
     };
     auto point=[&](double x,double y){return QPointF(x*scale+left,y*scale+above);};
-    if(rest>=.002){
+    if(waiting)for(int side:{-1,1}){
+        const double phase=time*tau/7.2+(side<0?0:1.31),reach=.808+.013*std::sin(phase);
+        const int n=std::clamp(int(std::ceil(reach*width/(large?9:6))),24,480);
+        // What depends only on the place along a strand is worked out once for all thirteen.
+        std::vector<std::array<double,9>> grid(n+1);
+        for(int i=0;i<=n;++i){
+            const double r=double(i)/n,spread=ramp(.37,.99,r),fan=r*r*spread,hump=std::sin(r*pi);
+            const double bend=(43+1.4*std::sin(phase+1.7*r))*r*r/(1+1.809*(1-r)),a=phase*2+r*8,b=r*15-phase;
+            grid[i]={bend,(.82+1.7*hump*hump+fan*11.2)/6,.67*std::sin(a)*r,.67*std::cos(a)*r,
+                     .36*std::cos(b)*r,.36*std::sin(b)*r,1.38*fan,r*reach,r*spread};
+        }
+        for(int k=-6;k<=6;++k){
+            const double turn=1+.022*std::sin((k*.668+phase)*2.67)+.014*std::cos(k*3.71+phase);
+            const double c1=std::cos(.48*k),s1=std::sin(.48*k),c2=std::cos(.57*k),s2=std::sin(.57*k);
+            const double s3=std::sin(k*2.1-phase),lean=.058*std::sin(.57*k+phase*.34);
+            std::vector<QPointF> points;
+            points.reserve(n+1);
+            for(const auto &g:grid){
+                const double x=(g[7]+lean*g[8])*w;
+                points.push_back(point(side<0?x:w-x,cy+side*(turn*g[0]+k*g[1]+c1*g[2]+s1*g[3]+c2*g[4]-s2*g[5]+s3*g[6])));
+            }
+            const bool main=k==0,bold=std::abs(k)==2;
+            line(std::move(points),side<0?warm:calm,main?1.65:bold?1.21:.77,main?.84:bold?.55:.27);
+            strokes.back().tail=.69+.024*std::cos(k*2.12+phase);
+        }
+    }
+    if(!waiting&&rest>=.002){
         std::vector<QPointF> points{point(0,cy)};
         if(breath<.002)points.push_back(point(w,cy));
         else for(int i=1;i<=72;++i)points.push_back(point(w*i/72,cy+breath*(large?1.15:1.7)*swell(i/72.,time)));
@@ -190,6 +227,7 @@ QImage VoiceLine::picture(QSizeF size,qreal ratio,qreal *top)const{
         for(int i=0;i<across;++i)fade[i]=float(std::clamp((width-((i+.5)-left)/ratio)/taper,0.,1.));
     }
     Cover cover(across,rows);
+    std::vector<float> ink;
     const auto bits=reinterpret_cast<QRgb*>(out.bits());
     const auto stride=out.bytesPerLine()/qsizetype(sizeof(QRgb));
     for(const auto &stroke:strokes){
@@ -207,12 +245,17 @@ QImage VoiceLine::picture(QSizeF size,qreal ratio,qreal *top)const{
             up=over;below=under;
         }
         const float alpha=float(stroke.alpha*stroke.color.alphaF());
+        if(stroke.tail>0){
+            const double from=p.front().x(),to=p.back().x();
+            ink.resize(across);
+            for(int i=0;i<across;++i)ink[i]=alpha*float(inkAt((i+.5-from)/(to-from),stroke.tail));
+        }else ink.assign(across,alpha);
         const float red=float(stroke.color.redF())*255,green=float(stroke.color.greenF())*255,blue=float(stroke.color.blueF())*255;
         cover.lay(std::max(0,begin),std::min(across,end),[&](int column,int y,float part){
-            const float a=part*alpha,rest=1-a;
+            const float a=part*ink[column],rest=1-a;
             if(a<.001f)return;
             QRgb &pixel=bits[y*stride+column];
-            auto on=[&](float ink,int under){return int(ink*a+under*rest+.5f);};
+            auto on=[&](float light,int under){return int(light*a+under*rest+.5f);};
             pixel=qRgba(on(red,qRed(pixel)),on(green,qGreen(pixel)),on(blue,qBlue(pixel)),on(255,qAlpha(pixel)));
         });
     }

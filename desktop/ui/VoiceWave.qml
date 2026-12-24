@@ -40,14 +40,16 @@ Item {
     property var seam:null          // after a failure: old minus new shape
     property bool seamFresh:false   // still the old shape, not yet the difference
     function release(){tail=null;link=null;exitAge=-1;seam=null}
-    // Connected and past the joining animation there is only the line itself. It
-    // has a painter of its own: one picture and one frame per update. The canvas
-    // draws everything else and gives way without a gap in either direction.
-    readonly property bool plain:online&&elapsed>=1.21
+    // Past every animation there are only the waiting strands or the connected
+    // line. They have a painter of their own: one picture and one frame per
+    // update. The canvas draws everything else and gives way without a gap in
+    // either direction.
+    readonly property bool plain:!joining&&elapsed>=1.21
     property bool sheeted:false     // the canvas is the one to look at
     onPlainChanged:{if(plain)sheeted=false;requestPaint()}
     function requestPaint(){
         if(!plain){sheet.redraw();return}
+        if(!online){steady.wait(live?phase:0);return}
         let peak=0
         for(const a of tracks)peak=Math.max(peak,a.level)
         steady.show(live?phase:0,.88*(1-ramp(.01,.24,peak)),hush,
@@ -280,7 +282,7 @@ Item {
         visible:!wave.sheeted
         area:Qt.size(wave.width,wave.height)
         large:wave.background;taper:wave.taper;focusX:wave.focusX;gain:wave.layoutGain
-        calm:wave.shade(wave.cool)
+        calm:wave.shade(wave.cool);warm:wave.shade(wave.warm)
     }
     Canvas {
         id:sheet;objectName:"voiceSheet"
