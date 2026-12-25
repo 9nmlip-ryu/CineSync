@@ -1,4 +1,6 @@
 #include "voiceline.h"
+#include <QPainter>
+#include <QPainterPath>
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <algorithm>
@@ -282,5 +284,67 @@ QSGNode *VoiceLine::updatePaintNode(QSGNode *old,UpdatePaintNodeData *){
     }
     node->setTexture(window()->createTextureFromImage(image));
     node->setRect(QRectF(QPointF(0,top),image.deviceIndependentSize()));
+    return node;
+}
+
+VoiceSign::VoiceSign(QQuickItem *parent):QQuickItem(parent){
+    setFlag(ItemHasContents);
+    connect(this,&VoiceSign::changed,this,&VoiceSign::renew);
+    connect(this,&VoiceSign::moved,this,[this]{if(opened>0)renew();});
+}
+void VoiceSign::geometryChange(const QRectF &now,const QRectF &before){
+    QQuickItem::geometryChange(now,before);
+    if(now.size()!=before.size())renew();
+}
+void VoiceSign::itemChange(ItemChange change,const ItemChangeData &data){
+    QQuickItem::itemChange(change,data);
+    if(change==ItemDevicePixelRatioHasChanged||change==ItemSceneChange)renew();
+}
+QImage VoiceSign::picture(QSizeF size,qreal ratio)const{
+    QImage out((size*ratio).toSize(),QImage::Format_ARGB32_Premultiplied);
+    if(out.isNull())return out;
+    out.setDevicePixelRatio(ratio);out.fill(Qt::transparent);
+    const double w=size.width(),u=w/24,cy=size.height()/2;
+    const auto across=[&](double x){return w/2+(x-12)*u;};
+    const double a=ramp(0,.5,opened),b=ramp(.35,.8,opened),open=ramp(.6,1,opened),v=voiced,tint=ramp(0,.6,opened);
+    const QColor ink=QColor::fromRgbF(float(mix(off.redF(),on.redF(),tint)),float(mix(off.greenF(),on.greenF(),tint)),
+                                      float(mix(off.blueF(),on.blueF(),tint)),float(mix(off.alphaF(),on.alphaF(),tint)));
+    QPainter p(&out);p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(ink,2.5*u,Qt::SolidLine,Qt::FlatCap));p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(w/2,cy),9.3*u,9.3*u);
+    if(b<1){
+        constexpr double at[]={8.2,12,15.8},tall[]={5.6,10.6,7.2};
+        p.setPen(Qt::NoPen);p.setBrush(ink);
+        for(int i=0;i<3;++i){
+            const double bw=mix(2,4.3,b)*u,bh=mix(tall[i],1.5,a)*u,r=std::min({bw,bh,u})/2;
+            p.drawRoundedRect(QRectF(across(mix(at[i],12+(i-1)*4.1,b))-bw/2,cy-bh/2,bw,bh),r,r);
+        }
+        return out;
+    }
+    if(lineless)return out;
+    // Without a voice the line still swings a little: a dead straight one would read as "no entry".
+    QPainterPath line;
+    for(int i=0;i<=60;++i){
+        const double x=i/60.,arch=std::sin(pi*x),lift=mix(1.7,4.8*(.28+.72*v*std::clamp(double(loud),0.,1.)),v);
+        const QPointF at(across(6.4+x*11.2),cy+open*arch*arch*lift*u*(std::sin(x*7-clock*mix(2.2,8.5,v))*.75+std::sin(x*12-clock*mix(3,11,v))*.35));
+        if(i)line.lineTo(at);else line.moveTo(at);
+    }
+    p.strokePath(line,QPen(ink,1.6*u,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+    return out;
+}
+QSGNode *VoiceSign::updatePaintNode(QSGNode *old,UpdatePaintNodeData *){
+    auto node=static_cast<QSGImageNode*>(old);
+    if(node&&!fresh)return node;
+    fresh=false;
+    const qreal ratio=window()->effectiveDevicePixelRatio();
+    const auto image=picture(size(),ratio);
+    if(image.isNull()){delete node;return nullptr;}
+    if(!node){
+        node=window()->createImageNode();
+        node->setOwnsTexture(true);
+        node->setFiltering(QSGTexture::Linear);
+    }
+    node->setTexture(window()->createTextureFromImage(image));
+    node->setRect(QRectF(QPointF(),image.deviceIndependentSize()));
     return node;
 }

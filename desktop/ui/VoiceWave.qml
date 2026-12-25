@@ -1,5 +1,6 @@
 import QtQuick
 import CineSync.Frames 1.0
+import "Pace.js" as Pace
 
 // Shared by the dashboard and the voice page. A handshake can take arbitrarily
 // long. Only the real change of channel state releases the joining impulse.
@@ -202,18 +203,11 @@ Item {
     // The slow idle drift needs fewer redraws than the impulse or speech. A
     // connected, quiet channel needs no continuous clock at all.
     readonly property bool resting:!online&&!joining&&elapsed>=1.21
-    Timer {
+    Beat {
         // Pause completely between updates instead of continuously submitting
         // frames to the scene graph on displays above 60 Hz.
-        interval:42;repeat:true
         running:wave.live&&wave.resting
-        property double last:0
-        onRunningChanged:last=Date.now()
-        onTriggered:{
-            const now=Date.now(),dt=Math.max(.001,Math.min(.1,(now-last)/1000))
-            last=now;wave.phase+=dt
-            wave.requestPaint()
-        }
+        onPassed:dt=>{wave.phase+=dt;wave.requestPaint()}
     }
     readonly property bool voiced:online&&elapsed>=1.21&&activeCount>0
     // Connected and nobody talking: the line breathes a little. A few pictures
@@ -227,29 +221,20 @@ Item {
         const tau=2*Math.PI,e=Math.min(1,Math.min(x,1-x)/.24)
         return e*e*(3-2*e)*(.64*Math.sin(tau*(1.15*x-t/3.6))+.36*Math.sin(tau*(2.2*x+t/5.1)))
     }
-    Timer {
-        interval:42;repeat:true
+    Beat {
         running:wave.live&&wave.online&&wave.elapsed>=1.21&&!wave.activeCount&&wave.Window.active
-        property double last:0
-        onRunningChanged:last=Date.now()
-        onTriggered:{
-            const now=Date.now(),dt=Math.max(.001,Math.min(.1,(now-last)/1000))
-            last=now;wave.phase+=dt;wave.breathe(dt)
-            wave.requestPaint()
-        }
+        onPassed:dt=>{wave.phase+=dt;wave.breathe(dt);wave.requestPaint()}
     }
     FrameAnimation {
         running:wave.live&&(wave.joining||wave.elapsed<1.21||wave.voiced)
-        property int waited:0
         onTriggered:{
             const dt=Math.min(frameTime,.1)
             wave.phase+=dt
             wave.breathe(dt)
             if(wave.voiced){
-                // Real frame time, an even pace: every refresh up to 75 Hz,
-                // every second one up to 165 Hz, every third one at 240 Hz.
+                // Real frame time, an even pace.
                 wave.advance(dt)
-                if(++waited>=Math.max(1,Math.round(1/75/Math.max(.001,smoothFrameTime)))){waited=0;wave.requestPaint()}
+                if(Pace.due(smoothFrameTime))wave.requestPaint()
                 return
             }
             wave.elapsed+=dt

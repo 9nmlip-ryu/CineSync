@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import "Pace.js" as Pace
 
 // Fixed destinations and a separate, scrollable launcher for enabled modules.
 Rectangle {
@@ -123,17 +124,20 @@ Rectangle {
         id:speech
         running:false
         readonly property bool wanted:bar.lively&&(bar.tucking||bar.humming)
+        property real since:0
         onWantedChanged:running=wanted&&(bar.tucking||bar.voices.size>0)
         onTriggered:{
-            bar.beat(Math.min(frameTime,.1))
+            since+=Math.min(frameTime,.1)
+            if(!Pace.due(smoothFrameTime))return
+            bar.beat(since);since=0
             if(!bar.tucking&&!bar.voices.size||!wanted)running=false
         }
     }
     // Nobody talks: the line only breathes. A few pictures a second are enough,
     // and none at all while another window is in front.
-    Timer {
-        interval:42;repeat:true;running:speech.wanted&&!speech.running&&bar.Window.active
-        onTriggered:bar.beat(.042)
+    Beat {
+        running:speech.wanted&&!speech.running&&bar.Window.active
+        onPassed:dt=>bar.beat(dt)
     }
 
     // ---- folding the column carries the cards into the rail and back

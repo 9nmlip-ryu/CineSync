@@ -49,6 +49,7 @@ ActionMenu 1.0 ActionMenu.qml
 Messages 1.0 Messages.qml
 ChannelNotice 1.0 ChannelNotice.qml
 Later 1.0 Later.qml
+Beat 1.0 Beat.qml
 StableRows 1.0 StableRows.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml

@@ -2302,12 +2302,12 @@ Item {
                             }
                             property double began:0
                             // The same triangle wave, 24 steps a second: an idle
-                            // page is not redrawn at the full refresh rate.
-                            Timer {
-                                interval:42;repeat:true
-                                running:root.motion&&!shortcuts.setup&&root.viewportBottom>place.y+parent.y&&root.viewportTop<place.y+parent.y+parent.height
+                            // page is not redrawn at the full refresh rate, and not
+                            // at all behind the window somebody works or plays in.
+                            Beat {
+                                running:root.motion&&parent.Window.active&&!shortcuts.setup&&root.viewportBottom>place.y+parent.y&&root.viewportTop<place.y+parent.y+parent.height
                                 onRunningChanged:if(running)parent.began=Date.now()
-                                onTriggered:{const c=((Date.now()-parent.began)%2900)/1450;parent.opacity=.55+.45*(c<1?c:2-c)}
+                                onPassed:{const c=((Date.now()-parent.began)%2900)/1450;parent.opacity=.55+.45*(c<1?c:2-c)}
                             }
                         }
                         Row {

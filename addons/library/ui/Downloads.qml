@@ -22,7 +22,9 @@ Item {
     function of(key){return rows.filter(r=>key==="end"?!["run","queue","pause"].includes(r.state):r.state===key)}
     readonly property bool narrow:width<720
     readonly property bool tiny:width<560
-    readonly property color plate:B.Theme.over?B.Theme.over(B.Theme.ink,B.Theme.day?.05:.06):B.Theme.btn
+    readonly property color plate:wash(B.Theme.day?.05:.06)
+    // A little of the ink colour. Not Theme.over(): that one turns solid on a ground without glass.
+    function wash(strength){const c=B.Theme.ink;return Qt.rgba(c.r,c.g,c.b,strength)}
     readonly property color warm:B.Theme.day?"#9a5b00":"#f0b45a"
     // ---- names and pictures. Parsed once for every name.
     Covers {id:covers;desk:root.page.provider?.covers??null}
@@ -53,7 +55,7 @@ Item {
                 readonly property bool moving:busy&&root.totals.speed>5000
                 Rectangle {anchors.fill:parent;anchors.margins:1;radius:15;visible:board.busy;gradient:Gradient {orientation:Gradient.Horizontal;GradientStop {position:0;color:"#3d2c6fc6"}GradientStop {position:.55;color:"#002c6fc6"}}}
                 Item {
-                    id:plot;x:root.narrow?176:200;width:parent.width-x-82;height:root.narrow?66:84;anchors.bottom:parent.bottom;anchors.bottomMargin:16;opacity:board.busy?1:.35;visible:width>60
+                    id:plot;x:Math.max(root.narrow?176:200,board.busy?0:speed.x+number.width+16);width:parent.width-x-82;height:root.narrow?66:84;anchors.bottom:parent.bottom;anchors.bottomMargin:16;opacity:board.busy?1:.35;visible:width>60
                     readonly property var line:root.desk?.curve||[]
                     readonly property real peak:Asks.axis(Math.max(0,...line))
                     function rise(v){return height-2-v/peak*(height-8)}
@@ -63,7 +65,7 @@ Item {
                             required property int index
                             readonly property real value:plot.peak*(2-index)/2
                             y:Math.round(plot.rise(value));width:plot.width
-                            Row {spacing:4;clip:true;width:parent.width;Repeater {model:Math.max(0,Math.ceil(plot.width/8));Rectangle {width:4;height:1;color:B.Theme.over?B.Theme.over(B.Theme.ink,.15):B.Theme.line}}}
+                            Row {spacing:4;clip:true;width:parent.width;Repeater {model:Math.max(0,Math.ceil(plot.width/8));Rectangle {width:4;height:1;color:root.wash(.15)}}}
                             B.Txt {x:plot.width+10;y:-height/2;height:16;font.pixelSize:12;color:B.Theme.dim;text:!parent.value?"0":parent.value<.1?Math.round(parent.value*1000)+" KB/s":parent.value+" MB/s"}
                         }
                     }
@@ -177,7 +179,7 @@ Item {
             Item {
                 visible:row.run;width:parent.width;height:20
                 Rectangle {
-                    y:8;width:parent.width-46;height:5;radius:2.5;color:B.Theme.over?B.Theme.over(B.Theme.ink,.16):B.Theme.line
+                    y:8;width:parent.width-46;height:5;radius:2.5;color:root.wash(.16)
                     Rectangle {height:5;radius:2.5;width:parent.width*row.job.fraction;color:B.Theme.brand}
                 }
                 B.Txt {anchors.right:parent.right;height:20;font.pixelSize:12;text:Math.floor(100*row.job.fraction)+"%"}

@@ -307,7 +307,7 @@ Item {
                         // Half a tag says nothing.
                         opacity:x+width<=upper.width?1:0;enabled:opacity>0
                         height:20;implicitWidth:tagWord.implicitWidth+14;anchors.verticalCenter:parent.verticalCenter;rounding:6;focusPolicy:Qt.NoFocus
-                        fill:on?B.Theme.selected:B.Theme.over?B.Theme.over(B.Theme.ink,.1):B.Theme.btn;tip:(on?"不再只看 ":"只看 ")+modelData
+                        fill:on?B.Theme.selected:Qt.rgba(B.Theme.ink.r,B.Theme.ink.g,B.Theme.ink.b,.1);tip:(on?"不再只看 ":"只看 ")+modelData
                         contentItem:Item {B.Txt {id:tagWord;anchors.centerIn:parent;text:modelData;font.pixelSize:12;color:on?B.Theme.accent:B.Theme.ink}}
                         onClicked:if(modelData==="简繁"){const old=result.st.by.sub||[];result.change({by:Object.assign({},result.st.by,{sub:on?old.filter(v=>v!=="简体"&&v!=="繁体"):[...new Set(old.concat(["简体","繁体"]))]})})}else result.turn(group,modelData)
                     }

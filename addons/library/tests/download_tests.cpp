@@ -1060,6 +1060,10 @@ static int downloadsPageTest(Library &desk,QQuickWindow *win,QQuickItem *library
     CHECK(QTest::qWaitFor([&]{return page("job17")&&page("job18")&&page("job17")->isVisible();},2000));
     CHECK(page("part-pause")->isVisible()&&page("part-end")->isVisible()&&!page("part-run")->isVisible()&&!page("part-queue")->isVisible());
     CHECK(!page("pauseAll")->isVisible()&&page("wholeSpeed")->property("text")=="没有正在下载的资源");
+    // The ground here has no glass. A row is still only tinted, or its text could not be read.
+    CHECK(page("job18")->property("color").value<QColor>().alphaF()<.2);
+    // The sentence stands beside the lines of the wave, not on them.
+    CHECK(page("wholeSpeed")->mapToItem(library,QPointF(page("wholeSpeed")->width(),0)).x()<page("speedWave")->mapToItem(library,QPointF()).x());
     auto press=[&](QQuickItem *item){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centre(item));QTest::qWait(60);};
     // One record goes and comes back, then it goes for good. The files stay.
     QTest::qWait(150);
