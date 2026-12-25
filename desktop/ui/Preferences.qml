@@ -11,14 +11,12 @@ Item {
     required property var shell
     property bool windowed:false
     signal done()
-    property bool colorEditor:false
-    function leaveColors(){Theme.draft=null;if(palette.item)palette.item.openSection=-1;colorEditor=false;flick.contentY=0}
-    function enterColors(){
-        colorEditor=true
-        flick.contentY=0
-        palette.item.openSection=Theme.personal?0:1
-    }
-    function close(){if(find.text){find.clear();return}if(colorEditor)leaveColors();else done()}
+    // The second level of 常规与外观: everything about the look, with a preview beside it.
+    readonly property int lookPage:14
+    readonly property bool fine:page===lookPage
+    function leaveColors(){Theme.draft=null;if(colours)colours.openSection=-1}
+    readonly property var colours:look.item?.colours||null
+    function close(){if(find.text){find.clear();return}if(fine)go(0);else done()}
     // Snapshot the receiver and arguments before an update can recycle the row.
     property bool moduleDialogPending:false
     function moduleDialog(target, method, args) {
@@ -35,7 +33,7 @@ Item {
     // Keep them independent of the visible order and of pending module changes.
     readonly property bool hasSessions:shell.hasVoice||shell.hasSync
     readonly property var navigation:[
-        {group:"通用",name:"常规与外观",icon:"settings",page:0},
+        {group:"通用",name:"常规与外观",icon:"settings",page:0,deeper:{name:"外观",page:lookPage}},
         {group:"通用",name:"快捷键",icon:"keyboard",page:1,hidden:!hasSessions},
         {group:"通用",name:"通知与聊天",icon:"bell",page:2,hidden:!hasSessions},
         {group:"语音与观影",name:"语音设置",icon:"mic",page:3,hidden:!shell.hasVoice,
@@ -51,7 +49,7 @@ Item {
         {group:"系统",name:"关于与更新",icon:"info",page:10}
     ].filter(item=>!item.hidden)
     function indexOfPage(n){
-        return navigation.findIndex(item=>item.page===n||item.tabs?.some(tab=>tab.page===n))
+        return navigation.findIndex(item=>item.page===n||item.deeper?.page===n||item.tabs?.some(tab=>tab.page===n))
     }
     readonly property int page:indexOfPage(requestedPage)>=0?requestedPage:0
     readonly property var currentEntry:navigation[indexOfPage(page)]||navigation[0]
@@ -94,7 +92,7 @@ Item {
     }
     function go(n){
         if(indexOfPage(n)<0)n=0
-        if(n===page){if(colorEditor)leaveColors();return}
+        if(n===page)return
         const next=indexOfPage(n),previous=indexOfPage(page)
         const forward=next===previous?n!==currentEntry.page:next>previous
         dissolve.stop();still.visible=false
@@ -122,12 +120,12 @@ Item {
         captureIndex=-1
         if(visible){serial++;flick.contentY=0;opening.restart();forceActiveFocus()}
         else {
-            if(colorEditor)leaveColors()
+            leaveColors()
             dissolve.stop();still.clear();stopTests()
-            // What only a search or the colour editor needed goes again. Pages
+            // What only a search needed goes again. Pages
             // that were opened stay, with everything that was left open on them.
             reveal.stop();reveal.row=null
-            palette.kept=false;letGo.restart()
+            letGo.restart()
         }
     }
     // A page of settings is built when it is first shown, or for a search.
@@ -154,7 +152,7 @@ Item {
     Connections {target:Qt.application;function onAboutToQuit(){prefs.gathered=false}}
     NumberAnimation {id:opening;target:prefs;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     onPageChanged:{
-        if(colorEditor)leaveColors()
+        leaveColors()
         if(!flick)return
         captureIndex=-1;feedback="";stopTests();flick.contentY=0
         if(visible){slide.restart();fade.restart()}
@@ -193,7 +191,7 @@ Item {
     }
     Field {
         id:find;objectName:"settingsSearch";x:12;y:10;width:160;placeholderText:"搜索设置"
-        enabled:!prefs.colorEditor&&prefs.captureIndex<0
+        enabled:prefs.captureIndex<0
         onActiveFocusChanged:if(activeFocus)prefs.gather(true)
         onTextChanged:{
             if(text.trim())prefs.gather(false)
@@ -210,7 +208,7 @@ Item {
         property string query:""
         // Only static setting text is indexed. Never inspect user inputs or credentials.
         readonly property var initials:{
-            let groups={y:"一与义于以优允压右员已应延异影扬抑有样游源演用益移约言语运银阅音页预颜",s:"上使十双受声始式弱手搜收数时是束水深生示私索署色视设试说身适释随饰首鼠",x:"下信修先卸向响小悬戏效新显析校消现相系线续行许销闲需",b:"不保别包备布并播本标步版绑补部闭",d:"丢低到动单地多定导带度弹当待戴打抖掉断淡渡滴独电的短端等订读道错",g:"个关功告官广改更根格概管观规轨高",z:"中主住值制占噪在址增字展左帧座志找择指智暂最止正状知组置自装诊质资足载重钟阻驻",l:"临列录朗来栏率理留立聊览路连量铃",w:"为位务唯围外完往我文无未纹网",r:"人任入日认",j:"仅件加均境局己建径据捷接机检激界简纠结角解记近进键间降静",t:"他停厅台同听天套态所托提条添筒统退通题",f:"份分发否复房放方服法浮范返风",n:"你内拟能",p:"佩偏匹平排泡片盘配频",c:"侧偿冲出处存差常成持撤查次测称窗触迟长除",k:"克卡口可客宽库开快扩看空",q:"全其切前取启器强气浅清琴签请起轻迁驱",m:"冒幕木模目码秒络迷面麦默",h:"化合后含和回好恢或户换活混环缓衡话过",a:"安按",e:"耳"},out={}
+            let groups={y:"一与义于以优允压右员已应延异影扬抑有样游源演用益移约言语运银阅音页预颜",s:"缩少上使十双受声始式弱手搜收数时是束水深生示私索署色视设试说身适释随饰首鼠",x:"下信修先卸向响小悬戏效新显析校消现相系线续行许销闲需",b:"背不保别包备布并播本标步版绑补部闭",d:"底丢低到动单地多定导带度弹当待戴打抖掉断淡渡滴独电的短端等订读道错",g:"个关功告官广改更根格概管观规轨高",z:"中主住值制占噪在址增字展左帧座志找择指智暂最止正状知组置自装诊质资足载重钟阻驻",l:"临列录朗来栏率理留立聊览路连量铃",w:"为位务唯围外完往我文无未纹网",r:"软柔人任入日认",j:"景仅件加均境局己建径据捷接机检激界简纠结角解记近进键间降静",t:"图透他停厅台同听天套态所托提条添筒统退通题",f:"份分发否复房放方服法浮范返风",n:"你内拟能",p:"佩偏匹平排泡片盘配频",c:"侧偿冲出处存差常成持撤查次测称窗触迟长除",k:"克卡口可客宽库开快扩看空",q:"全其切前取启器强气浅清琴签请起轻迁驱",m:"名冒幕木模目码秒络迷面麦默",h:"画化合后含和回好恢或户换活混环缓衡话过",a:"安按",e:"耳"},out={}
             for(let k in groups)for(let ch of groups[k])out[ch]=k
             return out
         }
@@ -225,10 +223,11 @@ Item {
         model:{
             const term=matches.query.toLowerCase().replace(/\s/g,"")
             if(!term)return []
-            const aliases={"首页偏好":"卡片 syph kp"+(desk.leanOffered?" 首页样式 卡片样式 动态 简约 syys dt jy":""),"麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 自定义 主题色 zts jmys","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","影厅设置":"自动关灯 关灯 周围亮度 zdgd zwld","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
+            const aliases={"首页偏好":"卡片 syph kp","麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 zts jmys","界面底色":"界面颜色 自定义 背景颜色 jmys zdy","主题色":"强调色 按钮颜色 qts","标志颜色":"logo 图标颜色","外观":"主题 预览 颜色 背景 zt yl ys","窗口背景":"毛玻璃 透明 亚克力 mbl tm","打开软件时播放":"开屏动画 开启动画 启动动画 kpdh qddh","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","影厅设置":"自动关灯 关灯 周围亮度 zdgd zwld","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
             aliases["观影互动"]="弹幕 互动 表情 把手 快捷键"
             aliases["聊天记录"]="聊天记录 历史 私信 欢迎消息 保留期限 清空 导出 保存 ltjl lsjl sx qk dc"
             aliases["上次成功检查"]="自动检查 更新 检查更新 自动更新 ztjcgx jc gx zdgx"
+            aliases["首页样式"]="卡片样式 动态 简约 syys dt jy"
             aliases["首页卡片"]="管理卡片 添加卡片 移除卡片 删除卡片 隐藏卡片 恢复默认卡片 sykp glkp"
             let out=[]
             function add(n,title,node,group="",keywords=""){
@@ -251,7 +250,7 @@ Item {
             }
             for(const item of workspacePrefs.item?.searchEntries||[])
                 add(12,item.title,null,item.group,item.keywords)
-            for(let e of prefs.navigation){add(e.page,e.name,null);for(let t of (e.tabs||[]))add(t.page,t.name,null)}
+            for(let e of prefs.navigation){add(e.page,e.name,null);if(e.deeper)add(e.deeper.page,e.deeper.name,null);for(let t of (e.tabs||[]))add(t.page,t.name,null)}
             return out.sort((a,b)=>a.rank-b.rank)
         }
         delegate:Item {
@@ -260,7 +259,7 @@ Item {
             function choose(){prefs.chooseSetting(modelData)}
             Btn {width:parent.width;height:34;alignLeft:true;checked:parent.ListView.isCurrentItem;text:modelData.title;onClicked:parent.choose()}
             Txt {x:8;y:33;color:Theme.bareDim;font.pixelSize:11;width:parent.width-12;elide:Text.ElideRight
-                text:{if(modelData.group)return "影视库 / "+modelData.group;const e=prefs.navigation[prefs.indexOfPage(modelData.n)];return e?(e.group+" / "+(e.tabs?.find(t=>t.page===modelData.n)?.name||e.name)):""}}
+                text:{if(modelData.group)return "影视库 / "+modelData.group;const e=prefs.navigation[prefs.indexOfPage(modelData.n)];return e?(e.group+" / "+(e.tabs?.find(t=>t.page===modelData.n)?.name||(e.deeper?.page===modelData.n?e.deeper.name:e.name))):""}}
         }
         Txt {visible:matches.count===0;y:10;x:10;color:Theme.bareDim;text:"未找到相关设置\n换个关键词或按 Esc 清空";font.pixelSize:12}
     }
@@ -300,9 +299,9 @@ Item {
     }
     }
     Btn {x:12;y:parent.height-47;width:sidebar.width;height:34;visible:prefs.windowed;kind:"primary";text:"完成";objectName:"finishOptions";onClicked:prefs.close()}
-    Btn {visible:prefs.colorEditor;x:194;y:13;symbol:"left";size:19;tip:"常规与外观";onClicked:prefs.leaveColors()}
-    Txt {x:prefs.colorEditor?234:201;y:15;height:30;font.pixelSize:Theme.textHeading;font.weight:Font.DemiBold;text:prefs.colorEditor?"界面颜色":prefs.currentEntry.name}
-    Btn {visible:prefs.colorEditor;objectName:"resetColors";x:parent.width-width-25;y:13;symbol:"undo";size:16;pixels:13;text:"恢复默认颜色";ink:Theme.accent;onClicked:{Theme.restore();palette.item.openSection=-1}}
+    Btn {visible:prefs.fine;objectName:"leaveLook";x:194;y:13;symbol:"left";size:19;tip:"常规与外观";onClicked:prefs.go(0)}
+    Txt {x:prefs.fine?234:201;y:15;height:30;font.pixelSize:Theme.textHeading;font.weight:Font.DemiBold;text:prefs.fine?prefs.currentEntry.deeper.name:prefs.currentEntry.name}
+    Btn {visible:prefs.fine;objectName:"resetColors";x:flick.x+prefs.span-width-16;y:13;symbol:"undo";size:16;pixels:13;text:"恢复默认颜色";ink:Theme.accent;onClicked:{prefs.leaveColors();Theme.restore()}}
     Rectangle {
         visible:tabs.count>0
         x:Math.min(196+876-16,parent.width-25)-width;y:12;width:tabRow.width+6;height:36
@@ -341,12 +340,12 @@ Item {
         id:section
         required property int number
         default property alias content:section.sourceComponent
-        readonly property bool shown:prefs.visible&&prefs.page===number&&!prefs.colorEditor
+        readonly property bool shown:prefs.visible&&prefs.page===number
         property bool opened:false
         function need(){asynchronous=false;opened=true;return item}
         onShownChanged:if(shown)need()
         Layout.fillWidth:true
-        visible:prefs.page===number&&!prefs.colorEditor
+        visible:prefs.page===number
         active:opened||prefs.gathered&&prefs.indexOfPage(number)>=0
     }
     component Line:RowLayout {
@@ -577,8 +576,22 @@ Item {
         color:Theme.btn;border.color:Theme.edge
         Txt {id:feedbackLabel;anchors.centerIn:parent;text:prefs.feedback;color:Theme.accent}
     }
+    // The preview of the look stays in sight: beside the settings, or above them when it is narrow.
+    readonly property real span:Math.min(fine?1100:876,width-196-9)
+    readonly property bool broad:span>=780
+    Loader {
+        id:preview;objectName:"lookPreview";active:prefs.fine&&prefs.visible;visible:active
+        x:prefs.broad?196+prefs.span-width-16:196;y:58
+        width:prefs.broad?Math.min(400,prefs.span*.38):prefs.span-16
+        height:prefs.broad?width*.68:Math.max(112,Math.min(190,prefs.height*.27))
+        sourceComponent:LookPreview {}
+        opacity:0
+        onLoaded:show.restart()
+        NumberAnimation {id:show;target:preview;property:"opacity";from:Theme.still?1:0;to:1;duration:Theme.layoutMotion;easing.type:Easing.OutCubic}
+    }
     Flickable {
-        id:flick;objectName:"settingsContent";x:196;y:58;width:Math.min(876,parent.width-x-9);height:parent.height-y-13
+        id:flick;objectName:"settingsContent";x:196;y:58+(prefs.fine&&!prefs.broad?preview.height+12:0)
+        width:prefs.fine&&prefs.broad?prefs.span-preview.width-16:prefs.span;height:parent.height-y-13
         clip:true;boundsBehavior:Flickable.StopAtBounds
         contentWidth:width;contentHeight:body.implicitHeight+4
         transform:Translate {id:pageShift}
@@ -591,14 +604,6 @@ Item {
         }
         ColumnLayout {
             id:body;width:flick.width-16;spacing:12
-            Loader {
-                id:palette;Layout.fillWidth:true
-                visible:prefs.page===0&&prefs.colorEditor
-                active:prefs.colorEditor||kept
-                property bool kept:false
-                onLoaded:kept=true
-                sourceComponent:ThemePicker {}
-            }
             Section {
                 number:0;id:general
                 ColumnLayout {
@@ -606,48 +611,21 @@ Item {
                     readonly property alias cardRow:homeCards
                     Group {
                         title:"个人偏好"
-                        Line {label:"外观"
-                            Row {
-                                spacing:-5
-                                Repeater {model:[Theme.bg,Theme.side,Theme.brand]
-                                    Rectangle {required property var modelData;width:24;height:24;radius:12;color:modelData;border.color:Theme.edge}
-                                }
+                        Line {
+                            label:"外观"
+                            Segmented {
+                                id:mode;objectName:"colorMode"
+                                model:Theme.personal?["深色","浅色","自定义"]:["深色","浅色"]
+                                onPicked:index=>Theme.mode(index)
+                                Binding {target:mode;property:"currentIndex";value:Theme.scheme}
                             }
-                            Txt {text:["深色模式","浅色模式","自定义"][Theme.scheme];font.pixelSize:13;color:Theme.dim;Layout.rightMargin:4}
-                            Btn {objectName:"openPalette";text:"界面颜色";kind:"normal";symbol:"palette";size:17;implicitWidth:116;onClicked:prefs.enterColors()}
+                            Btn {objectName:"openLook";text:"更多外观";kind:"normal";symbol:"palette";size:17;implicitWidth:116;onClicked:prefs.go(prefs.lookPage)}
                         }
                         Line {label:"昵称";Field {implicitWidth:240;maximumLength:20;text:prefs.shell.nickname
                             onEditingFinished:{prefs.shell.nickname=text.trim()||"我";desk.saveName(prefs.shell.nickname)}}}
                     }
                     Group {
                         title:"首页偏好"
-                        RowLayout {
-                            id:styleRow;objectName:"homeStyle";property string label:desk.leanOffered?"首页样式":""
-                            visible:desk.leanOffered
-                            readonly property int currentIndex:prefs.saved("simpleHome",false)?0:1
-                            Layout.fillWidth:true;spacing:10
-                            Repeater {
-                                model:["简约","动态"]
-                                AbstractButton {
-                                    id:option;required property int index;required property string modelData
-                                    text:modelData;checked:styleRow.currentIndex===index;hoverEnabled:true
-                                    Layout.fillWidth:true;Layout.preferredWidth:1;Layout.preferredHeight:66
-                                    background:Rectangle {radius:11;color:option.checked?Theme.selected:option.hovered?Theme.hover:Theme.card
-                                        border.color:option.checked||option.visualFocus?Theme.accent:Theme.line}
-                                    contentItem:RowLayout {
-                                        spacing:10
-                                        Icon {Layout.leftMargin:12;name:option.index?"play":"home";size:20;tint:Theme.accent}
-                                        ColumnLayout {
-                                            Layout.fillWidth:true;spacing:3
-                                            Txt {text:option.text;font.bold:true;font.pixelSize:14}
-                                            Txt {visible:option.width>201;text:option.index?"展示动画背景与实时变化":"突出状态与常用操作";font.pixelSize:12;color:Theme.dim}
-                                        }
-                                        Icon {Layout.rightMargin:12;opacity:option.checked?1:0;name:"check";size:16;tint:Theme.accent}
-                                    }
-                                    onClicked:desk.preference("simpleHome",index===0)
-                                }
-                            }
-                        }
                         Line {
                             id:homeCards;label:"首页卡片"
                             property bool expanded:false
@@ -713,13 +691,35 @@ Item {
                         }}
                     }
                     Group {
+                        title:"窗口与布局"
+                        Flag {label:"显示迷你悬浮窗";key:"miniFloat"}
+                        Flag {label:"关闭主窗口时最小化到托盘";key:"tray"}
+                        Link {label:"布局";caption:"恢复全部布局";onRun:layoutConfirm.need().open()}
+                    }
+                }
+            }
+            Section {
+                number:prefs.lookPage;id:look
+                ColumnLayout {
+                    spacing:12
+                    readonly property alias colours:picker
+                    ThemePicker {id:picker;Layout.fillWidth:true}
+                    Group {
                         title:"窗口背景"
                         Line {
                             label:"样式"
                             Segmented {
-                                objectName:"groundStyle";model:["毛玻璃","柔光"];implicitWidth:136
+                                objectName:"groundStyle";model:["真实透出","柔光"];implicitWidth:166
                                 currentIndex:prefs.number("ui/ground",0)===1?1:0
                                 onPicked:index=>desk.uiValue("ui/ground",index)
+                            }
+                        }
+                        Line {
+                            label:"柔和度";visible:Theme.wantsGlass
+                            Segmented {
+                                objectName:"groundSoft";model:["一般","更柔","最柔"];implicitWidth:196
+                                currentIndex:Theme.glassSoft
+                                onPicked:index=>desk.uiValue("ui/groundSoft",index)
                             }
                         }
                         Line {
@@ -727,29 +727,53 @@ Item {
                             RangeBar {
                                 id:groundShow;objectName:"groundShow";Layout.preferredWidth:210
                                 from:10;to:50;stepSize:1;value:Theme.glassShow
-                                Accessible.name:"毛玻璃透出多少"
+                                Accessible.name:"窗口后面透出多少"
                                 onMoved:desk.uiValue("ui/groundShow",Math.round(value))
                             }
                             Txt {text:Math.round(groundShow.value)+"%";color:Theme.dim;font.pixelSize:Theme.textSmall;Layout.preferredWidth:36;horizontalAlignment:Text.AlignRight}
                         }
                         Txt {
-                            visible:Theme.wantsGlass&&!Theme.glass;Layout.fillWidth:true;wrapMode:Text.Wrap
-                            text:"没有取到桌面壁纸的颜色，现在显示柔光。";color:Theme.dim;font.pixelSize:Theme.textSmall
+                            objectName:"groundReason";visible:Theme.wantsGlass&&!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone
+                            text:desk.backdrop.reason;color:Theme.dim;font.pixelSize:Theme.textSmall
                         }
                     }
                     Group {
-                        title:"左栏"
+                        title:"界面"
+                        RowLayout {
+                            id:styleRow;objectName:"homeStyle";property string label:desk.leanOffered?"首页样式":""
+                            visible:desk.leanOffered
+                            readonly property int currentIndex:prefs.saved("simpleHome",false)?0:1
+                            Layout.fillWidth:true;spacing:10
+                            Repeater {
+                                model:["简约","动态"]
+                                AbstractButton {
+                                    id:option;required property int index;required property string modelData
+                                    text:modelData;checked:styleRow.currentIndex===index;hoverEnabled:true
+                                    Layout.fillWidth:true;Layout.preferredWidth:1;Layout.preferredHeight:66
+                                    background:Rectangle {radius:11;color:option.checked?Theme.selected:option.hovered?Theme.hover:Theme.card
+                                        border.color:option.checked||option.visualFocus?Theme.accent:Theme.line}
+                                    contentItem:RowLayout {
+                                        spacing:10
+                                        Icon {Layout.leftMargin:12;name:option.index?"play":"home";size:20;tint:Theme.accent}
+                                        ColumnLayout {
+                                            Layout.fillWidth:true;spacing:3
+                                            Txt {text:option.text;font.bold:true;font.pixelSize:14}
+                                            Txt {visible:option.width>201;text:option.index?"展示动画背景与实时变化":"突出状态与常用操作";font.pixelSize:12;color:Theme.dim}
+                                        }
+                                        Icon {Layout.rightMargin:12;opacity:option.checked?1:0;name:"check";size:16;tint:Theme.accent}
+                                    }
+                                    onClicked:desk.preference("simpleHome",index===0)
+                                }
+                            }
+                        }
                         Line {
-                            label:"图标名称"
+                            label:"左栏图标名称"
                             Segmented {
                                 objectName:"railNames";model:["悬停时显示","一直显示"];implicitWidth:196
                                 currentIndex:Theme.railNames?1:0
                                 onPicked:index=>desk.uiValue("ui/railNames",index)
                             }
                         }
-                    }
-                    Group {
-                        title:"窗口与布局"
                         Line {
                             label:"界面缩放（重启后生效）"
                             Segmented {
@@ -760,9 +784,21 @@ Item {
                                 onPicked:index=>desk.uiValue("ui/scale",steps[index])
                             }
                         }
-                        Flag {label:"显示迷你悬浮窗";key:"miniFloat"}
-                        Flag {label:"关闭主窗口时最小化到托盘";key:"tray"}
-                        Link {label:"布局";caption:"恢复全部布局";onRun:layoutConfirm.need().open()}
+                    }
+                    Group {
+                        title:"启动动画"
+                        Line {
+                            label:"打开软件时播放"
+                            Btn {
+                                objectName:"playOpening";text:"看一遍";kind:"normal";symbol:"play";size:14
+                                visible:!Theme.still;enabled:!preview.item?.playing;onClicked:preview.item?.play()
+                            }
+                            SwitchBar {
+                                objectName:"useOpening";Accessible.name:"打开软件时播放启动动画"
+                                checked:prefs.number("ui/opening",1)!==0
+                                onClicked:desk.uiValue("ui/opening",checked?1:0)
+                            }
+                        }
                     }
                 }
             }

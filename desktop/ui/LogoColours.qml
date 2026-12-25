@@ -2,21 +2,21 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// Colours of the logo in the title bar and in 关于与更新.
+// Colours of the logo at the start and in 关于与更新.
 Card {
     id:block;objectName:"logoColours"
     readonly property var paint:Theme.logoColors(Theme.side)
     readonly property bool faint:Math.min(Theme.contrast(paint.green,Theme.side),Theme.contrast(paint.blue,Theme.side))<2.4
     function choose(tint,mono){desk.logoStyle(tint,tint===2&&!mono?"#3b87f2":mono)}
-    implicitHeight:rows.implicitHeight+36
+    implicitHeight:rows.implicitHeight+32
     ColumnLayout {
-        id:rows;x:parent.width<380?10:20;y:18;width:parent.width-2*x;spacing:14
+        id:rows;x:parent.width<380?10:17;y:16;width:parent.width-2*x;spacing:14
         GridLayout {
             columns:rows.width<520?1:3;columnSpacing:12;rowSpacing:10;Layout.fillWidth:true
             ColumnLayout {
                 spacing:4;Layout.fillWidth:true
-                Txt {text:"标志颜色";font.pixelSize:16;font.weight:Font.DemiBold}
-                Txt {text:"标题栏和关于页里的 M&C";color:Theme.dim;font.pixelSize:13}
+                Txt {text:"标志颜色";font.pixelSize:Theme.textSubtitle}
+                Txt {text:"启动动画和关于页里的 M&C";color:Theme.dim;font.pixelSize:13}
             }
             Rectangle {
                 Layout.preferredWidth:sample.width+28;Layout.preferredHeight:46;radius:Theme.cornerControl;color:Theme.side;border.color:Theme.line

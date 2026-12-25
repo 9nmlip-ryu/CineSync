@@ -914,6 +914,34 @@ QtObject {
         desk.uiValue("ui/ground",1);CHECK(covered(true)&&!get("glassGround")&&!desk.backdrop->running());
         desk.uiValue("ui/ground",0);CHECK(covered(false)&&get("glassGround")&&!get("softGround"));
         CHECK(!desk.setting("hallDusk")&&!win->property("filmPlays").toBool()&&win->property("calm").toDouble()==0);
+        // ---- the look: light or dark on the first level, everything else one level deeper
+        auto settings=[&](int n){return QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(n)))&&settled();};
+        CHECK(settings(0)&&get("colorMode")&&!get("groundStyle")&&!get("railNames")&&!get("uiScale")&&!get("lookPreview"));
+        CHECK(click("openLook")&&settled()&&!get("colorMode"));
+        for(const char *name:{"interfacePalette","logoColours","groundStyle","groundSoft","groundShow","railNames","uiScale","useOpening","lookPreview"})CHECK(get(name));
+        CHECK(!get("groundReason"));                                    // it can be shown here
+        {
+            // The preview stays in sight, beside the settings or above them, never over them.
+            const auto size=win->size();
+            for(const QSize next:{QSize(1500,820),QSize(900,640)}){
+                win->resize(next);QTest::qWait(160);
+                const auto small=get("lookPreview"),list=get("settingsContent");CHECK(small&&list);
+                const auto one=small->mapRectToScene(QRectF(0,0,small->width(),small->height())),two=list->mapRectToScene(QRectF(0,0,list->width(),list->height()));
+                CHECK(!one.intersects(two)&&one.right()<=win->width()&&two.height()>200);
+                CHECK(next.width()>1400?one.left()>=two.right():one.bottom()<=two.top());
+            }
+            win->resize(size);QTest::qWait(160);
+        }
+        const int scheme=desk.themeColors()["scheme"].toInt();
+        CHECK(!get("surfaceCode")&&click("ownSurface")&&desk.themeColors()["scheme"].toInt()==2&&get("surfaceCode"));
+        CHECK(settings(0)&&get("colorMode")->property("model").toList().size()==3&&get("colorMode")->property("currentIndex").toInt()==2);
+        CHECK(settings(14)&&click("ownSurface")&&desk.themeColors()["scheme"].toInt()==scheme&&!get("surfaceCode"));
+        desk.uiValue("ui/ground",1);QTest::qWait(40);CHECK(!get("groundSoft")&&!get("groundShow")&&get("groundStyle"));
+        desk.uiValue("ui/ground",0);CHECK(covered(false));
+        CHECK(QMetaObject::invokeMethod(get("lookPreview")->property("item").value<QObject*>(),"play"));
+        CHECK(QTest::qWaitFor([&]{return !get("lookPreview")->property("item").value<QObject*>()->property("playing").toBool();},6000));
+        CHECK(click("backButton")&&settled()&&options()&&get("colorMode")&&!get("lookPreview"));
+        CHECK(click("backButton")&&settled()&&!options());
         // ---- the module card moves to the second page of the side bar and comes back
         auto inside=[](QQuickItem *item,const QString &name){for(auto p=item;p;p=p->parentItem())if(p->objectName()==name)return true;return false;};
         const QString cell="homeCell-addon:netch";
@@ -2655,7 +2683,7 @@ static bool checkBrand(const QString &path,bool light,const QString &shots){
     auto prefs=win->findChild<QQuickWindow*>("optionsWindow");CHECK(prefs);
     QTest::qWait(300);CHECK(shot(prefs,"settings"));
     auto pane=findVisible(prefs->contentItem(),"optionsPane");CHECK(pane);
-    pane->setProperty("colorEditor",true);QTest::qWait(200);
+    CHECK(QMetaObject::invokeMethod(pane,"go",Q_ARG(QVariant,QVariant(14))));QTest::qWait(200);
     auto colours=findVisible(prefs->contentItem(),"logoColours");CHECK(colours);
     for(auto item=colours->parentItem();item;item=item->parentItem())if(item->property("contentY").isValid()){
         const double most=item->property("contentHeight").toDouble()-item->height();

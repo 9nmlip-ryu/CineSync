@@ -1,9 +1,12 @@
 #include "ground.h"
+#include <QPainter>
+#include <QPainterPath>
 #include <QQuickWindow>
 #include <QRandomGenerator>
 #include <QSGImageNode>
 #include <QSGRectangleNode>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -113,5 +116,46 @@ QSGNode *GroundItem::updatePaintNode(QSGNode *old,UpdatePaintNodeData *){
     }
     return root;
 }
-static void registerGround(){qmlRegisterType<GroundItem>("CineSync.Frames",1,0,"WindowGround");}
+DeskSample::DeskSample(QQuickItem *parent):QQuickPaintedItem(parent){
+    connect(this,&DeskSample::changed,this,[this]{update();});
+}
+void DeskSample::paint(QPainter *p){
+    // The whole desktop is one unit wide and high.
+    const auto scene=[](QPainter &to){
+        QLinearGradient sky(0,0,.35,1);
+        sky.setColorAt(0,"#2d4f86");sky.setColorAt(.55,"#8a6aa3");sky.setColorAt(1,"#e08a5e");
+        to.fillRect(QRectF(0,0,1,1),sky);
+        const auto box=[&](QRectF r,const char *colour){to.fillRect(r,QColor(colour));};
+        box({.46,.03,.47,.52},"#f4f5f7");box({.46,.03,.47,.06},"#dfe3e9");
+        box({.5,.16,.3,.035},"#4f9cff");box({.5,.24,.38,.02},"#aab2bf");box({.5,.29,.34,.02},"#aab2bf");box({.5,.34,.37,.02},"#aab2bf");
+        box({.05,.5,.36,.42},"#101216");box({.09,.58,.2,.03},"#3fcf8e");box({.09,.66,.26,.02},"#5d6675");box({.09,.72,.22,.02},"#5d6675");
+    };
+    const QRectF all(QPointF(),size());
+    if(all.isEmpty()||part.isEmpty())return;
+    p->setRenderHint(QPainter::Antialiasing);p->setRenderHint(QPainter::SmoothPixmapTransform);
+    const auto draw=[&](QPainter &to,QSizeF area){to.scale(area.width()/part.width(),area.height()/part.height());to.translate(-part.topLeft());scene(to);};
+    if(radius>0){QPainterPath edge;edge.addRoundedRect(all,radius,radius);p->setClipPath(edge);}
+    if(softness<0){draw(*p,size());return;}
+    constexpr int w=96,h=60;
+    QImage image(w,h,QImage::Format_RGB32);
+    {QPainter small(&image);small.setRenderHint(QPainter::Antialiasing);draw(small,QSizeF(w,h));}
+    // Three passes with a box in both directions come close to a Gaussian blur.
+    const int reach=std::array{3,5,10}[size_t(std::clamp(softness,0,2))],n=2*reach+1;
+    for(int pass=0;pass<6;++pass){
+        const auto from=image.copy();const bool across=pass%2==0;
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+            int r=0,g=0,b=0;
+            for(int k=-reach;k<=reach;++k){
+                const auto c=from.pixel(across?std::clamp(x+k,0,w-1):x,across?y:std::clamp(y+k,0,h-1));
+                r+=qRed(c);g+=qGreen(c);b+=qBlue(c);
+            }
+            image.setPixel(x,y,qRgb(r/n,g/n,b/n));
+        }
+    }
+    p->drawImage(all,image);
+}
+static void registerGround(){
+    qmlRegisterType<DeskSample>("CineSync.Frames",1,0,"DeskSample");
+    qmlRegisterType<GroundItem>("CineSync.Frames",1,0,"WindowGround");
+}
 Q_COREAPP_STARTUP_FUNCTION(registerGround)

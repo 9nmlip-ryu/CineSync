@@ -431,6 +431,7 @@ ApplicationWindow {
         forwardStack=[]
     }
     function goBack(){
+        if(settingsShown&&optionsPage.fine){optionsPage.go(0);return}
         if(settingsShown){const next=forwardStack.concat([-1]);closePreferences();forwardStack=next;return}
         if(pageCanGoBack&&lib.item.goBack())return
         let stack=backStack.filter(n=>(n===4||openTabs.includes(n))&&n!==mode)

@@ -59,6 +59,7 @@ class SteadySign:public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(QColor ink MEMBER ink)
     Q_PROPERTY(bool still MEMBER still)
+    Q_PROPERTY(QVariantMap paint MEMBER paint)     // the colours of the logo instead of the ink
 public:
     explicit SteadySign(QQuickItem *parent=nullptr):QQuickItem(parent),clock(std::make_shared<Opening::Clock>()){
         setFlag(ItemHasContents);clock->since=ticks();
@@ -76,12 +77,15 @@ protected:
     }
     QSGNode *updatePaintNode(QSGNode *old,UpdatePaintNodeData *)override{
         auto node=static_cast<Picture*>(old);
-        if(!node)node=new Picture(window(),clock,{{ink,ink,ink,ink},{},false,false,still},height()*.84);
+        if(!node){
+            const auto tone=[this](const char *name){const auto c=paint.value(name).value<QColor>();return c.isValid()?c:ink;};
+            node=new Picture(window(),clock,{{tone("green"),tone("blue"),tone("blend"),tone("ink")},{},false,false,still},height()*.84);
+        }
         node->place(size(),window()->effectiveDevicePixelRatio());
         return node;
     }
 private:
-    std::shared_ptr<Opening::Clock> clock;QMetaObject::Connection link;QColor ink=Qt::white;bool still=false;
+    std::shared_ptr<Opening::Clock> clock;QMetaObject::Connection link;QColor ink=Qt::white;QVariantMap paint;bool still=false;
 };
 class Sign final:public QQuickItem {
 public:

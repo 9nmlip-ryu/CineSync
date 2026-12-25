@@ -2,6 +2,7 @@
 #include <QColor>
 #include <QImage>
 #include <QQuickItem>
+#include <QQuickPaintedItem>
 
 // The ground of the main window: soft light from above, or a thin tint through which
 // the picture behind the window shines (backdrop.h draws that one).
@@ -29,4 +30,20 @@ private:
     double show=.3;
     QColor base="#0c1016",worst="#0c1016";
     QImage picture;
+};
+
+// For the preview in the settings: a small made up desktop with a white and a black
+// window on it, sharp or as blurred as it is behind the main window.
+class DeskSample:public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(int softness MEMBER softness NOTIFY changed)     // -1: sharp
+    Q_PROPERTY(double radius MEMBER radius NOTIFY changed)
+    Q_PROPERTY(QRectF part MEMBER part NOTIFY changed)          // of the desktop, 0..1
+public:
+    explicit DeskSample(QQuickItem *parent=nullptr);
+    void paint(QPainter *painter)override;
+signals:
+    void changed();
+private:
+    int softness=-1;double radius=0;QRectF part{0,0,1,1};
 };
