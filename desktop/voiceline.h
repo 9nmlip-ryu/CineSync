@@ -45,3 +45,31 @@ private:
     bool waiting=false;
     bool fresh=true;
 };
+
+// The voice sign of the rail: a ring, and in it three bars that open into one line on
+// connecting. From then on the line follows the voices, so it is drawn all the time.
+class VoiceSign:public QQuickItem {
+    Q_OBJECT
+    Q_PROPERTY(qreal opened MEMBER opened NOTIFY changed)     // 0 three bars, 1 the line
+    Q_PROPERTY(qreal voiced MEMBER voiced NOTIFY changed)     // 0 it only swings, 1 somebody speaks
+    Q_PROPERTY(qreal loud MEMBER loud NOTIFY changed)
+    Q_PROPERTY(qreal clock MEMBER clock NOTIFY moved)
+    Q_PROPERTY(bool lineless MEMBER lineless NOTIFY changed)  // the line of a card is on its way here
+    Q_PROPERTY(QColor off MEMBER off NOTIFY changed)
+    Q_PROPERTY(QColor on MEMBER on NOTIFY changed)
+public:
+    explicit VoiceSign(QQuickItem *parent=nullptr);
+    QImage picture(QSizeF size,qreal ratio)const;
+signals:
+    void changed();
+    void moved();
+protected:
+    QSGNode *updatePaintNode(QSGNode *node,UpdatePaintNodeData *)override;
+    void geometryChange(const QRectF &now,const QRectF &before)override;
+    void itemChange(ItemChange change,const ItemChangeData &data)override;
+private:
+    void renew(){fresh=true;update();}
+    qreal opened=0,voiced=0,loud=0,clock=0;
+    bool lineless=false,fresh=true;
+    QColor off=Qt::gray,on=Qt::green;
+};

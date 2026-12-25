@@ -20,9 +20,13 @@ Item {
     Component.onDestruction:desk?.watch(false)
     readonly property var parts:[{name:"下载中",key:"run"},{name:"排队中",key:"queue"},{name:"已暂停",key:"pause"},{name:"已结束",key:"end"}]
     function of(key){return rows.filter(r=>key==="end"?!["run","queue","pause"].includes(r.state):r.state===key)}
+    readonly property var none:({id:0,name:"",state:"",size:0,received:0,fraction:0})
     readonly property bool narrow:width<720
     readonly property bool tiny:width<560
-    readonly property color plate:B.Theme.over?B.Theme.over(B.Theme.ink,B.Theme.day?.05:.06):B.Theme.btn
+    function rowHeight(job){return job?.state==="run"?(narrow?80:96):58}
+    readonly property color plate:wash(B.Theme.day?.05:.06)
+    // A little of the ink colour. Not Theme.over(): that one turns solid on a ground without glass.
+    function wash(strength){const c=B.Theme.ink;return Qt.rgba(c.r,c.g,c.b,strength)}
     readonly property color warm:B.Theme.day?"#9a5b00":"#f0b45a"
     // ---- names and pictures. Parsed once for every name.
     Covers {id:covers;desk:root.page.provider?.covers??null}
@@ -53,7 +57,7 @@ Item {
                 readonly property bool moving:busy&&root.totals.speed>5000
                 Rectangle {anchors.fill:parent;anchors.margins:1;radius:15;visible:board.busy;gradient:Gradient {orientation:Gradient.Horizontal;GradientStop {position:0;color:"#3d2c6fc6"}GradientStop {position:.55;color:"#002c6fc6"}}}
                 Item {
-                    id:plot;x:root.narrow?176:200;width:parent.width-x-82;height:root.narrow?66:84;anchors.bottom:parent.bottom;anchors.bottomMargin:16;opacity:board.busy?1:.35;visible:width>60
+                    id:plot;x:Math.max(root.narrow?176:200,board.busy?0:speed.x+number.width+16);width:parent.width-x-82;height:root.narrow?66:84;anchors.bottom:parent.bottom;anchors.bottomMargin:16;opacity:board.busy?1:.35;visible:width>60
                     readonly property var line:root.desk?.curve||[]
                     readonly property real peak:Asks.axis(Math.max(0,...line))
                     function rise(v){return height-2-v/peak*(height-8)}
@@ -63,7 +67,7 @@ Item {
                             required property int index
                             readonly property real value:plot.peak*(2-index)/2
                             y:Math.round(plot.rise(value));width:plot.width
-                            Row {spacing:4;clip:true;width:parent.width;Repeater {model:Math.max(0,Math.ceil(plot.width/8));Rectangle {width:4;height:1;color:B.Theme.over?B.Theme.over(B.Theme.ink,.15):B.Theme.line}}}
+                            Row {spacing:4;clip:true;width:parent.width;Repeater {model:Math.max(0,Math.ceil(plot.width/8));Rectangle {width:4;height:1;color:root.wash(.15)}}}
                             B.Txt {x:plot.width+10;y:-height/2;height:16;font.pixelSize:12;color:B.Theme.dim;text:!parent.value?"0":parent.value<.1?Math.round(parent.value*1000)+" KB/s":parent.value+" MB/s"}
                         }
                     }
@@ -122,7 +126,17 @@ Item {
                         Rectangle {x:count.x+count.implicitWidth+12;width:parent.width-x-(clearAll.visible?clearAll.width+8:0);height:1;anchors.verticalCenter:parent.verticalCenter;color:B.Theme.line}
                         B.Btn {id:clearAll;objectName:"clearEnded";visible:part.modelData.key==="end";anchors.right:parent.right;height:30;pixels:13;ink:B.Theme.dim;text:"全部清除";onClicked:root.desk.forgetAll()}
                     }
-                    Repeater {model:part.jobs.length;Job {width:part.width;list:part.jobs}}
+                    Repeater {
+                        model:part.jobs.length
+                        // Records of a month can be many: only rows in sight or one page away are made.
+                        Loader {
+                            id:place
+                            required property int index
+                            readonly property real from:part.y+y-view.contentY
+                            width:part.width;height:root.rowHeight(part.jobs[index]);active:from<2*view.height&&from+height>-view.height
+                            sourceComponent:Job {index:place.index;list:part.jobs}
+                        }
+                    }
                 }
             }
             Column {
@@ -131,24 +145,49 @@ Item {
             }
         }
     }
+    // One menu for all rows: with a month of records it would be hundreds of entries.
+    B.ActionMenu {
+        id:jobMenu;objectName:"jobMenu"
+        property int of:0
+        readonly property var job:root.rows.find(j=>j.id===of)||root.none
+        readonly property bool run:job.state==="run"
+        readonly property bool ended:!["run","queue","pause"].includes(job.state)
+        function show(id,at){of=id;if(at)popup(at,0,at.height+2);else popup()}
+        onJobChanged:if(job===root.none)close()
+        Entry {on:jobMenu.job.state==="done";text:"播放";onTriggered:root.desk.run(jobMenu.job.id,"open")}
+        Entry {on:jobMenu.job.state==="queue"&&jobMenu.job.place>0;text:"上移";onTriggered:root.desk.move(jobMenu.job.id,-1)}
+        Entry {on:jobMenu.job.state==="queue"&&jobMenu.job.place<jobMenu.job.last;text:"下移";onTriggered:root.desk.move(jobMenu.job.id,1)}
+        Entry {on:jobMenu.run||!!jobMenu.job.seeding;text:"重新连接";onTriggered:root.desk.run(jobMenu.job.id,"announce")}
+        Entry {on:!!jobMenu.job.bare;text:"补充种子文件…";onTriggered:root.desk.run(jobMenu.job.id,"torrent")}
+        Entry {on:jobMenu.job.state==="done"&&!jobMenu.job.seeding;text:"开始做种";onTriggered:root.desk.resume(jobMenu.job.id)}
+        Entry {on:jobMenu.job.state==="done"||jobMenu.job.state==="pause"||jobMenu.job.state==="fail";enabled:!jobMenu.job.seeding;text:"重新校验";onTriggered:root.desk.run(jobMenu.job.id,"verify")}
+        Entry {on:jobMenu.job.state!=="stop";text:"限速…";onTriggered:root.desk.run(jobMenu.job.id,"limits")}
+        Entry {on:jobMenu.job.state!=="stop";text:"打开保存目录";onTriggered:root.desk.run(jobMenu.job.id,"folder")}
+        Entry {on:!!jobMenu.job.identity;text:"复制磁力链接";onTriggered:root.desk.run(jobMenu.job.id,"magnet")}
+        C.MenuSeparator {}
+        Entry {on:!jobMenu.ended;text:"取消下载，保留文件";onTriggered:root.desk.cancel(jobMenu.job.id,true)}
+        Entry {on:!jobMenu.ended;text:"取消下载并删除文件";onTriggered:root.desk.cancel(jobMenu.job.id,false)}
+        Entry {on:jobMenu.ended&&jobMenu.job.state!=="stop";text:"移除并清理下载文件…";onTriggered:root.desk.run(jobMenu.job.id,"erase")}
+        Entry {on:jobMenu.job.state==="stop";text:"删除这条记录";onTriggered:root.desk.forget(jobMenu.job.id)}
+    }
     component Entry:C.MenuItem {property bool on:true;visible:on;height:on?implicitHeight:0}
     component Job:Rectangle {
         id:row
-        required property int index
+        property int index:0
         property var list:[]
-        readonly property var job:list[index]||({id:0,name:"",state:"",size:0,received:0,fraction:0})
+        readonly property var job:list[index]||root.none
         readonly property var known:root.nameOf(job)
         readonly property bool run:job.state==="run"
         readonly property bool ended:!["run","queue","pause"].includes(job.state)
         readonly property color tone:({done:B.Theme.day?"#138a54":"#4fd69a",gone:B.Theme.day?"#6b7482":"#a3acbb",fail:B.Theme.day?"#c93f33":"#ff8f84",stop:root.warm})[job.state]||B.Theme.dim
         readonly property bool moving:run&&job.speed>5000
-        objectName:"job"+job.id;height:run?(root.narrow?80:96):58;radius:12;clip:ended
+        objectName:"job"+job.id;radius:12;clip:ended
         color:run?B.Theme.mix(B.Theme.card,"#2f7fe0",over.hovered?.33:.25):over.hovered?B.Theme.hover:root.plate
         border.color:run?"#3d4f9cff":"transparent";border.width:run?1:0
         HoverHandler {id:over}
         MouseArea {
             anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:row.known.work?Qt.PointingHandCursor:Qt.ArrowCursor
-            onClicked:m=>{if(m.button===Qt.RightButton)menu.popup();else if(row.known.work)root.page.choose(row.known.work.id)}
+            onClicked:m=>{if(m.button===Qt.RightButton)jobMenu.show(row.job.id);else if(row.known.work)root.page.choose(row.known.work.id)}
         }
         Rectangle {visible:row.ended;width:4;height:parent.height;color:row.tone;topLeftRadius:12;bottomLeftRadius:12}
         Item {
@@ -177,7 +216,7 @@ Item {
             Item {
                 visible:row.run;width:parent.width;height:20
                 Rectangle {
-                    y:8;width:parent.width-46;height:5;radius:2.5;color:B.Theme.over?B.Theme.over(B.Theme.ink,.16):B.Theme.line
+                    y:8;width:parent.width-46;height:5;radius:2.5;color:root.wash(.16)
                     Rectangle {height:5;radius:2.5;width:parent.width*row.job.fraction;color:B.Theme.brand}
                 }
                 B.Txt {anchors.right:parent.right;height:20;font.pixelSize:12;text:Math.floor(100*row.job.fraction)+"%"}
@@ -216,26 +255,8 @@ Item {
             }
             B.Btn {objectName:"jobResume";visible:row.job.state==="pause";anchors.verticalCenter:parent.verticalCenter;height:32;pixels:13;size:14;kind:"normal";symbol:"play";text:"继续";onClicked:root.desk.resume(row.job.id)}
             B.Btn {objectName:"jobPause";visible:row.run||row.job.state==="queue"||!!row.job.seeding;anchors.verticalCenter:parent.verticalCenter;width:32;height:32;symbol:"pause";size:15;tip:row.job.seeding?"停止做种":"暂停";onClicked:root.desk.pause(row.job.id)}
-            B.Btn {id:more;objectName:"jobMore";visible:row.job.state!=="stop";anchors.verticalCenter:parent.verticalCenter;width:32;height:32;symbol:"more";size:16;ink:B.Theme.dim;tip:"更多";onClicked:menu.popup(0,height+2)}
+            B.Btn {id:more;objectName:"jobMore";visible:row.job.state!=="stop";anchors.verticalCenter:parent.verticalCenter;width:32;height:32;symbol:"more";size:16;ink:B.Theme.dim;tip:"更多";onClicked:jobMenu.show(row.job.id,more)}
             B.Btn {id:gone;objectName:"jobForget";visible:row.ended&&!row.job.seeding;anchors.verticalCenter:parent.verticalCenter;width:32;height:32;symbol:"close";size:15;ink:B.Theme.dim;tip:"删除这条记录";onClicked:root.desk.forget(row.job.id)}
-        }
-        B.ActionMenu {
-            id:menu
-            Entry {on:row.job.state==="done";text:"播放";onTriggered:root.desk.run(row.job.id,"open")}
-            Entry {on:row.job.state==="queue"&&row.job.place>0;text:"上移";onTriggered:root.desk.move(row.job.id,-1)}
-            Entry {on:row.job.state==="queue"&&row.job.place<row.job.last;text:"下移";onTriggered:root.desk.move(row.job.id,1)}
-            Entry {on:row.run||!!row.job.seeding;text:"重新连接";onTriggered:root.desk.run(row.job.id,"announce")}
-            Entry {on:!!row.job.bare;text:"补充种子文件…";onTriggered:root.desk.run(row.job.id,"torrent")}
-            Entry {on:row.job.state==="done"&&!row.job.seeding;text:"开始做种";onTriggered:root.desk.resume(row.job.id)}
-            Entry {on:row.job.state==="done"||row.job.state==="pause"||row.job.state==="fail";enabled:!row.job.seeding;text:"重新校验";onTriggered:root.desk.run(row.job.id,"verify")}
-            Entry {on:row.job.state!=="stop";text:"限速…";onTriggered:root.desk.run(row.job.id,"limits")}
-            Entry {on:row.job.state!=="stop";text:"打开保存目录";onTriggered:root.desk.run(row.job.id,"folder")}
-            Entry {on:!!row.job.identity;text:"复制磁力链接";onTriggered:root.desk.run(row.job.id,"magnet")}
-            C.MenuSeparator {}
-            Entry {on:!row.ended;text:"取消下载，保留文件";onTriggered:root.desk.cancel(row.job.id,true)}
-            Entry {on:!row.ended;text:"取消下载并删除文件";onTriggered:root.desk.cancel(row.job.id,false)}
-            Entry {on:row.ended&&row.job.state!=="stop";text:"移除并清理下载文件…";onTriggered:root.desk.run(row.job.id,"erase")}
-            Entry {on:row.job.state==="stop";text:"删除这条记录";onTriggered:root.desk.forget(row.job.id)}
         }
     }
     LoadOptions {id:options;desk:root.desk;provider:root.page.provider}
