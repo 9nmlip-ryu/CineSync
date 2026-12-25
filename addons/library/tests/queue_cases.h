@@ -116,7 +116,7 @@ static int queueTest(const QString &worker){
         auto toggle=win->findChild<QQuickItem *>("pauseAll");
         CHECK(toggle&&toggle->isVisible());
         for(auto name:{"part-run","part-queue"}){
-            auto part=win->findChild<QQuickItem *>(name);
+            auto part=itemNamed(library,name);
             CHECK(part&&part->isVisible());
         }
         if(!shots.isEmpty())CHECK(win->grabWindow().save(shots+"/queue.png"));
