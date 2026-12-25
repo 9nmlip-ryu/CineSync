@@ -21,11 +21,14 @@ Item {
     // While something is dragged nothing is looked for under the pointer.
     property bool held:false
     onHeldChanged:if(held)off();else rest.restart()
-    PointHandler {
-        parent:peek.page
-        readonly property bool dragging:active&&Math.abs(point.position.x-point.pressPosition.x)+Math.abs(point.position.y-point.pressPosition.y)>Application.styleHints.startDragDistance
-        onDraggingChanged:if(dragging)peek.held=true
-        onActiveChanged:if(!active)peek.held=false
+    // Watched from above the posters, whose own click would keep the press to itself.
+    Item {
+        parent:peek.parent;anchors.fill:parent;z:61
+        PointHandler {
+            readonly property bool dragging:active&&Math.abs(point.position.x-point.pressPosition.x)+Math.abs(point.position.y-point.pressPosition.y)>Application.styleHints.startDragDistance
+            onDraggingChanged:if(dragging)peek.held=true
+            onActiveChanged:if(!active)peek.held=false
+        }
     }
     anchors.fill:parent;z:60;visible:!!tile
     readonly property bool turned:!!tile

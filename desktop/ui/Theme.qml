@@ -140,7 +140,7 @@ QtObject {
     readonly property bool wantsGlass:{let rev=revision;return Number(desk.preferenceText("ui/ground"))!==1}
     readonly property int glassShow:{let rev=revision;return Number(desk.preferenceText("ui/groundShow"))||30}
     readonly property int glassSoft:{let rev=revision;const text=desk.preferenceText("ui/groundSoft");return text===""?1:Number(text)}
-    readonly property bool glass:wantsGlass&&desk.backdrop.able
+    readonly property bool glass:wantsGlass&&!!desk.backdrop?.able
     property color groundExtreme:bg
     property real cover:1
     property real calm:0

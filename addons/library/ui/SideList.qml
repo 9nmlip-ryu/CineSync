@@ -116,15 +116,6 @@ FocusScope {
             clip:true;boundsBehavior:Flickable.StopAtBounds;activeFocusOnTab:true
             ScrollBar.vertical:B.Scroll {}
             onContentYChanged:side.hush()
-            // A drag looks for nothing under the pointer, and lets go of what it had found.
-            PointHandler {
-                id:grip
-                readonly property bool dragging:active&&(list.dragging||Math.abs(point.position.x-point.pressPosition.x)+Math.abs(point.position.y-point.pressPosition.y)>Application.styleHints.startDragDistance)
-                property bool moved:false
-                onDraggingChanged:if(dragging)moved=true
-                onActiveChanged:if(!active)moved=false
-                onMovedChanged:if(moved)side.hush(true)
-            }
             Keys.onPressed:e=>{
                 const n=groupsModel.count
                 if(e.key===Qt.Key_Down||e.key===Qt.Key_Up){
@@ -150,7 +141,7 @@ FocusScope {
                 onUnderChanged:{
                     if(!line.work||!side.shelf)return
                     if(under){side.shelf.lit=line.work.id;side.deal(line,line.work)}
-                    else{if(side.shelf.lit===line.work.id)side.shelf.lit="";side.hush()}
+                    else{if(side.shelf.lit===line.work.id)side.shelf.lit="";side.gone(line)}
                 }
                 HoverHandler {id:over}
                 Accessible.role:Accessible.ListItem;Accessible.name:work?work.title:entry.head||""
@@ -193,6 +184,19 @@ FocusScope {
                 readonly property bool reading:!side.shelf?.works.length&&!!side.provider?.working
                 Searching {running:none.visible&&none.reading&&!side.onPage;side:30;anchors.horizontalCenter:parent.horizontalCenter}
                 B.Txt {color:B.Theme.dim;font.pixelSize:13;text:side.shelf?.works.length?"没有匹配的作品":none.reading?"正在识别作品":"还没有作品"}
+            }
+        }
+        // A drag looks for nothing under the pointer, and lets go of what it had found. It is
+        // watched from above the rows, whose own click would keep the press to itself.
+        Item {
+            anchors.fill:list
+            PointHandler {
+                id:grip
+                readonly property bool dragging:active&&(list.dragging||Math.abs(point.position.x-point.pressPosition.x)+Math.abs(point.position.y-point.pressPosition.y)>Application.styleHints.startDragDistance)
+                property bool moved:false
+                onDraggingChanged:if(dragging)moved=true
+                onActiveChanged:if(!active)moved=false
+                onMovedChanged:if(moved)side.hush(true)
             }
         }
         // Only as long as something is coming in, and not beside the page that shows it.
@@ -239,6 +243,8 @@ FocusScope {
         if(quiet||!awake||side.onPage&&shelf?.chosen===work.id){hush(true);return}
         warm.row=row;warm.work=work;warm.interval=hot?45:130;warm.restart()
     }
+    // The next row may have been entered before this one was left.
+    function gone(row){if(!warm.running||warm.row===row)hush()}
     function hush(now){warm.stop();if(now){hot=null;cool.stop()}else if(hot)cool.restart()}
     onVisibleChanged:if(!visible)hush(true)
     Timer {id:warm;property Item row;property var work;onTriggered:{side.hotRow=row;side.hot=work}}

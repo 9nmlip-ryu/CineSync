@@ -85,6 +85,17 @@ static int titleHoverTest(QQuickWindow *win,QQuickItem *library){
     };
     QTest::qWait(250);
     auto tile=poster(library);CHECK(tile);
+    // The poster comes off the wall, and lies down again as soon as something is dragged.
+    auto peek=library->property("peek").value<QObject*>();CHECK(peek);
+    const auto lifted=[&]{return peek->property("tile").value<QObject*>()!=nullptr;};
+    QTest::mouseMove(win,centre(tile),20);CHECK(QTest::qWaitFor(lifted,1500));QTest::qWait(500);
+    QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,centre(tile));
+    for(int step=1;step<5;++step)QTest::mouseMove(win,centre(tile)+QPoint(step*9,0),20);
+    CHECK(peek->property("held").toBool()&&!lifted());
+    QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,centre(tile)+QPoint(36,win->height()));
+    CHECK(QTest::qWaitFor([&]{return !peek->property("held").toBool();},500));
+    if(library->property("selectedId").toInt()==2)QMetaObject::invokeMethod(library,"goBack");
+    QTest::mouseMove(win,QPoint(4,4),20);QTest::qWait(200);
     QTest::mouseMove(win,centre(tile),20);QTest::qWait(700);
     QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centre(tile));
     CHECK(QTest::qWaitFor([&]{return library->property("selectedId").toInt()==2;},900));
@@ -1017,6 +1028,7 @@ static int residualCacheTest(bool recycle=false){
 #include "extras_cases.h"
 #include "tracker_cases.h"
 #include "diary_cases.h"
+#include "pages_cases.h"
 static int caseTitleTest(){
     QQmlEngine engine;
     TestShell shell(nullptr);shell.colors["ink"]="#07192e";
@@ -1263,6 +1275,7 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--movie-search"))return movieSearchTest(desk,library,root);
     if(app.arguments().contains("--public-movie"))return publicMovie(desk,library,app.arguments().value(2,"茶馆1982"));
     if(app.arguments().contains("--hover"))return titleHoverTest(win,library);
+    if(app.arguments().contains("--pages"))return pagesTest(desk,win,&engine);
     if(app.arguments().contains("--titles"))return titleTest(desk,library,root);
     if (online) return searchArt(desk, library, home.path(), true);
     CHECK(downloadsPageTest(desk,win,library,home.path())==0);

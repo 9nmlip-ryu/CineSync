@@ -100,6 +100,7 @@ public:
     ~Library() override;
     QObject *tracking()const;
     QObject *diary()const;
+    void chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString text,bool complete)> done);
     QObject *covers()const;
     QObject *downloads()const;
     QVariantMap railActivity() const;
@@ -228,7 +229,6 @@ private:
     QHash<QString,QString> sourceIds;
     QSet<QString> askingAbout;
     QHash<QString,qint64> aboutTried;
-    void chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString text,bool complete)> done);
     QString aboutFile(const QString &key)const;
     QStringList knownIds(const QString &key)const;
     mutable QVariantMap states;
