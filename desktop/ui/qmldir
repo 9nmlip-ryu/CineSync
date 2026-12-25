@@ -87,7 +87,7 @@ AimKey 1.0 AimKey.qml
 HallChat 1.0 HallChat.qml
 CardBar 1.0 CardBar.qml
 CardChat 1.0 CardChat.qml
-SyncBrief 1.0 SyncBrief.qml
+FilmSign 1.0 FilmSign.qml
 HostKey 1.0 HostKey.qml
 GainSheet 1.0 GainSheet.qml
 SoundKey 1.0 SoundKey.qml
