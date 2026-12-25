@@ -168,12 +168,14 @@ long __stdcall backdropShow(HWND window,const BackdropLook *look)try{
     const bool real=look->kind==BackdropReal;
     if(target&&(!real||seat!=window)){target.Root(nullptr);target.Close();target=nullptr;}
     seat=window;
+    // First: it takes the permission for the host backdrop away again.
+    static bool blurred=false;
+    if(blurred!=(look->kind==BackdropBlur)){blurred=!blurred;accent(window,blurred?3:0);}
     attribute(window,17,real);                                          // DWMWA_USE_HOSTBACKDROPBRUSH
     attribute(window,20,1);                                             // DWMWA_USE_IMMERSIVE_DARK_MODE
     const MARGINS frame=look->kind==BackdropAcrylic?MARGINS{-1,-1,-1,-1}:MARGINS{};
     DwmExtendFrameIntoClientArea(window,&frame);
     attribute(window,38,look->kind==BackdropAcrylic?3:1);               // DWMWA_SYSTEMBACKDROP_TYPE
-    accent(window,look->kind==BackdropBlur?3:0);
     if(!real)return S_OK;
     if(!compositor){
         if(!winrt::Windows::System::DispatcherQueue::GetForCurrentThread()){
