@@ -78,6 +78,12 @@ public:
     // PotPlayer stays its own top-level window: borderless, hidden from the taskbar,
     // kept directly above CineSync in z-order and moved with the area. Never reparented.
     QVariantMap embedding() const;
+    Q_INVOKABLE bool filmOpen()const;
+    // Came into a room with a film of one's own in the page, and the room shows another.
+    // Nothing changes until this is answered.
+    Q_PROPERTY(QVariantMap filmQuestion READ filmQuestion NOTIFY filmQuestionChanged)
+    QVariantMap filmQuestion()const;
+    Q_INVOKABLE void answerFilm(bool close);
     Q_INVOKABLE void embedPlayer(qreal x,qreal y,qreal width,qreal height);
     Q_INVOKABLE void embedViewport(QRectF area,QRectF target,bool hold);
     Q_INVOKABLE void releasePlayer();
@@ -201,6 +207,7 @@ signals:
     void showPlayback();
     void showPreferences(int section);
     void embeddingChanged();
+    void filmQuestionChanged();
     void soloChanged();
     void interactionChanged();
     void interactionKey(int key);
@@ -229,12 +236,19 @@ private:
     // An embedded player stays until its window closes: when its film ends or changes, when
     // the room gets another film, connects again, or is only just being joined.
     PotTarget embedTarget()const{
+        if(asked.window&&snap.window==asked.window)return asked;
         if(!room.online())return room.rejoining()&&holdsPicture(room.lostPlayer())?PotTarget{snap.window,{}}:watching;
         const auto now=room.activePlayer();
         if(now.window)return now;
         if(holdsPicture(room.lostPlayer()))return {snap.window,{}};
         return room.awaitsPlayer()&&!room.changingMedia()&&holdsPicture(watching.window)?watching:now;
     }
+    // The film window a room had last. It is taken along when the room is left.
+    PotTarget roomFilm;
+    bool wasSeated=false;
+    void followFilm();
+    PotTarget joinedWith,asked;
+    bool askAboutFilm();
     bool holdsPicture(quintptr window)const{return window&&snap.window==window;}
     QTimer *snapTimer=nullptr;
     void placePlayer();

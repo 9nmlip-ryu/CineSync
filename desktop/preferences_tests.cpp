@@ -647,8 +647,82 @@ struct VoiceChecks {
         win->show();QTest::qWait(200);
         // Gone for good, but not with a room that others are in.
         desk.setClosing("quit");CHECK(desk.closingWay()=="quit"&&!desk.prefs.value("tray").toBool());
+        // ---- where the film stands does not change with the room
+        QQmlComponent part(&engine);
+        part.setData(R"QML(
+import QtQuick
+import "qrc:/ui" as B
+Item {
+    property bool open:false
+    property string log
+    property alias on:choice.on
+    B.EmbedChoice {id:choice;objectName:"choice";film:()=>open;onChosen:(seated,on)=>log+=(seated?"r":"a")+(on?"1":"0")}
+})QML",QUrl("qrc:/choice.qml"));
+        std::unique_ptr<QObject> holder(part.create());CHECK(holder);
+        auto place=holder->findChild<QObject*>("choice");CHECK(place);
+        auto on=[&]{return holder->property("on").toBool();};
+        for(bool room:{false,true})for(bool alone:{false,true})for(bool now:{false,true}){
+            place->setProperty("seated",false);place->setProperty("inRoom",room);place->setProperty("alone",alone);
+            holder->setProperty("open",true);place->setProperty("wanted",now);
+            for(int i=0;i<4;++i){place->setProperty("seated",i%2==0);CHECK(on()==now);}
+            // Nothing open: the habits count, and a page that shows the picture keeps it.
+            holder->setProperty("open",false);place->setProperty("wanted",now);
+            place->setProperty("seated",true);CHECK(on()==(room||now));
+            place->setProperty("seated",false);CHECK(on()==alone);
+            holder->setProperty("open",true);place->setProperty("wanted",now);
+            place->setProperty("mini",true);CHECK(!on());place->setProperty("mini",false);CHECK(on()==now);
+        }
+        CHECK(holder->property("log").toString().isEmpty());
+        place->setProperty("wanted",false);
+        CHECK(QMetaObject::invokeMethod(place,"toggle")&&on()&&holder->property("log")=="a1");
+        place->setProperty("alone",true);place->setProperty("alone",false);CHECK(!on());
+        // A player that a room had found goes on in the page after leaving it.
         r.demo(3);CHECK(wait([&]{return r.online();}));
-        CHECK(!win->property("hosting").toBool());
+        CHECK(!win->property("hosting").toBool()&&desk.wasSeated);
+        desk.roomFilm={77,"/films/a.mkv"};desk.snap.window=77;
+        r.leave();CHECK(!desk.wasSeated&&desk.watching.window==77&&desk.watching.path=="/films/a.mkv"&&desk.filmOpen());
+        desk.watching={};desk.snap.window=0;desk.remember.stop();
+        r.demo(3);CHECK(wait([&]{return r.online();})&&!desk.roomFilm.window);
+        desk.roomFilm={78,"/films/b.mkv"};
+        r.leave();CHECK(!desk.watching.window);          // in its own window: left alone
+        r.demo(3);CHECK(wait([&]{return r.online();}));
+        // Somebody else shows a film: is it the one in the page? A real room over the loopback.
+        r.leave();QTest::qWait(50);desk.roomFilm={};
+        Room host;
+        const QVariantMap other{{"title","银河铁道之夜"},{"year","1985"},{"ep",""},{"duration",6400},{"bytes",12345},{"sample",QString(64,'a')},{"path","/films/host.mkv"}};
+        const auto show=[&](QVariantMap movie){host.useSimulator({true,true,60,6400,70});host.opened(host.beginOpen(),movie,1,true);};
+        const auto enter=[&](const QString &path,bool playing){
+            r.leave();host.leave();QTest::qWait(50);
+            host.host("主控","127.0.0.1",0);
+            if(!wait([&]{return host.online();}))return false;
+            if(playing)show(other);
+            desk.watching={91,path};desk.snap.window=91;
+            r.join("小九",host.invitation());
+            return wait([&]{return r.online()&&!r.leading();})&&(!playing||wait([&]{return !r.hint.isEmpty();}));
+        };
+        CHECK(enter("/films/午夜列车.mkv",true));
+        CHECK(r.onHold()&&wait([&]{return open("filmAsk");})&&desk.embedTarget().window==91);
+        CHECK(desk.filmQuestion()["own"]=="午夜列车"&&desk.filmQuestion()["room"]=="银河铁道之夜");
+        CHECK(QMetaObject::invokeMethod(box("filmAsk"),"close"));
+        CHECK(wait([&]{return !open("filmAsk")&&!r.onHold();})&&desk.filmQuestion().isEmpty());
+        // Later changes of the room follow the usual rules.
+        auto next=other;next["title"]="别的片子";show(next);
+        CHECK(wait([&]{return r.hint["title"]=="别的片子";}));QTest::qWait(60);CHECK(!open("filmAsk")&&!r.onHold());
+        CHECK(enter("/films/[Group] 银河铁道之夜 (1985) [1080p].mkv",true));
+        QTest::qWait(60);CHECK(!open("filmAsk")&&!r.onHold());
+        // Nothing shown yet: asked when the first film is.
+        CHECK(enter("/films/别的.mkv",false));QTest::qWait(60);CHECK(!open("filmAsk"));
+        show(other);CHECK(wait([&]{return open("filmAsk");}));
+        CHECK(press("decisionOther")&&!desk.watching.window&&r.onHold());
+        CHECK(QTest::qWaitFor([&]{return !r.onHold();},2500));
+        CHECK(enter("/films/别的.mkv",true)&&wait([&]{return open("filmAsk");}));
+        r.leave();CHECK(wait([&]{return !open("filmAsk");})&&!r.onHold());
+        host.leave();
+        // The same episode or another one.
+        r.hint=movieHint(other);r.hint["ep"]="S01E05";
+        for(const auto &same:{"银河铁道之夜 S01E05.mkv","[A] 银河铁道之夜 - 05 [x].mkv","银河铁道之夜 第5话.mkv"})CHECK(r.sameFilm(same));
+        for(const auto &not_:{"银河铁道之夜 S01E06.mkv","银河铁道之夜 第15话.mkv","银河铁道之夜 - 06.mkv","别的 S01E05.mkv"})CHECK(!r.sameFilm(not_));
+        r.hint={};desk.watching={};desk.snap.window=0;desk.roomFilm={};desk.remember.stop();
         v.preview();v.previewing=false;
         r.leave();QTest::qWait(100);
         CHECK(shut()&&!win->isVisible());

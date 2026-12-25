@@ -45,7 +45,6 @@ Item {
     onInRoomChanged:managing=false
     // A dropped connection keeps the seat, and with it the picture, while it is restored.
     readonly property bool seated:!!info.online||!!info.rejoining
-    onSeatedChanged:if(!seated)carried=saved("embedIdle")
     function setPanel(key){panel=key;desk.navigation("embedPanel",key)}
     function canPick(key){return inRoom||key==="connect"}
     function showConnection(){
@@ -152,18 +151,20 @@ Item {
     onVisibleChanged:if(!visible)seen=false
     Timer {interval:180;running:roomPage.visible&&!roomPage.seen;onTriggered:roomPage.seen=true}
     readonly property bool canEmbed:Qt.platform.os==="windows"&&!webPlayer.selected
-    // Embedding without a room is its own habit. Joining keeps that picture
-    // for this session, without changing the choice made for rooms.
-    property bool carried:desk.setting("embedIdle")
+    B.EmbedChoice {
+        id:stand
+        seated:roomPage.seated;inRoom:roomPage.saved("embedPlayer");alone:roomPage.saved("embedIdle")
+        mini:!!roomPage.shell?.compact;film:()=>desk.filmOpen()
+        onChosen:(seated,on)=>desk.preference(seated?"embedPlayer":"embedIdle",on)
+    }
     // The form for joining and creating is in sight.
     readonly property bool showsForm:!inRoom&&(embedded?current==="connect":stage.mainWidth>0)
-    readonly property bool embedded:canEmbed&&(seated?saved("embedPlayer")||carried:saved("embedIdle"))
-    function toggleEmbed(){
-        const on=!embedded
-        if(!seated){carried=on;desk.preference("embedIdle",on);return}
-        desk.preference("embedPlayer",on)
-        carried=false
-    }
+    readonly property bool embedded:canEmbed&&stand.on
+    // What the page wants, also while the window is too small for it.
+    readonly property bool embeds:canEmbed&&stand.wanted
+    function toggleEmbed(){stand.toggle()}
+    // Into its own window for now. The habit stays.
+    function popOut(){stand.wanted=false}
     readonly property var embedState:desk.embedding
     function exclusiveNotice(){exclusiveTip.help=false;exclusiveExpire.restart()}
     Timer {id:exclusiveExpire;interval:8500}

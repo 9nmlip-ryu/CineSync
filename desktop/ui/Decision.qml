@@ -12,6 +12,7 @@ Popup {
     // A second way out, in the ordinary colour beside the main one.
     property string otherText
     signal other()
+    property bool cancels:true
     anchors.centerIn:parent
     width:Math.min(360,parent.width-22)
     modal:true;padding:20;focus:true
@@ -32,7 +33,7 @@ Popup {
         RowLayout {
             Layout.fillWidth:true;spacing:8
             Item {Layout.fillWidth:true}
-            Btn {kind:"normal";text:"取消";onClicked:prompt.close()}
+            Btn {visible:prompt.cancels;kind:"normal";text:"取消";onClicked:prompt.close()}
             Btn {objectName:"decisionOther";visible:!!text;kind:"normal";text:prompt.otherText;onClicked:{prompt.close();prompt.other()}}
             Btn {objectName:"decisionMain";kind:"primary";text:prompt.confirmText;enabled:prompt.acceptable;onClicked:{prompt.close();prompt.accepted()}}
         }

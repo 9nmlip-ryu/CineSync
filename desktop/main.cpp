@@ -72,6 +72,8 @@ Desktop::Desktop(const QString &base):
     room.configureAudio(prefs.value("sync/loopback").toBool(),prefs.value("sync/autoFile",true).toBool());
     connect(&room,&Room::speakerFrame,&voice,&Voice::speakerReference);
     room.useMumble(&voice.syncBus());
+    room.askFirst=[this]{return askAboutFilm();};
+    connect(&room,&Room::changed,this,&Desktop::followFilm);
     connect(&room,&Room::changed,this,[this,wasMumble=false,wasSynced=false,wasOnline=false]()mutable{
         const bool active=room.overMumble();
         const bool synced=active&&room.online();
@@ -251,6 +253,67 @@ void Desktop::rememberPlayback(bool force){
     }else prefs.remove("playback/"+historyKey);
     while(order.size()>100)prefs.remove("playback/"+order.takeFirst());
     prefs.setValue("playback/index",order);
+}
+bool Desktop::filmOpen()const{
+    for(auto window:{watching.window,roomFilm.window,snap.window}){
+#ifdef Q_OS_WIN
+        if(window&&IsWindow(reinterpret_cast<HWND>(window)))return true;
+#else
+        if(window)return true;
+#endif
+    }
+    return false;
+}
+void Desktop::followFilm(){
+    const bool seated=room.online()||room.rejoining();
+    if(seated&&!wasSeated){
+        roomFilm={};
+        joinedWith=!room.leading()&&holdsPicture(watching.window)?watching:PotTarget{};
+    }
+    if(!seated||room.leading())joinedWith={};
+    if(asked.window&&(!seated||room.leading()||!room.onHold()||room.info()["film"].toString().isEmpty())){
+        asked={};emit filmQuestionChanged();room.release();
+    }
+    if(const auto now=room.activePlayer();now.window)roomFilm=now;
+    // A film that stands in the page goes on there, whoever had opened it.
+    if(!seated&&wasSeated&&roomFilm.window&&holdsPicture(roomFilm.window)&&watching.window!=roomFilm.window){
+        ++*playbackEpoch;
+        watching=roomFilm;playbackIdentity.clear();playingPath=roomFilm.path;failures=0;
+        remember.start(5000);
+    }
+    wasSeated=seated;
+}
+bool Desktop::askAboutFilm(){
+    // The film can be known in the same step in which the room is entered.
+    if(!wasSeated)followFilm();
+    if(asked.window){
+        if(!room.sameFilm(asked.path)){emit filmQuestionChanged();return true;}
+        asked={};emit filmQuestionChanged();room.release();return false;
+    }
+    const auto own=joinedWith;
+    joinedWith={};
+    if(!own.window||room.leading()||!holdsPicture(own.window))return false;
+    const auto path=roomFilm.window==own.window?roomFilm.path:own.path;
+    if(room.sameFilm(path))return false;
+    asked={own.window,path};room.hold();
+    emit filmQuestionChanged();
+    return true;
+}
+QVariantMap Desktop::filmQuestion()const{
+    if(!asked.window)return {};
+    const auto now=room.info();
+    return {{"own",QFileInfo(asked.path).completeBaseName()},{"room",QString(now["film"].toString()+" "+now["ep"].toString()).trimmed()}};
+}
+void Desktop::answerFilm(bool close){
+    if(!asked.window)return;
+    if(close){
+        closeEmbeddedPlayer();
+        if(watching.window==asked.window)watching={};
+    }
+    asked={};emit filmQuestionChanged();
+    // Nobody takes over a player that is on its way out.
+    if(close)QTimer::singleShot(1500,this,[this]{if(!asked.window)room.release();});
+    else room.release();
 }
 void Desktop::trackPosition(){
     connect(&remember,&QTimer::timeout,this,[this]{

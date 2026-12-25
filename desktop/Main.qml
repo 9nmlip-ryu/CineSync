@@ -533,6 +533,26 @@ ApplicationWindow {
             onOther:{if(keep.checked)desk.setClosing("tray");desk.toTray()}
         }
     }
+    // The film that stands in the page is not the one the room shows.
+    readonly property bool filmAsked:!!desk.filmQuestion?.own
+    onFilmAskedChanged:if(filmAsked)filmAsk.need().open();else filmAsk.item?.close()
+    B.Later {
+        id:filmAsk;owner:win
+        B.Decision {
+            objectName:"filmAsk"
+            // The player lies over this window, so the question gets one of its own.
+            popupType:desk.embedding.active?Popup.Window:Popup.Item
+            modal:false;cancels:false
+            title:"你的影片和影厅放的不一样"
+            message:"影厅在放「"+(desk.filmQuestion?.room||"")+"」，你嵌入的是「"+(desk.filmQuestion?.own||"")+"」。"
+            confirmText:"弹出 PotPlayer";otherText:"关闭 PotPlayer"
+            closePolicy:Popup.CloseOnEscape
+            property bool shut:false
+            onOpened:shut=false
+            onOther:{shut=true;desk.answerFilm(true)}
+            onClosed:if(!shut&&win.filmAsked){screeningView.item?.popOut();desk.answerFilm(false)}
+        }
+    }
     Component.onCompleted:{
         const id=desk.preferenceText("layout/lastPage")
         const n=[0,2,3,4].find(i=>pageKey(i)===id)
@@ -732,7 +752,7 @@ ApplicationWindow {
         }
     }
     // Playback belongs on the watch page once its picture is embedded there.
-    function pictureEmbeds(){return Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting(room.online?"embedPlayer":"embedIdle")}
+    function pictureEmbeds(){return Qt.platform.os==="windows"&&!webPlayer.selected&&(screeningView.item?.embeds??desk.setting(room.online?"embedPlayer":"embedIdle"))}
     function schedule(){if(room.online)scheduleWindow.need().setup()}
     // Settings: a page in the full window, its own window in the compact modes.
     property bool settingsShown:false
