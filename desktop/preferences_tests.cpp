@@ -3,6 +3,7 @@
 #include "mumble_wire.h"
 #include "avatar_letters.h"
 #include "fx/layer.h"
+#include "ground.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -653,8 +654,15 @@ struct VoiceChecks {
         // ---- a message nobody is looking at. In the column it comes and goes.
         CHECK(click("voiceTalkKey"));QTest::qWait(500);
         CHECK(shown()==0&&!get("messageNote"));
-        v.post("Yuki","悄悄话",2);QTest::qWait(400);
-        CHECK(v.unread.value(2)==1&&!get("messageNote"));        // private ones never show up
+        // A private one shows up like the others and opens its own chat.
+        v.post("Yuki","悄悄话",2);
+        CHECK(QTest::qWaitFor([&]{return get("messageNote")&&get("messageNote")->opacity()>.99;},1500));
+        CHECK(v.unread.value(2)==1&&get("messageNote")->property("secret").toBool());
+        QTest::qWait(350);
+        CHECK(click("messageNote")&&QTest::qWaitFor([&]{return !v.unread.value(2)&&!get("messageNote");},2500));
+        CHECK(v.info()["peer"].toInt()==2&&win->property("mode")==3);
+        v.privateChat(-1);CHECK(page(2));QTest::qWait(900);
+        CHECK(shown()==0);
         v.post("小九","自己说的",-1,{},true);QTest::qWait(400);
         CHECK(!get("messageNote"));
         v.post("Yuki","周六还有人吗",-1);
@@ -776,6 +784,162 @@ struct VoiceChecks {
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());
         qInfo()<<"PASS one chat at a time, drafts by conversation, channel text never in a private chat, notes for what nobody sees";
+        return true;
+    }
+    // The window of 1.6: its history, settings, side bar with two pages, chat field and links.
+    static bool newWindow(const QString &path){
+        {
+            QImage wall(320,180,QImage::Format_RGB32);wall.fill(QColor("#204060"));
+            for(int y=0;y<180;++y)for(int x=160;x<320;++x)wall.setPixel(x,y,qRgb(240,200,160));
+            CHECK(GroundSource::frost({},QSizeF(1920,1080)).isNull()&&GroundSource::frost(wall,{}).isNull());
+            const auto soft=GroundSource::frost(wall,QSizeF(1920,1080));
+            CHECK(!soft.isNull()&&soft.width()<=640&&soft.height()<=640);
+            // The far sides keep their colours, the hard edge between them is gone.
+            const int y=soft.height()/2,w=soft.width();
+            CHECK(qAbs(qRed(soft.pixel(0,y))-0x20)<=2&&qAbs(qRed(soft.pixel(w-1,y))-240)<=2);
+            for(int x=1;x<w;++x)CHECK(qAbs(qRed(soft.pixel(x,y))-qRed(soft.pixel(x-1,y)))<48);
+            GroundSource source;int told=0;
+            QObject::connect(&source,&GroundSource::changed,&source,[&]{++told;});
+            source.use(wall,QRectF(0,0,1920,1080));CHECK(source.ready()&&told==1);
+            source.use(wall,QRectF(0,0,1920,1080));CHECK(told==1);
+            source.clear();source.clear();CHECK(!source.ready()&&told==2);
+        }
+        Desktop desk(path);
+        auto &v=desk.voice;auto &r=desk.room;
+        r.discoverPlayers=false;v.preview();
+        v.users[1].name="小九";v.channels[0]="周末闲聊";
+        v.users[2].name="Yuki";v.users[2].channel=v.users[1].channel;v.speaking.clear();
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+        auto ctx=engine.rootContext();
+        ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&v);
+        ctx->setContextProperty("screening",&r);ctx->setContextProperty("webPlayer",&desk.web);
+        QQmlComponent stand(&engine);
+        stand.setData(R"QML(
+import QtQuick
+import "qrc:/ui/Links.js" as Links
+QtObject {
+    id:mods
+    property var removed:[]
+    property var subscriptions:[]
+    property var pending:[]
+    function wake(id){return false}
+    function startup(){}
+    function links(text){return Links.parts(text).filter(p=>p.href).map(p=>p.href).join(" ")}
+    function same(text){return Links.parts(text).map(p=>p.text).join("")===text}
+    function rich(text){return Links.rich(text,"#fff")}
+    function allowed(url){return Links.allowed(url)}
+    property Component blank:Component {Rectangle {}}
+    property QtObject net:QtObject {property var panel:mods.blank;property string label:"网络代理";property string icon:"route";property var railActivity:({state:"idle"})}
+    property var providers:[{id:"netch",page:5,plugin:net,label:"网络代理"}]
+})QML",QUrl("qrc:/stand.qml"));
+        if(stand.isError())qWarning()<<stand.errors();
+        std::unique_ptr<QObject> mods(stand.create());CHECK(mods);
+        ctx->setContextProperty("addonManager",mods.get());
+        // ---- links
+        auto ask=[&](const char *what,const QString &text){QVariant out;QMetaObject::invokeMethod(mods.get(),what,Q_RETURN_ARG(QVariant,out),Q_ARG(QVariant,QVariant(text)));return out;};
+        const QList<QPair<QString,QString>> cases{
+            {"看这个 https://example.com/a?b=1&c=2，很好","https://example.com/a?b=1&c=2"},
+            {"（www.example.com）。","https://www.example.com"},
+            {"http://a.cn/x. 还有 https://b.cn/y!","http://a.cn/x https://b.cn/y"},
+            {"https://zh.example.org/wiki/A_(B)","https://zh.example.org/wiki/A_(B)"},
+            {"(https://example.com/a)","https://example.com/a"},
+            {"javascript:alert(1) file:///c:/x ftp://a.b/c cinesync://join",""},
+            {"https://用户@evil",""},{"没有网址",""}};
+        for(const auto &[text,found]:cases){
+            const auto got=ask("links",text).toString();
+            if(got!=found)qWarning()<<text<<got;
+            CHECK(got==found&&ask("same",text).toBool());
+        }
+        const auto rich=ask("rich","<b>x</b> https://a.cn/\"onclick").toString();
+        CHECK(!rich.contains("<b>")&&!rich.contains("\"onclick"));
+        CHECK(ask("allowed","https://a.cn").toBool()&&!ask("allowed","javascript:alert(1)").toBool()&&!ask("allowed","file:///c:/x").toBool());
+        // ---- the window
+        engine.load(QUrl("qrc:/Main.qml"));
+        CHECK(!engine.rootObjects().isEmpty());
+        auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());CHECK(win);
+        win->resize(1360,810);win->show();win->requestActivate();
+        auto page=[&](int n){return QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(n)));};
+        auto get=[&](const QString &name){return findVisible(win->contentItem(),name);};
+        auto settled=[&]{QTest::qWait(60);return QTest::qWaitFor([&]{return !win->property("viewChanging").toBool()&&!win->property("pageMoving").toBool();},3000);};
+        auto click=[&](const QString &name){
+            auto b=get(name);if(!b)return false;
+            QTest::mouseClick(win,Qt::LeftButton,{},b->mapToScene(b->boundingRect().center()).toPoint());return true;
+        };
+        auto mode=[&]{return win->property("mode").toInt();};
+        auto options=[&]{return win->property("settingsShown").toBool();};
+        QTest::qWait(600);
+        CHECK(page(4)&&settled());
+        // ---- back and forward, like a browser
+        CHECK(page(3)&&settled()&&page(2)&&settled());
+        CHECK(get("backButton")&&get("forwardButton")&&!get("forwardButton")->isEnabled());
+        CHECK(click("backButton")&&settled()&&mode()==3&&get("forwardButton")->isEnabled());
+        CHECK(click("backButton")&&settled()&&mode()==4);
+        CHECK(click("forwardButton")&&settled()&&mode()==3);
+        CHECK(click("forwardButton")&&settled()&&mode()==2&&!get("forwardButton")->isEnabled());
+        CHECK(click("backButton")&&settled()&&mode()==3);
+        CHECK(page(4)&&settled()&&!get("forwardButton")->isEnabled());      // another way empties it
+        CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0)))&&settled()&&options());
+        CHECK(click("backButton")&&settled()&&!options()&&get("forwardButton")->isEnabled());
+        CHECK(click("forwardButton")&&settled()&&options());
+        CHECK(QMetaObject::invokeMethod(win,"closePreferences")&&settled());
+        // ---- glass once the colours of a desktop are known, soft light before and by choice
+        CHECK(!get("glassGround")&&get("softGround"));
+        QImage wall(320,180,QImage::Format_RGB32);wall.fill(QColor("#5b2a63"));
+        desk.ground->use(wall,QRectF(0,0,1920,1080));QTest::qWait(40);
+        CHECK(get("glassGround")&&!get("softGround")&&qAbs(get("glassGround")->property("show").toDouble()-.3)<.001);
+        desk.uiValue("ui/groundShow",90);QTest::qWait(40);
+        CHECK(qAbs(get("glassGround")->property("show").toDouble()-.5)<.001);
+        desk.uiValue("ui/groundShow",1);QTest::qWait(40);
+        CHECK(qAbs(get("glassGround")->property("show").toDouble()-.1)<.001);
+        desk.uiValue("ui/ground",1);QTest::qWait(40);CHECK(!get("glassGround")&&get("softGround"));
+        desk.uiValue("ui/ground",0);QTest::qWait(40);CHECK(get("glassGround")&&!get("softGround"));
+        CHECK(!desk.setting("hallDusk")&&!win->property("filmPlays").toBool()&&win->property("calm").toDouble()==0);
+        // ---- the module card moves to the second page of the side bar and comes back
+        auto inside=[](QQuickItem *item,const QString &name){for(auto p=item;p;p=p->parentItem())if(p->objectName()==name)return true;return false;};
+        const QString cell="homeCell-addon:netch";
+        CHECK(get(cell)&&inside(get(cell),"homeView")&&!inside(get(cell),"moduleCards"));
+        CHECK(page(3)&&settled());QTest::qWait(500);
+        CHECK(get("sidePages")&&get("channelCards")&&!get("moduleCards"));
+        auto wheel=[&](int delta){
+            auto side=get("channelSidebar");const auto spot=side->mapToScene(QPointF(side->width()/2,side->height()/2));
+            QWheelEvent turn(spot,win->mapToGlobal(spot),{},QPoint(0,delta),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(win,&turn);
+        };
+        wheel(-120);
+        CHECK(QTest::qWaitFor([&]{return get("moduleCards")&&!get("channelCards");},2000));
+        CHECK(get(cell)&&inside(get(cell),"moduleCards")&&get("channelSidebar")->property("leaf")==1);
+        QTest::qWait(700);wheel(120);
+        CHECK(QTest::qWaitFor([&]{return get("channelCards")&&!get("moduleCards");},2000));
+        CHECK(click("sidePage1")&&QTest::qWaitFor([&]{return get("moduleCards")&&!get("channelCards");},2000));
+        CHECK(page(4)&&settled());QTest::qWait(300);
+        CHECK(get(cell)&&!inside(get(cell),"moduleCards")&&get(cell)->opacity()==1);
+        // Turned round half way, again and again, the cards still end where they belong.
+        for(int wait:{40,140,260}){
+            CHECK(page(3));QTest::qWait(wait);CHECK(page(4));QTest::qWait(wait);CHECK(page(3));
+            CHECK(settled());QTest::qWait(500);
+            CHECK(get("homeVoiceCard"));
+            const auto card=get("homeVoiceCard")->mapRectToScene(get("homeVoiceCard")->boundingRect());
+            const auto side=get("channelSidebar")->mapRectToScene(get("channelSidebar")->boundingRect());
+            CHECK(side.adjusted(-1,-1,1,1).contains(card));
+            CHECK(page(4)&&settled());QTest::qWait(300);
+        }
+        // ---- the chat field: one key for emoji and pictures, sending only with text
+        CHECK(page(3)&&settled());QTest::qWait(400);
+        v.privateChat(-1);
+        CHECK(get("voiceMessage")&&get("addKey"));
+        CHECK(click("addKey"));
+        CHECK(QTest::qWaitFor([&]{auto o=win->findChild<QObject*>("addMenu");return o&&o->property("visible").toBool();},1000)||get("addEmoji"));
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(300);
+        // ---- a private conversation opens where it is asked for
+        CHECK(QMetaObject::invokeMethod(win,"openTalk",Q_ARG(QVariant,QVariant("private")),Q_ARG(QVariant,QVariant(2))));
+        CHECK(settled()&&v.info()["peer"].toInt()==2&&mode()==3);
+        CHECK(QMetaObject::invokeMethod(win,"openTalk",Q_ARG(QVariant,QVariant("private")),Q_ARG(QVariant,QVariant(999))));
+        CHECK(v.info()["peer"].toInt()==2);                                 // someone who is gone
+        if(!warnings.isEmpty())qWarning()<<warnings;
+        CHECK(warnings.isEmpty());
+        qInfo()<<"PASS links, history, ground, two side pages, field and private chats";
         return true;
     }
     static bool voiceLayers(const QString &path,bool snapshots){
@@ -2926,6 +3090,10 @@ int main(int argc,char **argv){
     if(app.arguments().contains("--views")){
         QTemporaryDir profile;
         return profile.isValid()&&VoiceChecks::views(profile.path(),app.arguments().contains("--snapshot"))?0:1;
+    }
+    if(app.arguments().contains("--interface")){
+        QTemporaryDir profile;
+        return profile.isValid()&&VoiceChecks::newWindow(profile.path())?0:1;
     }
     if(app.arguments().contains("--card-chat")){
         QTemporaryDir profile;

@@ -180,7 +180,7 @@ Flickable {
             Btn {
                 objectName:"homeManage";Layout.alignment:Qt.AlignHCenter
                 text:home.empty?"添加卡片":"管理首页卡片";kind:home.empty?"primary":"flat"
-                ink:home.empty?Theme.onBrand:hovered?Theme.accent:Theme.dim
+                ink:home.empty?Theme.onBrand:hovered?Theme.accent:Theme.bareDim
                 symbol:"plus";size:15;pixels:13
                 onClicked:home.shell.manageHomeCards()
             }

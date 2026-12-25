@@ -223,10 +223,10 @@ Item {
             width:matches.width;height:52
             function choose(){prefs.chooseSetting(modelData)}
             Btn {width:parent.width;height:34;alignLeft:true;checked:parent.ListView.isCurrentItem;text:modelData.title;onClicked:parent.choose()}
-            Txt {x:8;y:33;color:Theme.dim;font.pixelSize:11;width:parent.width-12;elide:Text.ElideRight
+            Txt {x:8;y:33;color:Theme.bareDim;font.pixelSize:11;width:parent.width-12;elide:Text.ElideRight
                 text:{if(modelData.group)return "影视库 / "+modelData.group;const e=prefs.navigation[prefs.indexOfPage(modelData.n)];return e?(e.group+" / "+(e.tabs?.find(t=>t.page===modelData.n)?.name||e.name)):""}}
         }
-        Txt {visible:matches.count===0;y:10;x:10;color:Theme.dim;text:"未找到相关设置\n换个关键词或按 Esc 清空";font.pixelSize:12}
+        Txt {visible:matches.count===0;y:10;x:10;color:Theme.bareDim;text:"未找到相关设置\n换个关键词或按 Esc 清空";font.pixelSize:12}
     }
     Flickable {
       x:12;y:48;width:164;height:parent.height-y-(prefs.windowed?52:6);clip:true;contentHeight:sidebar.height;visible:!matches.visible
@@ -245,12 +245,12 @@ Item {
                     leftPadding:10;bottomPadding:5
                     height:(sidebar.compact?25:29)+(index===0?0:sidebar.compact?6:10)
                     verticalAlignment:Text.AlignBottom
-                    text:modelData.group;color:Theme.dim;font.pixelSize:Theme.textCaption;font.weight:Font.DemiBold
+                    text:modelData.group;color:Theme.bareDim;font.pixelSize:Theme.textCaption;font.weight:Font.DemiBold
                 }
                 Btn {
                     width:parent.width;height:sidebar.compact?33:36;alignLeft:true;symbol:modelData.icon;text:modelData.name;pixels:Theme.textBody;size:17
                     checked:prefs.currentEntry.page===modelData.page;ink:checked?Theme.accent:Theme.ink
-                    iconColor:checked?Theme.accent:Theme.dim
+                    iconColor:checked?Theme.accent:Theme.bareDim
                     objectName:"preference"+modelData.page
                     Rectangle {
                         anchors.right:parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter

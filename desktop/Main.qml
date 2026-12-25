@@ -393,6 +393,7 @@ ApplicationWindow {
     Component.onCompleted:{
         const id=desk.preferenceText("layout/lastPage")
         const n=[0,2,3,4].find(i=>pageKey(i)===id)
+        shownMode=mode      // also when it starts on the home page, which changes nothing
         initialized=true
         if(!id||room.online||talk.online)return
         if(n===undefined){
