@@ -124,7 +124,7 @@ static int window(const QString &dir){
     for(const bool still:{false,true})for(const bool first:{true,false}){
         CHECK(QMetaObject::invokeMethod(win,"greet",Q_ARG(QVariant,QVariant(QVariantMap{{"first",first},{"still",still},{"green",look.colours.green},{"blue",look.colours.blue},{"blend",look.colours.blend},{"ink",look.colours.ink}}))));
         win->show();CHECK(QTest::qWaitForWindowExposed(win));
-        CHECK(content->opacity()<.01&&win->property("calm").toDouble()==1);
+        CHECK(content->opacity()<.01&&win->property("cover").toDouble()==1&&win->property("calm").toDouble()==0);
         CHECK(QMetaObject::invokeMethod(win,"welcome"));
         const auto avatar=find(win->contentItem(),"railAvatar");CHECK(avatar&&avatar->isVisible());
         CHECK(QTest::qWaitFor([&]{return content->opacity()==1&&win->property("unfold").toDouble()==1&&avatar->opacity()==1&&avatar->property("arrival").toDouble()==1&&

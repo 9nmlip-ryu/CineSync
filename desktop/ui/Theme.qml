@@ -133,24 +133,26 @@ QtObject {
     // Sign.qml: green ring with three bars, blue ring with a play key.
     readonly property color logoGreen:logoPair(card)[0]
     readonly property color logoBlue:logoPair(card)[1]
-    // The ground of the main window (ground.h): dark frosted glass of the desktop's
-    // colours, or soft light where there is none. The main window reports the spot
-    // that is hardest to read on, and `calm`, how far the soft light covers the glass.
-    readonly property var groundSource:typeof desk!=="undefined"&&desk.ground?desk.ground:null
+    // The ground of the main window: what stands behind it shines through (backdrop.h),
+    // or soft light (ground.h). The main window reports the spot that is hardest to read
+    // on, `cover`, how far the soft light covers the rest, and `calm`, how far the lights
+    // are out for a film.
     readonly property bool wantsGlass:{let rev=revision;return Number(desk.preferenceText("ui/ground"))!==1}
     readonly property int glassShow:{let rev=revision;return Number(desk.preferenceText("ui/groundShow"))||30}
-    readonly property bool glass:wantsGlass&&!!groundSource?.ready
+    readonly property int glassSoft:{let rev=revision;const text=desk.preferenceText("ui/groundSoft");return text===""?1:Number(text)}
+    readonly property bool glass:wantsGlass&&desk.backdrop.able
     property color groundExtreme:bg
+    property real cover:1
     property real calm:0
     // Lights out while a film plays in the window: a setting of its own, off at first,
     // and how bright the surroundings stay.
     readonly property bool dusk:{let rev=revision;return desk.setting("hallDusk")}
     readonly property real duskLight:{let rev=revision;return (Number(desk.preferenceText("hall/dusk"))||30)/100}
-    readonly property real clear:glass?1-calm:0
+    readonly property real clear:1-cover
     function over(c,strength){c=Qt.color(c);return Qt.rgba(c.r,c.g,c.b,1-(1-strength)*clear)}
     // Cards that stand on the ground, and the bars around them.
-    readonly property color sheet:over(personal||day||!glass?card:mix("#11151e",card,calm),day?.74:.66)
-    readonly property color veil:day?Qt.rgba(0,0,0,.028):glass?Qt.rgba(8/255,10/255,15/255,.22):Qt.rgba(110/255,125/255,160/255,.045)
+    readonly property color sheet:over(personal||day?card:mix("#11151e",card,cover),day?.74:.66)
+    readonly property color veil:day?Qt.rgba(0,0,0,.028):mix(Qt.rgba(8/255,10/255,15/255,.22),Qt.rgba(110/255,125/255,160/255,.045),cover)
     // Grey text and signs that stand on the ground itself.
     readonly property color bareDim:legible(dim,groundExtreme,4.5)
     readonly property color bareOff:legible(day?"#7b8594":"#7d8696",groundExtreme,3)

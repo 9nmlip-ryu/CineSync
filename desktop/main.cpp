@@ -1,6 +1,6 @@
 #include "platform_paths.h"
 #include "desktop.h"
-#include "ground.h"
+#include "backdrop.h"
 #include "frozenframe.h"
 #include "dotglobe.h"
 #include "voiceline.h"
@@ -28,10 +28,11 @@
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <cmath>
-QObject *Desktop::groundColours()const{return ground;}
+QObject *Desktop::backdropObject()const{return backdrop;}
 Desktop::Desktop(const QString &base):
     voice(base+"/voice.ini"),home(base), prefs(base+"/native.ini",QSettings::IniFormat) {
-    ground=new GroundSource(this);
+    backdrop=new Backdrop(this);
+    backdrop->companion=[this]{return snap.window;};
     room.setChatRoot(base);
     room.saveChat=voice.saveChat=prefs.value("chat/save",true).toBool();
     auto prune=new QTimer(this);

@@ -12,7 +12,7 @@ ApplicationWindow {
     visible: false
     title: "M&C v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
-    color: B.Theme.bg
+    color: desk.backdrop.layered?"transparent":B.Theme.bg
     font.pixelSize:B.Theme.textBody
     palette.window:B.Theme.card
     palette.windowText:B.Theme.ink
@@ -904,8 +904,8 @@ ApplicationWindow {
             }
         }
     }
-    // ---- the ground: frosted glass of the desktop's colours, or soft light. With 自动关灯
-    // the soft light covers the glass while a film plays in this window, and everything
+    // ---- the ground: what stands behind the window shines through, or soft light. With
+    // 自动关灯 the soft light covers it while a film plays in this window, and everything
     // around the film gets darker (Dusk.qml).
     readonly property bool filmHere:mode===2&&!settingsShown&&foreground&&!!desk.embedding?.active
     readonly property bool filmPlays:filmHere&&B.Theme.dusk&&!!screeningView.item?.time?.playing
@@ -921,23 +921,42 @@ ApplicationWindow {
         calmWait.stop()
         if(filmPlays)calmTo(1,1400);else if(filmHere)calmWait.restart()
     }
-    onFilmHereChanged:if(!filmHere){calmWait.stop();calmTo(0,0)}
-    Binding {target:B.Theme;property:"calm";value:win.calm}
-    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass?glassGround.extreme:softGround.extreme}
-    component Ground:WindowGround {
-        anchors.fill:parent
-        source:desk.ground;base:B.Theme.bg;day:B.Theme.day
+    onFilmHereChanged:if(!filmHere){
+        // The lights come back at once with the other page; only the ground fades.
+        const rest=Math.max(hide,calm)
+        calmWait.stop();calmTo(0,0)
+        if(rest>hide){hide=rest;hideGround(500)}
     }
+    Binding {target:B.Theme;property:"calm";value:win.calm}
+    // The other reasons for soft light: the choice, a computer that cannot do it, another
+    // program's full screen, and the start.
+    property bool waits:false
+    readonly property bool hides:waits||!B.Theme.glass||desk.backdrop.eclipsed
+    property real hide:1
+    readonly property real cover:Math.max(calm,hide)
+    NumberAnimation {id:hideMove;target:win;property:"hide";easing.type:Easing.InOutQuad}
+    function hideGround(time){
+        hideMove.stop()
+        if(motionReduced){hide=hides?1:0;return}
+        hideMove.to=hides?1:0;hideMove.duration=time;hideMove.start()
+    }
+    onHidesChanged:hideGround(opening.active?700:500)
+    Binding {target:B.Theme;property:"cover";value:win.cover}
+    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass?B.Theme.mix(glassGround.extreme,softGround.extreme,win.cover):softGround.extreme}
+    // Covered completely, nothing of it runs any more.
+    Binding {target:desk.backdrop;property:"chosen";value:B.Theme.wantsGlass}
+    Binding {target:desk.backdrop;property:"wanted";value:win.cover<1}
+    Binding {target:desk.backdrop;property:"softness";value:B.Theme.glassSoft}
+    component Ground:WindowGround {anchors.fill:parent;base:B.Theme.bg;day:B.Theme.day}
     // Not part of the content: it stands from the first moment on, before the interface opens.
     background:Item {
         Ground {
             id:glassGround;objectName:"glassGround"
-            glass:true;show:B.Theme.glassShow/100;place:Qt.point(win.x,win.y)
-            visible:B.Theme.glass&&win.calm<1
+            glass:true;show:B.Theme.glassShow/100;visible:win.cover<1
         }
         Ground {
             id:softGround;objectName:"softGround"
-            visible:!B.Theme.glass||win.calm>0;opacity:B.Theme.glass?win.calm:1
+            visible:win.cover>0;opacity:win.cover
         }
     }
     // ---- the start: opening.cpp shows the sign while everything loads. This window takes
@@ -955,8 +974,8 @@ ApplicationWindow {
             onDone:Qt.callLater(()=>opening.active=false)
         }
     }
-    function greet(look){opening.look=look;opening.active=true;unfold=look.still?1:0;calmMove.stop();calm=1}
-    function welcome(){if(!opening.item)return;opening.item.play();if(!filmPlays)calmTo(0,700)}
+    function greet(look){opening.look=look;opening.active=true;unfold=look.still?1:0;waits=true}
+    function welcome(){if(!opening.item)return;opening.item.play();waits=false}
     Rectangle {
         id:header
         // The full toolbar only fits after the panel has opened far enough.

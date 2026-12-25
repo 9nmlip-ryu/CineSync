@@ -30,11 +30,11 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
     ,Epoch epoch={},quint64 generation=0
 #endif
 );
-class GroundSource;
+class Backdrop;
 class Desktop final : public QObject {
     Q_OBJECT
     // The colours of the desktop for the frosted glass behind the main window.
-    Q_PROPERTY(QObject* ground READ groundColours CONSTANT)
+    Q_PROPERTY(QObject* backdrop READ backdropObject CONSTANT)
     Q_PROPERTY(double continueAt READ continueAt NOTIFY playbackChanged)
     Q_PROPERTY(QString clockReport MEMBER clockReport NOTIFY playbackChanged)
     Q_PROPERTY(QString diagnosis READ diagnosis NOTIFY playbackChanged)
@@ -92,8 +92,8 @@ public:
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;
-    GroundSource *ground=nullptr;
-    QObject *groundColours() const;
+    Backdrop *backdrop=nullptr;
+    QObject *backdropObject() const;
     bool light() const { return prefs.value("light",false).toBool(); }
     QVariantMap themeColors() const;
     Q_INVOKABLE QVariantMap previewColors(int mode,QString surface,QString accent) const;

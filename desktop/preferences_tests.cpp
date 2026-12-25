@@ -5,7 +5,7 @@
 #include "dotglobe.h"
 #include "voiceline.h"
 #include "fx/layer.h"
-#include "ground.h"
+#include "backdrop.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -800,20 +800,14 @@ struct VoiceChecks {
     // The window of 1.6: its history, settings, side bar with two pages, chat field and links.
     static bool newWindow(const QString &path){
         {
-            QImage wall(320,180,QImage::Format_RGB32);wall.fill(QColor("#204060"));
-            for(int y=0;y<180;++y)for(int x=160;x<320;++x)wall.setPixel(x,y,qRgb(240,200,160));
-            CHECK(GroundSource::frost({},QSizeF(1920,1080)).isNull()&&GroundSource::frost(wall,{}).isNull());
-            const auto soft=GroundSource::frost(wall,QSizeF(1920,1080));
-            CHECK(!soft.isNull()&&soft.width()<=640&&soft.height()<=640);
-            // The far sides keep their colours, the hard edge between them is gone.
-            const int y=soft.height()/2,w=soft.width();
-            CHECK(qAbs(qRed(soft.pixel(0,y))-0x20)<=2&&qAbs(qRed(soft.pixel(w-1,y))-240)<=2);
-            for(int x=1;x<w;++x)CHECK(qAbs(qRed(soft.pixel(x,y))-qRed(soft.pixel(x-1,y)))<48);
-            GroundSource source;int told=0;
-            QObject::connect(&source,&GroundSource::changed,&source,[&]{++told;});
-            source.use(wall,QRectF(0,0,1920,1080));CHECK(source.ready()&&told==1);
-            source.use(wall,QRectF(0,0,1920,1080));CHECK(told==1);
-            source.clear();source.clear();CHECK(!source.ready()&&told==2);
+            // A computer that cannot do it: opaque, with one sentence why, and nothing runs.
+            Backdrop source;int told=0;
+            QObject::connect(&source,&Backdrop::changed,&source,[&]{++told;});
+            QQuickWindow shell;source.adopt(&shell);source.setWanted(true);
+            CHECK(!source.layered()&&!source.able()&&!source.running()&&!source.reason().isEmpty()&&!shell.handle());
+            const int before=told;source.setWanted(true);source.setSoftness(1);source.setChosen(true);CHECK(told==before);
+            source.pretend(true);CHECK(source.able()&&source.running()&&source.reason().isEmpty());
+            source.setWanted(false);CHECK(source.able()&&!source.running());
         }
         Desktop desk(path);
         auto &v=desk.voice;auto &r=desk.room;
@@ -895,17 +889,30 @@ QtObject {
         CHECK(click("backButton")&&settled()&&!options()&&get("forwardButton")->isEnabled());
         CHECK(click("forwardButton")&&settled()&&options());
         CHECK(QMetaObject::invokeMethod(win,"closePreferences")&&settled());
-        // ---- glass once the colours of a desktop are known, soft light before and by choice
-        CHECK(!get("glassGround")&&get("softGround"));
-        QImage wall(320,180,QImage::Format_RGB32);wall.fill(QColor("#5b2a63"));
-        desk.ground->use(wall,QRectF(0,0,1920,1080));QTest::qWait(40);
+        // ---- soft light where nothing can shine through, with the reason; otherwise the choice
+        auto cover=[&]{return win->property("cover").toDouble();};
+        auto covered=[&](bool all){return QTest::qWaitFor([&]{return cover()==(all?1:0);},2500);};
+        CHECK(!get("glassGround")&&get("softGround")&&cover()==1&&!desk.backdrop->able()&&!desk.backdrop->reason().isEmpty());
+        CHECK(win->color().alpha()==255&&!desk.backdrop->running());
+        desk.backdrop->pretend(true);
+        CHECK(covered(false)&&win->color().alpha()==0&&desk.backdrop->running()&&desk.backdrop->reason().isEmpty());
         CHECK(get("glassGround")&&!get("softGround")&&qAbs(get("glassGround")->property("show").toDouble()-.3)<.001);
+        CHECK(desk.backdrop->property("softness").toInt()==1);
         desk.uiValue("ui/groundShow",90);QTest::qWait(40);
         CHECK(qAbs(get("glassGround")->property("show").toDouble()-.5)<.001);
+        // White behind it: what stands on the ground itself stays readable.
+        const auto worst=get("glassGround")->property("extreme").value<QColor>();
+        CHECK(qAbs(worst.red()-qRound(get("glassGround")->property("base").value<QColor>().red()*.5+127.5))<=1);
         desk.uiValue("ui/groundShow",1);QTest::qWait(40);
         CHECK(qAbs(get("glassGround")->property("show").toDouble()-.1)<.001);
-        desk.uiValue("ui/ground",1);QTest::qWait(40);CHECK(!get("glassGround")&&get("softGround"));
-        desk.uiValue("ui/ground",0);QTest::qWait(40);CHECK(get("glassGround")&&!get("softGround"));
+        for(const int soft:{0,2,7}){desk.uiValue("ui/groundSoft",soft);CHECK(desk.backdrop->property("softness").toInt()==qMin(soft,2));}
+        // Another program's full screen, and back: it fades, and stops once it is covered.
+        desk.backdrop->pretend(true,true);
+        if(cover()<1)CHECK(desk.backdrop->running());
+        CHECK(covered(true)&&!get("glassGround")&&get("softGround")&&!desk.backdrop->running());
+        desk.backdrop->pretend(true);CHECK(covered(false)&&desk.backdrop->running());
+        desk.uiValue("ui/ground",1);CHECK(covered(true)&&!get("glassGround")&&!desk.backdrop->running());
+        desk.uiValue("ui/ground",0);CHECK(covered(false)&&get("glassGround")&&!get("softGround"));
         CHECK(!desk.setting("hallDusk")&&!win->property("filmPlays").toBool()&&win->property("calm").toDouble()==0);
         // ---- the module card moves to the second page of the side bar and comes back
         auto inside=[](QQuickItem *item,const QString &name){for(auto p=item;p;p=p->parentItem())if(p->objectName()==name)return true;return false;};
