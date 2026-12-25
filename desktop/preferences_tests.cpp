@@ -1049,7 +1049,8 @@ QtObject {
         CHECK(!win->property("voiceShowsMembers").toBool()&&talk("room",-1));
         CHECK(QTest::qWaitFor([&]{return mode()==2&&field()=="movieMessage";},4000)&&!get("floatChat"));CHECK(settled());QTest::qWait(300);
         CHECK(talk("private",2));QTest::qWait(300);
-        CHECK(!get("floatChat")&&get("hallWhisper")&&v.beside()==2&&field()=="voiceMessage"&&get("leaveWhisper"));
+        CHECK(!get("floatChat")&&get("hallWhisper")&&v.beside()==2&&field()=="voiceMessage"&&get("leaveWhisper")&&!get("whisperTo"));
+        CHECK(get("hallTitle")&&get("hallTitle")->property("text")=="Yuki");
         CHECK(write("看着片说"));QTest::keyClick(win,Qt::Key_Return);QTest::qWait(60);
         CHECK(mine(2).last()=="看着片说"&&mine(-1).filter("看着片说").isEmpty());
         v.post("Yuki","好",2);QTest::qWait(100);CHECK(!v.unread.value(2));
