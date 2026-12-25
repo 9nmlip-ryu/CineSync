@@ -35,15 +35,26 @@ FocusScope {
     B.Btn {id:clear;visible:!!query.text;anchors.right:order.left;anchors.verticalCenter:parent.verticalCenter;width:26;height:28;symbol:"close";size:13;ink:B.Theme.dim;tip:"清除搜索";onClicked:{query.clear();query.forceActiveFocus()}}
     B.Btn {
         id:order;objectName:"libraryOrder";anchors.right:parent.right;anchors.rightMargin:4;anchors.verticalCenter:parent.verticalCenter;width:28;height:28;rounding:7
-        readonly property bool narrowed:!!box.shelf&&(box.shelf.kind!=="全部"||(box.shelf.provider?.filter||"全部影片")!=="全部影片")
+        readonly property bool narrowed:!!box.shelf?.narrowed
         symbol:"drops";size:16;tip:"排序和筛选";ink:narrowed?B.Theme.accent:B.Theme.dim;fill:narrowed?B.Theme.selected:"transparent"
         onClicked:orders.popup(0,height+5)
         B.ActionMenu {
             id:orders
+            // Written out one by one: a menu puts what a Repeater makes behind everything else.
             Head {text:"排序"}
-            Repeater {model:box.shelf?.sorts||[];Pick {required property string modelData;required property int index;text:modelData;on:box.shelf?.sort===index;onTriggered:box.shelf.sort=index}}
-            Head {text:"只看"}
-            Repeater {model:box.shelf?.kinds||[];Pick {required property string modelData;text:modelData;on:box.shelf?.kind===modelData;onTriggered:box.shelf.kind=modelData}}
+            Order {nth:0}
+            Order {nth:1}
+            Order {nth:2}
+            Order {nth:3}
+            Controls.MenuSeparator {}
+            Head {text:"类型"}
+            Kind {nth:0}
+            Kind {nth:1}
+            Kind {nth:2}
+            Kind {nth:3}
+            Controls.MenuSeparator {}
+            Head {text:"观看进度"}
+            Pick {objectName:"onlyOpen";text:"只看没看完";on:!!box.shelf?.open;onTriggered:box.shelf.open=!box.shelf.open}
             Controls.MenuSeparator {}
             Controls.MenuItem {text:"更多筛选…";onTriggered:Qt.callLater(()=>box.shelf.provider.action("filter",0))}
         }
@@ -53,6 +64,8 @@ FocusScope {
         contentItem:B.Txt {text:parent.text;color:B.Theme.dim;font.pixelSize:12;leftPadding:6}
         background:Item {}
     }
+    component Order:Pick {property int nth;objectName:"order"+nth;text:box.shelf?.sorts[nth]||"";on:box.shelf?.sort===nth;onTriggered:box.shelf.sort=nth}
+    component Kind:Pick {property int nth;objectName:"kind"+nth;text:box.shelf?.kinds[nth]||"";on:box.shelf?.kind===text;onTriggered:box.shelf.kind=text}
     component Pick:Controls.MenuItem {
         id:pick
         property bool on:false

@@ -9,11 +9,16 @@ FocusScope {
     readonly property var shelf:page.shelf
     readonly property var items:page.items
     readonly property bool named:!shelf?.listed
+    // Without the list beside it the wall has the way to add something: an empty poster in
+    // the first place, unless something is searched for.
+    readonly property bool adds:named&&items.length>0&&!page.committedQuery
+    readonly property var cells:adds?[{id:"+"}].concat(items):items
+    function focusSearch(){grid.scrolled=false;grid.toTop();grid.headerItem.field.forceActiveFocus();grid.headerItem.field.selectAll()}
     property alias view:grid
     property var picks:({})
-    function reveal(id){const n=items.findIndex(w=>w.id===id);if(n<0)return;grid.positionViewAtIndex(n,GridView.Contain);grid.scrolled=!grid.atYBeginning}
+    function reveal(id){const n=cells.findIndex(w=>w.id===id);if(n<0)return;grid.positionViewAtIndex(n,GridView.Contain);grid.scrolled=!grid.atYBeginning}
     function tileOf(id){
-        const n=items.findIndex(w=>w.id===id),cell=n<0?null:grid.itemAtIndex(n)
+        const n=cells.findIndex(w=>w.id===id),cell=n<0?null:grid.itemAtIndex(n)
         if(!cell)return null
         const y=cell.mapToItem(wall,0,0).y
         return y>-cell.height*.8&&y<wall.height-20?cell.poster:null
@@ -33,15 +38,17 @@ FocusScope {
         onMovementEnded:scrolled=!atYBeginning
         function toTop(){if(!scrolled)positionViewAtBeginning()}
         Connections {target:grid.headerItem;function onHeightChanged(){Qt.callLater(grid.toTop)}}
-        model:StableRows {id:rows;entries:wall.items}
+        model:StableRows {id:rows;entries:wall.cells}
         Keys.onPressed:e=>{
-            const w=wall.items[currentIndex];if(!w)return
+            const w=wall.cells[currentIndex];if(!w)return
+            if(w.id==="+"){if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return){currentItem.add();e.accepted=true}return}
             if(e.key===Qt.Key_Menu||e.key===Qt.Key_F10&&(e.modifiers&Qt.ShiftModifier))wall.page.manageWork(w)
             else if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return)wall.page.activate(w,currentItem?.poster)
             else return
             e.accepted=true
         }
         header:Column {
+            property alias field:find
             width:grid.width-14;spacing:0;bottomPadding:4
             Column {
                 id:newsBox;objectName:"libraryNews"
@@ -95,25 +102,37 @@ FocusScope {
                     }
                 }
             }
-            Row {
-                spacing:9;height:38
-                B.Txt {objectName:"wallTitle";text:!wall.shelf||wall.shelf.kind==="全部"?wall.page.filterName==="全部影片"?"全部作品":wall.page.filterName:wall.shelf.kind;font.pixelSize:15;font.bold:true;height:30}
-                B.Txt {text:String(wall.items.length);color:B.Theme.dim;height:30}
-                B.Btn {visible:wall.page.filterName!=="全部影片";text:"清除筛选";pixels:12;height:29;ink:B.Theme.dim;onClicked:wall.page.action("clearFilter",0)}
-                Searching {objectName:"libraryWaiting";running:wall.page.working&&wall.items.length>0;side:22;y:4}
-                B.Txt {objectName:"libraryStatus";text:wall.items.length||!wall.page.working?wall.page.status:"";color:B.Theme.dim;font.pixelSize:12;height:30;width:Math.min(implicitWidth,Math.max(0,grid.width-260))}
+            Item {
+                width:parent.width;height:wall.named?46:38
+                FindBox {
+                    id:find;objectName:"libraryFind";visible:wall.named;shelf:wall.shelf
+                    anchors.right:parent.right;width:Math.max(150,Math.min(240,parent.width*.4))
+                    onAccepted:if(wall.items.length)wall.page.choose(wall.items[0].id)
+                    onDown:{grid.currentIndex=wall.adds?1:0;grid.forceActiveFocus()}
+                }
+                Row {
+                    spacing:9;y:wall.named?3:0
+                    B.Txt {objectName:"wallTitle";text:[wall.page.filterName==="全部影片"?"":wall.page.filterName,!wall.shelf||wall.shelf.kind==="全部"?"":wall.shelf.kind,wall.shelf?.open?"没看完":""].filter(t=>!!t).join(" · ")||"全部作品";font.pixelSize:15;font.bold:true;height:30}
+                    B.Txt {text:String(wall.items.length);color:B.Theme.dim;height:30}
+                    B.Btn {objectName:"wallWiden";visible:!!wall.shelf?.narrowed;text:"清除筛选";pixels:12;height:29;ink:B.Theme.dim;onClicked:wall.shelf.widen()}
+                    Searching {objectName:"libraryWaiting";running:wall.page.working&&wall.items.length>0;side:22;y:4}
+                    B.Txt {objectName:"libraryStatus";text:wall.items.length||!wall.page.working?wall.page.status:"";color:B.Theme.dim;font.pixelSize:12;height:30;width:Math.min(implicitWidth,Math.max(0,grid.width-(wall.named?find.width+20:0)-260))}
+                }
             }
         }
         delegate:Item {
             id:cell
             required property string rowKey
             required property int index
-            readonly property var work:rows.byKey[rowKey]||null
+            readonly property bool adds:rowKey==="+"
+            readonly property var work:adds?null:rows.byKey[rowKey]||null
             property alias poster:poster
+            function add(){adding.item?.add()}
             width:grid.cellWidth;height:grid.cellHeight;z:poster.taken?1:0
+            Loader {id:adding;active:cell.adds;sourceComponent:addTile}
             Poster {
                 id:poster;objectName:"tile"+cell.index
-                width:grid.cellWidth-14;activeFocusOnTab:false
+                visible:!cell.adds;width:grid.cellWidth-14;activeFocusOnTab:false
                 readonly property var now:cell.work&&wall.shelf?wall.shelf.nowOf(cell.work):null
                 art:cell.work&&wall.shelf?wall.page.currentArt(cell.work):null
                 say:cell.work?.title||"";name:wall.named?say:"";sub:wall.named&&cell.work?[cell.work.year,cell.work.series?cell.work.episodes+" 集":cell.work.web?"在线":cell.work.category].filter(t=>!!t).join(" · "):""
@@ -126,15 +145,41 @@ FocusScope {
         }
         Column {
             anchors.horizontalCenter:parent.horizontalCenter;y:Math.max(120,grid.height*.36);visible:!wall.items.length;spacing:14
-            readonly property bool narrowed:!!wall.page.committedQuery||wall.page.filterName!=="全部影片"||wall.shelf?.kind!=="全部"
+            readonly property bool narrowed:!!wall.page.committedQuery||!!wall.shelf?.narrowed
             // The first directory is being read: nothing to show yet, but it is coming.
             readonly property bool reading:!narrowed&&wall.page.working
             Searching {objectName:"libraryReading";running:parent.reading;side:52;anchors.horizontalCenter:parent.horizontalCenter}
             B.Txt {anchors.horizontalCenter:parent.horizontalCenter;text:parent.narrowed?"没有匹配的作品":parent.reading?wall.page.status:"还没有作品";font.pixelSize:parent.reading?15:18;font.bold:!parent.reading}
             B.Btn {
-                objectName:"emptyLibraryKey";visible:!parent.reading;anchors.horizontalCenter:parent.horizontalCenter;kind:parent.narrowed?"normal":"primary";text:parent.narrowed?"显示全部作品":"添加目录"
-                onClicked:if(!parent.narrowed)wall.page.action("add",0);else{wall.shelf.query="";wall.shelf.kind="全部";if(wall.page.filterName!=="全部影片")wall.page.action("clearFilter",0)}
+                objectName:"emptyLibraryKey";visible:!parent.reading;anchors.horizontalCenter:parent.horizontalCenter;kind:parent.narrowed?"normal":"primary";text:parent.narrowed?"显示全部作品":"添加影片"
+                onClicked:if(parent.narrowed){wall.shelf.query="";wall.shelf.widen()}else addMenu.popup(this,0,height+5)
             }
         }
     }
+    Component {
+        id:addTile
+        B.Btn {
+            id:slot;objectName:"addTile";width:grid.cellWidth-14;height:Math.round(width*1.5);rounding:9;focusPolicy:Qt.NoFocus
+            fill:over.hovered?B.Theme.hover:"transparent";Accessible.name:"添加影片文件或目录"
+            onClicked:add()
+            HoverHandler {id:over}
+            function add(){
+                grid.currentIndex=0
+                const at=over.hovered?over.point.position:Qt.point(12,12)
+                addMenu.popup(slot,at.x,at.y)
+            }
+            contentItem:Item {
+                Column {
+                    anchors.centerIn:parent;spacing:6;width:parent.width-12
+                    B.Icon {anchors.horizontalCenter:parent.horizontalCenter;name:"plus";size:28;tint:over.hovered?B.Theme.ink:B.Theme.dim}
+                    B.Txt {width:parent.width;horizontalAlignment:Text.AlignHCenter;text:"添加影片";font.pixelSize:13;color:over.hovered?B.Theme.ink:B.Theme.dim}
+                }
+            }
+            Rectangle {
+                readonly property bool now:grid.activeFocus&&grid.currentIndex===0
+                anchors.fill:parent;radius:9;color:"transparent";border.width:now?2.5:1;border.color:now?B.Theme.accent:B.Theme.edge
+            }
+        }
+    }
+    AddMenu {id:addMenu;provider:wall.page.provider}
 }

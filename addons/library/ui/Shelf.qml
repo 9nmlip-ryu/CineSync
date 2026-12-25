@@ -16,7 +16,8 @@ QtObject {
     // 0 watched last, 1 name, 2 added last, 3 year
     property int sort:0
     property string kind:"全部"
-    readonly property var kinds:["全部","番剧","剧集","电影","没看完"]
+    readonly property var kinds:["全部","番剧","剧集","电影"]
+    property bool open:false          // only what is not seen to the end, together with a kind
     readonly property var sorts:["最近观看","作品名称","添加时间","年份"]
     property string chosen:""
     property string lit:""            // under the pointer in the list
@@ -29,7 +30,9 @@ QtObject {
     property var cache:new Map()
     readonly property var works:Series.refresh(rows,aliases,cache)
     readonly property var matching:Series.filter(works,query,provider)
-    readonly property var found:kind==="全部"?matching:matching.filter(w=>kind==="没看完"?!!nowOf(w).left||isNew(w):groupOf(w)===kind)
+    readonly property var found:kind==="全部"&&!open?matching:matching.filter(w=>(kind==="全部"||groupOf(w)===kind)&&(!open||!!nowOf(w).left||isNew(w)))
+    readonly property bool narrowed:kind!=="全部"||open||(provider?.filter||"全部影片")!=="全部影片"
+    function widen(){kind="全部";open=false;if((provider?.filter||"全部影片")!=="全部影片")provider.action("clearFilter",0)}
     readonly property var items:found.slice().sort((a,b)=>{
         const name=String(a.title).localeCompare(String(b.title))
         if(sort===1)return name

@@ -247,10 +247,10 @@ FocusScope {
     function gone(row){if(!warm.running||warm.row===row)hush()}
     function hush(now){warm.stop();if(now){hot=null;cool.stop()}else if(hot)cool.restart()}
     onVisibleChanged:if(!visible)hush(true)
-    Timer {id:warm;property Item row;property var work;onTriggered:{side.hotRow=row;side.hot=work}}
+    Timer {id:warm;property Item row;property var work;onTriggered:{side.hotRow=warm.row;side.hot=warm.work}}
     Timer {id:cool;interval:30;onTriggered:side.hot=null}
     Item {
-        id:deck;parent:Overlay.overlay?.parent??null;z:9;clip:true;visible:!!side.hot||away.running
+        id:deck;parent:side.Overlay.overlay?.parent??null;z:9;clip:true;visible:!!side.hot||away.running
         readonly property point edge:{const h=side.hot;return visible&&parent?side.mapToItem(parent,side.width+11,0):Qt.point(0,0)}
         x:edge.x;y:0;width:300;height:parent?.height||0
         property var shown:null
@@ -275,7 +275,7 @@ FocusScope {
         NumberAnimation {id:come;target:deck;property:"t";from:0;to:1;duration:500;easing.type:Easing.OutCubic}
         NumberAnimation {id:away;target:deck;property:"t";to:0;duration:130;easing.type:Easing.InCubic}
         Item {
-            id:flying;x:14-215*(1-deck.t);y:deck.rest+(deck.at-deck.rest)*(1-deck.t);width:190;height:285
+            id:flying;objectName:"librarySidePoster";x:14-215*(1-deck.t);y:deck.rest+(deck.at-deck.rest)*(1-deck.t);width:190;height:285
             readonly property real angle:away.running?0:-180*(1-Math.max(0,Math.min(1,(deck.t-.3)/.7)))
             rotation:-7*(1-deck.t);scale:.88+.12*deck.t
             transform:Rotation {origin.x:95;origin.y:142;axis {x:0;y:1;z:0}angle:flying.angle}

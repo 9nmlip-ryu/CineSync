@@ -653,7 +653,11 @@ void Library::action(const QString &key,int id) {
     else if (key=="add") {
         QString path=QFileDialog::getExistingDirectory(nullptr,"添加媒体目录");
         if (!path.isEmpty()) saveRoot(path);
-
+    } else if (key=="add-file") {
+        QStringList kinds;for(const auto &kind:videoExtensions)kinds<<"*."+kind;
+        kinds.sort();
+        const auto files=QFileDialog::getOpenFileUrls(nullptr,"添加影片文件",{},"影片 ("+kinds.join(' ')+")");
+        if(!files.isEmpty())importDrop(files);
     } else if(key=="player"){call("player.configure");
     } else if (key=="filter") {
         QMenu menu;

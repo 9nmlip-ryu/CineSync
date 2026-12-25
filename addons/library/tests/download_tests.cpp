@@ -88,7 +88,13 @@ static int titleHoverTest(QQuickWindow *win,QQuickItem *library){
     // The poster comes off the wall, and lies down again as soon as something is dragged.
     auto peek=library->property("peek").value<QObject*>();CHECK(peek);
     const auto lifted=[&]{return peek->property("tile").value<QObject*>()!=nullptr;};
-    QTest::mouseMove(win,centre(tile),20);CHECK(QTest::qWaitFor(lifted,1500));QTest::qWait(500);
+    QTest::mouseMove(win,centre(tile),20);CHECK(QTest::qWaitFor(lifted,1500));
+    // Lifted at once; what is known about it and the key come when the pointer stays.
+    CHECK(peek->property("told").value<QJSValue>().isNull()||peek->property("told").isNull());
+    auto key=itemNamed(library,"peekKey");CHECK(key&&!key->isVisible());
+    QElapsedTimer clock;clock.start();
+    CHECK(QTest::qWaitFor([&]{return key->isVisible();},2000));CHECK(clock.elapsed()>120);
+    QTest::qWait(350);
     QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,centre(tile));
     for(int step=1;step<5;++step)QTest::mouseMove(win,centre(tile)+QPoint(step*9,0),20);
     CHECK(peek->property("held").toBool()&&!lifted());

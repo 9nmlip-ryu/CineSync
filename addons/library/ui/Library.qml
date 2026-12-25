@@ -268,7 +268,7 @@ Rectangle {
         else if(downloading)downloadsLoader.item?.forceActiveFocus()
         else {
             if(calendar)switchPage(1)
-            if(shelf?.listed)shelf.focusList();else{query.forceActiveFocus();query.selectAll()}
+            if(shelf?.listed)shelf.focusList();else wall.focusSearch()
         }
     }
     // Back (mouse back button, Alt+Left, the header arrow): the open work first, then earlier pages.
@@ -352,15 +352,12 @@ Rectangle {
     ColumnLayout {
         id:pagesArea;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
         spacing:0
-        GridLayout {
+        RowLayout {
             id:header;objectName:"libraryHeader"
-            readonly property bool own:page.local&&!page.shelf?.listed
-            readonly property bool wrapHeader:own&&page.width<720
-            columns:wrapHeader?2:5;columnSpacing:8;rowSpacing:4
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:wrapHeader?92:56;Layout.maximumHeight:wrapHeader?92:56;Layout.leftMargin:14;Layout.rightMargin:16
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:56;Layout.maximumHeight:56;Layout.leftMargin:14;Layout.rightMargin:16
             Switcher {
                 id:pages
-                Layout.columnSpan:parent.wrapHeader?2:1;Layout.fillWidth:parent.wrapHeader;Layout.minimumWidth:0
+                Layout.minimumWidth:0
                 day:page.day
                 // Order follows use: local first, then search and downloads. Indices map to switchPage().
                 readonly property var entries:[{label:"本地资源",name:"localTab",page:1},
@@ -372,15 +369,7 @@ Rectangle {
                 currentIndex:entries.findIndex(e=>e.page===page.pageIndex)
                 onPicked:index=>{page.switchPage(entries[index].page);currentIndex=Qt.binding(()=>entries.findIndex(e=>e.page===page.pageIndex))}
             }
-            Item {Layout.fillWidth:true;visible:!parent.wrapHeader}
-            FindBox {
-                id:query;objectName:"libraryFind";visible:header.own;shelf:page.shelf
-                Layout.fillWidth:header.wrapHeader;Layout.preferredWidth:Math.max(150,Math.min(230,page.width*.34))
-                onAccepted:if(page.found.length)page.choose(page.items[0].id)
-                onDown:wall.view.forceActiveFocus()
-            }
-            B.Btn {objectName:"libraryAdd";visible:header.own;kind:"normal";symbol:"plus";size:16;text:"添加";implicitHeight:36;onClicked:addMenu.popup(0,height+5)
-                AddMenu {id:addMenu;provider:page.provider}}
+            Item {Layout.fillWidth:true}
         }
         Loader {
             id:downloadsLoader;objectName:"downloadPane"

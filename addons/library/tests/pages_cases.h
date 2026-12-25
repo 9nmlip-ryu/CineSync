@@ -132,7 +132,19 @@ SideList {
     const auto shown=[&]{return side->property("shown").toString();};
     CHECK(!spot(1).isNull()&&!spot(9).isNull());
     QTest::mouseMove(win,spot(1),20);CHECK(QTest::qWaitFor([&]{return shown()=="w0";},1500));
+    // The poster comes out beside the row under the pointer, not from the middle of the list.
+    const auto beside=[&](int row){
+        auto flying=side->findChild<QQuickItem*>("librarySidePoster");
+        if(!flying)return false;
+        QTest::qWait(700);
+        const auto place=flying->mapRectToScene(QRectF(0,0,flying->width(),flying->height()));
+        const double at=side->mapFromScene(QPointF(spot(row))).y()+side->mapToScene({0,0}).y();
+        if(place.top()>at||place.bottom()<at||place.left()<side->width()){qWarning()<<"poster away from its row"<<row<<at<<place;return false;}
+        return true;
+    };
+    CHECK(beside(1));
     QTest::mouseMove(win,spot(9),20);CHECK(QTest::qWaitFor([&]{return shown()=="w8";},1500));
+    CHECK(beside(9));
     // While dragging nothing is found under the pointer, and what was there goes.
     QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,spot(9));
     for(int y=0;y<=80;y+=16){QTest::mouseMove(win,spot(9)-QPoint(0,y),20);}
@@ -288,6 +300,33 @@ static int workPagesTest(Library &desk,QQuickWindow *win,QQuickItem *library,con
         else if(way==1)QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPoint(60,680));
         else QTest::keyClick(win,Qt::Key_Escape);
         CHECK(QTest::qWaitFor(gone,1000));QTest::qWait(420);
+    }
+    // ---- the wall: an empty poster to add something, the search and the filter beside the title
+    evaluate("switchPage(1)");
+    {
+        QQmlExpression e(qmlContext(library),library,"shelf.query='';shelf.widen();switchPage(1)");e.evaluate();CHECK(!e.hasError());
+        CHECK(QTest::qWaitFor([&]{auto tile=part("addTile");return tile&&tile->isVisible();},2000));QTest::qWait(300);
+        const auto add=box(part("addTile")),first=box(part("tile1")),find=box(part("libraryFind")),title=box(part("wallTitle"));
+        CHECK(add.right()<=first.left()&&qAbs(add.top()-first.top())<1&&qAbs(add.width()-first.width())<1);
+        CHECK(find.left()>title.right()&&find.top()<title.bottom()&&find.bottom()>title.top());
+        const int all=evaluate("items.length").toInt();CHECK(all>=2);
+        // One kind together with what is not seen to the end.
+        evaluate("shelf.kind='电影'");const int films=evaluate("items.length").toInt();CHECK(films>=1&&films<all);
+        evaluate("shelf.open=true");CHECK(evaluate("items.length").toInt()<films||films==0);
+        CHECK(evaluate("shelf.narrowed").toBool());evaluate("shelf.widen()");CHECK(evaluate("items.length").toInt()==all);
+        // Whoever searches finds works only. With the list beside the page all of it is in there.
+        evaluate("shelf.query='北境'");QTest::qWait(120);CHECK(!part("addTile")||!part("addTile")->isVisible());
+        evaluate("shelf.query=''");evaluate("shelf.listed=true");QTest::qWait(120);
+        CHECK(!part("addTile")&&!part("libraryFind")->isVisible());
+        evaluate("shelf.listed=false");QTest::qWait(120);CHECK(part("addTile"));
+        // The menu in the order it is meant to have.
+        auto order=part("libraryOrder");CHECK(order);
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centre(order));QTest::qWait(300);
+        double y=-1;for(const char *name:{"order0","order3","kind0","kind3","onlyOpen"}){
+            QQuickItem *row=nullptr;for(auto *item:win->findChildren<QQuickItem*>(name))if(item->isVisible())row=item;
+            CHECK(row);const double at=row->mapToScene({0,0}).y();CHECK(at>y);y=at;
+        }
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(200);
     }
     return 0;
 }
