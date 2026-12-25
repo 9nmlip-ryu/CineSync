@@ -74,6 +74,9 @@ Desktop::Desktop(const QString &base):
     room.useMumble(&voice.syncBus());
     room.askFirst=[this]{return askAboutFilm();};
     connect(&room,&Room::changed,this,&Desktop::followFilm);
+    for(auto news:{&Desktop::soloChanged,&Desktop::embeddingChanged,&Desktop::updated})connect(this,news,this,&Desktop::tellFilm);
+    connect(&room,&Room::changed,this,&Desktop::tellFilm);
+    connect(this,&Desktop::serviceEvent,this,&Desktop::tellFilm);
     connect(&room,&Room::changed,this,[this,wasMumble=false,wasSynced=false,wasOnline=false]()mutable{
         const bool active=room.overMumble();
         const bool synced=active&&room.online();

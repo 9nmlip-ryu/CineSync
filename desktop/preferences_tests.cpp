@@ -1057,6 +1057,37 @@ QtObject {
         desk.backdrop->pretend(true);CHECK(covered(false)&&desk.backdrop->running());
         desk.uiValue("ui/ground",1);CHECK(covered(true)&&!get("glassGround")&&!desk.backdrop->running());
         desk.uiValue("ui/ground",0);CHECK(covered(false)&&get("glassGround")&&!get("softGround"));
+        {
+            // A film that is on: its banner instead of what stands behind the window.
+            const auto home=win->findChild<QObject*>("homeCards");CHECK(home);
+            const auto kept=home->property("library");
+            const auto file=[&](const char *name,const QColor &left,const QColor &right){
+                QImage p(960,540,QImage::Format_RGB32);p.fill(left);
+                for(int y=0;y<p.height();++y)for(int x=480;x<p.width();++x)p.setPixelColor(x,y,right);
+                const auto to=path+"/"+name;p.save(to);return QUrl::fromLocalFile(to).toString();
+            };
+            const QVariantMap art{{"a",QVariantMap{{"banner",file("a.png",Qt::white,Qt::black)}}},{"b",QVariantMap{{"banner",file("b.png","#204080","#a03020")}}},
+                {"c",QVariantMap{{"poster",file("c.png",Qt::white,Qt::red)}}},{"d",QVariantMap{{"banner","https://example.invalid/x.jpg"}}}};
+            QVariantList rows;for(const char *k:{"a","b","c","d"})rows<<QVariantMap{{"path",QString("/films/%1.mkv").arg(k)},{"groupId",k}};
+            home->setProperty("library",QVariantMap{{"homeRows",rows},{"artwork",art}});
+            auto play=[&](const char *k){desk.watching=k?PotTarget{5,QString("/films/%1.mkv").arg(k)}:PotTarget{};emit desk.soloChanged();};
+            auto share=[&](double v){return QTest::qWaitFor([&]{return win->property("picture").toDouble()==v;},3000);};
+            play("a");CHECK(share(1)&&get("filmGround")&&!get("glassGround")&&!desk.backdrop->running()&&cover()==0);
+            // The brightest spot leaves grey text its contrast, and the picture is still there.
+            const auto spot=get("filmGround")->property("extreme").value<QColor>(),ink=get("filmGround")->property("ink").value<QColor>();
+            const auto light=[](QColor c){auto f=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};return .2126*f(c.redF())+.7152*f(c.greenF())+.0722*f(c.blueF());};
+            const double ratio=(std::max(light(spot),light(ink))+.05)/(std::min(light(spot),light(ink))+.05);
+            CHECK(ratio>=4.5&&spot!=get("filmGround")->property("base").value<QColor>());
+            // Another film: out, and in again with the new one. Nothing suitable: as without a film.
+            play("b");CHECK(QTest::qWaitFor([&]{return win->property("groundArt").toString().endsWith("b.png");},2000)&&share(1));
+            for(const char *none:{"c","d"}){play(none);CHECK(share(0)&&get("glassGround")&&desk.backdrop->running());}
+            play("a");CHECK(share(1));
+            // Soft light by choice stays soft light.
+            desk.uiValue("ui/ground",1);CHECK(covered(true)&&share(0)&&!get("filmGround"));
+            desk.uiValue("ui/ground",0);CHECK(covered(false)&&share(1));
+            play(nullptr);CHECK(share(0)&&get("glassGround")&&!get("filmGround"));
+            home->setProperty("library",kept);
+        }
         CHECK(!desk.setting("hallDusk")&&!win->property("filmPlays").toBool()&&win->property("calm").toDouble()==0);
         // ---- the look: light or dark on the first level, everything else one level deeper
         auto settings=[&](int n){return QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(n)))&&settled();};

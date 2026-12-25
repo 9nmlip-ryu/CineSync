@@ -988,7 +988,23 @@ ApplicationWindow {
     // The other reasons for soft light: the choice, a computer that cannot do it, another
     // program's full screen, and the start.
     property bool waits:false
-    readonly property bool hides:waits||!B.Theme.glass||desk.backdrop.eclipsed
+    readonly property bool hides:waits||!B.Theme.glass||desk.backdrop.eclipsed||!!desk.embedding?.fullscreen
+    // A film that is on lends its banner: it stands there instead of what is behind the
+    // window. Read once and kept, nothing of it moves.
+    readonly property string filmArt:B.Theme.glass?homeView.groundArt:""
+    property string groundArt:""
+    property real picture:0
+    readonly property bool pictured:groundArt!==""&&groundArt===filmArt&&filmGround.ready
+    NumberAnimation {id:pictureMove;target:win;property:"picture";easing.type:Easing.InOutQuad;onFinished:win.nextArt()}
+    function nextArt(){if(picture===0&&groundArt!==filmArt)groundArt=filmArt}
+    onFilmArtChanged:turnArt()
+    onPicturedChanged:turnArt()
+    function turnArt(){
+        const goal=pictured?1:0
+        pictureMove.stop()
+        if(motionReduced||picture===goal||cover===1){picture=goal;nextArt();return}
+        pictureMove.to=goal;pictureMove.duration=goal?700:400;pictureMove.start()
+    }
     property real hide:1
     readonly property real cover:Math.max(calm,hide)
     NumberAnimation {id:hideMove;target:win;property:"hide";easing.type:Easing.InOutQuad}
@@ -999,17 +1015,22 @@ ApplicationWindow {
     }
     onHidesChanged:hideGround(opening.active?700:500)
     Binding {target:B.Theme;property:"cover";value:win.cover}
-    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass?B.Theme.mix(glassGround.extreme,softGround.extreme,win.cover):softGround.extreme}
+    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass?B.Theme.mix(win.picture>0?B.Theme.mix(glassGround.extreme,filmGround.extreme,win.picture):glassGround.extreme,softGround.extreme,win.cover):softGround.extreme}
     // Covered completely, nothing of it runs any more.
     Binding {target:desk.backdrop;property:"chosen";value:B.Theme.wantsGlass}
-    Binding {target:desk.backdrop;property:"wanted";value:win.cover<1}
+    Binding {target:desk.backdrop;property:"wanted";value:win.cover<1&&win.picture<1}
     Binding {target:desk.backdrop;property:"softness";value:B.Theme.glassSoft}
     component Ground:WindowGround {anchors.fill:parent;base:B.Theme.bg;day:B.Theme.day}
     // Not part of the content: it stands from the first moment on, before the interface opens.
     background:Item {
         Ground {
             id:glassGround;objectName:"glassGround"
-            glass:true;show:B.Theme.glassShow/100;visible:win.cover<1
+            glass:true;show:B.Theme.glassShow/100;visible:win.cover<1&&win.picture<1
+        }
+        Ground {
+            id:filmGround;objectName:"filmGround"
+            art:win.groundArt;softness:B.Theme.glassSoft;show:B.Theme.glassShow/100;ink:B.Theme.dim
+            visible:win.cover<1&&win.picture>0;opacity:win.picture
         }
         Ground {
             id:softGround;objectName:"softGround"

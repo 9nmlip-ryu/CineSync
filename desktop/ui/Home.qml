@@ -10,6 +10,7 @@ Flickable {
     readonly property bool cardsHere:cards.cardsHere
     function tuckCards(){return cards.tuckCards()}
     readonly property real foldShare:cards.docked?cards.foldShare:0
+    readonly property string groundArt:cards.groundArt
     readonly property real cardsEnd:cards.deckEnd
     readonly property bool waveActive:visible&&cards.waveActive
     readonly property var talk:shell.talk
@@ -84,7 +85,7 @@ Flickable {
         // The last cell doubles as onboarding. Keep the same completion
         // conditions and saved dismissal, without a second setup checklist.
         Dashboard {
-            id:cards;shell:home.shell;salutation:home.greeting();visible:implicitHeight>0
+            id:cards;objectName:"homeCards";shell:home.shell;salutation:home.greeting();visible:implicitHeight>0
             viewportTop:home.contentY-page.y-cards.y
             viewportBottom:viewportTop+home.height
             firstUse:!hiddenByUser&&(

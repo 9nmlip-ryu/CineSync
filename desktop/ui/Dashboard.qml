@@ -95,6 +95,15 @@ Item {
     // Room statistics change frequently without changing the playing title.
     readonly property string mediaKey:room.online?(room.mediaPath||""):""
     readonly property var now:mediaKey?catalog.find(r=>r.path===mediaKey||r.url===mediaKey||r.parts?.some(p=>p.url===mediaKey)):null
+    // The banner of the film that is on, for the ground of the window. Only a picture that
+    // lies on this computer.
+    readonly property string groundArt:{
+        const key=desk.chosenFilm||""
+        if(!key||!catalog.length)return ""
+        const row=key===mediaKey?now:catalog.find(r=>r.path===key||r.parts?.some(p=>p.url===key))
+        const a=row?library.artwork[row.groupId]||row:null,url=String(a?.banner||a?.thumb||"")
+        return url.startsWith("file:")?url:""
+    }
     readonly property var art:now?(library.artwork[now.groupId]||now):({})
     readonly property var modules:shell.homeEntries.filter(e=>e.card&&shell.homeShows(e.key))
     readonly property var cells:modules.concat(shell.homeShows("quick")?[{key:"quick",page:-1}]:[])

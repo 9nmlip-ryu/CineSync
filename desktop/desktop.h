@@ -81,6 +81,9 @@ public:
     Q_INVOKABLE bool filmOpen()const;
     // Came into a room with a film of one's own in the page, and the room shows another.
     // Nothing changes until this is answered.
+    // The film that is on, in a room or alone, on whatever page: a path, or an address.
+    Q_PROPERTY(QString chosenFilm READ chosenFilm NOTIFY chosenFilmChanged)
+    QString chosenFilm()const{return room.online()?room.historySource():watching.window?watching.path:QString();}
     Q_PROPERTY(QVariantMap filmQuestion READ filmQuestion NOTIFY filmQuestionChanged)
     QVariantMap filmQuestion()const;
     Q_INVOKABLE void answerFilm(bool close);
@@ -208,6 +211,7 @@ signals:
     void showPreferences(int section);
     void embeddingChanged();
     void filmQuestionChanged();
+    void chosenFilmChanged();
     void soloChanged();
     void interactionChanged();
     void interactionKey(int key);
@@ -249,6 +253,8 @@ private:
     void followFilm();
     PotTarget joinedWith,asked;
     bool askAboutFilm();
+    QString toldFilm;
+    void tellFilm(){if(const auto now=chosenFilm();now!=toldFilm){toldFilm=now;emit chosenFilmChanged();}}
     bool holdsPicture(quintptr window)const{return window&&snap.window==window;}
     QTimer *snapTimer=nullptr;
     void placePlayer();

@@ -1,13 +1,16 @@
 #include "ground.h"
+#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <QQuickWindow>
 #include <QRandomGenerator>
 #include <QSGImageNode>
 #include <QSGRectangleNode>
+#include <QtConcurrentRun>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace {
 constexpr int grainSide=256;
@@ -22,12 +25,76 @@ QImage grain(int levels,bool day){
     }
     return tile;
 }
+// Three passes with a box in both directions come close to a Gaussian blur. A running sum:
+// the reach costs nothing.
+void soften(QImage &image,int reach){
+    const int w=image.width(),h=image.height(),n=2*reach+1;
+    if(reach<1||w<2||h<2)return;
+    std::vector<QRgb> line(size_t(std::max(w,h)));
+    const auto run=[&](int length,auto at){
+        for(int i=0;i<length;++i)line[size_t(i)]=at(i);
+        const auto pick=[&](int i){return line[size_t(std::clamp(i,0,length-1))];};
+        int r=0,g=0,b=0;
+        for(int k=-reach;k<=reach;++k){const auto c=pick(k);r+=qRed(c);g+=qGreen(c);b+=qBlue(c);}
+        for(int i=0;i<length;++i){
+            at(i)=qRgb((r+n/2)/n,(g+n/2)/n,(b+n/2)/n);
+            const auto in=pick(i+reach+1),out=pick(i-reach);
+            r+=qRed(in)-qRed(out);g+=qGreen(in)-qGreen(out);b+=qBlue(in)-qBlue(out);
+        }
+    };
+    const auto bits=reinterpret_cast<QRgb*>(image.bits());const int stride=int(image.bytesPerLine()/4);
+    for(int pass=0;pass<3;++pass){
+        for(int y=0;y<h;++y)run(w,[&](int x)->QRgb&{return bits[y*stride+x];});
+        for(int x=0;x<w;++x)run(h,[&](int y)->QRgb&{return bits[y*stride+x];});
+    }
+}
+double light(const QColor &c){
+    const auto one=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};
+    return .2126*one(c.redF())+.7152*one(c.greenF())+.0722*one(c.blueF());
+}
+double contrast(const QColor &a,const QColor &b){
+    const double x=light(a)+.05,y=light(b)+.05;return std::max(x,y)/std::min(x,y);
+}
 }
 
 GroundItem::GroundItem(QQuickItem *parent):QQuickItem(parent){
     setFlag(ItemHasContents);
     connect(this,&GroundItem::changed,this,&GroundItem::mix);
+    connect(&reading,&QFutureWatcherBase::finished,this,[this]{
+        const bool was=ready();
+        blurred=reading.future().resultCount()?reading.result():QImage();mix();
+        if(was!=ready())emit readyChanged();
+    });
     mix();
+}
+QImage GroundItem::blur(const QString &file,int softness){
+    QImageReader reader(file);reader.setAutoTransform(true);
+    const auto whole=reader.size();
+    // The decoder does most of the shrinking.
+    if(whole.isValid()&&whole.width()>640)reader.setScaledSize(whole.scaled(640,640,Qt::KeepAspectRatioByExpanding));
+    auto image=reader.read();
+    if(image.isNull())return {};
+    image=image.scaled(160,90,Qt::KeepAspectRatioByExpanding,Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    if(image.height()>400||image.width()>600)return {};
+    soften(image,std::array{3,5,9}[size_t(std::clamp(softness,0,2))]);
+    return image;
+}
+void GroundItem::setArt(const QUrl &url){
+    if(art==url)return;
+    art=url;emit artChanged();
+    if(!blurred.isNull()){blurred={};emit readyChanged();}
+    read();
+}
+void GroundItem::setSoftness(int level){
+    if(softness==level)return;
+    softness=level;emit artChanged();read();
+}
+void GroundItem::read(){
+    // An answer to an earlier question is dropped by the watcher.
+    if(!art.isLocalFile()){
+        reading.setFuture({});return;
+    }
+    reading.setFuture(QtConcurrent::run(blur,art.toLocalFile(),softness));
 }
 void GroundItem::geometryChange(const QRectF &now,const QRectF &before){
     QQuickItem::geometryChange(now,before);
@@ -46,6 +113,27 @@ void GroundItem::mix(){
         const double other=(day?0:255)*show;
         spot=QColor(level(b[0]*(1-show)+other),level(b[1]*(1-show)+other),level(b[2]*(1-show)+other));
         picture={};
+    }else if(!blurred.isNull()){
+        // As strong as the choice for the window behind allows, and as grey text can bear.
+        picture=blurred;
+        QRgb worstAt=blurred.pixel(0,0);double worse=-1;
+        for(int y=0;y<blurred.height();++y){
+            const auto line=reinterpret_cast<const QRgb*>(blurred.constScanLine(y));
+            for(int x=0;x<blurred.width();++x){
+                const double v=light(QColor(line[x])),d=day?1-v:v;
+                if(d>worse){worse=d;worstAt=line[x];}
+            }
+        }
+        const auto shaded=[&](QRgb c,double part){
+            return qRgb(level(b[0]*(1-part)+qRed(c)*part),level(b[1]*(1-part)+qGreen(c)*part),level(b[2]*(1-part)+qBlue(c)*part));
+        };
+        double part=std::min(.75,show*2);
+        while(part>.08&&contrast(ink,QColor(shaded(worstAt,part)))<4.5)part-=.02;
+        for(int y=0;y<picture.height();++y){
+            auto line=reinterpret_cast<QRgb*>(picture.scanLine(y));
+            for(int x=0;x<picture.width();++x)line[x]=shaded(line[x],part);
+        }
+        spot=QColor(shaded(worstAt,part));
     }else{
         double worse=-1;
         const auto judge=[&](QRgb c){
@@ -93,7 +181,13 @@ QSGNode *GroundItem::updatePaintNode(QSGNode *old,UpdatePaintNodeData *){
         root->tint->setColor(colour);root->tint->setRect(boundingRect());
     }else{
         if(fresh)root->light->setTexture(window()->createTextureFromImage(picture,QQuickWindow::TextureIsOpaque));
-        root->light->setRect(boundingRect());root->light->setSourceRect(0,0,picture.width(),picture.height());
+        root->light->setRect(boundingRect());QRectF part(QPointF(),picture.size());
+        if(!blurred.isNull()){
+            // Fills the window and keeps its shape.
+            const auto fit=boundingRect().size().scaled(part.size(),Qt::KeepAspectRatio);
+            part=QRectF(QPointF((part.width()-fit.width())/2,(part.height()-fit.height())/2),fit);
+        }
+        root->light->setSourceRect(part);
     }
     fresh=false;
     const double ratio=window()->effectiveDevicePixelRatio(),step=grainSide/ratio;
@@ -139,19 +233,8 @@ void DeskSample::paint(QPainter *p){
     constexpr int w=96,h=60;
     QImage image(w,h,QImage::Format_RGB32);
     {QPainter small(&image);small.setRenderHint(QPainter::Antialiasing);draw(small,QSizeF(w,h));}
-    // Three passes with a box in both directions come close to a Gaussian blur.
-    const int reach=std::array{3,5,10}[size_t(std::clamp(softness,0,2))],n=2*reach+1;
-    for(int pass=0;pass<6;++pass){
-        const auto from=image.copy();const bool across=pass%2==0;
-        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
-            int r=0,g=0,b=0;
-            for(int k=-reach;k<=reach;++k){
-                const auto c=from.pixel(across?std::clamp(x+k,0,w-1):x,across?y:std::clamp(y+k,0,h-1));
-                r+=qRed(c);g+=qGreen(c);b+=qBlue(c);
-            }
-            image.setPixel(x,y,qRgb(r/n,g/n,b/n));
-        }
-    }
+    const int reach=std::array{3,5,10}[size_t(std::clamp(softness,0,2))];
+    soften(image,reach);
     p->drawImage(all,image);
 }
 static void registerGround(){
