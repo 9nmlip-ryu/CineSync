@@ -75,6 +75,8 @@ protected:
         if(change==ItemVisibleHasChanged)clock->running=data.boolValue&&!still;
         QQuickItem::itemChange(change,data);
     }
+    // Made in a hidden place, or without animations: it asks for no pictures.
+    void componentComplete()override{QQuickItem::componentComplete();clock->running=isVisible()&&!still;}
     QSGNode *updatePaintNode(QSGNode *old,UpdatePaintNodeData *)override{
         auto node=static_cast<Picture*>(old);
         if(!node){
