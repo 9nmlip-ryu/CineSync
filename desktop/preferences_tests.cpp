@@ -1208,6 +1208,48 @@ QtObject {
             CHECK(side.adjusted(-1,-1,1,1).contains(card));
             CHECK(page(4)&&settled());QTest::qWait(300);
         }
+        {
+            // Every module has a page of its own: the list of the library first, then the
+            // cards of the others. One dot for each, one step of the wheel for each.
+            auto write=[&](const char *name,const QByteArray &text){QFile f(path+"/"+name);if(f.open(QIODevice::WriteOnly))f.write(text);return QUrl::fromLocalFile(f.fileName()).toString();};
+            const auto list=write("side.qml","import QtQuick\nRectangle {objectName:\"mockList\";property var provider;property bool folded;property bool onPage;property bool quiet;property bool awake;signal open(string id);signal section(string name);signal fold(bool on)}");
+            const auto card=write("card.qml","import QtQuick\nRectangle {objectName:\"mockCard\"}");
+            QQmlComponent maker(&engine);
+            maker.setData(("import QtQuick\nQtObject {property string label:\"影视库\";property string sideList:\""+list+"\";property var homeRows:[];property var artwork:({});property bool hasDirectories:true}").toUtf8(),QUrl("qrc:/shelf.qml"));
+            std::unique_ptr<QObject> shelf(maker.create());CHECK(shelf&&desk.bindWorkspace(shelf.get()));
+            const auto plain=mods->property("providers");
+            QQmlComponent second(&engine);
+            second.setData(("import QtQuick\nQtObject {property Component blank:Component {Rectangle {}}\nproperty var panel:blank\nproperty string label:\"别的\";property string homeCard:\""+card+"\"}").toUtf8(),QUrl("qrc:/other.qml"));
+            std::unique_ptr<QObject> other(second.create());CHECK(other);
+            auto all=plain.toList();if(all.isEmpty())all=qvariant_cast<QJSValue>(plain).toVariant().toList();
+            all<<QVariantMap{{"id","other"},{"page",6},{"label","别的"},{"plugin",QVariant::fromValue(other.get())}};
+            mods->setProperty("providers",all);QTest::qWait(60);
+            CHECK(page(3)&&settled());QTest::qWait(400);
+            auto side=get("channelSidebar");
+            CHECK(side->property("modules").toInt()==3&&get("sidePage3")&&!get("sidePage4"));
+            auto turned=[&](int n){return QTest::qWaitFor([&]{return side->property("leaf").toInt()==n&&side->property("turn").toDouble()==n;},2000);};
+            const auto window=side->mapRectToScene(side->boundingRect());
+            auto fills=[&](const QString &name){
+                const auto it=get(name);if(!it)return false;
+                const auto r=it->mapRectToScene(it->boundingRect());
+                return window.adjusted(-1,-1,1,1).contains(r)&&r.height()>window.height()-60;
+            };
+            wheel(-120);CHECK(turned(1)&&fills("libraryCard")&&!get("homeCell-addon:netch")&&!get("homeCell-addon:other"));
+            // The list folds to one row and remembers it. The other pages stay as they are.
+            QMetaObject::invokeMethod(get("mockList"),"fold",Q_ARG(bool,true));
+            CHECK(QTest::qWaitFor([&]{return get("libraryCard")->height()==64;},1500)&&desk.preferenceText("layout/sideOpen")=="-");
+            QTest::qWait(700);wheel(-120);CHECK(turned(2)&&fills("homeCell-addon:netch")&&!get("libraryCard"));
+            QTest::qWait(700);wheel(-120);CHECK(turned(3)&&fills("homeCell-addon:other")&&!get("homeCell-addon:netch"));
+            QTest::qWait(700);wheel(-120);QTest::qWait(300);CHECK(turned(3));
+            CHECK(click("sidePage1")&&turned(1)&&get("libraryCard")->height()==64);
+            QMetaObject::invokeMethod(get("mockList"),"fold",Q_ARG(bool,false));
+            CHECK(QTest::qWaitFor([&]{return fills("libraryCard");},1500));
+            // A module that goes takes its page along.
+            CHECK(click("sidePage3")&&turned(3));
+            mods->setProperty("providers",plain);CHECK(turned(2)&&fills("homeCell-addon:netch"));
+            desk.bindWorkspace(nullptr);CHECK(turned(1)&&fills("homeCell-addon:netch")&&get("sidePage1")&&!get("sidePage2"));
+            QTest::qWait(60);CHECK(click("sidePage0")&&turned(0)&&get("channelCards"));
+        }
         // ---- the chat field: a key each for emoji and pictures, sending only with text
         CHECK(page(3)&&settled());QTest::qWait(400);
         v.privateChat(-1);

@@ -19,36 +19,35 @@ Rectangle {
     readonly property real comeShare:1-Math.pow(1-Math.max(0,Math.min(1,(age-45)/185)),3)
     readonly property int way:directory?1:-1
     function slideX(leaving){return leaving?-way*12*Math.min(1,age/95):way*18*(1-comeShare)}
-    // Two pages of cards: voice and film, then the modules of the home page. The wheel
-    // turns them, or the two dots that come up in the left margin.
-    // The library brings a list of its own. It fills this page beside the page of the
-    // library. Beside the other ones the modules take turns: one is open, the rest are rows.
+    // The first page holds voice and film. After it every module that has a card here gets a
+    // page of its own: the library with its list, then the others in the order of the rail.
+    // The wheel turns them, or the dots that come up in the left margin.
     function hasList(e){return e?.page===0&&!!e.provider?.sideList}
-    readonly property var entries:useCards?(shell.homeEntries||[]).filter(e=>hasList(e)||e.card&&shell.homeShows(e.key)):[]
+    readonly property var entries:{
+        const all=useCards?(shell.homeEntries||[]).filter(e=>hasList(e)||e.card&&shell.homeShows(e.key)):[]
+        return all.filter(hasList).concat(all.filter(e=>!hasList(e)))
+    }
     readonly property int modules:entries.length
-    readonly property var library:entries.find(hasList)||null
+    readonly property var library:hasList(entries[0])?entries[0]:null
     readonly property bool filled:!!library&&!!shell.besideLibrary
-    property string opened:desk.preferenceText("layout/sideOpen")||"addon:library"
-    function unfold(key){opened=key;desk.navigation("sideOpen",key)}
-    function foldAway(key){unfold(entries.find(e=>e.key!==key)?.key||"-")}
+    // The list folds to one row, not while the page of the library is open.
+    property string opened:desk.preferenceText("layout/sideOpen")
+    function foldList(on){opened=on?"-":"addon:library";desk.navigation("sideOpen",opened)}
     readonly property bool listSeen:!!library&&cardsVisible&&leaf===1
     function placeOf(key){
-        const n=modules,i=entries.findIndex(e=>e.key===key),H=second.height,equal=cellSlot.one
-        if(i<0)return {y:0,h:equal,shut:false,gone:true}
-        if(!library)return {y:i*(equal+14),h:equal,shut:false,gone:false}
-        if(filled)return key===library.key?{y:0,h:H,shut:false,gone:false}:{y:H+14,h:64,shut:true,gone:true}
-        const at=entries.findIndex(e=>e.key===opened),large=Math.max(320,H-(n-1)*78)
-        return {y:i*78+(at>=0&&i>at?large-64:0),h:i===at?large:64,shut:i!==at,gone:false}
+        const i=entries.findIndex(e=>e.key===key),H=stack.height
+        if(i<0)return {y:0,h:H,shut:false,gone:true}
+        const shut=i===0&&!!library&&!filled&&opened==="-"
+        return {y:i*leafHeight,h:shut?64:H,shut:shut,gone:false}
     }
-    readonly property real spread:!library?modules*(cellSlot.one+14)-14:filled?second.height:entries.reduce((s,e)=>{const p=placeOf(e.key);return Math.max(s,p.y+p.h)},0)
     readonly property bool paged:modules>0
     readonly property real leafHeight:height-(foot.tools?foot.height:0)
     property int leaf:0
     property real turn:leaf
     Behavior on turn {id:turning;enabled:!Theme.still&&rail.visible&&rail.shell.initialized!==false&&!rail.jumping;NumberAnimation {duration:380;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,0,.1,1,1,1]}}
     property bool jumping:false
-    onPagedChanged:if(!paged)turnTo(0,true)
-    function turnTo(n,atOnce){jumping=!!atOnce;leaf=paged?n:0;jumping=false}
+    onModulesChanged:if(leaf>modules)turnTo(modules,true)
+    function turnTo(n,atOnce){jumping=!!atOnce;leaf=Math.max(0,Math.min(modules,n));jumping=false}
     // A list under the pointer scrolls first. At its end the wheel has to rest for a
     // moment before the page turns. A step the lists did not take arrives at `last`.
     QtObject {
@@ -71,7 +70,8 @@ Rectangle {
             sum=Math.sign(sum)===Math.sign(dy)?sum+dy:dy
             if(Math.abs(sum)<24)return
             const down=sum<0;sum=0
-            if(down===!rail.leaf){heldUntil=now+450;rail.turnTo(down?1:0)}
+            const next=rail.leaf+(down?1:-1)
+            if(next>=0&&next<=rail.modules){heldUntil=now+450;rail.turnTo(next)}
         }
     }
     WheelHandler {acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad;enabled:rail.useCards;onWheel:event=>wheel.refused(event)}
@@ -80,7 +80,7 @@ Rectangle {
         WheelHandler {acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad;blocking:false;onWheel:wheel.came()}
     }
     Item {
-        id:leaves;width:parent.width;height:rail.leafHeight;clip:rail.turn>0||second.contentHeight>second.height
+        id:leaves;width:parent.width;height:rail.leafHeight;clip:rail.turn>0
         visible:rail.useCards||rail.directory&&rail.parting;enabled:rail.useCards
         opacity:rail.directory?rail.partShare:rail.comeShare
         transform:Translate {x:rail.slideX(rail.directory)}
@@ -103,44 +103,38 @@ Rectangle {
                 readonly property real leafHeight:rail.leafHeight
                 readonly property Item modules:rail.paged?cellSlot:null
                 function placeOf(key){return rail.placeOf(key)}
-                function unfold(key){rail.unfold(key)}
-                function foldAway(key){rail.foldAway(key)}
                 readonly property bool listed:!!rail.library
+                // Its page can be seen, at least a part of it while pages turn.
+                function shows(key){return Math.abs(rail.turn-1-rail.entries.findIndex(e=>e.key===key))<1&&rail.turn>0}
                 function turnTo(n){rail.turnTo(n,true)}
             }
         }
-        Flickable {
-            id:second;objectName:"moduleCards"
-            x:stack.x;y:leaves.edge+(1-rail.turn)*rail.leafHeight;width:stack.width;height:stack.height
-            visible:rail.paged&&rail.turn>0;enabled:rail.leaf===1;boundsBehavior:Flickable.StopAtBounds
-            contentHeight:Math.max(height,rail.spread);clip:contentHeight>height
-            ScrollBar.vertical:Scroll {}
-            Item {
-                id:cellSlot;width:second.width;height:second.contentHeight
-                readonly property real one:Math.max(210,(second.height-14*(Math.max(2,rail.modules)-1))/Math.max(2,rail.modules))
-                Rectangle {
-                    id:shelfCard;objectName:"libraryCard"
-                    readonly property var spot:rail.library?rail.placeOf(rail.library.key):({y:0,h:64,shut:true})
-                    visible:!!rail.library;width:parent.width;y:spot.y;height:spot.h
-                    color:Theme.sheet;radius:18;border.color:Theme.line;clip:true
-                    // The card of the home page hands over to the list on the last part of its way.
-                    opacity:Math.max(0,Math.min(1,((rail.shell.homeShare??1)-.6)/.35))
-                    Behavior on y {enabled:!Theme.still&&second.visible;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
-                    Behavior on height {enabled:!Theme.still&&second.visible;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
-                    Loader {
-                        id:shelfList;anchors.fill:parent
-                        source:rail.library?.provider.sideList||""
-                        Binding {target:shelfList.item;property:"provider";value:rail.library?.provider??null}
-                        Binding {target:shelfList.item;property:"folded";value:shelfCard.spot.shut}
-                        Binding {target:shelfList.item;property:"onPage";value:rail.filled}
-                        Binding {target:shelfList.item;property:"quiet";value:!!rail.shell.compact||rail.shell.mode===2&&!rail.shell.settingsShown}
-                        Binding {target:shelfList.item;property:"awake";value:rail.cardsVisible&&rail.leaf===1}
-                        Connections {
-                            target:shelfList.item;ignoreUnknownSignals:true
-                            function onOpen(id){rail.shell.openWork(id)}
-                            function onSection(){rail.shell.openPage(1);rail.shell.shutOver()}
-                            function onFold(on){if(on)rail.foldAway(rail.library.key);else rail.unfold(rail.library.key)}
-                        }
+        // The pages of the modules, one below the other.
+        Item {
+            id:cellSlot;objectName:"moduleCards"
+            x:stack.x;y:leaves.edge+(1-rail.turn)*rail.leafHeight;width:stack.width;height:rail.modules*rail.leafHeight
+            visible:rail.paged&&rail.turn>0;enabled:rail.leaf>0
+            Rectangle {
+                id:shelfCard;objectName:"libraryCard"
+                readonly property bool shut:!!rail.library&&rail.placeOf(rail.library.key).shut
+                visible:!!rail.library&&rail.turn<2;width:parent.width;height:shut?64:stack.height
+                color:Theme.sheet;radius:18;border.color:Theme.line;clip:true
+                // The card of the home page hands over to the list on the last part of its way.
+                opacity:Math.max(0,Math.min(1,((rail.shell.homeShare??1)-.6)/.35))
+                Behavior on height {enabled:!Theme.still&&cellSlot.visible;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
+                Loader {
+                    id:shelfList;anchors.fill:parent
+                    source:rail.library?.provider.sideList||""
+                    Binding {target:shelfList.item;property:"provider";value:rail.library?.provider??null}
+                    Binding {target:shelfList.item;property:"folded";value:shelfCard.shut}
+                    Binding {target:shelfList.item;property:"onPage";value:rail.filled}
+                    Binding {target:shelfList.item;property:"quiet";value:!!rail.shell.compact||rail.shell.mode===2&&!rail.shell.settingsShown}
+                    Binding {target:shelfList.item;property:"awake";value:rail.cardsVisible&&rail.leaf===1}
+                    Connections {
+                        target:shelfList.item;ignoreUnknownSignals:true
+                        function onOpen(id){rail.shell.openWork(id)}
+                        function onSection(){rail.shell.openPage(1);rail.shell.shutOver()}
+                        function onFold(on){rail.foldList(on)}
                     }
                 }
             }
@@ -149,7 +143,8 @@ Rectangle {
             id:dots;objectName:"sidePages";x:Math.round((stack.x-width)/2);anchors.verticalCenter:parent.verticalCenter
             visible:rail.paged&&!rail.directory
             // Only when they are of use. The cards never move for them.
-            readonly property bool wanted:nearDots.hovered||turning.running||rail.leaf>0||pageDots.count>0&&(pageDots.itemAt(0).visualFocus||pageDots.itemAt(1).visualFocus)
+            readonly property bool wanted:nearDots.hovered||turning.running||rail.leaf>0||keyed
+            property bool keyed:false       // one of them has the keyboard
             opacity:wanted&&!rail.shell.pageMoving?1:0
             // They stay a moment longer than the pointer.
             Behavior on opacity {
@@ -161,7 +156,7 @@ Rectangle {
             }
             HoverHandler {id:nearDots;target:null;parent:leaves}
             Repeater {
-                id:pageDots;model:["语音和观影","模组"]
+                id:pageDots;model:["语音和观影"].concat(rail.entries.map(e=>e.label))
                 AbstractButton {
                     id:dot
                     required property int index
@@ -173,6 +168,7 @@ Rectangle {
                     Accessible.name:modelData;Accessible.checked:now
                     ToolTip.visible:hovered;ToolTip.delay:650;ToolTip.text:modelData
                     onClicked:rail.turnTo(index)
+                    onVisualFocusChanged:dots.keyed=visualFocus
                     HoverHandler {cursorShape:Qt.PointingHandCursor}
                     background:Rectangle {visible:dot.visualFocus;radius:5;color:"transparent";border.color:Theme.accent}
                     contentItem:Item {
