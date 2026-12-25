@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.21)
+project(BackgroundTest CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Concurrent)
+# Today's glass is the app's own code, not a copy.
+add_executable(BackgroundTest WIN32 main.cpp test.qrc ../../desktop/ground.cpp ../../desktop/ground.h)
+target_include_directories(BackgroundTest PRIVATE ../../desktop)
+target_link_libraries(BackgroundTest PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent ole32 uuid gdi32 user32)

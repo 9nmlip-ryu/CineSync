@@ -1,0 +1,66 @@
+name: Background test program
+on:
+  push:
+    branches: [claude/project-thread-8uqthm]
+    paths: ['experiments/background/**', '.github/workflows/background-test.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    # Windows Server 2025 shares its desktop composition with Windows 11 24H2.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Restore pinned tools
+        shell: pwsh
+        run: |
+          python -m pip install --target ../Dev/toolchain cmake==4.5.1 ninja==1.13.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/prepare-qt.ps1 -Fetch
+      - name: Backdrop library
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cd experiments\background
+          mkdir ..\..\..\Dev\bg 2>nul
+          cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /LD backdrop.cpp /Fo..\..\..\Dev\bg\ /Fe..\..\..\Dev\bg\backdrop.dll /link windowsapp.lib dwmapi.lib dcomp.lib dxgi.lib dxguid.lib pdh.lib user32.lib advapi32.lib CoreMessaging.lib
+      - name: Test program
+        shell: pwsh
+        run: |
+          $dev = (Resolve-Path ../Dev).Path
+          $sdk = "$dev/qt-sdk"
+          $bin = "$sdk/Tools/mingw1310_64/bin"
+          $ninja = (Get-ChildItem "$dev/toolchain" -Recurse -Filter ninja.exe | Select-Object -First 1).FullName
+          $env:Path = "$dev/toolchain/cmake/data/bin;$bin;$sdk/bin;$env:Path"
+          cmake -S experiments/background -B ../Dev/bg-qt -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_CXX_COMPILER=$bin/g++.exe" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build ../Dev/bg-qt --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $out = "$dev/MnC-background-test"
+          New-Item -ItemType Directory $out | Out-Null
+          Copy-Item ../Dev/bg-qt/BackgroundTest.exe, ../Dev/bg/backdrop.dll $out
+          & "$sdk/bin/windeployqt.exe" --release --qmldir experiments/background --no-translations --no-opengl-sw --no-system-d3d-compiler --compiler-runtime --dir $out "$out/BackgroundTest.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($name in 'libwinpthread-1.dll','libgcc_s_seh-1.dll','libstdc++-6.dll') { Copy-Item "$bin/$name" $out -Force }
+      - name: Walk through every background
+        shell: pwsh
+        run: |
+          $dev = (Resolve-Path ../Dev).Path
+          Set-ItemProperty HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize EnableTransparency 1 -Type DWord
+          Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::PrimaryScreen.Bounds | Out-String
+          Get-Process dwm | Out-String
+          $p = Start-Process "$dev/MnC-background-test/BackgroundTest.exe" -ArgumentList '--check',"$dev/check" -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); 'did not finish' }
+          Get-Content "$dev/check/check.txt" -Encoding utf8
+          "exit $($p.ExitCode)"
+          if (!(Select-String -Path "$dev/check/check.txt" -Pattern 'Windows 版本' -Quiet)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check
+          path: ../Dev/check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MnC-background-test
+          path: ../Dev/MnC-background-test
