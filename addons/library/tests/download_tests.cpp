@@ -1283,6 +1283,7 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--public-movie"))return publicMovie(desk,library,app.arguments().value(2,"茶馆1982"));
     if(app.arguments().contains("--hover"))return titleHoverTest(win,library);
     if(app.arguments().contains("--archive"))return archiveTest(desk,win,library,home.path(),root);
+    if(app.arguments().contains("--pages")){const int bad=settingsTest(desk,win,&engine,root);if(bad)return bad;}
     if(app.arguments().contains("--pages"))return pagesTest(desk,win,library,&engine,root);
     if(app.arguments().contains("--titles"))return titleTest(desk,library,root);
     if (online) return searchArt(desk, library, home.path(), true);

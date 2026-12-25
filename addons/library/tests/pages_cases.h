@@ -338,6 +338,51 @@ static int workPagesTest(Library &desk,QQuickWindow *win,QQuickItem *library,con
     }
     return 0;
 }
+// The settings of the library: what is changed often first, the rest one level deeper.
+static int settingsTest(Library &desk,QQuickWindow *win,QQmlEngine *engine,const QString &root){
+    QQmlComponent part(engine,desk.settingsPage());
+    std::unique_ptr<QObject> made(part.create(engine->rootContext()));
+    auto page=qobject_cast<QQuickItem*>(made.get());
+    if(!page)qWarning()<<part.errors();
+    CHECK(page);
+    page->setParentItem(win->contentItem());page->setZ(100);page->setWidth(700);QTest::qWait(60);
+    const std::function<QQuickItem*(QQuickItem*,const QString&)> find=[&](QQuickItem *in,const QString &name)->QQuickItem*{
+        for(auto c:in->childItems()){
+            if(!c->isVisible())continue;
+            if(c->objectName()==name||c->property("label")==name||c->property("title")==name)return c;
+            if(auto f=find(c,name))return f;
+        }
+        return nullptr;
+    };
+    auto sees=[&](const QString &name){return !!find(page,name);};
+    CHECK(sees("后台下载与做种")&&sees("启动时扫描目录")&&sees("资源搜索与下载（重启生效）")&&sees("记住本机播放进度"));
+    CHECK(find(page,"libraryDoor-目录与整理")->property("state")=="1 个目录");
+    const QList<QPair<QString,QStringList>> deeper{{"目录与整理",{"只显示别处的影片，不移动文件"}},{"搜索与下载",{"已删除视频留下的缓存和空目录"}},{"字幕与海报",{"字幕来源与语言"}}};
+    for(const auto &[name,rows]:deeper){
+        const auto door=find(page,"libraryDoor-"+name);CHECK(door);
+        page->setY(page->y()+200-door->mapToScene({}).y());
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,door->mapToScene(door->boundingRect().center()).toPoint());
+        CHECK(page->property("deeper")==name);QTest::qWait(20);
+        for(const auto &r:rows)CHECK(sees(r));
+        CHECK(!sees("后台下载与做种")&&!sees("libraryDoor-"+name));
+        page->setProperty("deeper","");QTest::qWait(20);
+    }
+    // Every row can be searched, and a search opens the page the row is on.
+    const auto entries=page->property("searchEntries").toList().isEmpty()?qvariant_cast<QJSValue>(page->property("searchEntries")).toVariant().toList():page->property("searchEntries").toList();
+    CHECK(entries.size()>=12);
+    for(const auto &e:entries){
+        const auto row=e.toMap();QVariant line;
+        CHECK(QMetaObject::invokeMethod(page,"revealSetting",Q_RETURN_ARG(QVariant,line),Q_ARG(QVariant,row["title"])));
+        const auto item=line.value<QQuickItem*>();QTest::qWait(10);
+        CHECK(item&&item->isVisible()&&(page->property("deeper").toString().isEmpty()?QString("常用"):page->property("deeper").toString())==row["group"].toString());
+    }
+    page->setVisible(false);CHECK(page->property("deeper").toString().isEmpty());
+    QSettings same(QFileInfo(root).path()+"/native.ini",QSettings::IniFormat);
+    same.setValue("roots",QStringList{});emit desk.updated();page->setVisible(true);QTest::qWait(20);
+    CHECK(find(page,"libraryDoor-目录与整理")->property("state")=="还没有目录");
+    same.setValue("roots",QStringList{root});emit desk.updated();
+    return 0;
+}
 static int pagesTest(Library &desk,QQuickWindow *win,QQuickItem *library,QQmlEngine *engine,const QString &root){
     if(const int n=chineseWordsTest())return n;
     if(const int n=creditTest(engine))return n;
