@@ -22,7 +22,9 @@ Item {
     function rise(){if(guest?.deeper)guest.deeper="";else go(currentEntry.page)}
     function leaveColors(){Theme.draft=null;if(colours)colours.openSection=-1}
     readonly property var colours:look.item?.colours||null
-    function close(){if(find.text){find.clear();return}if(deep)rise();else done()}
+    function close(){if(find.text){find.clear();return}if(deep&&page!==straight)rise();else done()}
+    // Someone sent to a second-level page from elsewhere goes back there in one step.
+    property int straight:-1
     // Snapshot the receiver and arguments before an update can recycle the row.
     property bool moduleDialogPending:false
     function moduleDialog(target, method, args) {
@@ -159,6 +161,7 @@ Item {
     Connections {target:Qt.application;function onAboutToQuit(){prefs.gathered=false}}
     NumberAnimation {id:opening;target:prefs;property:"opacity";from:.35;to:1;duration:Theme.motion;easing.type:Easing.OutCubic}
     onPageChanged:{
+        straight=-1
         leaveColors()
         if(!flick)return
         captureIndex=-1;feedback="";stopTests();flick.contentY=0

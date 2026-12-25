@@ -160,6 +160,7 @@ ApplicationWindow {
     function manageHomeCards(){
         preferences(0)
         optionsPage.showHomeCards()
+        optionsPage.straight=optionsPage.page
     }
     function reorder(list,from,to,rail){
         if(from===to||from<0||to<0||from>=list.length||to>=list.length)return
@@ -1002,7 +1003,7 @@ ApplicationWindow {
     function turnArt(){
         const goal=pictured?1:0
         pictureMove.stop()
-        if(motionReduced||picture===goal||calm===1){picture=goal;nextArt();return}
+        if(motionReduced||picture===goal||calm===1){picture=goal;Qt.callLater(nextArt);return} // not while `pictured` is being worked out
         pictureMove.to=goal;pictureMove.duration=goal?700:400;pictureMove.start()
     }
     property real hide:1
