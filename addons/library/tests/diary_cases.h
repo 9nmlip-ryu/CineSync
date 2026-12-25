@@ -1,3 +1,5 @@
+#include "season.h"
+#include "covers.h"
 #include "diary.h"
 // 追番日历: parsers for every metadata source, then a scanned library that logs
 // a finished episode and reads air dates from a mocked Bangumi.
@@ -62,6 +64,27 @@ static int diaryCases(){
     CHECK(sample.size()==1&&sample.first().toMap()["len"]==1440);
     sample=Diary::episodes("cinemeta",R"({"meta":{"runtime":"49 min","videos":[{"episode":1,"season":1,"released":"2008-01-21T05:00:00.000Z"}]}})",1);
     CHECK(sample.size()==1&&sample.first().toMap()["len"]==2940);
+    // The new shows of a season: names from Bangumi, the hour from AniList.
+    const auto named=Season::bangumi(R"({"data":[
+        {"id":21,"name":"Hoshi no Umi","name_cn":"星之海","date":"2026-10-04","eps":12,"tags":[{"name":"漫画改"}],"images":{"common":"https://lain.bgm.tv/a.jpg"},"collection":{"doing":4000}},
+        {"id":22,"name":"Clip","date":"2026-10-05","collection":{"doing":2}},
+        {"id":23,"name":"Hidden","date":"2026-10-05","nsfw":true},{"id":24,"name":"No date","date":""}]})");
+    CHECK(named.size()==2&&named[0].toMap()["title"]=="星之海"&&named[0].toMap()["day"]==7&&named[0].toMap()["source"]=="漫画改");
+    bool further=false;
+    // The third episode goes out at a known time, so the first one was two weeks before.
+    const auto third=QDateTime(QDate(2026,10,18),QTime(23,30)).toSecsSinceEpoch();
+    const auto timed=Season::anilist(QString(R"({"data":{"Page":{"pageInfo":{"hasNextPage":true},"media":[
+        {"id":31,"title":{"native":"Hoshi no Umi","romaji":"Hoshi no Umi"},"startDate":{"year":2026,"month":10,"day":4},"source":"MANGA","airingSchedule":{"nodes":[{"episode":3,"airingAt":%1}]}},
+        {"id":32,"title":{"romaji":"Only Here"},"startDate":{"year":2026,"month":10,"day":9},"source":"ORIGINAL"},
+        {"id":33,"title":{"romaji":"Some Day"},"startDate":{"year":2026}}]}}})").arg(third).toUtf8(),&further);
+    CHECK(further&&timed.size()==2&&timed[0].toMap()["time"]=="23:30"&&timed[0].toMap()["date"]=="2026-10-04"&&timed[1].toMap()["source"]=="原创");
+    const auto season=Season::merge(named,timed);
+    CHECK(season.size()==2&&season[0].toMap()["id"]=="bangumi:21"&&season[0].toMap()["time"]=="23:30"&&season[1].toMap()["title"]=="Only Here");
+    CHECK(Season::merge(named,{}).size()==2&&Season::merge({},timed).size()==2&&Season::bangumi("no").isEmpty());
+    // The poster of a work that is not here belongs to the same name only.
+    const QByteArray found=R"({"data":[{"id":40,"name":"Star Movie","name_cn":"星"},{"id":41,"name":"Hoshi","name_cn":"星空","date":"2024-04-01","platform":"TV","images":{"common":"https://lain.bgm.tv/b.jpg"}}]})";
+    CHECK(Covers::pick("bangumi",found,{"星空"})["id"]=="bangumi:41"&&Covers::pick("bangumi",found,{"星空"})["year"]=="2024"&&Covers::pick("bangumi",found,{"星空 剧场版"}).isEmpty());
+    CHECK(Covers::pick("cinemeta",R"({"metas":[{"id":"tt1234567","type":"movie","name":"Demo","poster":"https://images.metahub.space/p.jpg","releaseInfo":"2020-"}]})",{"demo"})["kind"]=="movie");
     // Watched rule: credits skipped locally, padded web videos capped by the online runtime.
     CHECK(Diary::finished(1300,1440,0,false)&&!Diary::finished(1000,1440,0,false));
     CHECK(Diary::finished(6600,7200,0,false)&&!Diary::finished(6000,7200,0,false));
@@ -210,6 +233,12 @@ static int diaryCases(){
     desk.eventFromHost("media.position",{{"path",media.filePath("[Bird] North Star S01E02 1080p HEVC CHS.mkv")},{"position",600.},{"duration",1440.}});
     const auto pair=dayFor(today)["watched"].toList();
     CHECK(pair.size()==2&&pair.last().toMap()["note"]=="看到 00:10:00 / 00:24:00");
+    // The same days as one row of keys, for the week and the season.
+    const auto span=diary->span(date,1);
+    CHECK(span.size()==1&&span.contains(date)&&span[date].toMap()["watched"].toList()==pair);
+    CHECK(diary->span("nonsense",7).isEmpty()&&diary->span(today.addDays(-3).toString(Qt::ISODate),7).contains(date));
+    diary->startAt("series/x#1",4);CHECK(diary->startOf("series/x#1")==4);
+    diary->startAt("series/x#1",1);CHECK(diary->startOf("series/x#1")<=1);
     CHECK(!diary->removeWatch(date,id,"S01E99"));
     diary->deferRemoval(date,id,episode);
     const auto ticket=dayFor(today)["watched"].toList().first().toMap()["ticket"].toInt();

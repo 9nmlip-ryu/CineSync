@@ -53,7 +53,7 @@ Item {
                 readonly property bool moving:busy&&root.totals.speed>5000
                 Rectangle {anchors.fill:parent;anchors.margins:1;radius:15;visible:board.busy;gradient:Gradient {orientation:Gradient.Horizontal;GradientStop {position:0;color:"#3d2c6fc6"}GradientStop {position:.55;color:"#002c6fc6"}}}
                 Item {
-                    id:plot;x:root.narrow?150:200;width:parent.width-x-82;height:root.narrow?66:84;anchors.bottom:parent.bottom;anchors.bottomMargin:16;opacity:board.busy?1:.35;visible:width>60
+                    id:plot;x:root.narrow?176:200;width:parent.width-x-82;height:root.narrow?66:84;anchors.bottom:parent.bottom;anchors.bottomMargin:16;opacity:board.busy?1:.35;visible:width>60
                     readonly property var line:root.desk?.curve||[]
                     readonly property real peak:Asks.axis(Math.max(0,...line))
                     function rise(v){return height-2-v/peak*(height-8)}
@@ -140,7 +140,7 @@ Item {
         readonly property var known:root.nameOf(job)
         readonly property bool run:job.state==="run"
         readonly property bool ended:!["run","queue","pause"].includes(job.state)
-        readonly property color tone:({done:B.Theme.day?"#138a54":"#4fd69a",gone:"#a3acbb",fail:B.Theme.day?"#c93f33":"#ff8f84",stop:root.warm})[job.state]||B.Theme.dim
+        readonly property color tone:({done:B.Theme.day?"#138a54":"#4fd69a",gone:B.Theme.day?"#6b7482":"#a3acbb",fail:B.Theme.day?"#c93f33":"#ff8f84",stop:root.warm})[job.state]||B.Theme.dim
         readonly property bool moving:run&&job.speed>5000
         objectName:"job"+job.id;height:run?(root.narrow?80:96):58;radius:12;clip:ended
         color:run?B.Theme.mix(B.Theme.card,"#2f7fe0",over.hovered?.33:.25):over.hovered?B.Theme.hover:root.plate

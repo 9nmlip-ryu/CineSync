@@ -278,7 +278,7 @@ Item {
         readonly property bool prime:!!r&&r===result.best&&!result.any&&!!r.raw.available
         readonly property var job:r?.raw.identity?result.loads[r.raw.identity]||null:null
         readonly property bool here:!!r&&result.owns(r)
-        readonly property bool slim:width<470
+        readonly property bool slim:width<520
         objectName:"release"+index;height:slim?66:58
         Rectangle {visible:line.index>0;width:parent.width;height:1;color:B.Theme.line}
         Rectangle {anchors.fill:parent;radius:12;color:B.Theme.hover;visible:over.hovered;opacity:.6}
@@ -293,7 +293,7 @@ Item {
                     text:[!line.r||!result.series?"":line.r.pack?(line.r.span?"第 "+line.r.span.replace(/\b0+(?=\d)/g,"").replace("–"," 至 "):"合集"):result.st.ep===""&&line.r.episode?"第 "+line.r.episode+" 集":"",line.a.res[0]||"",line.a.src[0]||""].filter(t=>!!t).join(" · ")||"画质未知"
                 }
                 Rectangle {
-                    objectName:"bestRelease";visible:line.prime;height:19;anchors.verticalCenter:parent.verticalCenter;width:bestWord.implicitWidth+12;radius:6;color:B.Theme.brand
+                    objectName:"bestRelease";visible:line.prime;opacity:x+width<=upper.width?1:0;height:19;anchors.verticalCenter:parent.verticalCenter;width:bestWord.implicitWidth+12;radius:6;color:B.Theme.brand
                     B.Txt {id:bestWord;anchors.centerIn:parent;text:"推荐";font.pixelSize:11;font.bold:true;color:B.Theme.onBrand}
                     HoverHandler {id:bestOver}
                     C.ToolTip.visible:bestOver.hovered;C.ToolTip.delay:500;C.ToolTip.text:result.local?"和已有的资源最接近":"画质、字幕和做种人数最合适"

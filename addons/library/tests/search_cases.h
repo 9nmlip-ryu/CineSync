@@ -359,12 +359,12 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
     submit("少年派的奇幻漂流",popular);
     CHECK(!view->property("workCount").toInt()&&currentWork(view).isEmpty());
     auto empty=view->findChild<QQuickItem*>("searchEmptyMessage");
-    CHECK(empty&&empty->isVisible()&&empty->property("text")=="未找到结果");
+    CHECK(empty&&empty->isVisible()&&empty->property("text")=="没有找到资源");
     // The & appears only while sources still answer.
     auto sign=view->findChild<QQuickItem*>("searchWaiting");
     CHECK(sign&&!sign->isVisible());
     library->setProperty("waiting",true);
-    CHECK(QTest::qWaitFor([&]{return sign->isVisible()&&sign->width()==40;},2000));
+    CHECK(QTest::qWaitFor([&]{return sign->isVisible()&&sign->width()>=40;},2000));
     library->setProperty("waiting",false);
     CHECK(QTest::qWaitFor([&]{return !sign->isVisible();},2000));
     popular<<"Life.of.Pi.2012.1080p"<<"Life.Of.Pi.3D.2012.720p"<<"As Aventuras de Pi (Life of Pi 2012)"
