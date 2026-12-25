@@ -8,6 +8,8 @@ Rectangle {
     required property var shell
     // At the start the sign lands here and becomes the picture: Opening.qml.
     readonly property alias avatar:picture
+    // One of its windows is open, or an entry is being moved.
+    readonly property bool engaged:card.visible||actions.visible||picker.visible||gainIn.sheetOpen||gainOut.sheetOpen||dragFrom>=0
     readonly property string membership:shell.entryPages.join(",")
     readonly property var pages:membership?membership.split(",").map(Number):[]
     readonly property var people:shell.talk.online?shell.talk.all.filter(u=>u.channel===shell.talk.channel):[]
@@ -72,6 +74,8 @@ Rectangle {
     function placeOf(page){return core.y+Math.max(0,shell.railCore.indexOf(page))*step}
     function go(page){
         if(page===shell.mode&&!shell.settingsShown){
+            // Cinema mode: there is no column to fold.
+            if(shell.theaterOnly)return
             if(page===0&&shell.besideLibrary)shell.libraryAgain()
             else shell.toggleChannels()
             return
@@ -394,6 +398,7 @@ Rectangle {
     }
     Popup {
         id:actions;objectName:"moduleActions";property int page:-1
+        popupType:desk.embedding.active?Popup.Window:Popup.Item
         x:bar.width+4;width:164;padding:6
         background:Card{raised:true}
         contentItem:Column {
@@ -434,8 +439,8 @@ Rectangle {
             Item {
                 width:parent.width;height:parent.full
                 transformOrigin:Item.Top;scale:parent.height/height
-                Gain {objectName:"gainInput";input:true}
-                Gain {objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
+                Gain {id:gainIn;objectName:"gainInput";input:true}
+                Gain {id:gainOut;objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
             }
         }
         Btn {
@@ -539,7 +544,7 @@ Rectangle {
         }
     }
     Popup {
-        id:picker;objectName:"openedTabs";x:bar.width-4;y:Math.max(0,bar.height-height-6)
+        id:picker;objectName:"openedTabs";popupType:desk.embedding.active?Popup.Window:Popup.Item;x:bar.width-4;y:Math.max(0,bar.height-height-6)
         width:218;height:Math.min(340,bar.pages.length*37+12);padding:6;margins:6
         background:Rectangle {radius:Theme.cornerControl;color:Theme.card;border.color:Theme.edge}
         contentItem:ListView {

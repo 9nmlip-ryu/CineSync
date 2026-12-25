@@ -39,7 +39,7 @@ Item {
         return ["talk","hall","timer"].includes(last)?last:""
     }
     property bool details:false
-    readonly property string current:!inRoom?(embedded&&panel==="talk"?"connect":""):
+    readonly property string current:cinema?"":!inRoom?(embedded&&panel==="talk"?"connect":""):
         managing?"connect":embedded?(panel==="talk"?"chat":panel):
         saved("hallMembersFold")?"":plainTab
     onInRoomChanged:managing=false
@@ -54,8 +54,9 @@ Item {
         if(embedded)setPanel("talk")
         roomLobby.contentY=0
     }
-    function pick(key){
+    function pick(key,entry){
         if(!canPick(key)||(!inRoom&&!embedded))return
+        if(cinema){preview.turn(entry);return}
         preview.dismiss()
         if(key==="connect"&&inRoom){managing=!managing;return}
         if(managing){
@@ -140,7 +141,15 @@ Item {
     property int revision:0
     readonly property real tick:shell?shell.roomTime:Date.now()/1000
     readonly property string remaining:!info.utc?"--:--:--":info.utc<=tick?"已开播":stamp(Math.ceil(info.utc-tick))
-    readonly property bool folded:saved("hallPlayerFold")
+    // Cinema mode: the picture has the page. The rail comes back at the edge, what the panel
+    // showed comes as a preview beside it, the player is one line. Nothing of it is saved.
+    readonly property bool cinema:shell?.theaterOnly===true
+    property bool barOpen:false
+    onCinemaChanged:{barOpen=false;preview.dismiss()}
+    readonly property bool folded:cinema?!barOpen:saved("hallPlayerFold")
+    // How much of the film the rails cover, for its handle.
+    readonly property real leftOver:shell?.railOver??0
+    readonly property real rightOver:stripEdge.share*62
     readonly property bool flipped:saved("hallFlip")
     readonly property bool small:width<665
     readonly property bool still:desk.reduceMotion()
@@ -519,7 +528,7 @@ Item {
                     onClicked:leadMenu.need().popup(leadButton,0,leadButton.height+4)
                 }
                 B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与影厅操作";onClicked:playOptions.need().popup()}
-                B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:roomPage.toggle("hallPlayerFold")}
+                B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:if(roomPage.cinema)roomPage.barOpen=!roomPage.barOpen;else roomPage.toggle("hallPlayerFold")}
             }
             // The same scrubber moves into the title slot when the controls are folded.
             RowLayout {
@@ -633,7 +642,7 @@ Item {
             readonly property int panelWidth:panelWidthAt(width)
             readonly property bool open:roomPage.current!==""
             readonly property bool flip:roomPage.flipped
-            function videoWidth(w){return open?(w<700?0:w-stripWidth-20-panelWidthAt(w)):w-stripWidth-10}
+            function videoWidth(w){return roomPage.cinema?w:open?(w<700?0:w-stripWidth-20-panelWidthAt(w)):w-stripWidth-10}
             readonly property int mainWidth:videoWidth(width)
             B.Card {
                 id:mainCard;objectName:!roomPage.inRoom?"screenIdle":roomPage.embedded?"pictureCard":"roomChatCard"
@@ -837,7 +846,9 @@ Item {
             }
             B.Card {
                 id:strip;objectName:"roomStrip"
-                x:stage.flip?0:parent.width-width;width:stage.stripWidth;height:parent.height
+                parent:roomPage.cinema?stripEdge.slot:stage
+                Rectangle {z:-2;anchors.fill:parent;radius:parent.radius;visible:roomPage.cinema;color:B.Theme.side}
+                x:roomPage.cinema||stage.flip?0:parent.width-width;width:stage.stripWidth;height:parent.height
                 readonly property bool compact:height<336
                 B.Dusk {radius:parent.radius}
                 readonly property int entryHeight:Math.max(26,Math.min(58,Math.floor((height-40)/(roomPage.canEmbed?5:4))))
@@ -875,9 +886,9 @@ Item {
                             quiet:!stage.open
                             onHoveredChanged:if(hovered)preview.hover(stripEntry);else preview.leave(stripEntry)
                             count:roomPage.inRoom&&modelData.key==="chat"?roomPage.unread:0
-                            barRight:!stage.flip
-                            MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.pick(stripEntry.modelData.key)}
-                            Accessible.onPressAction:roomPage.pick(modelData.key)
+                            barRight:roomPage.cinema||!stage.flip
+                            MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.pick(stripEntry.modelData.key,stripEntry)}
+                            Accessible.onPressAction:roomPage.pick(modelData.key,stripEntry)
                         }
                     }
                 }
@@ -890,7 +901,7 @@ Item {
                         id:embedEntry;objectName:"embedToggle"
                         width:strip.width;height:strip.entryHeight;tight:strip.compact
                         title:"嵌入画面";glyph:"film"
-                        selected:roomPage.embedded;barRight:!stage.flip
+                        selected:roomPage.embedded;barRight:roomPage.cinema||!stage.flip
                         MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.toggleEmbed()}
                         Accessible.role:Accessible.CheckBox;Accessible.checked:roomPage.embedded
                         Accessible.onPressAction:roomPage.toggleEmbed()
@@ -920,11 +931,16 @@ Item {
                     if(visible)present()
                     else offer.restart()
                 }
-                function present(){
-                    if(!allowed||!anchorEntry?.hovered||duplicate(anchorEntry)){dismiss();return}
+                function present(now){
+                    if(!allowed||!now&&!anchorEntry?.hovered||duplicate(anchorEntry)){dismiss();return}
                     key=anchorEntry.modelData.key
                     open()
                     linger.restart()
+                }
+                // A click does not wait.
+                function turn(entry){
+                    if(!entry||!allowed||duplicate(entry)){dismiss();return}
+                    offer.stop();anchorEntry=entry;present(true)
                 }
                 function leave(entry){
                     if(anchorEntry===entry){offer.stop();if(visible)linger.restart()}
@@ -935,7 +951,7 @@ Item {
                     else preview.dismiss()
                 }}
                 popupType:roomPage.embedState.active?Popup.Window:Popup.Item
-                x:stage.flip?stage.stripWidth+6:stage.width-stage.stripWidth-width-6
+                x:stage.flip&&!roomPage.cinema?stage.stripWidth+6:stage.width-stage.stripWidth-width-6
                 y:0;width:Math.min(stage.panelWidth,420);height:stage.height;padding:1
                 focus:false;modal:false
                 // Use a stable hover target even for a separate popup window.
@@ -1037,6 +1053,13 @@ Item {
             B.Txt {text:roomPage.inRoom||roomPage.info.connecting?roomPage.info.status:"";Layout.fillWidth:true;color:B.Theme.dim;font.pixelSize:B.Theme.textSmall}
 
         }
+    }
+    // The rail of this page in cinema mode, always on the right: the left edge is the
+    // window's own.
+    B.EdgeRail {
+        id:stripEdge;z:20;atRight:true;x:parent.width-width;y:main.y+stage.y;height:stage.height;span:75
+        allowed:roomPage.cinema&&roomPage.visible&&!roomPage.shell.viewChanging&&!roomPage.embedState.fullscreen
+        held:preview.visible
     }
     Component {
         id:connectionPanel

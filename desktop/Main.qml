@@ -988,10 +988,10 @@ ApplicationWindow {
     // The other reasons for soft light: the choice, a computer that cannot do it, another
     // program's full screen, and the start.
     property bool waits:false
-    readonly property bool hides:waits||!B.Theme.glass||desk.backdrop.eclipsed||!!desk.embedding?.fullscreen
-    // A film that is on lends its banner: it stands there instead of what is behind the
-    // window. Read once and kept, nothing of it moves.
-    readonly property string filmArt:B.Theme.glass?homeView.groundArt:""
+    readonly property bool hides:waits||!B.Theme.glass||!pictured&&(desk.backdrop.eclipsed||!!desk.embedding?.fullscreen)
+    // A film that is on lends its banner, if the hall settings say so: it stands there instead
+    // of what is behind the window or of the soft light. Read once and kept, nothing moves.
+    readonly property string filmArt:B.Theme.banner?homeView.groundArt:""
     property string groundArt:""
     property real picture:0
     readonly property bool pictured:groundArt!==""&&groundArt===filmArt&&filmGround.ready
@@ -1002,11 +1002,15 @@ ApplicationWindow {
     function turnArt(){
         const goal=pictured?1:0
         pictureMove.stop()
-        if(motionReduced||picture===goal||cover===1){picture=goal;nextArt();return}
+        if(motionReduced||picture===goal||calm===1){picture=goal;nextArt();return}
         pictureMove.to=goal;pictureMove.duration=goal?700:400;pictureMove.start()
     }
     property real hide:1
     readonly property real cover:Math.max(calm,hide)
+    // The soft light fades over the banner when the lights go out, and away from it when it
+    // was the ground before. The lower of two layers stays whole, or the window would show through.
+    readonly property real softShare:Math.max(calm,hide*(1-picture))
+    readonly property real pictureShare:picture>0&&hide===1?1:picture
     NumberAnimation {id:hideMove;target:win;property:"hide";easing.type:Easing.InOutQuad}
     function hideGround(time){
         hideMove.stop()
@@ -1015,7 +1019,7 @@ ApplicationWindow {
     }
     onHidesChanged:hideGround(opening.active?700:500)
     Binding {target:B.Theme;property:"cover";value:win.cover}
-    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass?B.Theme.mix(win.picture>0?B.Theme.mix(glassGround.extreme,filmGround.extreme,win.picture):glassGround.extreme,softGround.extreme,win.cover):softGround.extreme}
+    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass||win.picture>0?B.Theme.mix(win.picture>0?B.Theme.mix(glassGround.extreme,filmGround.extreme,win.pictureShare):glassGround.extreme,softGround.extreme,win.softShare):softGround.extreme}
     // Covered completely, nothing of it runs any more.
     Binding {target:desk.backdrop;property:"chosen";value:B.Theme.wantsGlass}
     Binding {target:desk.backdrop;property:"wanted";value:win.cover<1&&win.picture<1}
@@ -1029,12 +1033,12 @@ ApplicationWindow {
         }
         Ground {
             id:filmGround;objectName:"filmGround"
-            art:win.groundArt;softness:B.Theme.glassSoft;show:B.Theme.glassShow/100;ink:B.Theme.dim
-            visible:win.cover<1&&win.picture>0;opacity:win.picture
+            art:win.groundArt;softness:B.Theme.bannerSoft;show:B.Theme.glassShow/100;ink:B.Theme.dim
+            visible:win.picture>0&&win.softShare<1;opacity:win.pictureShare
         }
         Ground {
             id:softGround;objectName:"softGround"
-            visible:win.cover>0;opacity:win.cover
+            visible:win.softShare>0;opacity:win.softShare
         }
     }
     // ---- the start: opening.cpp shows the sign while everything loads. This window takes
@@ -1153,7 +1157,20 @@ ApplicationWindow {
         width:win.viewChanging?78:win.navSize;visible:viewTransition.railEdge>0
         B.Dusk {}
         transform:Translate {x:-18*win.arrives(0)}
+        states:State {
+            when:navEdge.allowed
+            ParentChange {target:nav;parent:navEdge.slot}
+            PropertyChanges {nav.x:0;nav.y:0;nav.width:78;nav.visible:true}
+        }
+        Rectangle {z:-1;anchors.fill:parent;visible:navEdge.allowed;color:B.Theme.side}
     }
+    // Cinema mode leaves the window to the film. At its very edge the rail comes back.
+    B.EdgeRail {
+        id:navEdge;z:15;x:0;y:win.headSize;height:parent.height-y
+        allowed:win.theaterOnly&&!win.viewChanging&&!desk.embedding?.fullscreen
+        held:nav.engaged
+    }
+    readonly property real railOver:navEdge.share*66
     B.MessageNote {
         id:railNote;objectName:"railNote";z:12;news:win.news;keys:["voice","room","private"];motion:!win.motionReduced
         property bool spoken:true

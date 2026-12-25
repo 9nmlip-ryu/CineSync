@@ -211,8 +211,8 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="hall/screen"&&value==-1)prefs.remove(key);
     else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
-    else if(key=="ui/ground"||key=="ui/railNames"||key=="ui/opening")prefs.setValue(key,qBound(0,value,1));
-    else if(key=="ui/groundSoft")prefs.setValue(key,qBound(0,value,2));
+    else if(key=="ui/ground"||key=="ui/railNames"||key=="ui/opening"||key=="hall/banner")prefs.setValue(key,qBound(0,value,1));
+    else if(key=="ui/groundSoft"||key=="hall/bannerSoft")prefs.setValue(key,qBound(0,value,2));
     else if(key=="ui/groundShow")prefs.setValue(key,qBound(10,value,50));
     else if(key=="cards/cardPart"||key=="cards/miniCardPart")prefs.setValue(key,qBound(100,value,900));
     else if(key=="hall/dusk")prefs.setValue(key,qBound(10,value,90));

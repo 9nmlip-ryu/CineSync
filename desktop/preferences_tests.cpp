@@ -490,11 +490,20 @@ struct VoiceChecks {
                         if(win->width()>315&&win->width()<full)middle=true;
                     }else if(page->x()>0&&page->x()<78+306)middle=true;
                 }
+                // Cinema mode gives the whole page to the main card: the panel and the
+                // rail of the page go, nothing sticks out of the page on the way.
                 if(name.startsWith("cinema")){
-                    auto chat=get("roomChatCard"),hall=get("roomPanel");
-                    if(chat&&hall){
-                        const auto gap=qMax(hall->x()-chat->x()-chat->width(),chat->x()-hall->x()-hall->width());
-                        CHECK(qAbs(gap-10)<=1);
+                    auto chat=get("roomChatCard"),stage=get("roomStage");
+                    // A narrow page keeps the panel and hides the chat.
+                    CHECK(stage&&(chat||!win->property("theaterOnly").toBool()));
+                    if(chat)CHECK(chat->x()>=-1&&chat->x()+chat->width()<=stage->width()+1);
+                    if(!active()){
+                        const bool in=win->property("theaterOnly").toBool();
+                        CHECK(QTest::qWaitFor([&]{
+                            auto hall=get("roomPanel"),strip=get("roomStrip");
+                            if(in)return !hall&&!strip&&qAbs(chat->width()-stage->width())<=1;
+                            return hall&&strip&&(!get("roomChatCard")||qAbs(qMax(hall->x()-chat->x()-chat->width(),chat->x()-hall->x()-hall->width())-10)<=1);
+                        },1500));
                     }
                 }
                 qInfo()<<"view"<<name<<elapsed.elapsed()<<win->geometry()<<(page?page->x():-1)<<active();
@@ -527,6 +536,35 @@ struct VoiceChecks {
         if(snapshots)CHECK(win->grabWindow().save("cinema-start.png"));
         CHECK(click("theaterToggle")&&settle("cinema-in"));
         CHECK(bounds(full,560)&&win->property("theaterOnly").toBool()&&!get("navRail")&&get("pageContent")&&get("pageContent")->x()==0);
+        {
+            // The rails come over the picture at the very edge and leave again. The page
+            // keeps its size, and nothing of it is saved.
+            const auto width=get("roomChatCard")->width(),bar=get("playbackCard")->height();
+            CHECK(bar==50&&!desk.setting("hallPlayerFold")&&!desk.setting("hallMembersFold"));
+            auto out=[&](const char *name,bool on){return QTest::qWaitFor([&]{return !!get(name)==on;},1500);};
+            auto over=[&](qreal x){QTest::mouseMove(win,QPoint(int(x),400));QTest::qWait(30);QTest::mouseMove(win,QPoint(int(x),401));};
+            over(win->width()/2);QTest::qWait(200);CHECK(!get("navRail")&&!get("roomStrip"));
+            over(40);QTest::qWait(250);CHECK(!get("navRail"));
+            over(2);CHECK(out("navRail",true)&&!get("roomStrip"));
+            QTest::qWait(250);CHECK(get("navRail")->mapToScene({0,0}).x()==0&&get("navRail")->width()==78);
+            over(50);QTest::qWait(700);CHECK(get("navRail")&&get("roomChatCard")->width()==width);
+            over(win->width()/2);CHECK(out("navRail",false));
+            over(win->width()-3);CHECK(out("roomStrip",true)&&!get("navRail"));
+            QTest::qWait(250);
+            // An entry shows its page beside the rail, which waits for it.
+            auto seats=get("seatsTab");CHECK(seats);
+            const auto at=seats->mapToScene(seats->boundingRect().center()).toPoint();
+            QTest::mouseMove(win,at);QTest::qWait(40);QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,at);
+            auto preview=win->findChild<QObject*>("roomPreview");
+            CHECK(preview&&QTest::qWaitFor([&]{return preview->property("visible").toBool();},800)&&!get("roomPanel"));
+            QTest::qWait(700);CHECK(get("roomStrip"));
+            over(win->width()/3);
+            CHECK(QTest::qWaitFor([&]{return !preview->property("visible").toBool();},1500)&&out("roomStrip",false));
+            CHECK(get("roomChatCard")->width()==width&&!desk.setting("hallMembersFold"));
+            // The player can be opened for this once.
+            auto unfold=[&]{auto page=get("roomStage")->parentItem()->parentItem();page->setProperty("barOpen",true);};
+            unfold();CHECK(QTest::qWaitFor([&]{return get("playbackCard")->height()>100;},1000)&&!desk.setting("hallPlayerFold"));
+        }
         QTest::keyClick(win,Qt::Key_Escape);
         CHECK(settle("cinema-out")&&!win->property("theaterOnly").toBool());
         CHECK(get("navRail")&&get("channelSidebar")&&bounds(full,790));
@@ -1082,8 +1120,21 @@ QtObject {
             play("b");CHECK(QTest::qWaitFor([&]{return win->property("groundArt").toString().endsWith("b.png");},2000)&&share(1));
             for(const char *none:{"c","d"}){play(none);CHECK(share(0)&&get("glassGround")&&desk.backdrop->running());}
             play("a");CHECK(share(1));
-            // Soft light by choice stays soft light.
-            desk.uiValue("ui/ground",1);CHECK(covered(true)&&share(0)&&!get("filmGround"));
+            // Soft light by choice stays soft light, until the hall settings ask for the banner.
+            desk.uiValue("ui/ground",1);CHECK(covered(true)&&share(0)&&!get("filmGround")&&get("softGround"));
+            desk.uiValue("hall/banner",1);CHECK(share(1)&&get("filmGround")&&!get("softGround")&&cover()==1);
+            // Its blur is a value of its own.
+            const int behind=desk.backdrop->property("softness").toInt();
+            for(int soft:{2,0}){
+                desk.uiValue("hall/bannerSoft",soft);
+                CHECK(get("filmGround")->property("softness").toInt()==soft&&desk.backdrop->property("softness").toInt()==behind);
+            }
+            // Lights out covers the banner too.
+            win->setProperty("calm",1.);CHECK(!get("filmGround")&&get("softGround"));win->setProperty("calm",0.);
+            desk.uiValue("hall/banner",0);CHECK(share(0)&&!get("filmGround")&&get("softGround"));
+            desk.uiValue("ui/ground",0);CHECK(covered(false)&&share(0)&&get("glassGround"));
+            desk.uiValue("hall/banner",1);CHECK(share(1));
+            desk.uiValue("ui/ground",1);
             desk.uiValue("ui/ground",0);CHECK(covered(false)&&share(1));
             play(nullptr);CHECK(share(0)&&get("glassGround")&&!get("filmGround"));
             home->setProperty("library",kept);
@@ -2005,7 +2056,13 @@ Item {
         CHECK(get("roomPort"));
         get("roomPort")->setProperty("text",QString::number(reserve.serverPort()));
         reserve.close();
-        CHECK(press("createRoomNow")&&QTest::qWaitFor([&]{return desk.room.online();},2500));
+        // Nobody has given a name yet: it is asked for, and the room opens with it.
+        CHECK(press("createRoomNow")&&!desk.room.online());
+        const auto ask=win->findChild<QObject*>("nameAsk");
+        CHECK(ask&&ask->property("visible").toBool());
+        for(QChar c:QString("Tester"))QTest::keyClick(win,c.toLatin1());
+        QTest::keyClick(win,Qt::Key_Return);
+        CHECK(QTest::qWaitFor([&]{return desk.room.online();},2500)&&win->property("nickname").toString()=="Tester");
         CHECK(desk.room.invitation().startsWith("cinesync://127.0.0.1:"));
         CHECK(desk.room.info()["inviteMark"].toString()==desk.room.invitation().right(4));
         if(qApp->platformName()=="offscreen"){

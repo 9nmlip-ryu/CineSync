@@ -223,7 +223,7 @@ Item {
         model:{
             const term=matches.query.toLowerCase().replace(/\s/g,"")
             if(!term)return []
-            const aliases={"首页偏好":"卡片 syph kp","麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 zts jmys","界面底色":"界面颜色 自定义 背景颜色 jmys zdy","主题色":"强调色 按钮颜色 qts","标志颜色":"logo 图标颜色","外观":"主题 预览 颜色 背景 zt yl ys","窗口背景":"毛玻璃 透明 亚克力 mbl tm","打开软件时播放":"开屏动画 开启动画 启动动画 kpdh qddh","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","影厅设置":"自动关灯 关灯 周围亮度 zdgd zwld","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
+            const aliases={"首页偏好":"卡片 syph kp","麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 zts jmys","界面底色":"界面颜色 自定义 背景颜色 jmys zdy","主题色":"强调色 按钮颜色 qts","标志颜色":"logo 图标颜色","外观":"主题 预览 颜色 背景 zt yl ys","窗口背景":"毛玻璃 透明 亚克力 mbl tm","打开软件时播放":"开屏动画 开启动画 启动动画 kpdh qddh","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","影厅设置":"自动关灯 关灯 周围亮度 zdgd zwld","影片背景":"横幅 banner 模糊 海报背景 hf mh yphf","用影片横幅作背景":"banner 横幅背景 hfbj","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
             aliases["观影互动"]="弹幕 互动 表情 把手 快捷键"
             aliases["聊天记录"]="聊天记录 历史 私信 欢迎消息 保留期限 清空 导出 保存 ltjl lsjl sx qk dc"
             aliases["上次成功检查"]="自动检查 更新 检查更新 自动更新 ztjcgx jc gx zdgx"
@@ -1170,6 +1170,28 @@ Item {
                                 onMoved:desk.uiValue("hall/dusk",Math.round(value))
                             }
                             Txt {text:Math.round(duskLight.value)+"%";color:Theme.dim;font.pixelSize:Theme.textSmall;Layout.preferredWidth:36;horizontalAlignment:Text.AlignRight}
+                        }
+                    }
+                    Group {
+                        title:"影片背景"
+                        Line {
+                            label:"用影片横幅作背景"
+                            SwitchBar {
+                                objectName:"hallBanner";checked:Theme.banner;Accessible.name:"用影片横幅作背景"
+                                onClicked:desk.uiValue("hall/banner",checked?1:0)
+                            }
+                        }
+                        Txt {
+                            text:"选定影片后，窗口背景换成它的横幅图。影视库里没有横幅的影片，背景不变。";color:Theme.dim;font.pixelSize:Theme.textSmall
+                            Layout.fillWidth:true;Layout.topMargin:-6;wrapMode:Text.Wrap
+                        }
+                        Line {
+                            label:"模糊程度";enabled:Theme.banner;opacity:enabled?1:.45
+                            Segmented {
+                                objectName:"hallBannerSoft";model:["一般","更柔","最柔"];implicitWidth:196
+                                currentIndex:Theme.bannerSoft
+                                onPicked:index=>desk.uiValue("hall/bannerSoft",index)
+                            }
                         }
                     }
                     Group {

@@ -10,6 +10,8 @@ Popup {
     // "right": beside the button (navigation rail); "above": above it (side
     // panel only window). On a card it opens where there is room and stays inside.
     property string side:"right"
+    // Beside the rail in a window as narrow as the rail itself (cinema mode).
+    popupType:!sheet&&side==="right"&&desk.embedding.active?Popup.Window:Popup.Item
     property Item sheet:null
     property bool hovered:false      // the pointer is over the key
     property string hint
