@@ -115,7 +115,7 @@ public:
     void shell(QWindow *window);
     // Where the main window opens. Known before the window itself exists.
     struct StartPlace {QRect rect;int full,side;bool compact,maximised,first;};
-    StartPlace startPlace(QScreen *fallback=nullptr)const;
+    StartPlace startPlace()const;
     struct OpeningLook openingLook()const;      // opening.h
     Q_INVOKABLE bool hideInTray();
     Q_INVOKABLE void shellOptions(QString op);

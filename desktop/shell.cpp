@@ -222,7 +222,7 @@ void Desktop::uiValue(const QString &key,int value){
     else return;
     emit updated();
 }
-Desktop::StartPlace Desktop::startPlace(QScreen *fallback)const{
+Desktop::StartPlace Desktop::startPlace()const{
     const bool narrow=prefs.value("layout/view-00",0).toInt()==1;
     int full=qBound(790,prefs.value("layout/full",1240).toInt(),8192);
     int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
@@ -237,7 +237,8 @@ Desktop::StartPlace Desktop::startPlace(QScreen *fallback)const{
     }
     const bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
     if(expand)full=1240;
-    auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):fallback;
+    // The opening and the main window both ask here, so they are on the same display.
+    auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):nullptr;
     if(!screen)screen=QGuiApplication::primaryScreen();
     const auto area=screen->availableGeometry();
     QRect rect(QPoint{},QSize(qMin(area.width(),narrow?side:full),
@@ -318,7 +319,7 @@ void Desktop::shell(QWindow *window){
     }
 #endif
     if(qApp->platformName()!="offscreen"&&!qApp->arguments().contains("--demo")){
-        const auto place=startPlace(window->screen());
+        const auto place=startPlace();
         window->setProperty("fullWidth",place.full);window->setProperty("sideWidth",place.side);
         window->setProperty("compact",place.compact);
         window->setGeometry(place.rect);
