@@ -26,16 +26,13 @@ Rectangle {
     signal unfold()
     visible:folded>0;enabled:folded>.5
     opacity:Math.min(1,2.2*folded)*shade
-    radius:18;color:bare?"transparent":Theme.card;border.color:bare?"transparent":Theme.line;clip:true
+    radius:18;color:"transparent";border.color:bare?"transparent":Theme.line;clip:true
     function clock(n){n=Math.max(0,Math.floor(n||0));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(x=>String(x).padStart(2,"0")).join(":")}
     Accessible.role:Accessible.Button;Accessible.name:title.text+"，展开卡片";Accessible.onPressAction:bar.unfold()
     MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:bar.unfold()}
     Item {
         anchors.fill:parent;opacity:2.2*bar.folded<1?0:Math.max(0,2*bar.folded-1)
-        Rectangle {
-            visible:!cover.visible;x:12;y:16;width:32;height:32;radius:10;color:bar.live?Theme.greenSoft:Theme.btn
-            Icon {anchors.centerIn:parent;name:bar.movie?"film":"talk";size:18;tint:bar.live?Theme.green:Theme.dim}
-        }
+        Sign {visible:!cover.visible;x:17;y:21;both:bar.both;film:bar.movie;live:bar.live}
         Cover {id:cover;visible:bar.movie&&bar.live&&(bar.playable||!!bar.film);x:12;y:8;width:32;height:48;poster:bar.movie?bar.art?.poster||"":"";still:bar.movie?bar.art?.banner||"":"";title:bar.film}
         Row {
             id:buttons;anchors.right:parent.right;anchors.rightMargin:8;y:16;spacing:8

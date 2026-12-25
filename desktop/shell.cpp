@@ -200,6 +200,7 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
     else if(key=="ui/ground"||key=="ui/railNames")prefs.setValue(key,qBound(0,value,1));
     else if(key=="ui/groundShow")prefs.setValue(key,qBound(10,value,50));
+    else if(key=="hall/dusk")prefs.setValue(key,qBound(10,value,90));
     else if(key=="ui/scale"){if(value!=100&&value!=110&&value!=125)return;prefs.setValue(key,value);}
     else if(key=="notify/volume")prefs.setValue(key,qBound(0,value,100));
     else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,3));

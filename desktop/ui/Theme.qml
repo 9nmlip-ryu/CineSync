@@ -58,7 +58,7 @@ QtObject {
     readonly property color seat:rgb("seat",0x87909e)
     function mix(a,b,n) {
         let u=Qt.color(a),v=Qt.color(b)
-        return Qt.rgba(u.r+(v.r-u.r)*n,u.g+(v.g-u.g)*n,u.b+(v.b-u.b)*n,1)
+        return Qt.rgba(u.r+(v.r-u.r)*n,u.g+(v.g-u.g)*n,u.b+(v.b-u.b)*n,u.a+(v.a-u.a)*n)
     }
     function luminance(c) {
         c=Qt.color(c)
@@ -142,6 +142,10 @@ QtObject {
     readonly property bool glass:wantsGlass&&!!groundSource?.ready
     property color groundExtreme:bg
     property real calm:0
+    // Lights out while a film plays in the window: a setting of its own, off at first,
+    // and how bright the surroundings stay.
+    readonly property bool dusk:{let rev=revision;return desk.setting("hallDusk")}
+    readonly property real duskLight:{let rev=revision;return (Number(desk.preferenceText("hall/dusk"))||30)/100}
     readonly property real clear:glass?1-calm:0
     function over(c,strength){c=Qt.color(c);return Qt.rgba(c.r,c.g,c.b,1-(1-strength)*clear)}
     // Cards that stand on the ground, and the bars around them.

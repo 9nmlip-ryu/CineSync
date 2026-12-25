@@ -114,7 +114,7 @@ Item {
     }
     Btn {
         x:net.pad;y:net.height-height-(net.simple?24:50);width:119;height:40
-        kind:"primary";symbol:"route";size:16;text:"打开网络代理"
+        kind:"normal";symbol:"route";size:16;text:"打开网络代理"
         onClicked:net.open()
     }
 }

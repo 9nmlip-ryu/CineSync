@@ -190,7 +190,7 @@ Item {
         model:{
             const term=find.text.toLowerCase().replace(/\s/g,"")
             if(!term)return []
-            const aliases={"首页偏好":"卡片 syph kp"+(desk.leanOffered?" 首页样式 卡片样式 动态 简约 syys dt jy":""),"麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 自定义 主题色 zts jmys","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
+            const aliases={"首页偏好":"卡片 syph kp"+(desk.leanOffered?" 首页样式 卡片样式 动态 简约 syys dt jy":""),"麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 自定义 主题色 zts jmys","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","影厅设置":"自动关灯 关灯 周围亮度 zdgd zwld","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
             aliases["观影互动"]="弹幕 互动 表情 把手 快捷键"
             aliases["聊天记录"]="聊天记录 历史 私信 欢迎消息 保留期限 清空 导出 保存 ltjl lsjl sx qk dc"
             aliases["上次成功检查"]="自动检查 更新 检查更新 自动更新 ztjcgx jc gx zdgx"
@@ -989,6 +989,24 @@ Item {
                 Txt {text:desk.diagnosis;visible:!!text;color:Theme.dim;Layout.fillWidth:true;elide:Text.ElideNone;wrapMode:Text.Wrap}
             }
             HallStyle {Layout.fillWidth:true;visible:prefs.page===7}
+            Group {
+                searchPage:7;visible:prefs.page===7;title:"观影"
+                Flag {label:"自动关灯";key:"hallDusk"}
+                Txt {
+                    text:"嵌入的影片播放时，周围和背景一起变暗。";color:Theme.dim;font.pixelSize:Theme.textSmall
+                    Layout.fillWidth:true;Layout.topMargin:-6;wrapMode:Text.Wrap
+                }
+                Line {
+                    label:"周围亮度";enabled:Theme.dusk;opacity:enabled?1:.45
+                    RangeBar {
+                        id:duskLight;objectName:"duskLight";Layout.preferredWidth:210
+                        from:10;to:90;stepSize:5;value:Math.round(Theme.duskLight*100)
+                        Accessible.name:"关灯时周围的亮度"
+                        onMoved:desk.uiValue("hall/dusk",Math.round(value))
+                    }
+                    Txt {text:Math.round(duskLight.value)+"%";color:Theme.dim;font.pixelSize:Theme.textSmall;Layout.preferredWidth:36;horizontalAlignment:Text.AlignRight}
+                }
+            }
             Group {
                 searchPage:7;visible:prefs.page===7;title:"显示与布局"
                 Flag {label:"显示银幕";key:"hallNoScreen";inverted:true}

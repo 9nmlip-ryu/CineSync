@@ -8,7 +8,7 @@ AbstractButton {
     property real seam:0            // 0 two cards, 1 one card
     property bool lie:false         // the cards stand side by side
     property real turn:0            // degrees
-    property color start:Theme.card // colour of the first card where the bridge touches it
+    property color start:Theme.sheet // colour of the first card where the bridge touches it
     property bool united:false
     readonly property bool near:zone.hovered||visualFocus||down
     property real hover:near?1:0
@@ -32,7 +32,7 @@ AbstractButton {
             readonly property real seam:key.seam
             readonly property real turn:key.turn
             readonly property bool lie:key.lie
-            property color card:Theme.card
+            property color card:Theme.sheet
             property color start:key.start
             property color line:Theme.line
             property color first:Theme.logoGreen

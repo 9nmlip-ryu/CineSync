@@ -63,7 +63,7 @@ Item {
     }
     B.Card {
         anchors.fill:parent;anchors.margins:16;anchors.leftMargin:20;anchors.rightMargin:20;anchors.bottomMargin:20
-        color:page.stateInfo.online&&page.cards?B.Theme.bg:B.Theme.card
+        color:B.Theme.sheet
         radius:18;border.color:B.Theme.line
         Item {
             id:backdrop

@@ -412,7 +412,7 @@ Popup {
         RowLayout {
             Layout.fillWidth:true;spacing:6
             Btn {
-                text:panel.syncMode?"同步设置 ↗":"打开语音页 ↗";pixels:13;ink:Theme.dim
+                text:panel.syncMode?"同步设置":"打开语音页";pixels:13;ink:Theme.dim
                 onClicked:{
                     if(panel.syncMode)panel.shell.homeTicket("","mumble",true)
                     else panel.shell.openPage(3)

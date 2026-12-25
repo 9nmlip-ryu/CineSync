@@ -770,13 +770,14 @@ ApplicationWindow {
             }
         }
     }
-    // ---- the ground: frosted glass of the desktop's colours, or soft light. While a film
-    // plays in this window the soft light covers the glass, so that nothing competes with it.
+    // ---- the ground: frosted glass of the desktop's colours, or soft light. With 自动关灯
+    // the soft light covers the glass while a film plays in this window, and everything
+    // around the film gets darker (Dusk.qml).
     readonly property bool filmHere:mode===2&&!settingsShown&&foreground&&!!desk.embedding?.active
-    readonly property bool filmPlays:filmHere&&!!screeningView.item?.time?.playing
+    readonly property bool filmPlays:filmHere&&B.Theme.dusk&&!!screeningView.item?.time?.playing
     property real calm:0
     NumberAnimation {id:calmMove;target:win;property:"calm";easing.type:Easing.InOutQuad}
-    Timer {id:calmWait;interval:900;onTriggered:win.calmTo(0,800)}
+    Timer {id:calmWait;interval:900;onTriggered:win.calmTo(0,600)}
     function calmTo(goal,time){
         calmMove.stop()
         if(motionReduced||!time){calm=goal;return}
@@ -814,6 +815,7 @@ ApplicationWindow {
             onPositionChanged:if(pressed)win.startSystemMove()
         }
         Rectangle {height:1;width:parent.width;y:parent.height-1;color:B.Theme.line}
+        B.Dusk {}
         component HeadKey:B.Btn {
             size:18;implicitWidth:28;implicitHeight:28;rounding:8
             ink:checked?B.Theme.accent:hovered&&enabled?B.Theme.ink:header.dimInk
@@ -898,6 +900,7 @@ ApplicationWindow {
         id:nav;objectName:"navRail";z:5
         shell:win;x:viewTransition.railEdge-width;y:win.headSize;height:parent.height-y
         width:win.viewChanging?78:win.navSize;visible:viewTransition.railEdge>0
+        B.Dusk {}
     }
     B.MessageNote {
         id:railNote;objectName:"railNote";z:12;news:win.news;keys:["voice","room"];motion:!win.motionReduced
@@ -914,6 +917,7 @@ ApplicationWindow {
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
+            B.Dusk {news:homeView.saying}
         }
     }
     Item {id:cardFlight;anchors.fill:parent;z:11}

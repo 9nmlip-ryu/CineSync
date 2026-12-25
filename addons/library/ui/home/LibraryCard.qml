@@ -418,8 +418,8 @@ FocusScope {
     Btn {
         id:libraryEntry
         x:box.inset;y:box.height-height-(box.work?12:19);height:box.work?31:37
-        text:"打开影视库";kind:box.work?"flat":"primary";pixels:13;implicitWidth:box.work?83:108
-        ink:box.work?(hovered?Theme.accent:Theme.dim):Theme.onBrand
+        text:"打开影视库";kind:box.work?"flat":"normal";pixels:13;implicitWidth:box.work?83:108
+        ink:box.work?(hovered?Theme.accent:Theme.dim):Theme.ink
         contentItem:Row {
             leftPadding:box.work?0:11;spacing:3
             Txt {text:libraryEntry.text;font.pixelSize:13;color:libraryEntry.ink;height:libraryEntry.height}

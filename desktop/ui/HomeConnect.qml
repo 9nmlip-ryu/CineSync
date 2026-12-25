@@ -215,7 +215,7 @@ Popup {
                     nickname.text=dialog.shell.nickname;port.text="52520"
                     net.currentIndex=dialog.interfaces.indexOf(desk.preferenceText("layout/roomAddress"))
                 }}
-                Btn {text:"同步设置 ↗";onClicked:{dialog.close();dialog.shell.homeTicket("",dialog.draft,true)}}
+                Btn {text:"同步设置";onClicked:{dialog.close();dialog.shell.homeTicket("",dialog.draft,true)}}
             }
         }
     }

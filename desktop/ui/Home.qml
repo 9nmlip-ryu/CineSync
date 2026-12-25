@@ -45,6 +45,7 @@ Flickable {
     }
     function restoreCardWidths(){cards.restoreWidths()}
     function widths(){return [cards.topSize,cards.first,cards.last]}
+    readonly property bool saying:cards.saying
     readonly property bool holdsSound:cards.holdsSound
     readonly property bool showsRoomChat:cards.showsRoomChat
     function showTalk(key){return cards.showTalk(key)}
@@ -66,7 +67,7 @@ Flickable {
     ScrollBar.vertical:Scroll {}
 
     component Card:Rectangle {
-        radius:18;color:Theme.card;border.color:Theme.line
+        radius:18;color:Theme.sheet;border.color:Theme.line
         Layout.fillWidth:true;Layout.fillHeight:true;Layout.preferredHeight:Math.max(236,implicitHeight)
         Layout.minimumWidth:0
     }

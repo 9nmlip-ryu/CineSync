@@ -18,7 +18,6 @@ Item {
     property real offer: 1             // 0: the page beside has the key, the ticket has no stub
     // Display strings only. Never print the invitation or its credentials.
     property string ticketKind: hasInvite ? "邀请" : "自动选择"
-    property string ticketIcon: hasInvite ? "film" : "network"
     property string ticketName: hasInvite ? "受邀影厅" : "我的影厅"
     property string ticketDetail: ""
     property real baseWidth: width
@@ -505,7 +504,7 @@ Item {
                 property var printed: ({})
                 Binding on printed {
                     when: !foyer.retiring && (foyer.issuing || (!foyer.inside && !foyer.pending))
-                    value: ({ kind: foyer.ticketKind, glyph: foyer.ticketIcon,
+                    value: ({ kind: foyer.ticketKind,
                               name: foyer.ticketName, detail: foyer.ticketDetail })
                     restoreMode: Binding.RestoreNone
                 }
@@ -545,12 +544,11 @@ Item {
                     font.letterSpacing: foyer.pw<105 ? .3 : 1.2
                     font.bold: true; color: Theme.accent
                 }
-                Icon {
+                Logo {
+                    objectName: "homeTicketLogo"
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: Math.round(parent.height*.39-height/2)
-                    size: Math.round(foyer.pw*.26)
-                    name: Theme.bundledGlyph(printFace.printed.glyph) || "film"
-                    tint: Theme.accent
+                    named: false; icon: Math.round(foyer.pw*.3); surface: foyer.ivory
                 }
                 TicketLine {
                     objectName: "homeTicketName"

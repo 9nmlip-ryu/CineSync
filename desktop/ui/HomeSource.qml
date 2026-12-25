@@ -318,7 +318,7 @@ Popup {
             Btn {
                 objectName: "homeSourceLibrary"
                 visible: !!chooser.provider
-                text: chooser.width < 360 ? "影视库 ↗" : "打开影视库 ↗"
+                text: chooser.width < 360 ? "影视库" : "打开影视库"
                 pixels: Theme.textSmall
                 ink: Theme.dim
                 onClicked: { chooser.close(); chooser.openLibrary() }

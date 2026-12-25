@@ -455,6 +455,7 @@ Item {
             // change as a fold animates the controls from zero on return and
             // repeatedly forces the native video window to resize.
             readonly property bool controlsEnabled:!roomPage.saved("hallNoPlayer")
+            B.Dusk {radius:parent.radius}
             function controlHeight(w){
                 return !controlsEnabled?0:roomPage.folded?50:
                     roomPage.embedded&&roomPage.embedState.available&&w<900?187:152
@@ -755,6 +756,7 @@ Item {
                 x:(stage.flip?stage.stripWidth+10:stage.width-stage.stripWidth-10-stage.panelWidth)
                     +(stage.flip?-1:1)*Math.round(24*(1-reveal))
                 width:stage.panelWidth;height:parent.height
+                B.Dusk {part:.55;radius:15}
                 Repeater {
                     model:2
                     delegate:Item {
@@ -819,6 +821,7 @@ Item {
                 id:strip;objectName:"roomStrip"
                 x:stage.flip?0:parent.width-width;width:stage.stripWidth;height:parent.height
                 readonly property bool compact:height<336
+                B.Dusk {radius:parent.radius}
                 readonly property int entryHeight:Math.max(26,Math.min(58,Math.floor((height-40)/(roomPage.canEmbed?5:4))))
                 // 连接 leaves while the form has the main card, like the chat in a room.
                 readonly property var order:["connect","hall","chat","timer"].filter(key=>
