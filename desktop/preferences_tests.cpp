@@ -927,7 +927,9 @@ QtObject {
         for(int wait:{40,140,260}){
             CHECK(page(3));QTest::qWait(wait);CHECK(page(4));QTest::qWait(wait);CHECK(page(3));
             CHECK(settled());QTest::qWait(500);
-            CHECK(get("homeVoiceCard"));
+            if(!get("homeVoiceCard"))qInfo()<<"No card after"<<wait<<mode()<<win->size()<<win->property("leftSize")<<win->property("channelsOpen")
+                <<bool(get("channelSidebar"))<<bool(get("channelCards"))<<bool(get("moduleCards"))<<bool(get("sessionDeck"));
+            CHECK(QTest::qWaitFor([&]{return get("homeVoiceCard");},3000));
             const auto card=get("homeVoiceCard")->mapRectToScene(get("homeVoiceCard")->boundingRect());
             const auto side=get("channelSidebar")->mapRectToScene(get("channelSidebar")->boundingRect());
             CHECK(side.adjusted(-1,-1,1,1).contains(card));

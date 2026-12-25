@@ -191,6 +191,8 @@ ApplicationWindow {
     onNarrowWindowChanged:narrowChoice=-1
     readonly property bool channelsFolded:narrowWindow?narrowChoice!==0:foldedByUser
     readonly property bool homeActive:mode===4&&!compact&&!settingsShown
+    // Without motion nothing flies, so the end of the flight cannot turn the side bar back.
+    onHomeActiveChanged:Qt.callLater(()=>{if(win.homeActive&&!homeView.flying)side.turnTo(0,true)})
     readonly property bool channelsShown:compact||(!homeActive&&!theaterOnly&&!channelsFolded)
     readonly property bool sessionCardsVisible:homeActive||side.cardsVisible
     // One microphone key is enough: 1 while the rail has its own, 0 while a card
