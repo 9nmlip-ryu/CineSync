@@ -4,6 +4,7 @@
 #include "tracker.h"
 #include "diary.h"
 #include "covers.h"
+#include "frames.h"
 #include "downloads.h"
 #include "captions.h"
 
@@ -49,6 +50,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     subs=new Captions(this);
     journal=new Diary(this);
     posterDesk=new Covers(this);
+    frameDesk=new Frames(this);
     downloadDesk=new Downloads(this);
     changeDelay.setSingleShot(true);
     connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
@@ -125,6 +127,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
 QObject *Library::tracking()const{return tracker;}
 QObject *Library::diary()const{return journal;}
 QObject *Library::covers()const{return posterDesk;}
+QObject *Library::frames()const{return frameDesk;}
 QObject *Library::downloads()const{return downloadDesk;}
 void Library::activate(bool offline){
     if(state("skipHistory").toBool())prefs.setValue("skipHistory",true);
@@ -270,8 +273,9 @@ void Library::eventFromHost(QString topic,QVariantMap data){
     }else if(topic=="media.closed"){
         auto path=playingPath;playingPath.clear();opening.clear();recording.clear();
         if(!path.isEmpty())updatePlaybackRows(path);else emit updated();
+        frameDesk->resume();
     }
-    else if(topic=="media.failed"){opening.clear();notify(data["message"].toString());}
+    else if(topic=="media.failed"){opening.clear();frameDesk->resume();notify(data["message"].toString());}
     else if(topic=="media.position"&&!setting("skipHistory")){
         if(recording.isEmpty()||data.value("_playId")!=recording.value("_playId")||
            !samePlayback(data,recording)||!opening.isEmpty()||data.value("_discardHistory").toBool())return;
@@ -332,6 +336,7 @@ bool Library::quiesce(){
 Library::~Library(){
     tracker->cancel();
     cancelSearch();
+    frameDesk->stop();
     preparing.waitForFinished();
     quitting=true;
     stop->store(true);

@@ -1,7 +1,12 @@
 #pragma once
 #include "about.h"
 #include "diary.h"
+#include "frames.h"
 #include <QQmlComponent>
+#include <QQmlExpression>
+#include <QTemporaryDir>
+#include <atomic>
+#include <cmath>
 // Chinese words about a work, the calendar and the poster beside the side list.
 class WordsTransport final:public QNetworkAccessManager {
 public:
@@ -137,11 +142,161 @@ SideList {
     QTest::mouseMove(win,spot(2),20);CHECK(QTest::qWaitFor([&]{return !shown().isEmpty();},1500));
     return 0;
 }
-static int pagesTest(Library &desk,QQuickWindow *win,QQmlEngine *engine){
+static QByteArray flatPicture(QColor color){
+    QImage image(640,360,QImage::Format_RGB32);image.fill(color);
+    QByteArray data;QBuffer out(&data);out.open(QIODevice::WriteOnly);image.save(&out,"JPG",95);return data;
+}
+static double contrastOf(QColor a,QColor b){
+    const auto light=[](QColor c){const auto f=[](double v){return v<=.03928?v/12.92:std::pow((v+.055)/1.055,2.4);};return .2126*f(c.redF())+.7152*f(c.greenF())+.0722*f(c.blueF());};
+    const double x=light(a),y=light(b);return (std::max(x,y)+.05)/(std::min(x,y)+.05);
+}
+// Both detail pages: nothing overlaps, everything can be read over any picture, the way
+// back stays, bare places leave, and the episodes come in one line or all at once.
+static int workPagesTest(Library &desk,QQuickWindow *win,QQuickItem *library,const QString &root){
+    QTemporaryDir pictures;CHECK(pictures.isValid());
+    const auto film=[&](const QString &name){QDir().mkpath(QFileInfo(root+"/"+name).path());QFile f(root+"/"+name);if(f.open(QIODevice::WriteOnly))f.write(QByteArray(4000+int(qHash(name)%9000),'x'));};
+    for(int n=1;n<=40;++n)film(QString("北境列车/Season 1/北境列车 S01E%1 1080p.mkv").arg(n,2,10,QChar('0')));
+    film("一个特别特别长的名字 关于旅人在雾中寻找灯塔的故事 剧场版 导演剪辑加长收藏版 (2021)/一个特别特别长的名字 关于旅人在雾中寻找灯塔的故事 剧场版 导演剪辑加长收藏版 (2021) 1080p.mkv");
+    desk.action("scan");
+    CHECK(QTest::qWaitFor([&]{return desk.property("movies").toList().size()>=41;},15000));
+    desk.eventFromHost("media.opened",{{"path","somewhere else.mkv"}});      // no pictures out of films yet
+    const auto evaluate=[&](const QString &code){QQmlExpression e(qmlContext(library),library,code);const auto v=e.evaluate();if(e.hasError())qWarning()<<e.error();return v;};
+    const auto part=[&](const char *name){return itemNamed(win->contentItem(),name);};
+    const auto box=[&](QQuickItem *item){return item->mapRectToScene(QRectF(0,0,item->width(),item->height()));};
+    const auto open=[&](const QString &word){
+        evaluate("switchPage(1)");
+        CHECK(evaluate(QString("(function(){const w=works.find(x=>x.caption.indexOf('%1')>=0);if(w)activate(w);return !!w})()").arg(word)).toBool());
+        CHECK(QTest::qWaitFor([&]{return part("detailTitle")!=nullptr;},2000));
+        return 0;
+    };
+    const auto closed=[&]{return !evaluate("!!work").toBool();};
+    win->resize(1150,750);QTest::qWait(60);
+    QStringList keys;for(const auto &row:desk.property("movies").toList())if(!keys.contains(row.toMap()["groupId"].toString()))keys<<row.toMap()["groupId"].toString();
+    // ---- a long name, two rows of labels, big and small
+    for(const QSize size:{QSize(1150,750),QSize(700,450)}){
+        win->resize(size);if(const int n=open("一个特别"))return n;
+        auto tags=part("detailTags");CHECK(tags);
+        tags->setProperty("tags",QStringList{"2021","日本","剧场版","114 分钟","动画","奇幻","冒险","动作","喜剧","导演剪辑加长收藏版","8.1 分"});
+        QTest::qWait(120);
+        const auto title=box(part("detailTitle")),back=box(part("detailBack")),labels=box(tags),poster=box(part("detailPoster"));
+        CHECK(title.right()<=back.left());
+        CHECK(labels.top()>=title.bottom()&&labels.top()>=back.bottom());
+        CHECK(labels.left()>=poster.right());
+        CHECK(labels.top()>poster.top()&&poster.top()>=title.bottom());
+        // On a label the page stays, beside everything it leaves.
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPointF(labels.left()+12,labels.top()+8).toPoint());CHECK(!closed());
+        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPointF(back.center().x(),(back.bottom()+labels.top())/2).toPoint());
+        CHECK(QTest::qWaitFor(closed,1000));QTest::qWait(420);
+    }
+    // ---- text over a white and over a black picture
+    win->resize(1150,750);
+    for(const QColor color:{QColor(Qt::white),QColor(Qt::black)}){
+        const QString file=pictures.filePath(color.name().mid(1)+".jpg");{QFile out(file);CHECK(out.open(QIODevice::WriteOnly));out.write(flatPicture(color));}
+        QVariantMap art;for(const auto &key:keys)art[key]=QVariantMap{{"banner",QUrl::fromLocalFile(file).toString()}};
+        library->setProperty("artwork",art);
+        if(const int n=open("北境列车"))return n;
+        auto banner=part("detailBanner");CHECK(banner);
+        CHECK(QTest::qWaitFor([&]{return banner->property("ready").toBool()&&banner->opacity()>.999;},4000));
+        QTest::qWait(80);
+        const auto shot=win->grabWindow();const double by=shot.devicePixelRatio();
+        const auto page=part("detailPoster");const auto poster=box(page);
+        const auto soft=[&]{QQmlExpression e(qmlContext(page),page,"detail.soft");return e.evaluate().value<QColor>();}();CHECK(soft.isValid());
+        const auto labels=box(part("detailTags"));
+        for(double x=poster.right()+4;x<poster.right()+640;x+=40)for(double y:{poster.top()+6,poster.center().y(),labels.top()-6,poster.bottom()-3,poster.bottom()+8}){
+            const auto ground=shot.pixelColor(int(x*by),int(y*by));
+            if(contrastOf(soft,ground)<4.5){qWarning()<<"too little contrast"<<color<<ground<<soft<<x<<y<<contrastOf(soft,ground);CHECK(false);}
+        }
+        evaluate("leaveWork()");QTest::qWait(420);
+    }
+    // ---- episodes
+    if(const int n=open("北境列车"))return n;
+    auto line=part("episodeLine"),turn=part("unfoldEpisodes"),scroll=part("detailScroll");CHECK(line&&turn&&scroll);
+    CHECK(QTest::qWaitFor([&]{return line->property("contentWidth").toDouble()>line->width()&&turn->isVisible();},2000));QTest::qWait(420);
+    const double before=scroll->property("contentY").toDouble();
+    const auto wheel=[&](QPointF at,int angle){
+        QWheelEvent turnEvent(at,win->mapToGlobal(at),QPoint(),QPoint(0,angle),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QCoreApplication::sendEvent(win,&turnEvent);
+    };
+    const auto middle=box(line).center();
+    const double from=line->property("contentX").toDouble();
+    wheel(middle,-120);CHECK(QTest::qWaitFor([&]{return line->property("contentX").toDouble()>from+100;},1500));
+    CHECK(scroll->property("contentY").toDouble()==before);
+    for(int n=0;n<60;++n){wheel(middle,-120);QTest::qWait(4);}
+    CHECK(QTest::qWaitFor([&]{return line->property("atXEnd").toBool();},2000));
+    CHECK(scroll->property("contentY").toDouble()==before);
+    CHECK(QMetaObject::invokeMethod(turn,"click"));
+    auto all=part("allEpisodes");CHECK(all);
+    CHECK(QTest::qWaitFor([&]{return scroll->property("contentHeight").toDouble()>all->height();},1500));
+    const auto cards=[&]{QMap<int,QQuickItem*> out;for(auto *child:all->childItems())if(child->isVisible()&&child->objectName().startsWith("episode"))out[child->property("index").toInt()]=child;return out;};
+    CHECK(cards().contains(0)&&cards().size()<40);
+    QTest::qWait(300);
+    scroll->setProperty("contentY",scroll->property("contentHeight").toDouble()-scroll->height());QTest::qWait(60);
+    CHECK(cards().contains(39)&&!cards().contains(0));
+    for(auto *card:cards())CHECK(!card->property("entry").toMap()["files"].toList().isEmpty()||card->property("entry").isValid());
+    // The way back stands where it stood and works, and so does a bare place.
+    CHECK(box(part("detailBack")).top()<80);
+    auto last=cards().value(39);const auto spot=box(last);
+    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPointF(spot.center().x(),spot.top()+20).toPoint());QTest::qWait(60);
+    CHECK(!closed());CHECK(evaluate("picked.episode.num").toInt()==40);
+    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,box(part("detailPoster")).isEmpty()?QPoint(60,600):QPoint(60,640));
+    CHECK(QTest::qWaitFor(closed,1000));QTest::qWait(420);
+    // ---- every episode gets a picture out of its own film: only what is on the screen, one
+    // film at a time, none while a film plays, and each film once
+    auto frames=qobject_cast<Frames*>(desk.frames());CHECK(frames);
+    static std::atomic_int running=0,most=0,taken=0;
+    frames->take=[](const QString &path){
+        most=std::max(most.load(),++running);QThread::msleep(15);--running;++taken;
+        if(path.contains("E03"))return QImage();
+        QImage image(960,540,QImage::Format_RGB32);image.fill(QColor(200,60,40));return image;
+    };
+    if(const int n=open("北境列车"))return n;
+    CHECK(QTest::qWaitFor([&]{return part("episodeLine")->property("contentWidth").toDouble()>2000;},2000));QTest::qWait(420);
+    const auto front=[&]{auto line=part("episodeLine");line->setProperty("contentX",line->property("originX"));return QTest::qWaitFor([&]{return part("episode0")!=nullptr;},1000);};
+    CHECK(front());QTest::qWait(500);CHECK(taken==0);
+    desk.eventFromHost("media.closed",{});
+    const auto sight=[&]{int n=0;for(auto *card:part("episodeLine")->property("contentItem").value<QQuickItem*>()->childItems())n+=card->property("sighted").toBool();return n;};
+    CHECK(QTest::qWaitFor([&]{return !part("episode0")->property("frame").toString().isEmpty()&&!part("episode3")->property("frame").toString().isEmpty();},6000));
+    QTest::qWait(500);
+    CHECK(sight()>=3&&sight()<8&&taken==sight()&&most==1);
+    CHECK(part("episode2")->property("frame").toString().isEmpty());
+    const QFileInfo kept(QUrl(part("episode0")->property("frame").toString()).toLocalFile());
+    CHECK(kept.size()>200&&kept.size()<120*1024&&QImage(kept.filePath()).width()==Frames::side);
+    evaluate("leaveWork()");QTest::qWait(420);
+    if(const int n=open("北境列车"))return n;
+    QTest::qWait(420);CHECK(front());
+    CHECK(QTest::qWaitFor([&]{return !part("episode0")->property("frame").toString().isEmpty();},1000));
+    // Those at the end of the line, where it opens, were never asked for before.
+    const int once=taken;QTest::qWait(500);CHECK(taken==once);
+    evaluate("leaveWork()");QTest::qWait(420);
+    // ---- the page of a search result has the same frame
+    evaluate("switchPage(0)");QTest::qWait(120);
+    QVariantList rows;
+    for(int n=1;n<=24;++n)rows<<QVariantMap{{"title",QString("[Sub] 北境列车 S01E%1 [1080p][简体]").arg(n,2,10,QChar('0'))},{"index",n-1},{"category","动画"},{"provider","Nyaa"},{"seeds",43},{"size","631 MiB"},{"available",true},{"identity",QString::number(n)}};
+    emit desk.resultsReady(rows,"Nyaa 24",false);QTest::qWait(200);
+    QQuickItem *search=nullptr;
+    for(auto *item:win->findChildren<QQuickItem*>())if(item->property("workCount").isValid()&&item->property("submittedQuery").isValid())search=item;
+    CHECK(search);
+    const auto result=[&]{QQmlExpression e(qmlContext(search),search,"library.openResult(works[0],null)");e.evaluate();QTest::qWait(350);return !e.hasError()&&part("resultBack");};
+    const auto gone=[&]{return !evaluate("results_").toBool();};
+    for(int way=0;way<3;++way){
+        CHECK(result());auto view=part("resultScroll");CHECK(view);
+        CHECK(box(part("resultTitle")).right()<=box(part("resultBack")).left());
+        CHECK(view->property("contentHeight").toDouble()>view->height()+200);
+        view->setProperty("contentY",view->property("contentHeight").toDouble()-view->height());QTest::qWait(60);
+        const auto back=box(part("resultBack"));CHECK(back.top()>=0&&back.bottom()<120);
+        if(way==0)QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,back.center().toPoint());
+        else if(way==1)QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPoint(60,680));
+        else QTest::keyClick(win,Qt::Key_Escape);
+        CHECK(QTest::qWaitFor(gone,1000));QTest::qWait(420);
+    }
+    return 0;
+}
+static int pagesTest(Library &desk,QQuickWindow *win,QQuickItem *library,QQmlEngine *engine,const QString &root){
     if(const int n=chineseWordsTest())return n;
     if(const int n=creditTest(engine))return n;
     if(const int n=calendarStepsTest(desk,win,engine))return n;
     if(const int n=sideListTest(win,engine))return n;
-    qInfo()<<"Chinese words, calendar in two steps, twelve months and the poster beside the list passed";
+    if(const int n=workPagesTest(desk,win,library,root))return n;
+    qInfo()<<"Chinese words, calendar in two steps, twelve months, the poster beside the list and both detail pages passed";
     return 0;
 }

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic as Controls
-import CineSync.Frames 1.0
 import "qrc:/ui" as B
 import "Series.js" as Series
 
@@ -34,38 +33,15 @@ Item {
     readonly property bool strip:!!work&&(work.series||work.extraCount>0||page.webParts.length>1)
     signal leave()
     function reveal(){episodes.centre()}
-    RoundPicture {
-        objectName:"detailBanner"
-        anchors.fill:parent;radius:B.Theme.cornerCard||0;melt:true;keep:.4
-        source:detail.work?detail.page.currentArt(detail.work).banner:""
-        opacity:ready?1:0
-        Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:420;easing.type:Easing.OutQuad}}
-        Rectangle {
-            anchors.fill:parent;radius:parent.radius
-            gradient:Gradient {
-                GradientStop {position:0;color:B.Theme.day?"#c0ffffff":"#990c1016"}GradientStop {position:.26;color:B.Theme.day?"#55ffffff":"#260c1016"}
-                GradientStop {position:.5;color:B.Theme.day?"#c8ffffff":"#850c1016"}GradientStop {position:.82;color:B.Theme.day?"#f5ffffff":"#f20c1016"}
-            }
-        }
-        Rectangle {
-            anchors.fill:parent;radius:parent.radius
-            gradient:Gradient {orientation:Gradient.Horizontal;GradientStop {position:0;color:B.Theme.day?"#e0ffffff":"#c40c1016"}GradientStop {position:.6;color:B.Theme.day?"#00ffffff":"#000c1016"}}
-        }
-    }
-    MouseArea {
-        id:bare;anchors.fill:parent;hoverEnabled:true;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
-        onClicked:m=>{if(m.button===Qt.RightButton)detail.page.request("art",detail.page.chosen,detail.page.selectedId);else detail.leave()}
-    }
-    Flickable {
-        id:scroll;objectName:"detailScroll";anchors.fill:parent;contentHeight:column.height+2*detail.pad;boundsBehavior:Flickable.StopAtBounds;clip:contentHeight>height;interactive:contentHeight>height
-        pressDelay:0
+    WorkFrame {
+        id:frame;tag:"detail";anchors.fill:parent
+        banner:detail.work?detail.page.currentArt(detail.work).banner:"";title:detail.work?.caption||"";backTo:detail.fromPage
+        low:detail.low;pad:detail.pad;titleH:detail.titleH;gap:detail.gap;reach:detail.pad+detail.posterW+24+620
+        tall:frame.upper+column.height+detail.pad
+        onLeave:detail.leave()
+        onPictured:detail.page.request("art",detail.page.chosen,detail.page.selectedId)
         Column {
-            id:column;x:detail.pad;y:detail.pad;width:detail.width-2*detail.pad;spacing:detail.gap
-            property real enter:1
-            B.Marquee {
-                objectName:"detailTitle";width:Math.min(implicitWidth,parent.width-(back.width+12));height:detail.titleH
-                text:detail.work?.caption||"";font.pixelSize:detail.low?27:34;font.bold:true;font.letterSpacing:.5
-            }
+            id:column;x:detail.pad;y:frame.upper;width:detail.width-2*detail.pad;spacing:detail.gap
             Row {
                 spacing:24;width:parent.width
                 Picture {
@@ -77,13 +53,13 @@ Item {
                     width:Math.min(620,parent.width-detail.posterW-24);height:detail.posterH
                     Column {
                         id:words;anchors.bottom:parent.bottom;width:parent.width;spacing:12
-                        Tags {id:tags;objectName:"detailTags";width:parent.width;tags:detail.work?detail.shelf.tagsOf(detail.work,detail.said):[];rows:detail.posterH<200?1:3
-                            MouseArea {parent:tags.parent;x:tags.x;y:tags.y;width:tags.width;height:tags.height}}
+                        Tags {id:tags;objectName:"detailTags";solid:true;width:parent.width;tags:detail.work?detail.shelf.tagsOf(detail.work,detail.said):[];rows:detail.posterH<200?1:3}
                         Flickable {
                             id:text;width:parent.width;clip:true;boundsBehavior:Flickable.StopAtBounds;contentHeight:about.implicitHeight
                             height:Math.min(contentHeight,Math.max(52,Math.floor((detail.posterH-tags.height-(by.visible?by.height+12:0)-12)/26)*26))
                             // The wheel moves the page only. A long text is dragged.
                             interactive:contentHeight>height
+                            MouseArea {width:about.width;height:about.height;visible:!!about.text}
                             B.Txt {
                                 id:about;objectName:"detailAbout";width:parent.width;text:detail.said.text||"";wrapMode:Text.Wrap;font.pixelSize:15;lineHeight:26;lineHeightMode:Text.FixedHeight;verticalAlignment:Text.AlignTop;elide:Text.ElideNone
                                 visible:!!text
@@ -191,9 +167,15 @@ Item {
                     id:rightBox;x:detail.leftW+24;width:parent.width-x;visible:detail.strip
                     Row {
                         height:28;spacing:12
-                        B.Txt {text:detail.page.webParts.length?"分集":"选集";height:28;font.pixelSize:13;color:detail.soft}
+                        // All of them at once, where they do not fit into one line.
+                        B.Btn {
+                            objectName:"unfoldEpisodes";visible:episodes.overlong||episodes.unfolded;height:28;pixels:13;kind:"normal";checked:episodes.unfolded
+                            text:(detail.page.webParts.length?"分集 ":"选集 ")+episodes.entries.length;symbol:episodes.unfolded?"up":"down";size:13
+                            tip:episodes.unfolded?"收成一行":"展开全部";onClicked:episodes.turn()
+                        }
+                        B.Txt {visible:!episodes.overlong&&!episodes.unfolded;text:detail.page.webParts.length?"分集":"选集";height:28;font.pixelSize:13;color:detail.soft}
                         LineView {
-                            id:seasons;objectName:"seasonLine";visible:(detail.work?.seasons.length||0)>1;height:28;width:Math.min(line.width,rightBox.width-60)
+                            id:seasons;objectName:"seasonLine";visible:(detail.work?.seasons.length||0)>1;height:28;width:Math.min(line.width,rightBox.width-110)
                             content:Row {
                                 id:line;spacing:4
                                 Repeater {
@@ -209,7 +191,7 @@ Item {
                         }
                     }
                     Item {width:1;height:6}
-                    EpisodeLine {id:episodes;objectName:"episodeLine";width:parent.width;page:detail.page;low:detail.low}
+                    Episodes {id:episodes;objectName:"episodes";width:parent.width;page:detail.page;low:detail.low;view:frame.view}
                 }
             }
         }
@@ -217,14 +199,5 @@ Item {
     component Key:B.Btn {
         width:Math.floor(keys.width/keys.shown);height:keys.height;rounding:0;pixels:13;size:15;iconColor:detail.soft
         Rectangle {width:1;height:parent.height;color:B.Theme.edge;visible:parent.x>0}
-    }
-    Rectangle {
-        id:back;objectName:"detailBack"
-        anchors {right:parent.right;top:parent.top;margins:detail.pad}
-        width:backWord.implicitWidth+38;height:34;radius:10;color:"#b80c1016";border.color:"#2bffffff"
-        opacity:bare.containsMouse?1:0
-        Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:B.Theme.motion}}
-        B.Icon {x:9;anchors.verticalCenter:parent.verticalCenter;name:"left";size:15;tint:"white"}
-        B.Txt {id:backWord;x:28;height:parent.height;text:"返回"+detail.fromPage;color:"white";font.pixelSize:13}
     }
 }

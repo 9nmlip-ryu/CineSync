@@ -46,6 +46,7 @@ class Tracker;
 class Captions;
 class Diary;
 class Covers;
+class Frames;
 class Downloads;
 namespace platform {inline constexpr auto worker="/CineSyncTransfer.exe";}
 QVariantMap oneMovie(const QString &path);
@@ -57,13 +58,16 @@ class Library final : public QObject {
     friend class Diary;
     friend class Season;
     friend class Covers;
+    friend class Frames;
     friend class Downloads;
     Diary *journal;
     Covers *posterDesk;
+    Frames *frameDesk;
     Downloads *downloadDesk;
     Q_OBJECT
     Q_PROPERTY(QObject *tracking READ tracking CONSTANT)
     Q_PROPERTY(QObject *covers READ covers CONSTANT)
+    Q_PROPERTY(QObject *frames READ frames CONSTANT)
     Q_PROPERTY(QObject *downloads READ downloads CONSTANT)
     Q_PROPERTY(QObject *captions READ captionService CONSTANT)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
@@ -102,6 +106,7 @@ public:
     QObject *diary()const;
     void chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString text,bool complete,QString article)> done);
     QObject *covers()const;
+    QObject *frames()const;
     QObject *downloads()const;
     QVariantMap railActivity() const;
     Q_INVOKABLE void popupMenu();
