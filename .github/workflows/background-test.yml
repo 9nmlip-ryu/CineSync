@@ -48,6 +48,10 @@ jobs:
         run: |
           $dev = (Resolve-Path ../Dev).Path
           Set-ItemProperty HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize EnableTransparency 1 -Type DWord
+          # This machine has no graphics card, so Windows switches acrylic off. Force it on for the check.
+          New-Item HKLM:\SOFTWARE\Microsoft\Windows\Dwm -Force -ErrorAction SilentlyContinue | Out-Null
+          Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\Dwm ForceEffectMode 2 -Type DWord
+          Stop-Process -Name dwm -Force; Start-Sleep 6
           Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::PrimaryScreen.Bounds | Out-String
           Get-Process dwm | Out-String
           $p = Start-Process "$dev/MnC-background-test/BackgroundTest.exe" -ArgumentList '--check',"$dev/check" -PassThru
