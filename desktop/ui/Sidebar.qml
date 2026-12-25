@@ -21,7 +21,26 @@ Rectangle {
     function slideX(leaving){return leaving?-way*12*Math.min(1,age/95):way*18*(1-comeShare)}
     // Two pages of cards: voice and film, then the modules of the home page. The wheel
     // turns them, or the two dots that come up in the left margin.
-    readonly property int modules:useCards?(shell.homeEntries||[]).filter(e=>e.card&&shell.homeShows(e.key)).length:0
+    // The library brings a list of its own. It fills this page beside the page of the
+    // library. Beside the other ones the modules take turns: one is open, the rest are rows.
+    function hasList(e){return e?.page===0&&!!e.provider?.sideList}
+    readonly property var entries:useCards?(shell.homeEntries||[]).filter(e=>hasList(e)||e.card&&shell.homeShows(e.key)):[]
+    readonly property int modules:entries.length
+    readonly property var library:entries.find(hasList)||null
+    readonly property bool filled:!!library&&!!shell.besideLibrary
+    property string opened:desk.preferenceText("layout/sideOpen")||"addon:library"
+    function unfold(key){opened=key;desk.navigation("sideOpen",key)}
+    function foldAway(key){unfold(entries.find(e=>e.key!==key)?.key||"-")}
+    readonly property bool listSeen:!!library&&cardsVisible&&leaf===1
+    function placeOf(key){
+        const n=modules,i=entries.findIndex(e=>e.key===key),H=second.height,equal=cellSlot.one
+        if(i<0)return {y:0,h:equal,shut:false,gone:true}
+        if(!library)return {y:i*(equal+14),h:equal,shut:false,gone:false}
+        if(filled)return key===library.key?{y:0,h:H,shut:false,gone:false}:{y:H+14,h:64,shut:true,gone:true}
+        const at=entries.findIndex(e=>e.key===opened),large=Math.max(320,H-(n-1)*78)
+        return {y:i*78+(at>=0&&i>at?large-64:0),h:i===at?large:64,shut:i!==at,gone:false}
+    }
+    readonly property real spread:!library?modules*(cellSlot.one+14)-14:filled?second.height:entries.reduce((s,e)=>{const p=placeOf(e.key);return Math.max(s,p.y+p.h)},0)
     readonly property bool paged:modules>0
     readonly property real leafHeight:height-(foot.tools?foot.height:0)
     property int leaf:0
@@ -83,7 +102,10 @@ Rectangle {
                 readonly property real turn:rail.turn
                 readonly property real leafHeight:rail.leafHeight
                 readonly property Item modules:rail.paged?cellSlot:null
-                readonly property real cellHeight:cellSlot.one
+                function placeOf(key){return rail.placeOf(key)}
+                function unfold(key){rail.unfold(key)}
+                function foldAway(key){rail.foldAway(key)}
+                readonly property bool listed:!!rail.library
                 function turnTo(n){rail.turnTo(n,true)}
             }
         }
@@ -91,11 +113,36 @@ Rectangle {
             id:second;objectName:"moduleCards"
             x:stack.x;y:leaves.edge+(1-rail.turn)*rail.leafHeight;width:stack.width;height:stack.height
             visible:rail.paged&&rail.turn>0;enabled:rail.leaf===1;boundsBehavior:Flickable.StopAtBounds
-            contentHeight:Math.max(height,rail.modules*(cellSlot.one+14)-14);clip:contentHeight>height
+            contentHeight:Math.max(height,rail.spread);clip:contentHeight>height
             ScrollBar.vertical:Scroll {}
             Item {
                 id:cellSlot;width:second.width;height:second.contentHeight
                 readonly property real one:Math.max(210,(second.height-14*(Math.max(2,rail.modules)-1))/Math.max(2,rail.modules))
+                Rectangle {
+                    id:shelfCard;objectName:"libraryCard"
+                    readonly property var spot:rail.library?rail.placeOf(rail.library.key):({y:0,h:64,shut:true})
+                    visible:!!rail.library;width:parent.width;y:spot.y;height:spot.h
+                    color:Theme.sheet;radius:18;border.color:Theme.line;clip:true
+                    // The card of the home page hands over to the list on the last part of its way.
+                    opacity:Math.max(0,Math.min(1,((rail.shell.homeShare??1)-.6)/.35))
+                    Behavior on y {enabled:!Theme.still&&second.visible;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
+                    Behavior on height {enabled:!Theme.still&&second.visible;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
+                    Loader {
+                        id:shelfList;anchors.fill:parent
+                        source:rail.library?.provider.sideList||""
+                        Binding {target:shelfList.item;property:"provider";value:rail.library?.provider??null}
+                        Binding {target:shelfList.item;property:"folded";value:shelfCard.spot.shut}
+                        Binding {target:shelfList.item;property:"onPage";value:rail.filled}
+                        Binding {target:shelfList.item;property:"quiet";value:!!rail.shell.compact||rail.shell.mode===2&&!rail.shell.settingsShown}
+                        Binding {target:shelfList.item;property:"awake";value:rail.cardsVisible&&rail.leaf===1}
+                        Connections {
+                            target:shelfList.item;ignoreUnknownSignals:true
+                            function onOpen(id){rail.shell.openWork(id)}
+                            function onSection(){rail.shell.openPage(1);rail.shell.shutOver()}
+                            function onFold(on){if(on)rail.foldAway(rail.library.key);else rail.unfold(rail.library.key)}
+                        }
+                    }
+                }
             }
         }
         Column {

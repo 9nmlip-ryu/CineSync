@@ -58,6 +58,8 @@ Item {
     onVisibleChanged:if(visible&&work)artDelay.restart()
     onWorkChanged:if(visible&&work)artDelay.restart()
     onFilteredChanged:if(visible)artDelay.restart()
+    // From the page of a work: the words it is known by, and one episode of it.
+    function look(title,season,episode){term.text=title+(episode?" "+(season>1?"S"+String(season).padStart(2,"0")+"E":"")+String(episode).padStart(2,"0"):"");submit()}
     function focusTerm(){term.forceActiveFocus()}
     function saveSearch(){
         return {text:term.text,submitted:submittedQuery,id:selected,season:season,quality:quality,

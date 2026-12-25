@@ -346,6 +346,7 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
             const auto source=(bgm?"bangumi:":"tmdb:")+QString::number(result["id"].toInt());
             const auto imdb="imdb:"+result["external_ids"].toObject()["imdb_id"].toString();
             QStringList ids{source};if(!bgm&&Titles::validId(imdb))ids<<imdb;
+            sourceIds[key]=source;
             rememberTitle({{"providerId",source},{"providerIds",ids},
                            {"names",QStringList{a,b}},{"original",b},{"series",kind=="tv"},{"year",year}});
         }

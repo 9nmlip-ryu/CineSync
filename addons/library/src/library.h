@@ -77,6 +77,10 @@ class Library final : public QObject {
     Q_PROPERTY(bool scanOnStartup READ scanOnStartup NOTIFY policyChanged)
     Q_PROPERTY(bool posters READ posters NOTIFY updated)
     Q_PROPERTY(QVariantMap artwork READ artwork NOTIFY artChanged)
+    Q_PROPERTY(QVariantMap watchStates READ watchStates NOTIFY statesChanged)
+    // One view model for the page and the list in the side bar. Whoever is shown first makes it.
+    Q_PROPERTY(QObject *shelf MEMBER sharedShelf NOTIFY shelfChanged)
+    Q_PROPERTY(QUrl sideList READ sideList CONSTANT)
     Q_PROPERTY(QVariantList searchSites READ searchSites NOTIFY searchSitesChanged)
 public:
 
@@ -104,6 +108,8 @@ public:
     Q_PROPERTY(QString version READ version CONSTANT)
     QUrl page()const{return QUrl("qrc:/Panel.qml");}
     QUrl homeCard()const{return QUrl("qrc:/addons/library/home/LibraryCard.qml");}
+    // The part of the module that stands in the side bar of the shell.
+    QUrl sideList()const{return QUrl("qrc:/SideList.qml");}
     QUrl settingsPage()const{return QUrl("qrc:/LibrarySettings.qml");}
     QString label()const{return QStringLiteral("影视库");}
     QString version()const{return QStringLiteral(LIBRARY_VERSION);}
@@ -125,6 +131,12 @@ public:
     QVariantList searchSites()const;
     Q_INVOKABLE void editSearchSites();
     QVariantMap artwork()const{return pictures;}
+    Q_INVOKABLE QVariantMap aboutOf(const QString &key)const;
+    Q_INVOKABLE void needAbout(const QString &key,bool force=false);
+    QVariantMap watchStates()const;
+    Q_INVOKABLE void setWatchState(const QString &key,const QString &state);
+    Q_INVOKABLE void markWork(const QString &key,bool seen);
+    Q_INVOKABLE void hideWork(const QString &key);
     Q_INVOKABLE bool installed(const QString &key) const {return active.contains(key);}
     Q_INVOKABLE QUrl modulePage(const QString &key)const;
     Q_INVOKABLE QByteArray sanitizeShare(QString path){
@@ -154,6 +166,9 @@ signals:
     void undoChanged();
     void toast(QString text,bool joined);
     void artChanged();
+    void aboutChanged(QString key);
+    void statesChanged();
+    void shelfChanged();
     void titlesChanged();
     void searchSitesChanged();
     void resultsReady(QVariantList rows,QString message,bool waiting);
@@ -183,6 +198,15 @@ private:
     void linkAction(int id,QString op);
     QJsonObject bookmark(QJsonObject request);
     QVariantMap pictures;
+    QObject *sharedShelf=nullptr;
+    // Descriptions by work, read once, and the catalogue numbers of search results.
+    mutable QHash<QString,QVariantMap> abouts;
+    QHash<QString,QString> sourceIds;
+    QSet<QString> askingAbout;
+    QString aboutFile(const QString &key)const;
+    QStringList knownIds(const QString &key)const;
+    mutable QVariantMap states;
+    mutable bool statesReady=false;
     QVariantMap titleRecords;
     int revision=0;
     QTimer titleRefresh;

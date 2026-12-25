@@ -42,12 +42,17 @@ public:
     Q_INVOKABLE QVariantMap progress()const;
     // Empty result means success. The plan snapshot is checked again before writing.
     Q_INVOKABLE QString editPlan(QVariantMap original,QVariantMap fields,bool restore);
+    // 追番更新 above the wall: what came out this week and is not seen yet, newest first.
+    // how: play (there), load (coming), wait (later today), find (nowhere yet).
+    Q_INVOKABLE QVariantMap news()const;
     // 继续观看 on the host's home page: one card per work, newest first.
     Q_INVOKABLE QVariantList recent(int count)const;
     // force=false skips works fetched in the last few hours.
     Q_INVOKABLE void refresh(bool force=true);
     Q_INVOKABLE void rematch(QString key);
     Q_INVOKABLE void hide(QString key);
+    // The catalogue number found for a work by its name, "" when none was.
+    QString catalogueOf(const QString &group)const;
     // Parsers, public for tests. Each returns [{n, date:"yyyy-MM-dd", at:secs or 0}].
     static QVariantList episodes(const QString &provider,const QByteArray &json,int season);
     // Picks the single search hit whose name equals one of the names, or returns "".

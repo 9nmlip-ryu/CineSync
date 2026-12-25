@@ -190,6 +190,40 @@ ApplicationWindow {
     property int narrowChoice:-1
     onNarrowWindowChanged:narrowChoice=-1
     readonly property bool channelsFolded:narrowWindow?narrowChoice!==0:foldedByUser
+    // In a narrow window the side bar lies over the page and does not push it. Beside the
+    // film it still pushes, because nothing can lie over the picture of the player.
+    readonly property bool sideFloats:narrowWindow&&!homeActive&&!compact&&!theaterOnly&&(mode!==2||settingsShown)
+    readonly property bool sideOver:sideFloats&&channelsShown
+    function shutOver(){if(sideOver)toggleChannels()}
+    // The page of the library has its list in the side bar. What was there before comes back.
+    readonly property bool besideLibrary:hasLibrary&&mode===0&&!settingsShown&&!compact&&!!desk.workspace?.sideList
+    property var sideBefore:null
+    onBesideLibraryChanged:{
+        if(besideLibrary){
+            sideBefore={leaf:shownMode===4?0:side.leaf,directory:side.directory,folded:foldedByUser}
+            side.directory=false;foldedByUser=false
+            side.turnTo(1,shownMode===4)
+        }else if(sideBefore){
+            if(sideBefore.folded)foldedByUser=true
+            side.directory=sideBefore.directory
+            if(!homeActive)side.turnTo(sideBefore.leaf)
+            sideBefore=null
+        }
+    }
+    // A work picked in the list, or "" for the wall.
+    function openWork(id){
+        openPage(0)
+        if(typeof lib.item?.openWork==="function")lib.item.openWork(id)
+        shutOver()
+    }
+    // The downloads can be seen already: in the side bar or on the page.
+    readonly property bool loadsSeen:!homeActive&&side.listSeen||besideLibrary&&!!lib.item?.showsLoads
+    // The sign of the library, pressed while its page is open.
+    function libraryAgain(){
+        if(lib.item?.work){lib.item.leaveWork();return}
+        if(narrowWindow||channelsFolded)toggleChannels()
+        side.directory=false;side.turnTo(1)
+    }
     readonly property bool homeActive:mode===4&&!compact&&!settingsShown
     // Without motion nothing flies, so the end of the flight cannot turn the side bar back.
     onHomeActiveChanged:Qt.callLater(()=>{if(win.homeActive&&!homeView.flying)side.turnTo(0,true)})
@@ -333,6 +367,7 @@ ApplicationWindow {
     property bool channelCommand:false
     function toggleChannels(){
         if(homeActive)return
+        if(besideLibrary&&channelsFolded)side.turnTo(1,true)
         channelCommand=true
         Qt.callLater(()=>channelCommand=false)
         if(narrowWindow){narrowChoice=channelsFolded?0:1;return}
@@ -418,6 +453,7 @@ ApplicationWindow {
     readonly property bool pageMoving:pages.moving
     // Home by pulling the side bar wide: the cards leave from the width they have, and
     // the bar gets the one from before the pull back once they have arrived.
+    readonly property real homeShare:homeView.flying?homeView.docking:1
     readonly property bool homeCalled:railHandle.goal==="home"
     property real railAfter:0
     function homeFromRail(size){railAfter=size;openPage(4);if(!pageMoving)railBack()}
@@ -515,7 +551,7 @@ ApplicationWindow {
         readonly property int column:active?blend("column"):win.channelWidth
         readonly property int sideSize:active?blend("side"):win.leftSize
         readonly property real pageAlpha:active?from.alpha+(to.alpha-from.alpha)*progress:1
-        readonly property int pageEdge:railEdge+column
+        readonly property int pageEdge:railEdge+(win.sideFloats?0:column)
         property int pageWidth:0
         function blend(key){return Math.round(from[key]+(to[key]-from[key])*progress)}
         function begin(resize){
@@ -537,7 +573,7 @@ ApplicationWindow {
             // at their normal size even when only a sliver is exposed.
             if(!from.side)from.side=sidebar
             to={x:x,w:w,nav:nav,column:columnSize,side:sidebar||from.side,alpha:win.compact?0:1}
-            if(!win.compact)pageWidth=Math.max(0,w-nav-columnSize)
+            if(!win.compact)pageWidth=Math.max(0,w-nav-(win.autoFoldChannels&&w<1200&&(win.mode!==2||win.settingsShown)?0:columnSize))
             if(win.motionReduced||!win.initialized||!win.visible||nativeVideo||
                win.visibility===Window.Hidden||win.visibility===Window.Minimized){
                 finish()
@@ -601,6 +637,7 @@ ApplicationWindow {
         }
         if((n===0||n===1)&&!hasLibrary)return
         if(settingsShown||(n===1?0:n)!==mode)pages.turn()
+        if(narrowWindow&&n!==mode)narrowChoice=-1
         settingsShown=false
         if(n!==2)theater=false
         if(compact)resizePanel()
@@ -693,7 +730,7 @@ ApplicationWindow {
         for(const key in b.flags)desk.preference(key,b.flags[key])
         voiceFold=b.flags.voiceFold;roomFold=b.flags.roomFold
         if(screeningView.item)screeningView.item.restorePanel(b.tab,b.layout["hall-v4-width"],b.strings.embedPanel)
-        if(lib.item&&b.list!==undefined){lib.item.savedListWidth=b.list;lib.item.listResized(b.list)}
+        if(lib.item?.savedListWidth!==undefined&&b.list!==undefined){lib.item.savedListWidth=b.list;lib.item.listResized(b.list)}
     }
     function resetLayout(){
         const flags={voiceFold,roomFold},strings={},layout={rail:Math.round(rail),split:Math.round(split*100),
@@ -713,7 +750,8 @@ ApplicationWindow {
         entryOrder=[];tabOrder=[]
         for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
-        if(lib.item)lib.item.resetListWidth()
+        // Libraries before 1.4 had a card beside their list.
+        if(typeof lib.item?.resetListWidth==="function")lib.item.resetListWidth()
         desk.layoutValue("rail",341);desk.layoutValue("split",67)
         for(const key of ["00","01","10","11"])desk.layoutValue("view-"+key,0)
         theater=false
@@ -999,13 +1037,25 @@ ApplicationWindow {
     // moving edge at every frame, including when a gesture reverses.
     Item {
         x:viewTransition.railEdge;y:win.headSize;width:pages.pressing?win.leftSize:viewTransition.column;height:parent.height-y
+        z:win.sideFloats?9:0
         clip:true;visible:width>0||win.channelsShown
+        Rectangle {anchors.fill:parent;visible:win.sideFloats;color:B.Theme.side}
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
             ground:pages.pressing?homeView.docking:1
             B.Dusk {news:homeView.saying}
         }
+    }
+    // Beside the floating side bar: its shadow, and a press on the page puts it away.
+    Item {
+        z:8;visible:win.sideFloats&&win.channelWidth>0
+        x:win.navSize+win.channelWidth;y:win.headSize;width:parent.width-x;height:parent.height-y
+        Rectangle {
+            width:44;height:parent.height;opacity:.6*win.channelsOpen
+            gradient:Gradient {orientation:Gradient.Horizontal;GradientStop {position:0;color:"#80000000"}GradientStop {position:.4;color:"#30000000"}GradientStop {position:1;color:"#00000000"}}
+        }
+        MouseArea {objectName:"sideOutside";anchors.fill:parent;enabled:win.sideOver;acceptedButtons:Qt.LeftButton|Qt.RightButton;onPressed:e=>{win.shutOver();e.accepted=false}}
     }
     // Nothing on its way crosses the title bar.
     Item {
@@ -1016,7 +1066,7 @@ ApplicationWindow {
     // to fold, drag out from the rail's edge to unfold, click to toggle, double-click to reset.
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
-        visible:!win.homeActive&&!win.compact&&!win.theaterOnly&&!win.viewChanging&&!pages.pressing
+        visible:!win.homeActive&&!win.compact&&!win.theaterOnly&&!win.viewChanging&&!pages.pressing&&!win.sideOver
         x:win.navSize+win.channelWidth-6;y:win.headSize;height:win.height-y;width:12
         property real pull:0
         // What letting go does: fold the bar, or return to the home page once it is pulled

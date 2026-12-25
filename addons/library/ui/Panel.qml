@@ -4,8 +4,6 @@ Library {
     id:rootView
     provider:desk.workspace
     day:desk.light
-    closable:false
-    savedListWidth:Number(provider.preferenceText("layout/libraryList"))||0
     downloadEnabled:provider.enabled
     downloadCount:(provider.jobs||[]).filter(r=>!r.completed).length
     syncEnabled:provider.installed("sync")
@@ -14,15 +12,8 @@ Library {
     aliases:provider.aliases
     artwork:provider.artwork
     rows:provider.movies
-    summary:{
-        let files=0,links=0
-        for(const w of found) for(const file of w.files) {if(file.web)++links;else ++files}
-        return workCount+" 部作品 · "+files+" 个文件"+(links?" · "+links+" 个在线入口":"")
-    }
-    posters:provider.posters
     filterName:provider.filter
     status:provider.status
-    onListResized:value=>provider.resizeList(value)
     onAction:(key,ident)=>{if(key==="downloads")switchPage(2);else provider.action(key,ident)}
     onRequest:(op,value,index)=>provider.request(op,value,index)
     Connections {
