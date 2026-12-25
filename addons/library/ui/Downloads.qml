@@ -23,6 +23,7 @@ Item {
     readonly property var none:({id:0,name:"",state:"",size:0,received:0,fraction:0})
     readonly property bool narrow:width<720
     readonly property bool tiny:width<560
+    function rowHeight(job){return job?.state==="run"?(narrow?80:96):58}
     readonly property color plate:wash(B.Theme.day?.05:.06)
     // A little of the ink colour. Not Theme.over(): that one turns solid on a ground without glass.
     function wash(strength){const c=B.Theme.ink;return Qt.rgba(c.r,c.g,c.b,strength)}
@@ -125,7 +126,17 @@ Item {
                         Rectangle {x:count.x+count.implicitWidth+12;width:parent.width-x-(clearAll.visible?clearAll.width+8:0);height:1;anchors.verticalCenter:parent.verticalCenter;color:B.Theme.line}
                         B.Btn {id:clearAll;objectName:"clearEnded";visible:part.modelData.key==="end";anchors.right:parent.right;height:30;pixels:13;ink:B.Theme.dim;text:"全部清除";onClicked:root.desk.forgetAll()}
                     }
-                    Repeater {model:part.jobs.length;Job {width:part.width;list:part.jobs}}
+                    Repeater {
+                        model:part.jobs.length
+                        // Records of a month can be many: only rows in sight or one page away are made.
+                        Loader {
+                            id:place
+                            required property int index
+                            readonly property real from:part.y+y-view.contentY
+                            width:part.width;height:root.rowHeight(part.jobs[index]);active:from<2*view.height&&from+height>-view.height
+                            sourceComponent:Job {index:place.index;list:part.jobs}
+                        }
+                    }
                 }
             }
             Column {
@@ -162,7 +173,7 @@ Item {
     component Entry:C.MenuItem {property bool on:true;visible:on;height:on?implicitHeight:0}
     component Job:Rectangle {
         id:row
-        required property int index
+        property int index:0
         property var list:[]
         readonly property var job:list[index]||root.none
         readonly property var known:root.nameOf(job)
@@ -170,7 +181,7 @@ Item {
         readonly property bool ended:!["run","queue","pause"].includes(job.state)
         readonly property color tone:({done:B.Theme.day?"#138a54":"#4fd69a",gone:B.Theme.day?"#6b7482":"#a3acbb",fail:B.Theme.day?"#c93f33":"#ff8f84",stop:root.warm})[job.state]||B.Theme.dim
         readonly property bool moving:run&&job.speed>5000
-        objectName:"job"+job.id;height:run?(root.narrow?80:96):58;radius:12;clip:ended
+        objectName:"job"+job.id;radius:12;clip:ended
         color:run?B.Theme.mix(B.Theme.card,"#2f7fe0",over.hovered?.33:.25):over.hovered?B.Theme.hover:root.plate
         border.color:run?"#3d4f9cff":"transparent";border.width:run?1:0
         HoverHandler {id:over}
