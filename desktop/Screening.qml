@@ -72,7 +72,7 @@ Item {
         else{plainTab=key;desk.navigation("hallTab",key);desk.preference("hallMembersFold",false)}
     }
     readonly property string chatLabel:"影厅聊天"
-    readonly property string chatTitle:whispers?"私信":voiceSide?"语音频道聊天":chatLabel
+    readonly property string chatTitle:whispers?"":voiceSide?"语音频道聊天":chatLabel
     // Draft, quote and unread count belong to the window. Alone, the page has its own.
     B.RoomTalk {id:ownLine}
     readonly property var line:shell?.roomTalk??ownLine

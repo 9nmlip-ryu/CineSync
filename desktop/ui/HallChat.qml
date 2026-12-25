@@ -2,7 +2,7 @@ import QtQuick
 
 // The chat of the watch page. It serves the room and, by the key at the left of
 // the field, the voice channel. Both sides keep their own field and place. A private
-// chat takes their place until the cross behind its name leads back.
+// chat takes their place until the cross beside its name leads back.
 Item {
     id:hall
     required property var line       // RoomTalk
@@ -43,6 +43,15 @@ Item {
         // The search of the voice chat follows the open conversation of its page.
         visible:!hall.whispers&&(!hall.aimed||(hall.talk.peer??-1)<0)
         onClicked:hall.field.showHistory()
+    }
+    // Above a private chat stand the name and the cross back to the chat before it.
+    TalkName {
+        visible:hall.whispers;x:hall.side;y:hall.headY+Math.round((leave.height-height)/2);width:room
+        talk:hall.talk;key:"private";peer:hall.talk.beside??-1;room:hall.width-hall.side-leave.width-24;nameId:"hallTitle"
+    }
+    Btn {
+        id:leave;objectName:"leaveWhisper";visible:hall.whispers
+        x:parent.width-width-14;y:hall.headY;symbol:"close";tip:"回到原来的聊天";onClicked:hall.leaveSecret()
     }
     Item {
         anchors.fill:parent;visible:!hall.whispers&&(hall.way<1||!hall.aimed);opacity:1-hall.way;enabled:!hall.aimed
@@ -85,7 +94,6 @@ Item {
             Composer {
                 id:secret;feed:secretFeed;channel:true;beside:true;searchable:false
                 x:hall.side;y:parent.height-height-12;width:parent.width-2*hall.side
-                whisper:hall.talk.all?.find(p=>p.id===hall.talk.beside)?.name||"私信";onWhisperEnded:hall.leaveSecret()
                 placeholder:"写私信";store:hall.drafts;targetKey:hall.talk.besideTarget||""
                 onSubmitted:secretFeed.positionViewAtEnd()
             }
