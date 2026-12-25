@@ -222,7 +222,7 @@ Item {
         else foldJoint=shut
         desk.preference(habit+"Fold"+which,shut)
     }
-    // A double click on the empty upper half of an open card folds it. The clicks of one
+    // A double click on the first line of an open card folds it. The clicks of one
     // hurried gesture do not undo each other.
     property double openedAt:0
     property double tuckedAt:0
@@ -231,7 +231,7 @@ Item {
             if(!child.visible||child.opacity<.05)continue
             const at=item.mapToItem(child,x,y),inside=child.contains(at)
             if(child.clip&&!inside)continue
-            if(inside&&(child instanceof Portrait||child instanceof CardChat||child instanceof MessageNote||child instanceof AbstractButton||
+            if(inside&&(child instanceof Portrait||child instanceof CardChat||child instanceof MessageNote&&child.on||child instanceof AbstractButton||
                 child instanceof TextInput||child instanceof TextEdit||child.objectName==="crewName"))return true
             if(occupied(child,at.x,at.y))return true
         }
@@ -239,13 +239,12 @@ Item {
     }
     component FoldTap:TapHandler {
         required property string which
-        property var poster:null
         property bool ready:true
         enabled:deck.side&&root.foldable&&ready&&!deck.flying&&!root.fusing
         acceptedButtons:Qt.LeftButton
         onDoubleTapped:point=>{
             const x=point.position.x,y=point.position.y
-            if(y>parent.height/2||Date.now()-root.openedAt<600||poster&&x>=poster.x&&x<=poster.x+poster.width&&y>=poster.y&&y<=poster.y+poster.height||root.occupied(parent,x,y))return
+            if(y>46||Date.now()-root.openedAt<600||root.occupied(parent,x,y))return
             root.tuckedAt=Date.now()
             root.foldCard(which,true)
         }
@@ -436,12 +435,17 @@ Item {
     readonly property bool settled:resting&&!fusing
     readonly property bool besideVoice:settled&&shell.mode===3&&shell.voiceShowsMembers!==false&&online&&!talk.guard&&voiceTrace.elapsed>=1.21
     readonly property bool besideRoom:resting&&(!fusing||mateR===1)&&shell.mode===2&&room.online&&m.showing&&foyer.settled
+    // The poster in the middle and the name below it: every open watch card of the column.
+    // Only beside its own page it goes without the play key, the time and the bar.
+    readonly property bool sheeted:resting&&(!fusing||mateS===1)&&room.online&&m.showing&&foyer.settled&&!chatR
+    property real mateS:sheeted?1:0
     property real mateV:besideVoice?1:0
     property real mateR:besideRoom?1:0
     component Pairing:NumberAnimation {
         property bool opening
         duration:opening?280:root.docked?180:64
     }
+    Behavior on mateS {id:mateSMove;enabled:root.cardMotion;Pairing {opening:mateSMove.targetValue===1}}
     Behavior on mateV {id:mateVMove;enabled:root.cardMotion;Pairing {opening:mateVMove.targetValue===1}}
     Behavior on mateR {id:mateRMove;enabled:root.cardMotion;Pairing {opening:mateRMove.targetValue===1}}
     // A card with the microphone and the headphones on it can be seen: the rail and
@@ -643,7 +647,7 @@ Item {
         }
         Repeater {
             onItemRemoved:(idx,item)=>{
-                if(!root.cardMotion||!item||deck.flying||faceRow.cinema&&root.mateR>.5||!faceRow.visible||!item.visible||item.opacity<=.5)return
+                if(!root.cardMotion||!item||deck.flying||faceRow.cinema&&root.mateS>.5||!faceRow.visible||!item.visible||item.opacity<=.5)return
                 const at=item.mapToItem(faceRow.stage,0,0)
                 exitFace.createObject(faceRow.stage,{x:at.x,y:at.y,z:3,color:item.color,letter:item.letter})
             }
@@ -1043,7 +1047,7 @@ Item {
         }
         HeadKey {
             objectName:"foldVoiceCard";visible:deck.side&&root.foldable&&!v.covered;x:v.keysX;quiet:v.quiet;awake:v.awake
-            symbol:"down";rotation:180;tip:"折叠卡片";onClicked:root.foldCard("Voice",true)
+            symbol:"down";rotation:180;tip:"折叠卡片，也可以双击卡片顶端";onClicked:root.foldCard("Voice",true)
         }
         TalkKey {objectName:"voiceTalkKey";visible:deck.side&&root.canTalkV&&!v.covered;x:v.keysX-26;quiet:v.quiet;awake:v.awake;open:root.chatV;count:root.talk.unread||0;onClicked:root.talkKey("Voice",open)}
         CardBar {
@@ -1066,7 +1070,7 @@ Item {
         id:m;objectName:"homeRoomCard";visible:root.showRoom
         height:deck.rise(deck.pageH,deck.roomDock+(deck.jointDock-deck.roomDock)*root.blend)
         CardContext {cardKey:"sync"}
-        FoldTap {which:root.merged?"Joint":"Room";ready:!m.covered&&!(root.merged?root.foldJoint:root.foldRoom);poster:foyer.visible||roomSheet.visible?printSway.box:null}
+        FoldTap {which:root.merged?"Joint":"Room";ready:!m.covered&&!(root.merged?root.foldJoint:root.foldRoom)}
         readonly property real own:deck.press(deck.wide<620||!root.showVoice?deck.wide:deck.wide-deck.homeLeft-deck.gap,deck.slim)
         x:(deck.width-own)*(1-root.blend)
         y:root.showVoice?deck.rise(deck.wide<620?deck.pageH+deck.gap:0,deck.voiceDock+deck.gap)*(1-root.blend):0
@@ -1088,9 +1092,11 @@ Item {
         readonly property bool awake:nearR.hovered||root.touched||root.keyed(m)||hostKey.opened
         readonly property real keysX:joined?width-pad-24:!root.room.online?width-31:width-pad-(besideNow?roomState.width:statusLine.width)-(root.foldable?30:4)
         readonly property real keysW:deck.side&&!joined?(root.foldable?30:4)+(root.canTalkR?26:0):0
-        readonly property bool besideNow:!joined&&root.mateR>.5
-        // Beside the watch page the sheet takes the place of what the card shows.
-        readonly property real bared:joined||root.fusing?1:1-foyer.ramp(0,.32,root.mateR)
+        readonly property bool besideNow:!joined&&root.mateR>.5&&root.mateS>.5
+        // The sheet takes the place of what the card shows, beside the watch page of the
+        // first line too.
+        readonly property real bared:joined||root.fusing?1:1-foyer.ramp(0,.32,root.mateS)
+        readonly property real headed:joined||root.fusing?1:1-foyer.ramp(0,.32,Math.min(root.mateR,root.mateS))
         // The invitation has the left end of the last row.
         readonly property int askLow:besideNow&&!root.fusing&&roomSheet.below?46:0
         // Who leads opens the rights behind the word 主控. The watch page has its own key.
@@ -1178,7 +1184,7 @@ Item {
         // move between the four places where a card can rest.
         readonly property real homeWidth:deck.wide<620||!root.showVoice?deck.wide:deck.wide-deck.homeLeft-deck.gap
         // Joined or parted beside the watch page: what the page shows stays away.
-        readonly property bool paged:root.fusing&&root.besideRoom&&!root.foldRoom
+        readonly property bool paged:root.fusing&&root.sheeted&&!root.foldRoom
         function rest(docked,merged){
             const w=docked?deck.slim:merged?deck.wide:homeWidth,edge=root.padding(w)
             if(!docked){
@@ -1238,7 +1244,7 @@ Item {
         }
         property string keptFilm:""
         onLiveFilmChanged:if(root.room.online)keptFilm=liveFilm
-        readonly property string filmText:!root.room.online&&root.mateR>0&&keptFilm?keptFilm:liveFilm
+        readonly property string filmText:!root.room.online&&(root.mateR>0||root.mateS>0)&&keptFilm?keptFilm:liveFilm
         readonly property string liveFilm:root.now?.homeTitle||root.now?.displayTitle||root.room.local||
             root.room.film||(root.time.ready?"正在观影":"暂无排片")
         readonly property string episode:root.room.ep||""
@@ -1415,7 +1421,7 @@ Item {
         readonly property var farForm:form(joined,false)
         readonly property real crewY:farForm.middle+farForm.h/2+(joined?14:45)
         // Beside the watch page the merged card leaves the bar to the page.
-        readonly property real barShare:joined||root.fusing?1-root.mateR:1
+        readonly property real barShare:1-root.mateR
         readonly property real keysTop:height-64
         readonly property real crewEnd:joined?keysTop-48*barShare-50:keysTop-48
         // Never above the end of the invitation, however small the poster gets.
@@ -1521,7 +1527,8 @@ Item {
                 // The ticket stands lower than the poster will. It moves up first.
                 opacity:deck.side&&!root.simple&&!root.fusing&&foyer.stage<1?1-root.lr*(1-foyer.ramp(.36,.76,foyer.stage)):1
                 Item {
-                    id:roomTop;anchors.fill:parent;enabled:root.mateR<.5||m.joined;opacity:root.shade*m.bared;visible:opacity>0&&!m.covered&&!(m.paged&&!m.joined)
+                    id:roomHead;anchors.fill:parent;enabled:root.mateR<.5||root.mateS<.5||m.joined;opacity:root.shade*m.headed
+                    visible:opacity>0&&!m.covered&&!(m.paged&&!m.joined&&root.mateR>.5)
                     Sign {film:true;visible:!m.joined;x:m.pad;y:15}
                     PageLink {
                         id:screenLink;visible:!m.joined;objectName:"cardScreenPage";x:m.pad+28;y:14;pixels:deck.side?13:14
@@ -1566,6 +1573,9 @@ Item {
                             text:"· "+m.members.length+" 人"
                         }
                     }
+                }
+                Item {
+                    id:roomTop;anchors.fill:parent;enabled:root.mateS<.5||m.joined;opacity:root.shade*m.bared;visible:opacity>0&&!m.covered&&!(m.paged&&!m.joined)
                     Rectangle {
                         visible:m.plan.title.tagX>=0;x:m.plan.title.tagX;height:22;width:root.span(f12,m.episode)+14;radius:7
                         y:m.plan.title.y+m.plan.title.tagLine*m.plan.title.step+(root.titleFace(m.plan.title.size).height-22)/2
@@ -1713,7 +1723,8 @@ Item {
                         readonly property real shows:foyer.ramp(.2,.55,m.barShare)
                         readonly property real reach:foyer.ramp(.1,.9,m.barShare)
                         readonly property real thick:1.6+2.4*reach
-                        readonly property real low:m.height-(stackTimes?110:104)
+                        // The sheet has its bar a little lower.
+                        readonly property real low:m.height-(stackTimes?110:104)+(m.paged?10*(1-root.blend):0)
                         readonly property bool bare:m.joined&&root.levelJ<2     // no room for the times above the chat
                         x:m.pad;height:f12.height*(stackTimes?2:1)+10
                         y:low+(m.barTop+2-height-low)*(deck.side?m.talking:0)
@@ -1829,11 +1840,14 @@ Item {
         // ---- beside the watch page: the film, the invitation and how well everybody is in step
         Item {
             id:roomSheet;objectName:"roomCardSheet"
-            readonly property real u:m.joined?0:root.mateR
+            readonly property real u:m.joined?0:root.mateS
             readonly property real k:root.easeBoth(u)
             readonly property real late:foyer.ramp(.42,1,u)
             readonly property real first:foyer.ramp(0,.12,u)
             readonly property real end:(root.fusing?deck.roomRest:m.height)-62
+            // 1: with the play key, the time and the bar, which take some height.
+            readonly property real own:1-root.easeBoth(root.mateR)
+            readonly property bool alone:!root.besideRoom
             // The poster is the card. It takes its height first, then the names of the
             // members, and what is left is shared out evenly. `low` puts a very low card's
             // poster at the right, `roomy` adds the list. Both limits have some play.
@@ -1841,11 +1855,11 @@ Item {
             readonly property real big:Math.min(240,m.inner*.99)
             property bool low:false
             property bool roomy:false
-            readonly property string measures:deck.roomRest+" "+m.inner
+            readonly property string measures:deck.roomRest+" "+m.inner+" "+alone
             function measure(){
                 const h=deck.roomRest
-                low=h<(low?270:258)
-                roomy=!low&&h>=big+(roomy?228:242)
+                low=h<(low?270:258)+(alone?36:0)
+                roomy=!low&&h>=big+(roomy?228:242)+(alone?46:0)
             }
             onMeasuresChanged:measure()
             Component.onCompleted:measure()
@@ -1857,24 +1871,31 @@ Item {
             Behavior on names {enabled:root.cardMotion&&roomSheet.u===1;NumberAnimation {duration:205;easing.type:Easing.OutCubic}}
             function mix(p,q,n){return p+(q-p)*n}
             function clamp(n,p,q){return Math.max(p,Math.min(q,n))}
+            readonly property real rows:own*mix(mix(26+20*clamp((tall-236)/20,0,1),54,c),46,b)
+            readonly property real side:clamp(tall-rows-96-14*(1-own),64,150)      // the poster at the right
             readonly property var at:{
-                const top=42,free=tall-54-top,p0=clamp(free-14,80,150)
-                const pa=clamp(free-63,80,big),pb=clamp(free-75-names,big,Math.max(big,Math.min(300,m.inner*1.11))),p1=mix(pa,pb,b),p=mix(p0,p1,c)
+                const top=42,free=tall-rows-54-top,p0=side
+                const pa=clamp(free-30-mix(33,24,own),80,big),pb=clamp(free-75-names,big,Math.max(big,Math.min(300,m.inner*1.11))),p1=mix(pa,pb,b),p=mix(p0,p1,c)
                 const gap=mix((free-30-pa)/3,Math.max(8,(free-42-names-pb)/3),b),y1=top+gap,n1=y1+p1+gap
-                return {h:p,w:p/1.5,x:mix(m.width-m.pad-p0/1.5,(m.width-p/1.5)/2,c),y:mix(top+(free-p0)/2,y1,c),name:mix(top+(free-30)/2,n1,c),
+                return {h:p,w:p/1.5,x:mix(m.width-m.pad-p0/1.5,(m.width-p/1.5)/2,c),y:mix(top+(free-p0)/2,y1,c),name:mix(top+(free-30-36*own)/2,n1,c),
                     space:mix(m.inner-p0/1.5-14,mix(m.inner,m.inner-askW-10,b),c),mid:c*(1-b),list:n1+42}
             }
             readonly property int size:low?(m.inner<230?18:20):roomy||m.inner<230?20:22
             readonly property real posterW:at.w
             readonly property real posterH:at.h
-            // The invitation: at the left end of the last row, or beside the name.
+            readonly property real barY:tall-70
+            readonly property string clock:root.stamp(root.time.position)
+            readonly property string length:" / "+root.stamp(root.time.duration)
+            // The invitation. Beside the watch page it stands at the left end of the last
+            // row, else above the bar; in a low card below the name, with the list beside it.
             readonly property bool below:!roomy
-            readonly property real askSpace:below?m.inner-(root.exitWords?106:38)-54-(roomKeys.playable?0:roomKeys.choose+8):m.inner*.5
+            readonly property real askSpace:!below?m.inner*.5:alone?(low?m.inner-side/1.5-14:m.inner-root.span(f12,"0:00:00"+length)-12):
+                m.inner-(root.exitWords?106:38)-54-(roomKeys.playable?0:roomKeys.choose+8)
             readonly property string ask:{
                 const full=copyInvite.viaChannel?"频道邀请":root.room.inviteMark?"邀请码 ··"+root.room.inviteMark:"邀请"
                 return m.inviteW(full)<=askSpace?full:m.inviteW("邀请")<=askSpace?"邀请":""
             }
-            readonly property real askW:ask?m.inviteW(ask):below?38:30
+            readonly property real askW:ask?m.inviteW(ask):below&&!alone?38:30
             // A list in several columns has no room for the numbers: the name tells them.
             readonly property var told:roomy&&sheetCrew.fit?.columns===1?[]:root.lagging
             // For the fusion: the name leaves from here.
@@ -1883,16 +1904,17 @@ Item {
                 return {x:m.pad+(at.space-w)/2*at.mid,y:at.name+(30-root.titleFace(size).height)/2,size,step:0,space:at.space,last:at.space,lines:[m.filmText]}
             }
             x:1;y:1;width:m.width-2;height:end-1;visible:u>0&&m.laid>0;opacity:root.shade*m.laid
-            MouseArea {anchors.fill:parent;enabled:roomSheet.u>.5}
+            // The first line stays free: it folds the card and has keys of its own.
+            MouseArea {anchors.fill:parent;anchors.topMargin:46;enabled:roomSheet.u>.5}
             Item {
                 x:-1;y:-1;width:m.width;height:roomSheet.end;enabled:roomSheet.u>.5
-                Sign {film:true;x:m.pad;y:15;opacity:roomSheet.late}
-                Txt {id:sheetHead;x:m.pad+28;y:14;height:24;text:"同步观影";font.pixelSize:13;color:Theme.dim;opacity:roomSheet.first}
+                Sign {film:true;x:m.pad;y:15;opacity:roomSheet.late*(1-roomSheet.own)}
+                Txt {id:sheetHead;x:m.pad+28;y:14;height:24;text:"同步观影";font.pixelSize:13;color:Theme.dim;opacity:roomSheet.first*(1-roomSheet.own)}
                 Row {
                     id:roomState
                     readonly property int away:root.lagging.length
                     readonly property string whole:away?away+" 人没跟上":root.time.ready?"全员同步":m.statusText
-                    x:m.width-m.pad-width;y:14;height:24;spacing:5;opacity:roomSheet.late
+                    x:m.width-m.pad-width;y:14;height:24;spacing:5;opacity:roomSheet.late*(1-roomSheet.own);visible:opacity>0
                     Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:syncWord.color}
                     Txt {id:syncWord;anchors.verticalCenter:parent.verticalCenter;font.pixelSize:13;color:parent.away?root.amber:Theme.green
                         text:m.width-m.pad-m.keysW-root.span(f13,parent.whole)-11>sheetHead.x+sheetHead.implicitWidth+6||!root.time.ready?parent.whole:parent.away?parent.away+" 人":"同步"}
@@ -1925,24 +1947,40 @@ Item {
                     objectName:"cardFilmSign";visible:!root.fusing;opacity:roomSheet.late
                     x:m.pad;y:roomSheet.at.name;width:roomSheet.at.space;size:roomSheet.size;mid:roomSheet.at.mid
                     film:m.filmText;episode:m.episode;late:roomSheet.told;talk:root.talk;room:root.room;amber:root.amber
-                    motion:root.cardMotion&&root.mateR===1
+                    motion:root.cardMotion&&root.mateS===1
                     onOpened:if(typeof root.shell.syncDetails==="function")root.shell.syncDetails()
                 }
                 Btn {
                     objectName:"sheetInvite"
-                    readonly property real low:m.height-54
-                    x:Math.round(roomSheet.mix(m.plan.askX,roomSheet.mix(m.pad,m.width-m.pad-width,roomSheet.b),roomSheet.k))
+                    readonly property real low:roomSheet.mix(m.height-54,roomSheet.mix(roomSheet.at.name+36,roomSheet.barY-36,roomSheet.c),roomSheet.own)
+                    readonly property real aside:Math.max(roomSheet.b,roomSheet.c*roomSheet.own)
+                    x:Math.round(roomSheet.mix(m.plan.askX,roomSheet.mix(m.pad,m.width-m.pad-width,aside),roomSheet.k))
                     y:roomSheet.mix(m.plan.askY,roomSheet.mix(low,roomSheet.at.name,roomSheet.b),roomSheet.k)
-                    width:roomSheet.askW;height:roomSheet.mix(30,roomSheet.mix(38,30,roomSheet.b),roomSheet.k);kind:"flat";fill:Theme.btn;pixels:12;size:14
+                    width:roomSheet.askW;height:roomSheet.mix(30,roomSheet.mix(38,30,Math.max(roomSheet.b,roomSheet.own)),roomSheet.k);kind:"flat";fill:Theme.btn;pixels:12;size:14
                     symbol:copyInvite.symbol;ink:copyInvite.ink;text:!roomSheet.ask?"":copyInvite.symbol==="check"?"已复制":roomSheet.ask;tip:copyInvite.tip;enabled:copyInvite.ready
-                    opacity:roomSheet.first*copyInvite.opacity*(1-Math.sin(Math.PI*roomSheet.k))*(1-Math.pow(Math.sin(Math.PI*roomSheet.b),2));onClicked:copyInvite.clicked()
+                    opacity:roomSheet.first*copyInvite.opacity*(1-Math.sin(Math.PI*roomSheet.k))*(1-Math.pow(Math.sin(Math.PI*roomSheet.b),2))*(1-Math.pow(Math.sin(Math.PI*roomSheet.own),2))*
+                        (1-roomSheet.own*Math.pow(Math.sin(Math.PI*roomSheet.c),2));onClicked:copyInvite.clicked()
                     MouseArea {anchors.fill:parent;enabled:copyInvite.calm}
+                }
+                // What the page beside it does not show: how far the film is.
+                Item {
+                    objectName:"sheetProgress";x:m.pad;y:roomSheet.barY-24;width:m.inner;height:28
+                    visible:root.time.ready&&!root.fusing&&opacity>0;opacity:roomSheet.late*foyer.ramp(.5,1,roomSheet.own)
+                    Row {
+                        visible:roomSheet.tall>236;height:f12.height
+                        Txt {text:roomSheet.clock;font.pixelSize:12;height:f12.height}
+                        Txt {text:roomSheet.length;font.pixelSize:12;height:f12.height;color:Theme.dim}
+                    }
+                    Rectangle {
+                        y:22;width:parent.width;height:4;radius:2;color:Theme.mix(Theme.card,Theme.ink,.17)
+                        Rectangle {height:4;radius:2;color:Theme.accent;width:parent.width*Math.max(0,Math.min(1,root.time.position/Math.max(1,root.time.duration)))}
+                    }
                 }
                 MouseArea {anchors.fill:sheetCrew;enabled:sheetCrew.visible;cursorShape:Qt.PointingHandCursor;onClicked:if(typeof root.shell.syncDetails==="function")root.shell.syncDetails()}
                 CrewList {
                     id:sheetCrew;objectName:"sheetCrew";x:m.pad;y:roomSheet.at.list;width:m.inner;height:tall
                     visible:roomSheet.b>0&&opacity>0;opacity:foyer.ramp(.5,1,roomSheet.b)*(roomSheet.u===1?1:roomSheet.late)
-                    room:deck.roomRest-166-roomSheet.big;talk:root.talk;motion:root.cardMotion&&root.mateR===1;says:root.standing
+                    room:deck.roomRest-166-roomSheet.big-(roomSheet.alone?46:0);talk:root.talk;motion:root.cardMotion&&root.mateS===1;says:root.standing
                     // Who is out of step comes first, so that nobody late is left out.
                     people:!roomSheet.visible&&!roomSheet.roomy?[]:m.members.map(p=>Object.assign({},Theme.roomIdentity(p,root.room,root.talk),{roomUid:p.uid}))
                         .map((p,i)=>({p,i,late:root.lagging.findIndex(q=>q.key===String(p.roomUid))}))
@@ -1952,7 +1990,7 @@ Item {
         }
         HeadKey {
             objectName:"foldRoomCard";visible:deck.side&&root.foldable&&!m.covered;shade:root.shade;x:m.keysX;awake:m.awake
-            symbol:"down";rotation:180;tip:"折叠卡片";onClicked:root.foldCard(root.merged?"Joint":"Room",true)
+            symbol:"down";rotation:180;tip:"折叠卡片，也可以双击卡片顶端";onClicked:root.foldCard(root.merged?"Joint":"Room",true)
         }
         MessageNote {
             id:filmNote;objectName:"filmNote";z:5;news:root.news;keys:!root.merged?["room"]:root.hallSays?["voice","room"]:["voice","room","private"];sticky:!deck.side;motion:root.cardMotion
