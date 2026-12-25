@@ -1131,6 +1131,17 @@ Item {
         // On Windows the player's panel takes the keyboard through its native window.
         panel->setFlag(Qt::WindowDoesNotAcceptFocus,false);
         auto talk=[&](const char *key,int peer){QVariant ok;QMetaObject::invokeMethod(hud,"talkTo",Q_RETURN_ARG(QVariant,ok),Q_ARG(QVariant,QVariant(key)),Q_ARG(QVariant,QVariant(peer)));if(ok.toBool()){QTest::qWait(60);panel->requestActivate();QTest::qWait(60);for(bool on:{false,true})QMetaObject::invokeMethod(panel,"focusText",Q_ARG(QVariant,on));}return ok.toBool();};
+        // The offscreen platform gives the focus to every window that comes up, also to the
+        // picture layer over the film, which a real desktop never activates. Hand it back.
+        auto field=[&]{
+            auto w=QGuiApplication::focusWindow();
+            if(w!=panel&&(!w||w->flags()&Qt::WindowDoesNotAcceptFocus)){
+                panel->requestActivate();QTest::qWait(60);
+                for(bool on:{false,true})QMetaObject::invokeMethod(panel,"focusText",Q_ARG(QVariant,on));
+                QTest::qWait(30);
+            }
+            return panel->activeFocusItem();
+        };
         CHECK(!talk("voice",-1)&&!panel->isVisible());                           // no film, no panel
         const QVariantMap film{{"x",0},{"y",0},{"w",1280},{"h",720},{"top",0},{"bottom",0},{"full",false},{"embedded",true}};
         hud->setProperty("area",film);
@@ -1147,21 +1158,18 @@ Item {
         CHECK(panel->isVisible()&&look("panelTalk")&&!look("panelInput")&&v.beside()==2&&v.info()["peer"].toInt()==-1);
         CHECK(look("panelTitle")&&look("panelTitle")->property("text")=="Yuki"&&look("panelFeed"));
         CHECK(panel->x()==72&&panel->width()==384&&panel->height()<=318&&panel->y()+panel->height()<=720*.84+1);
-        if(!panel->activeFocusItem()||panel->activeFocusItem()->objectName()!="voiceMessage")
-            qWarning()<<"panel focus"<<panel->activeFocusItem()<<"active"<<panel->isActive()<<"editing"<<panel->property("editing")<<"window"<<QGuiApplication::focusWindow()
-                <<"field"<<look("voiceMessage")<<"flags"<<panel->flags();
-        CHECK(panel->activeFocusItem()&&panel->activeFocusItem()->objectName()=="voiceMessage");
+        CHECK(field()&&field()->objectName()=="voiceMessage");
         CHECK(hud->property("talkKey")=="private");
         // Outside it stays, a press on the film puts it away. What was written waits.
-        panel->activeFocusItem()->setProperty("text","写到一半");
+        field()->setProperty("text","写到一半");
         poke(900,400,false);QTest::qWait(700);CHECK(panel->isVisible());
         poke(900,400,true);CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
         CHECK(hud->property("talkKey").toString().isEmpty()&&v.beside()==-1&&page->property("gone").toInt()>0);
         CHECK(talk("private",2));QTest::qWait(300);
-        CHECK(panel->activeFocusItem()->property("text")=="写到一半");
+        CHECK(field()->property("text")=="写到一半");
         // From one conversation to the next in the same panel, then sent and gone.
         CHECK(talk("voice",-1));QTest::qWait(200);
-        CHECK(v.beside()==-1&&panel->activeFocusItem()->property("text").toString().isEmpty()&&look("panelTitle")->property("text")!="Yuki");
+        CHECK(v.beside()==-1&&field()->property("text").toString().isEmpty()&&look("panelTitle")->property("text")!="Yuki");
         CHECK(talk("private",2));QTest::qWait(200);
         const int before=v.chat.size();
         QTest::keyClick(panel,Qt::Key_Return);QTest::qWait(30);
@@ -1169,11 +1177,11 @@ Item {
         CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
         // Still writing: it stays.
         CHECK(talk("private",2));QTest::qWait(300);
-        panel->activeFocusItem()->setProperty("text","第一句");QTest::keyClick(panel,Qt::Key_Return);QTest::qWait(30);
-        panel->activeFocusItem()->setProperty("text","第二句");QTest::qWait(700);CHECK(panel->isVisible());
+        field()->setProperty("text","第一句");QTest::keyClick(panel,Qt::Key_Return);QTest::qWait(30);
+        field()->setProperty("text","第二句");QTest::qWait(700);CHECK(panel->isVisible());
         QTest::keyClick(panel,Qt::Key_Escape);CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
         // The room's chat. Whoever leaves takes their conversation along.
-        CHECK(talk("room",-1));QTest::qWait(300);CHECK(panel->activeFocusItem()->objectName()=="movieMessage");
+        CHECK(talk("room",-1));QTest::qWait(300);CHECK(field()->objectName()=="movieMessage");
         CHECK(talk("private",3));QTest::qWait(200);
         v.users.remove(3);emit v.changed();CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
         if(!warnings.isEmpty())qWarning()<<warnings;
