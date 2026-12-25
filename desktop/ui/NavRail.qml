@@ -185,7 +185,7 @@ Rectangle {
 
     Entry {
         id:home;objectName:"homeTab";y:10;page:4;title:"首页";glyph:"home";base:27
-        tint:selected?Theme.accent:plain
+        called:bar.shell.homeCalled;tint:selected||called?Theme.accent:plain
         selected:bar.shell.mode===4&&!bar.shell.settingsShown
         Accessible.onPressAction:bar.go(4)
         MouseArea {anchors.fill:parent;onClicked:bar.go(4)}

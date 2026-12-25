@@ -10,6 +10,7 @@ Item {
     property string glyph
     property string logo
     property bool selected
+    property bool called:false       // letting go of the side bar leads here
     property bool tight:false
     property bool quiet:false
     property bool barRight:false
@@ -40,7 +41,7 @@ Item {
     }
     Rectangle {
         x:entry.lift?8:9;width:parent.width-2*x;height:parent.height;radius:Theme.cornerControl;visible:!entry.bare
-        color:entry.selected?Theme.selected:hot.hovered?Theme.hover:"transparent"
+        color:entry.selected||entry.called?Theme.selected:hot.hovered?Theme.hover:"transparent"
         border.width:entry.activeFocus&&entry.focusReason!==Qt.MouseFocusReason?2:0
         border.color:entry.connected?Theme.green:Theme.accent
         Behavior on color {ColorAnimation{duration:Theme.fast}}

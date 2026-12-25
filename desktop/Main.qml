@@ -364,6 +364,13 @@ ApplicationWindow {
     property int mode:4
     // A page is on its way: pressed in beside the home page, or sliding.
     readonly property bool pageMoving:pages.moving
+    // Home by pulling the side bar wide: the cards leave from the width they have, and
+    // the bar gets the one from before the pull back once they have arrived.
+    readonly property bool homeCalled:railHandle.goal==="home"
+    property real railAfter:0
+    function homeFromRail(size){railAfter=size;openPage(4);if(!pageMoving)railBack()}
+    function railBack(){if(railAfter){rail=railAfter;railAfter=0}}
+    onPageMovingChanged:if(!pageMoving)railBack()
     readonly property bool homeSliding:pages.sliding&&pages.gone===4&&!homeActive
     property int rail:Math.min(520,Math.max(205,Number(desk.preferenceText("layout/rail"))||341))
     property real split:(Number(desk.preferenceText("layout/split"))||66.67)/100
@@ -647,7 +654,7 @@ ApplicationWindow {
         }
         layoutBackup={rail,split,entries:entryOrder,tabs:tabOrder,theater,widths:homeView.widths(),habits:homeView.cardHabits(),homeHidden:homeHidden,
             strings,layout,flags,tab:screeningView.item?.plainTab||"hall",list:lib.item?.savedListWidth}
-        rail=306;split=2/3;voiceFold=false;roomFold=false
+        rail=341;split=2/3;voiceFold=false;roomFold=false
         homeView.restoreCardWidths()
         homeView.restoreHabits({})
         resetHomeCards()
@@ -655,7 +662,7 @@ ApplicationWindow {
         for(const key of ["entries","tabs","pins","hallTab","embedPanel"])desk.navigation(key,"")
         desk.preference("voiceFold",false);desk.preference("roomFold",false)
         if(lib.item)lib.item.resetListWidth()
-        desk.layoutValue("rail",306);desk.layoutValue("split",67)
+        desk.layoutValue("rail",341);desk.layoutValue("split",67)
         for(const key of ["00","01","10","11"])desk.layoutValue("view-"+key,0)
         theater=false
         resetHallLayout()
@@ -959,25 +966,52 @@ ApplicationWindow {
         visible:!win.homeActive&&!win.compact&&!win.theaterOnly&&!win.viewChanging&&!pages.pressing
         x:win.navSize+win.channelWidth-6;y:win.headSize;height:win.height-y;width:12
         property real pull:0
-        property bool folding:false
-        onPressedChanged:if(pressed){pull=win.channelsFolded?0:win.leftSize;folding=false}
+        // What letting go does: fold the bar, or return to the home page once it is pulled
+        // well past its widest. "more" only says that the second one is near.
+        property string goal:""
+        property real was:0
+        readonly property int widest:Math.max(205,Math.min(520,win.width-554-win.navSize))
+        onPressedChanged:if(pressed){pull=win.channelsFolded?0:win.leftSize;was=win.rail;goal=""}
         onMoved:delta=>{
             if(win.channelsFolded){pull+=delta;if(pull>48){win.toggleChannels();pull=win.leftSize}return}
             pull+=delta
             const wanted=pull
-            folding=wanted<150
-            if(!folding)win.rail=Math.max(205,Math.min(520,win.width-554-win.navSize,wanted))
+            goal=wanted<150?"fold":wanted>widest+140?"home":wanted>widest+30?"more":""
+            if(goal!=="fold")win.rail=Math.max(205,Math.min(widest,wanted))
         }
         onFinished:{
-            if(folding){folding=false;win.toggleChannels();return}
+            const end=goal
+            goal=""
+            if(end==="fold"){win.toggleChannels();win.rail=was;return}
+            if(end==="home"){win.homeFromRail(was);return}
             desk.layoutValue("rail",win.rail)
         }
         onTapped:win.toggleChannels()
         onReset:{if(win.channelsFolded)win.toggleChannels();win.rail=341;desk.layoutValue("rail",341)}
-        opacity:folding?.4:1
+        onCanceled:if(goal){goal="";win.rail=was}
+        opacity:goal==="fold"?.4:1
         ToolTip.visible:containsMouse&&!pressed
         ToolTip.delay:700
         ToolTip.text:win.channelsFolded?"点击或向右拖动展开  Ctrl+B":"拖动调整宽度，点击收起  Ctrl+B"
+    }
+    // Says what letting go will do. It stays inside the side bar: over the film the
+    // window of the player would cover it.
+    Rectangle {
+        id:railHint;objectName:"railHint";z:13
+        property string goal:""
+        readonly property bool on:railHandle.goal!==""
+        Connections {target:railHandle;function onGoalChanged(){if(railHandle.goal)railHint.goal=railHandle.goal}}
+        visible:opacity>0;opacity:on?1:0
+        Behavior on opacity {enabled:!win.motionReduced;NumberAnimation {duration:120}}
+        width:Math.min(hintText.implicitWidth+28,win.channelWidth-24);height:34;radius:17
+        x:win.navSize+win.channelWidth-width-16
+        y:Math.max(railHandle.y+10,Math.min(win.height-height-10,railHandle.y+railHandle.mouseY-height/2))
+        color:goal==="more"?B.Theme.hover:B.Theme.brand;border.color:goal==="more"?B.Theme.edge:"transparent"
+        B.Txt {
+            id:hintText;anchors.centerIn:parent;font.pixelSize:B.Theme.textSmall
+            color:railHint.goal==="more"?B.Theme.ink:B.Theme.brandText
+            text:({more:"继续拉宽，回到首页",home:"松开，回到首页",fold:"松开，收起侧边栏"})[railHint.goal]||""
+        }
     }
     component Page:Loader {
         id:view

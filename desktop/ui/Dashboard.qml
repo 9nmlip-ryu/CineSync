@@ -213,8 +213,38 @@ Item {
         else foldJoint=shut
         desk.preference(habit+"Fold"+which,shut)
     }
+    // A double click on the empty upper half of an open card folds it. The clicks of one
+    // hurried gesture do not undo each other.
+    property double openedAt:0
+    property double tuckedAt:0
+    function occupied(item,x,y){
+        for(const child of item.children){
+            if(!child.visible||child.opacity<.05)continue
+            const at=item.mapToItem(child,x,y),inside=child.contains(at)
+            if(child.clip&&!inside)continue
+            if(inside&&(child instanceof Portrait||child instanceof CardChat||child instanceof MessageNote||child instanceof AbstractButton||
+                child instanceof TextInput||child instanceof TextEdit||child.objectName==="crewName"))return true
+            if(occupied(child,at.x,at.y))return true
+        }
+        return false
+    }
+    component FoldTap:TapHandler {
+        required property string which
+        property var poster:null
+        property bool ready:true
+        enabled:deck.side&&root.foldable&&ready&&!deck.flying&&!root.fusing
+        acceptedButtons:Qt.LeftButton
+        onDoubleTapped:point=>{
+            const x=point.position.x,y=point.position.y
+            if(y>parent.height/2||Date.now()-root.openedAt<600||poster&&x>=poster.x&&x<=poster.x+poster.width&&y>=poster.y&&y<=poster.y+poster.height||root.occupied(parent,x,y))return
+            root.tuckedAt=Date.now()
+            root.foldCard(which,true)
+        }
+    }
     // A folded card that shows a message opens with that conversation.
     function unfold(which){
+        if(Date.now()-tuckedAt<400)return
+        openedAt=Date.now()
         const said=barWords[which.toLowerCase()]
         if(shell.compact&&said&&news?.of(said.key).count)shell.openTalk(said.key,said.peer??-1)
         else foldCard(which,false)
@@ -805,6 +835,7 @@ Item {
         width:deck.press(!deck.pair||deck.wide<620?deck.wide:deck.homeLeft,deck.slim)
         visible:root.showVoice&&root.seam<.5;enabled:!root.merged&&root.seam<.12
         CardContext {cardKey:"voice"}
+        FoldTap {which:"Voice";ready:!root.merged&&!v.covered&&!root.foldVoice}
         opacity:root.shade
         color:"transparent";border.color:root.melting?"transparent":Theme.line
         readonly property bool guard:root.online&&!!root.talk.guard
@@ -1027,6 +1058,7 @@ Item {
         id:m;objectName:"homeRoomCard";visible:root.showRoom
         height:deck.rise(deck.pageH,deck.roomDock+(deck.jointDock-deck.roomDock)*root.blend)
         CardContext {cardKey:"sync"}
+        FoldTap {which:root.merged?"Joint":"Room";ready:!m.covered&&!(root.merged?root.foldJoint:root.foldRoom);poster:foyer.visible?printSway.box:null}
         readonly property real own:deck.press(deck.wide<620||!root.showVoice?deck.wide:deck.wide-deck.homeLeft-deck.gap,deck.slim)
         x:(deck.width-own)*(1-root.blend)
         y:root.showVoice?deck.rise(deck.wide<620?deck.pageH+deck.gap:0,deck.voiceDock+deck.gap)*(1-root.blend):0
