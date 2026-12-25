@@ -881,7 +881,7 @@ void Library::play(QVariantMap row,bool announce,bool automatic) {
         if(quitting)return;
         auto result=preparing.result();
         if(!call("media.play",{{"record",result},{"announce",announce},{"automatic",automatic},{"generation",request}}).toBool()){
-            opening.clear();notify("播放器不可用或房间已变化");
+            opening.clear();notify("播放器不可用或影厅已变化");
         }
     });
     preparing.setFuture(QtConcurrent::run([row]()mutable{

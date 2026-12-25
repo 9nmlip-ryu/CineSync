@@ -233,7 +233,7 @@ ColumnLayout {
         if(!name){notice="请填写昵称";return}
         const invite=join?invitation.text.trim():""
         if(join&&!invite){notice="请粘贴邀请链接";return}
-        const addr=method.currentIndex===3?net.currentText:method.currentIndex===4?"网页房间":viaMumble?"Mumble 频道":screening.hostingAddress(method.currentIndex)
+        const addr=method.currentIndex===3?net.currentText:method.currentIndex===4?"网页影厅":viaMumble?"Mumble 频道":screening.hostingAddress(method.currentIndex)
         if(!join&&!addr){notice="没有找到可用的网络接口，请选择其他连接方式";return}
         if(!join&&method.currentIndex<4&&!port.acceptableInput){notice="请输入有效端口";return}
         if(withVoice&&!viaMumble&&!profile.address){notice="请选择语音服务器";return}
@@ -281,7 +281,7 @@ ColumnLayout {
             // The word that matters fits the narrowest card.
             displayText:currentIndex===5&&width<128?"Mumble":currentText;tight:width<100
             Layout.fillWidth:true;Layout.minimumWidth:0
-            model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]
+            model:["自动选择","Tailscale","局域网","指定网卡","网页影厅","Mumble 频道"]
             enabled:!dialog.busy
             onActivated:dialog.shareDraft()
             onCurrentIndexChanged:{
@@ -321,7 +321,7 @@ ColumnLayout {
     RowLayout {
         visible:!dialog.inlineView;Layout.fillWidth:true;enabled:!dialog.busy
         Repeater {
-            model:["创建房间","加入房间"]
+            model:["创建影厅","加入影厅"]
             Btn {
                 required property int index;required property string modelData
                 Layout.fillWidth:true;text:modelData;checked:dialog.join===(index===1)
@@ -330,7 +330,7 @@ ColumnLayout {
             }
         }
     }
-    Btn {visible:dialog.switching;text:"返回当前房间";onClicked:{dialog.reset();dialog.back()}}
+    Btn {visible:dialog.switching;text:"返回当前影厅";onClicked:{dialog.reset();dialog.back()}}
     component Notice:Txt {
         required property bool joining
         visible:dialog.join===joining&&!!text;Layout.fillWidth:true;color:Theme.red;wrapMode:Text.Wrap;text:dialog.notice
@@ -350,7 +350,7 @@ ColumnLayout {
             Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
             Txt {
                 objectName:header.hosting?"createRoomHeading":""
-                text:header.hosting?"创建房间":"加入房间";Layout.fillWidth:true
+                text:header.hosting?"创建影厅":"加入影厅";Layout.fillWidth:true
                 font.pixelSize:header.hosting&&dialog.methodInHeader&&createBox.width<168?15:16
                 font.bold:true
             }
@@ -385,7 +385,7 @@ ColumnLayout {
                     visible:!dialog.inlineView||dialog.leadJoin&&dialog.viaServer;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
                     text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
                 Field {id:invitation;Layout.row:3;Layout.columnSpan:dialog.joinBeside?1:2
-                    objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:width<150?"粘贴邀请":"粘贴房间邀请链接"
+                    objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:width<150?"粘贴邀请":"粘贴影厅邀请链接"
                     maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
                     enabled:!dialog.busy;onAccepted:dialog.start(true);onTextChanged:if(dialog.inlineView)dialog.join=!!text}
                 Item {
@@ -403,7 +403,7 @@ ColumnLayout {
                     Txt {visible:joinAction.cancelable&&!dialog.joinBeside;Layout.fillWidth:true;color:Theme.dim;wrapMode:Text.Wrap;text:"正在联系影厅"+(joining.slow?"\n"+joining.patience:"")}
                     Btn {
                         objectName:"joinRoomNow";Layout.fillWidth:true;implicitHeight:dialog.joinBeside?dialog.fieldH:40;visible:!joinAction.cancelable
-                        text:dialog.failed&&dialog.join?"重试":dialog.inlineView&&!dialog.joinBeside?"加入房间":"加入"
+                        text:dialog.failed&&dialog.join?"重试":dialog.inlineView&&!dialog.joinBeside?"加入影厅":"加入"
                         kind:!dialog.inlineView||dialog.leadJoin?"primary":"outline"
                         enabled:!dialog.busy;onClicked:dialog.start(true)
                     }
@@ -479,7 +479,7 @@ ColumnLayout {
                     Btn {
                         objectName:"createRoomNow"
                         Layout.fillWidth:true;implicitHeight:dialog.snug?36:40;visible:!createAction.working
-                        text:dialog.failed&&!dialog.join&&!pick.trying?"重试":dialog.viaServer?pick.actionLabel:dialog.inlineView?"创建房间":"创建"
+                        text:dialog.failed&&!dialog.join&&!pick.trying?"重试":dialog.viaServer?pick.actionLabel:dialog.inlineView?"创建影厅":"创建"
                         symbol:dialog.inlineView&&!dialog.viaServer?"plus":""
                         kind:dialog.leadJoin&&!pick.trying?"outline":"primary"
                         enabled:!dialog.busy&&(!dialog.viaServer||pick.allowed)

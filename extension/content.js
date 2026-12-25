@@ -367,11 +367,11 @@
         info.textContent='请点击浏览器工具栏的 M&C 图标，在「同步服务器」里确认后刷新本页。';
         return;
       }
-      note.textContent='正在加入房间…';
+      note.textContent='正在加入影厅…';
       await new Promise(r=>setTimeout(r,450));
       const s=await ui('status');
       if(s.active||s.inRoom){
-        if(s.link!==invite){note.textContent='已在其他房间，请先退出原房间。';return;}
+        if(s.link!==invite){note.textContent='已在其他影厅，请先退出原影厅。';return;}
         await ui(s.active?'rebind':'bind');
       }else{
         const res=await chrome.runtime.sendMessage({t:'ui',op:'join',name:s.name,link:invite,title:'M&C 邀请'});
@@ -382,7 +382,7 @@
         const r=await ui('status');
         if(r.error){note.textContent=r.error;return;}
         if(r.inRoom||r.active&&r.me){
-          note.textContent=r.localRoom?'已加入房间，请自行打开同一集':'已加入房间，等待主控选择视频…';
+          note.textContent=r.localRoom?'已加入影厅，请自行打开同一集':'已加入影厅，等待主控选择视频…';
           info.textContent=r.localRoom?'请在此标签页打开同一影片，或在其他视频页点击「绑定本页」。':'';
           if(r.localRoom)return;
         }else if(i>14&&!r.active){note.textContent='未能加入，请检查邀请链接或网络。';return;}

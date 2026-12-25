@@ -1,8 +1,8 @@
 * {color:#eef1f6; font-size:14px;}
 QWidget {background:transparent;}
-QMainWindow, QWidget#root {background:#0e1014;}
-QDialog {background:#161920;border:1px solid #2a2f3a;}
-QFrame#card {background:#161920; border:1px solid #2a2f3a; border-radius:14px;}
+QMainWindow, QWidget#root {background:#0c1016;}
+QDialog {background:#151a24;border:1px solid #2a2f3a;}
+QFrame#card {background:#151a24; border:1px solid #2a2f3a; border-radius:14px;}
 QFrame#input {background:#0b0d11;border:1px solid #343a46;border-radius:10px;}
 QFrame#row {background:#1f232c; border-radius:10px;}
 QFrame#line {background:#232833;max-height:1px;min-height:1px;}

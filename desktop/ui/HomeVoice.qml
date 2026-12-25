@@ -399,7 +399,7 @@ Popup {
                          panel.checking?"请与管理员核对服务器证书 SHA-256\n"+panel.info.pending:
                          panel.locked&&!panel.authenticating?"请先完成当前连接的验证":
                          panel.locked||panel.guard||panel.moving?panel.info.notice:
-                         panel.warn?"切换会离开当前影厅，并在新频道重新寻找房间。":
+                         panel.warn?"切换会离开当前影厅，并在新频道重新寻找影厅。":
                          panel.syncMode&&panel.live?"将使用当前 Mumble 频道，不会切换语音。":
                          panel.dataOnly?"当前连接仅用于同步，加入语音后保持闭麦。":
                          panel.pickCached?"连接后将核对频道，选择本身不会发起连接。":

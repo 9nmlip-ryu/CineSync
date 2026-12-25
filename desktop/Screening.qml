@@ -71,7 +71,7 @@ Item {
         else if(current===key)desk.preference("hallMembersFold",true)
         else{plainTab=key;desk.navigation("hallTab",key);desk.preference("hallMembersFold",false)}
     }
-    readonly property string chatLabel:"房间聊天"
+    readonly property string chatLabel:"影厅聊天"
     // Draft, quote and unread count belong to the window. Alone, the page has its own.
     B.RoomTalk {id:ownLine}
     readonly property var line:shell?.roomTalk??ownLine
@@ -222,7 +222,7 @@ Item {
         }
         MenuItem {text:roomPage.request?"取消申请主控":"申请主控";visible:!roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:screening.requestLead(!roomPage.request)}
         MenuItem {text:"把所有人同步到我这里";enabled:roomPage.allow;onTriggered:screening.resync(true)}
-        MenuItem {text:"移交主控与房间操作…";visible:roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("tools")}
+        MenuItem {text:"移交主控与影厅操作…";visible:roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("tools")}
     }
     B.ActionMenu {
         id:playOptions
@@ -235,9 +235,9 @@ Item {
         MenuItem {text:"继续上次播放   "+roomPage.stamp(desk.continueAt);visible:desk.continueAt>0;height:visible?implicitHeight:0;enabled:roomPage.allow;onTriggered:desk.roomMenu("resume")}
         MenuItem {text:"重新同步";enabled:roomPage.time.ready;onTriggered:screening.resync(false)}
         MenuSeparator{}
-        MenuItem {text:"房间与连接";onTriggered:roomPage.shell.connection()}
+        MenuItem {text:"影厅与连接";onTriggered:roomPage.shell.connection()}
         MenuItem {text:"查看日志";objectName:"openLogs";onTriggered:roomPage.shell.logs()}
-        MenuItem {text:"房间操作与分享…";onTriggered:desk.roomMenu("tools")}
+        MenuItem {text:"影厅操作与分享…";onTriggered:desk.roomMenu("tools")}
     }
     B.ActionMenu {
         id:layoutPopup
@@ -499,7 +499,7 @@ Item {
                     pixels:B.Theme.textSmall;menu:true;ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
                     onClicked:leadMenu.popup(leadButton,0,leadButton.height+4)
                 }
-                B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与房间操作";onClicked:playOptions.popup()}
+                B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与影厅操作";onClicked:playOptions.popup()}
                 B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:roomPage.toggle("hallPlayerFold")}
             }
             // The same scrubber moves into the title slot when the controls are folded.
@@ -639,7 +639,7 @@ Item {
                     visible:body.shows("form")&&curtain.opacity<1;enabled:!roomPage.inRoom&&!roomPage.embedded
                     opacity:body.share("form");transform:Translate {x:body.shift("form")}
                     readonly property int headEnd:height<300?46:48
-                    B.Txt {id:formTitle;x:18;y:8;height:34;text:"加入或创建房间";font.pixelSize:B.Theme.textTitle;width:Math.min(implicitWidth,parent.width-32)}
+                    B.Txt {id:formTitle;x:18;y:8;height:34;text:"加入或创建影厅";font.pixelSize:B.Theme.textTitle;width:Math.min(implicitWidth,parent.width-32)}
                     B.SourceChips {
                         visible:!connectionForm.sourcesBelow&&roomLobby.parent===formPlace
                         opacity:connectionForm.shown;shell:roomPage.shell;playerFound:connectionForm.installedPlayer
@@ -769,7 +769,7 @@ Item {
                             anchors.fill:parent;visible:holder.key!==""&&holder.key!=="form"
                             B.Txt {
                                 x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle
-                                text:({connect:"房间连接",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[holder.key]||""
+                                text:({connect:"影厅连接",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[holder.key]||""
                             }
                             Loader {
                                 y:48;width:parent.width;height:parent.height-y
@@ -918,7 +918,7 @@ Item {
                 exit:Transition {
                     NumberAnimation {property:"opacity";to:0;duration:B.Theme.fast;easing.type:Easing.InCubic}
                 }
-                background:B.Card{}
+                background:B.Card{raised:true}
                 contentItem:Item {
                     HoverHandler {id:overPreview}
                     B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
@@ -1025,7 +1025,7 @@ Item {
                     B.Icon {name:"film";tint:B.Theme.green}
                     B.Txt {
                         Layout.fillWidth:true;elide:Text.ElideRight;font.bold:true
-                        text:roomPage.info.mumble&&roomPage.info.mumbleChannel===voice.info.channel?voice.info.room:"观影房间"
+                        text:roomPage.info.mumble&&roomPage.info.mumbleChannel===voice.info.channel?voice.info.room:"影厅"
                     }
                     B.Txt {text:roomPage.info.members.length+" / 8 人";color:B.Theme.dim}
                 }
@@ -1053,7 +1053,7 @@ Item {
                     text:"好友进入同一 Mumble 频道后，选择「在当前频道同步」即可加入。"
                 }
                 B.Btn {visible:!roomPage.info.mumble;Layout.fillWidth:true;kind:"outline";symbol:"copy";text:"复制邀请链接";onClicked:screening.copyInvite()}
-                B.Btn {Layout.fillWidth:true;kind:"normal";symbol:"route";text:"管理连接与切换房间";onClicked:roomPage.shell.connection()}
+                B.Btn {Layout.fillWidth:true;kind:"normal";symbol:"route";text:"管理连接与切换影厅";onClicked:roomPage.shell.connection()}
                 B.Btn {Layout.fillWidth:true;kind:"danger";symbol:"leave";text:roomPage.info.host&&roomPage.info.members.length>1?"结束影厅":"退出影厅";onClicked:desk.roomMenu("leave")}
             }
         }

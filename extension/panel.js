@@ -60,11 +60,11 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
 #save .saving{display:flex;align-items:center;gap:6px;margin-top:8px}#save .saving:has(small[hidden]){display:none}
 #save .saving small{margin:0!important}#save .saving canvas{width:18px;height:18px;flex:none}
 @media(prefers-reduced-motion:reduce){button,#state i{transition:none}}\n`+
-    '</style><section><header><img alt="M&amp;C"><span></span><small>'+chrome.runtime.getManifest().version+'</small></header><div id="state" class="wait"><i></i><canvas></canvas><p id="status">连接中</p></div><details id="nodesk" class="warn" hidden><summary>未检测到 M&amp;C 桌面版　如何开启</summary><p>启动 M&amp;C，在「设置 → 浏览器扩展」开启扩展连接。也可以独立使用网页房间。</p></details><p id="manual" hidden>仅同步播放 · 不分享网址</p><hr>'+
+    '</style><section><header><img alt="M&amp;C"><span></span><small>'+chrome.runtime.getManifest().version+'</small></header><div id="state" class="wait"><i></i><canvas></canvas><p id="status">连接中</p></div><details id="nodesk" class="warn" hidden><summary>未检测到 M&amp;C 桌面版　如何开启</summary><p>启动 M&amp;C，在「设置 → 浏览器扩展」开启扩展连接。也可以独立使用网页影厅。</p></details><p id="manual" hidden>仅同步播放 · 不分享网址</p><hr>'+
     (toolbar?'':modes)+
-    '<div id="start" hidden>'+(toolbar?'<details id="together"><summary>一起看…</summary>'+modes:'')+'<div class="row" id="aliasRow"><small>房间昵称</small><span id="aliasText"></span><button id="editAlias" type="button">修改</button></div>'+
-    '<div class="row" id="tabs"><button id="makeTab">创建房间</button><button id="joinTab">加入房间</button></div><select aria-label="同步服务器" id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建房间</button><textarea rows="2" id="link" aria-label="房间邀请链接" autocomplete="off" spellcheck="false" placeholder="粘贴房间邀请链接"></textarea><button class="primary full" id="join">加入网页房间</button>'+(toolbar?'</details>':'')+'</div>'+
-    '<div id="live" hidden><p id="roomSummary"></p><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="unbind">解除网页绑定</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">离开房间</button><button class="full" id="separate" hidden>单独创建或加入网页房间</button></div><p id="error" role="status"></p>'+
+    '<div id="start" hidden>'+(toolbar?'<details id="together"><summary>一起看…</summary>'+modes:'')+'<div class="row" id="aliasRow"><small>影厅昵称</small><span id="aliasText"></span><button id="editAlias" type="button">修改</button></div>'+
+    '<div class="row" id="tabs"><button id="makeTab">创建影厅</button><button id="joinTab">加入影厅</button></div><select aria-label="同步服务器" id="server" hidden title="在哪台同步服务器上建房"></select><button id="create" class="primary full">创建影厅</button><textarea rows="2" id="link" aria-label="影厅邀请链接" autocomplete="off" spellcheck="false" placeholder="粘贴影厅邀请链接"></textarea><button class="primary full" id="join">加入网页影厅</button>'+(toolbar?'</details>':'')+'</div>'+
+    '<div id="live" hidden><p id="roomSummary"></p><div id="members"></div><button class="full" id="ctrl"></button><button class="primary full" id="bind">绑定本页</button><button class="full" id="unbind">解除网页绑定</button><button class="full" id="copy">复制邀请链接</button><button class="danger full" id="stop">离开影厅</button><button class="full" id="separate" hidden>单独创建或加入网页影厅</button></div><p id="error" role="status"></p>'+
     (toolbar?
     '<details id="manage" hidden><summary>管理同步服务器</summary><div id="slist"></div><input id="sorigin" autocomplete="off" placeholder="服主提供的地址，如 sync.example.com">'+
     '<input id="scode" autocomplete="off" type="password" placeholder="建房码（没有可留空）"><button id="sadd" class="full">保存</button>'+
@@ -79,7 +79,7 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
   // The toolbar popup leads with the page's own actions; room buttons stay secondary there.
   if(toolbar){
     const prefs=document.createElement('details'),title=document.createElement('summary');
-    title.textContent='房间设置';
+    title.textContent='影厅设置';
     prefs.id='roomOptions';prefs.append(title,$('#aliasRow'),$('#server'));
     $('#tabs').before(prefs);
   }
@@ -107,7 +107,7 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
     if(editor){finishEdit(true);return;}
     editor=document.createElement('textarea');
     editor.rows=1;editor.maxLength=20;editor.autocomplete='off';editor.spellcheck=false;
-    editor.setAttribute('aria-label','房间昵称');editor.placeholder='输入房间昵称';
+    editor.setAttribute('aria-label','影厅昵称');editor.placeholder='输入影厅昵称';
     editor.value=alias??(s.name||'');
     editor.onkeydown=e=>{
       if(e.isComposing)return;
@@ -123,7 +123,7 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
   async function run(op,v={}){
     if(busy)return;
     busy=true;revision++;error('');
-    wait(true,{create:'正在创建房间',join:'正在加入房间',stop:'正在离开房间',bind:'正在绑定本页',rebind:'正在绑定本页'}[op]||'正在处理');$('#join').disabled=$('#create').disabled=true;
+    wait(true,{create:'正在创建影厅',join:'正在加入影厅',stop:'正在离开影厅',bind:'正在绑定本页',rebind:'正在绑定本页'}[op]||'正在处理');$('#join').disabled=$('#create').disabled=true;
     try{
       const r=await api(op,v);
       if(!r.ok){
@@ -158,7 +158,7 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
   };
   $('#webMode').onclick=()=>{
     if(busy)return;
-    if(s.desktop&&s.bound!=null)return error('请先解除网页绑定，桌面房间会保留。');
+    if(s.desktop&&s.bound!=null)return error('请先解除网页绑定，桌面影厅会保留。');
     manualWeb=true;error();refresh();
   };
   $('#create').onclick=()=>enter('create',{server:$('#server').value});
@@ -200,7 +200,7 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
         if(!r.ok)return error(r.text);
         $('#scode').value='';serverKey='';return loadServers();
       }
-      $('#sconfirmText').textContent='首次使用 '+origin+'。创建或加入它上面的房间时，你的昵称、播放进度和网页地址会经过这台服务器。只信任你认识的服主提供的地址。';
+      $('#sconfirmText').textContent='首次使用 '+origin+'。创建或加入它上面的影厅时，你的昵称、播放进度和网页地址会经过这台服务器。只信任你认识的服主提供的地址。';
       $('#sconfirm').hidden=false;$('#strust').dataset.origin=origin;
     };
     $('#strust').onclick=async()=>{
@@ -235,7 +235,7 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
     const lead=s.me&&s.me===s.leader;
     $('#start').hidden=live;$('#live').hidden=!live;
     $('#manual').hidden=!live||!s.localRoom;
-    $('#join').textContent=desktop?'通过桌面版加入':'加入独立网页房间';
+    $('#join').textContent=desktop?'通过桌面版加入':'加入独立网页影厅';
     $('#create').textContent=desktop?'通过桌面版建房':'独立网页建房';
     $('#create').disabled=busy;
     await loadServers();
@@ -247,8 +247,8 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
     $('#bind').hidden=s.here;
     $('#unbind').hidden=!desktop||s.bound==null;
     const count=s.active?s.members?.length:s.memberCount;
-    const label=s.active?'独立网页房间':s.roomLabel||'同步观影';
-    $('#roomSummary').title=desktop&&live&&!s.cloudDesktop?'请在桌面版离开房间':'';
+    const label=s.active?'独立网页影厅':s.roomLabel||'同步观影';
+    $('#roomSummary').title=desktop&&live&&!s.cloudDesktop?'请在桌面版离开影厅':'';
     $('#roomSummary').textContent=live?label+(count?' · '+count+' 人':''):'';
     if(toolbar){
       const section=$('section');
@@ -259,7 +259,7 @@ textarea{display:block;resize:none}#aliasText{white-space:nowrap;text-overflow:e
       section.dispatchEvent(new Event('roomstatus'));
     }
     $('#stop').hidden=!s.active&&!s.cloudDesktop;
-    $('#stop').textContent='离开房间';
+    $('#stop').textContent='离开影厅';
     $('#copy').hidden=!s.link;
     $('#ctrl').hidden=!s.active||!s.me;
     $('#ctrl').textContent=lead?(s.all?'所有人可控制进度  ·  点击锁定':'仅主控可操作  ·  点击解锁'):

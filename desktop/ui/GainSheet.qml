@@ -42,7 +42,7 @@ Popup {
         function onWidthChanged(){volume.close()}
         function onHeightChanged(){volume.close()}
     }
-    background:Card{}
+    background:Card{raised:true}
     contentItem:Column {
         spacing:8
         HoverHandler {id:volumeHover}

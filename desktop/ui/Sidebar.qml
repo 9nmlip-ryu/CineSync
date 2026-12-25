@@ -101,7 +101,7 @@ Rectangle {
                 onClicked:{voice.action("factor",rail.selectedChannel,String(Math.round(listenBar.value)));levelPopup.close()}}
         }
     }
-    color:Theme.side
+    color:Theme.veil
     function fold(chat){
         if(chat){
             shell.voiceFold=!shell.voiceFold
@@ -156,7 +156,7 @@ Rectangle {
         Btn {
             visible:!section.closed;symbol:section.chat?"plus":"network";size:17
             implicitWidth:34;implicitHeight:34;ink:Theme.dim
-            tip:section.chat?"添加语音服务器":"房间与连接"
+            tip:section.chat?"添加语音服务器":"影厅与连接"
             onClicked:{
                 if(section.chat)desk.shellOptions("addServer")
                 else rail.shell.connection()
@@ -406,7 +406,7 @@ Rectangle {
                 id:roomCard;objectName:"roomCard"
                 visible:!rail.shell.roomFold;width:parent.width
                 readonly property bool live:rail.room.online
-                readonly property string title:live?(rail.room.demo?"周末放映室":"观影房间"):rail.room.connecting?"正在连接…":"创建或加入房间"
+                readonly property string title:live?(rail.room.demo?"周末放映室":"影厅"):rail.room.connecting?"正在连接…":"创建或加入影厅"
                 implicitHeight:live?52:44;rounding:12
                 kind:live?"outline":"normal";ink:live?Theme.accent:Theme.dim
                 fill:live?Theme.selected:"transparent"
@@ -447,7 +447,7 @@ Rectangle {
             Layout.fillWidth:true;spacing:1
             Txt {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textSmall;font.bold:true
-                text:link.movie?"观影 · "+(rail.room.demo?"周末放映室":"观影房间"):"语音 · "+(rail.talk.room||rail.talk.title||"")
+                text:link.movie?"观影 · "+(rail.room.demo?"周末放映室":"影厅"):"语音 · "+(rail.talk.room||rail.talk.title||"")
             }
             Txt {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textCaption;color:Theme.dim
@@ -460,7 +460,7 @@ Rectangle {
             readonly property bool ending:link.movie&&!!rail.room.host&&rail.room.members.length>1
             text:ending?"结束影厅":link.viaChannel?"关闭语音":"退出";pixels:Theme.textCaption;ink:Theme.red
             implicitHeight:28;implicitWidth:link.viaChannel||ending?72:48;rounding:8
-            tip:ending?"结束所有成员的同步":link.movie?"退出观影房间":link.viaChannel?"关闭语音，保留同步":"退出语音"
+            tip:ending?"结束所有成员的同步":link.movie?"退出影厅":link.viaChannel?"关闭语音，保留同步":"退出语音"
             onClicked:{
                 if(link.movie)desk.roomMenu("leave")
                 else if(link.viaChannel)voice.setAudioEnabled(false)

@@ -58,7 +58,7 @@ bool Desktop::picture(bool channel,bool paste,bool channelOnly){
         }
     }
     if(jpeg.isEmpty()){QMessageBox::warning(nullptr,"无法发送","图片过大或服务器未允许图片消息");return true;}
-    auto destination=channelOnly?QString("频道 · ")+voice.info()["room"].toString():channel?voice.info()["recipient"].toString():QString("观影房间");
+    auto destination=channelOnly?QString("频道 · ")+voice.info()["room"].toString():channel?voice.info()["recipient"].toString():QString("影厅");
     if(pictureDialog(decodedImage(QByteArray::fromBase64(jpeg.toLatin1())),destination)&&guard==(channelOnly?voice.channelTarget():channel?voice.destination():room.invitation())){
         if(channel)voice.sendImage(jpeg,channelOnly);else room.sendPicture(jpeg);
     }
@@ -95,7 +95,7 @@ void Desktop::shareResource(){
         data={{"link",desc}};
     }else return;
     QMessageBox ask(QMessageBox::Question,"分享资源",{},QMessageBox::Ok|QMessageBox::Cancel);
-    ask.setTextFormat(Qt::PlainText);ask.setText("将以下内容发送给当前房间成员？\n"+desc);
+    ask.setTextFormat(Qt::PlainText);ask.setText("将以下内容发送给当前影厅成员？\n"+desc);
     if(ask.exec()==QMessageBox::Ok&&room.invitation()==context)room.sendResource(QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact)));
 }
 void Desktop::receiveResource(QString user,QString raw){
@@ -107,5 +107,5 @@ void Desktop::receiveResource(QString user,QString raw){
         if(bytes.isEmpty()||bytes.size()>1024000)return;
     }else return;
     attachments.prepend({user,obj});while(attachments.size()>12)attachments.removeLast();
-    emit toast("收到 "+user+" 的资源，可在房间操作里查看",true);
+    emit toast("收到 "+user+" 的资源，可在影厅操作里查看",true);
 }

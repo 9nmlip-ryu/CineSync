@@ -273,7 +273,7 @@ ListView {
                             visible:!msg.joined||!!msg.modelData.movie;height:18;spacing:4
                             x:msg.mine?parent.width-width:0
                             Txt {
-                                text:(msg.modelData.name||"房间")+"  "+(msg.modelData.stamp||"")
+                                text:(msg.modelData.name||"影厅")+"  "+(msg.modelData.stamp||"")
                                 color:Theme.dim;font.pixelSize:Theme.textCaption;height:18
                                 width:Math.min(implicitWidth,Math.max(0,body.width-(msg.modelData.movie?84:0)))
                             }

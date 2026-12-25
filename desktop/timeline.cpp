@@ -266,7 +266,7 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
     if (leading() && announce && validMovie(movieHint(record))) {
         ownId=roomId();
         write({{"t","media"},{"data",mediaData(ownId,record)}});
-        notice="已向房间分享当前影片信息";
+        notice="已向影厅分享当前影片信息";
         publishProbe();
     }
     if(!pendingMatch.isEmpty()){

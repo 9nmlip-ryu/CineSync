@@ -707,7 +707,7 @@ Item {
         readonly property real inset:(root.slot?.width??300)<246?7:11
         parent:flying?root.shell.flightLayer:root.docked?root.slot:root
         x:flying?root.shell.navSize+mix(16,inset):home?-24*(1-root.wing):0
-        y:flying?61+mix(16-root.shell.homeScroll,inset-root.slot.scroll):0
+        y:flying?root.shell.headSize+mix(16-root.shell.homeScroll,inset-root.slot.scroll):0
         readonly property real wide:flying?root.shell.width-root.shell.navSize-32:root.width
         readonly property real slim:Math.max(164,root.slot?.width||300)
         function mix(a,b){return a+(b-a)*t}
@@ -1005,13 +1005,13 @@ Item {
         readonly property var offered:hasInvite?voice.offer(invite.text.trim()):({})
         readonly property bool directLink:invite.text.trim().startsWith("cinesync://")
         readonly property bool webLink:invite.text.trim().startsWith("https://")
-        readonly property string linkKind:directLink?"直连邀请":webLink?"网页邀请":"房间邀请"
+        readonly property string linkKind:directLink?"直连邀请":webLink?"网页邀请":"影厅邀请"
         readonly property bool throughVoice:!hasInvite&&method==="mumble"
         readonly property string heading:hasInvite?linkKind:throughVoice?"MUMBLE":methodNames[method]
         readonly property string subject:hasInvite?(directLink||webLink?"受邀影厅":"待验证"):throughVoice?connection.displayChannel:"我的影厅"
         readonly property string detail:hasInvite?(offered.invited?"附语音邀请":"入厅后核实"):throughVoice?connection.displayServer:
             method==="interface"?(connection.selectedAddress||"选择网卡"):method==="lan"?"同一局域网":connection.aliasName||root.shell.nickname||"我"
-        readonly property var methodNames:({"auto":"自动选择","mumble":"Mumble 频道","tailscale":"Tailscale","lan":"局域网","interface":"指定网卡","web":"网页房间"})
+        readonly property var methodNames:({"auto":"自动选择","mumble":"Mumble 频道","tailscale":"Tailscale","lan":"局域网","interface":"指定网卡","web":"网页影厅"})
         property string previous:desk.preferenceText("layout/roomMethod")
         property string chosen:""
         readonly property string method:chosen||(methodNames[previous]?previous:"auto")
@@ -1379,7 +1379,7 @@ Item {
                     horizontalAlignment:lobby.mid>.5&&root.span(f13,text)>m.inner?Text.AlignHCenter:Text.AlignLeft;opacity:lobby.clear*lobby.hush
                     color:!root.formHere&&(m.requestError||m.invalid)?Theme.dangerInk:Theme.dim;font.pixelSize:lobby.copy<160?12:13;elide:Text.ElideRight
                     wrapMode:Text.Wrap;maximumLineCount:Math.max(1,Math.min(2,Math.floor((m.height-20-88*root.roomKeysOwn-y)/16)))
-                    text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":root.formHere?"在右侧创建或加入":m.invalid?"请粘贴完整的房间邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
+                    text:m.pending&&m.waitingForResult?"正在尝试连接 · "+(root.room.attempt||1)+" / 4":root.formHere?"在右侧创建或加入":m.invalid?"请粘贴完整的影厅邀请链接":m.requestError||(m.hasInvite?(m.offered.invited?"仅加入影厅，不会自动加入语音":"使用邀请中的连接方式"):m.throughVoice?(root.talk.connected?"与当前频道同步 · ":"")+[connection.displayServer,connection.displayChannel].join(" / "):"留空创建，填入邀请后加入")
                 }
                 Item {
                     x:m.pad;y:m.height-104;height:88
@@ -1398,7 +1398,7 @@ Item {
                     }
                     RowLayout {y:48;width:parent.width;spacing:6
                         Field {
-                            id:invite;objectName:"homeInviteInput";placeholderText:width<196?"邀请链接":"房间邀请链接（可选）"
+                            id:invite;objectName:"homeInviteInput";placeholderText:width<196?"邀请链接":"影厅邀请链接（可选）"
                             maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
                             Layout.fillWidth:true;Layout.minimumWidth:50;Layout.preferredHeight:40;font.pixelSize:width<160?12:13
                             enabled:!m.pending;leftPadding:32
@@ -1533,7 +1533,7 @@ Item {
                         text:!m.plan.ask?"":copied.running?"已复制":m.plan.ask
                         enabled:ready
                         readonly property bool ready:!viaChannel||(!root.talk.guard&&!root.talk.moving&&!!root.talk.channels?.some(c=>c.id===root.room.mumbleChannel))
-                        tip:viaChannel?"复制 Mumble 频道链接，朋友进入同一频道后选择 Mumble 同步":"复制完整房间邀请链接，仅分享给受邀成员"
+                        tip:viaChannel?"复制 Mumble 频道链接，朋友进入同一频道后选择 Mumble 同步":"复制完整影厅邀请链接，仅分享给受邀成员"
                         onClicked:{
                             if(viaChannel){
                                 if(!voice.copyChannelInvite(root.room.mumbleChannel))return

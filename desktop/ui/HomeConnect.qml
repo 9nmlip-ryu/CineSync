@@ -194,7 +194,7 @@ Popup {
                 }
                 Combo {id:net;objectName:"homeNet";visible:dialog.draft==="interface";model:dialog.interfaces;Layout.fillWidth:true}
                 Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12;color:Theme.dim
-                    text:dialog.draft==="web"?"使用已设置的网页房间服务器":dialog.draft==="interface"?"使用所选网卡创建直连影厅":"邀请框留空时使用此方式创建影厅"}
+                    text:dialog.draft==="web"?"使用已设置的网页影厅服务器":dialog.draft==="interface"?"使用所选网卡创建直连影厅":"邀请框留空时使用此方式创建影厅"}
             }
             ColumnLayout {
                 visible:dialog.working;Layout.fillWidth:true

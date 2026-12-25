@@ -407,7 +407,7 @@ void offerRestart(Desktop *desk,UpdateWindow *window,const QString &path,const Q
     };
     window->abandon=[=]{discardStage(stage,expected);};
     window->state(QString("新版 %1 已通过校验和自检").arg(m["version"].toString()),online()
-        ?"你正在语音或房间中。选择退出后安装，会在你正常退出 M&C 时替换程序文件并重启。"
+        ?"你正在语音或影厅中。选择退出后安装，会在你正常退出 M&C 时替换程序文件并重启。"
         :"现在会关闭 M&C，替换程序文件后自动重启。新版启动异常时恢复当前版本。",1000);
     window->actions(online()?"退出后安装":"立即更新并重启",[=]{
         window->abandon={};window->hide();window->deleteLater();if(current==window)current=nullptr;

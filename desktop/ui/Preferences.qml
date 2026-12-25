@@ -57,7 +57,7 @@ Item {
     readonly property var currentEntry:navigation[indexOfPage(page)]||navigation[0]
     property var samples:[]
     property int serial:0
-    Rectangle {anchors.fill:parent;z:-1;color:Theme.bg}
+    Rectangle {anchors.fill:parent;z:-1;visible:prefs.windowed;color:Theme.bg}
     property string feedback:""
     property int captureIndex:-1
     property bool testingVolume:false
@@ -190,7 +190,7 @@ Item {
         model:{
             const term=find.text.toLowerCase().replace(/\s/g,"")
             if(!term)return []
-            const aliases={"首页偏好":"首页样式 卡片样式 动态 简约 syph syys dt jy","麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 自定义 主题色 zts jmys","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
+            const aliases={"首页偏好":"卡片 syph kp"+(desk.leanOffered?" 首页样式 卡片样式 动态 简约 syys dt jy":""),"麦克风与耳机":"话筒 mic mkf ej","麦克风处理":"降噪 jz rnnoise 回声 aec hs","个人偏好":"界面颜色 深色 浅色 自定义 主题色 zts jmys","窗口与布局":"布局 bj","播放与同步":"potplayer b f t b bftb","自动音量":"zdyl","影厅音效":"空间音效 kjyx","模组管理":"mzgl","语音设置":"yysz","影视库":"ysk","浏览器扩展":"llqkz"}
             aliases["观影互动"]="弹幕 互动 表情 把手 快捷键"
             aliases["聊天记录"]="聊天记录 历史 私信 欢迎消息 保留期限 清空 导出 保存 ltjl lsjl sx qk dc"
             aliases["上次成功检查"]="自动检查 更新 检查更新 自动更新 ztjcgx jc gx zdgx"
@@ -556,7 +556,8 @@ Item {
             Group {
                 searchPage:0;visible:prefs.page===0&&!prefs.colorEditor;title:"首页偏好"
                 RowLayout {
-                    id:styleRow;objectName:"homeStyle";property string label:"首页样式"
+                    id:styleRow;objectName:"homeStyle";property string label:desk.leanOffered?"首页样式":""
+                    visible:desk.leanOffered
                     readonly property int currentIndex:prefs.saved("simpleHome",false)?0:1
                     Layout.fillWidth:true;spacing:10
                     Repeater {
@@ -644,6 +645,42 @@ Item {
                     desk.preference("homeSetupHidden",false)
                     prefs.say("已恢复引导，未完成设置时在首页显示")
                 }}
+            }
+            Group {
+                searchPage:0;visible:prefs.page===0&&!prefs.colorEditor;title:"窗口背景"
+                Line {
+                    label:"样式"
+                    Segmented {
+                        objectName:"groundStyle";model:["毛玻璃","柔光"];implicitWidth:136
+                        currentIndex:prefs.number("ui/ground",0)===1?1:0
+                        onPicked:index=>desk.uiValue("ui/ground",index)
+                    }
+                }
+                Line {
+                    label:"透出多少";visible:Theme.wantsGlass
+                    RangeBar {
+                        id:groundShow;objectName:"groundShow";Layout.preferredWidth:210
+                        from:10;to:50;stepSize:1;value:Theme.glassShow
+                        Accessible.name:"毛玻璃透出多少"
+                        onMoved:desk.uiValue("ui/groundShow",Math.round(value))
+                    }
+                    Txt {text:Math.round(groundShow.value)+"%";color:Theme.dim;font.pixelSize:Theme.textSmall;Layout.preferredWidth:36;horizontalAlignment:Text.AlignRight}
+                }
+                Txt {
+                    visible:Theme.wantsGlass&&!Theme.glass;Layout.fillWidth:true;wrapMode:Text.Wrap
+                    text:"没有取到桌面壁纸的颜色，现在显示柔光。";color:Theme.dim;font.pixelSize:Theme.textSmall
+                }
+            }
+            Group {
+                searchPage:0;visible:prefs.page===0&&!prefs.colorEditor;title:"左栏"
+                Line {
+                    label:"图标名称"
+                    Segmented {
+                        objectName:"railNames";model:["悬停时显示","一直显示"];implicitWidth:196
+                        currentIndex:Theme.railNames?1:0
+                        onPicked:index=>desk.uiValue("ui/railNames",index)
+                    }
+                }
             }
             Group {
                 searchPage:0;visible:prefs.page===0&&!prefs.colorEditor;title:"窗口与布局"
@@ -784,7 +821,7 @@ Item {
             Group {
                 searchPage:2;visible:prefs.page===2;title:"成员进出通知"
                 Flag {visible:prefs.shell.hasVoice;label:"语音频道";key:"notify/voice";fallback:true}
-                Flag {visible:prefs.shell.hasSync;label:"观影房间";key:"notify/movie";fallback:true}
+                Flag {visible:prefs.shell.hasSync;label:"影厅";key:"notify/movie";fallback:true}
                 Flag {label:"右下角弹窗";key:"notify/popup";fallback:true}
             }
             Group {
@@ -907,7 +944,7 @@ Item {
                 searchPage:5;visible:prefs.page===5;title:"应用与预设"
                 SoundChoice {label:"应用范围";key:"target";fallback:1;choices:["所有其他应用","仅下列应用","排除下列应用"]}
                 Field {Layout.fillWidth:true;maximumLength:512;text:prefs.audio("apps","PotPlayerMini64.exe PotPlayerMini.exe");onEditingFinished:voice.option("apps",text)}
-                SoundFlag {label:prefs.shell.hasSync?"按是否进入观影房间自动套用预设":"自动套用游戏预设";key:"autoDuck"}
+                SoundFlag {label:prefs.shell.hasSync?"按是否进入影厅自动套用预设":"自动套用游戏预设";key:"autoDuck"}
                 Flow {
                     Layout.fillWidth:true;spacing:6
                     Btn {kind:"normal";text:"保存为游戏预设";onClicked:{voice.saveDuck(false);prefs.say("已保存游戏预设")}}
@@ -1002,7 +1039,7 @@ Item {
                 Line {
                     label:"连接记录"
                     Btn {kind:"normal";text:"网络校时";enabled:desk.clockReport!=="正在校时…";onClicked:desk.networkClock()}
-                    Btn {visible:prefs.shell.hasSync&&screening.info.online;kind:"normal";text:"房间校时";onClicked:screening.syncClock()}
+                    Btn {visible:prefs.shell.hasSync&&screening.info.online;kind:"normal";text:"影厅校时";onClicked:screening.syncClock()}
                     Btn {kind:"normal";text:"查看日志";onClicked:prefs.shell.logs()}
                 }
             }

@@ -27,8 +27,11 @@ LaunchResult launchAndVerify(const QString &exe,const QVariantMap &record,PotTar
     ,Epoch epoch={},quint64 generation=0
 #endif
 );
+class GroundSource;
 class Desktop final : public QObject {
     Q_OBJECT
+    // The colours of the desktop for the frosted glass behind the main window.
+    Q_PROPERTY(QObject* ground READ groundColours CONSTANT)
     Q_PROPERTY(double continueAt READ continueAt NOTIFY playbackChanged)
     Q_PROPERTY(QString clockReport MEMBER clockReport NOTIFY playbackChanged)
     Q_PROPERTY(QString diagnosis READ diagnosis NOTIFY playbackChanged)
@@ -86,6 +89,8 @@ public:
     Q_INVOKABLE void toggleModule(const QString &key);
     Q_INVOKABLE void setModuleEnabled(const QString &key,bool enabled);
     Voice voice;
+    GroundSource *ground=nullptr;
+    QObject *groundColours() const;
     bool light() const { return prefs.value("light",false).toBool(); }
     QVariantMap themeColors() const;
     Q_INVOKABLE QVariantMap previewColors(int mode,QString surface,QString accent) const;
@@ -154,7 +159,14 @@ public:
     Q_INVOKABLE void videoInput(QWindow *panel,bool editing);
     Q_PROPERTY(bool interactionConflict MEMBER interactionConflict NOTIFY interactionChanged)
     bool interactionConflict=false;
-    Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge").toBool();}
+    // The plain home page is being redesigned. Until it is offered again everybody
+    // sees the moving one; the saved choice stays as it is.
+    Q_PROPERTY(bool leanOffered MEMBER leanOffered NOTIFY updated)
+    bool leanOffered=false;
+    Q_INVOKABLE bool setting(QString key)const{
+        if(key=="simpleHome"&&!leanOffered)return false;
+        return prefs.value(key,key=="webBridge").toBool();
+    }
     Room room;
     WebPlayer web{room};
     Q_INVOKABLE QString preferenceText(const QString &key) const {return prefs.value(key).toString();}

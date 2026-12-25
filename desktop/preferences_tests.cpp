@@ -1480,7 +1480,7 @@ struct VoiceChecks {
         CHECK(leave->property("text").toString()=="退出语音");
         QTest::mouseMove(win,itemCenter(movie));
         CHECK(QTest::qWaitFor([&]{return card->property("visible").toBool()&&card->property("page").toInt()==2;},1000));
-        leave=get("cardLeave");CHECK(leave&&leave->property("text").toString()=="退出观影房间");
+        leave=get("cardLeave");CHECK(leave&&leave->property("text").toString()=="退出影厅");
         QTest::mouseMove(win,itemCenter(leave));QTest::qWait(540);
         CHECK(leave->property("hovered").toBool());
         snapshot("movie-hover");
