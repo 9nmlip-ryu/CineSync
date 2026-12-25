@@ -2230,7 +2230,7 @@ Item {
             CardContext {cardKey:moduleCard.rowKey}
             parent:aloft?root.shell.flightLayer:aside?root.slot.modules:place
             // Its place in the side bar. The library has a list there instead of this card.
-            readonly property var spot:roams&&root.slot.placeOf?root.slot.placeOf(rowKey):({y:0,h:height,shut:false,gone:false})
+            readonly property var spot:roams&&root.slot.placeOf?root.slot.placeOf(rowKey):({y:0,h:place.height,shut:false,gone:false})
             readonly property bool listed:roams&&page===0&&!!root.slot.listed
             readonly property bool row:aside&&spot.shut
             readonly property real dockH:spot.h

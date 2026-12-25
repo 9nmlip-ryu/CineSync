@@ -309,7 +309,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         auto stillLoaded=panel(active);
         w->requestActivate();CHECK(QTest::qWaitFor([&]{return w->isActive();},800));
         CHECK(invoke("openPage",7));QTest::qWait(100);
-        CHECK(!active->property("foreground").toBool());
+        CHECK(QTest::qWaitFor([&]{return !active->property("foreground").toBool();},1500));
         CHECK(w->property("mode")==7&&panel(active)==stillLoaded&&!stillLoaded->isVisible());
         CHECK(invoke("openPage",14)&&stillLoaded->isVisible());
         CHECK(QTest::qWaitFor([&]{return active->property("foreground").toBool();}));
@@ -414,7 +414,8 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         return entry&&QMetaObject::invokeMethod(entry,"launch");
     };
     CHECK(open("addonTab-alpha")&&w->property("mode")==5&&first->isVisible()&&!second->isVisible());
-    CHECK(open("addonTab-bravo")&&w->property("mode")==6&&!first->isVisible()&&second->isVisible());
+    // With motion on, the page that is left fades out first.
+    CHECK(open("addonTab-bravo")&&w->property("mode")==6&&second->isVisible()&&QTest::qWaitFor([&]{return !first->isVisible();},1500));
     CHECK(open("addonTab-alpha")&&panel(a)==first&&panel(b)==second);
     CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
     auto toggle=w->findChild<QQuickItem*>("toggleLocalAddon");

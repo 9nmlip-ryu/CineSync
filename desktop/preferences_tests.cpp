@@ -3546,7 +3546,7 @@ public:
         // Too far apart for a local map: the whole globe, still joined.
         join(china,brazil);CHECK(rest()&&zoom()==1&&near_->isVisible()&&line());
         // The same country at both ends: its surroundings, one mark, no line.
-        join(japan,japan);CHECK(rest()&&zoom()>2&&!near_->isVisible()&&!line());
+        join(japan,japan);CHECK(rest()&&zoom()>2&&!near_->isVisible()&&QTest::qWaitFor([&]{return !line();},1000));
         // One end missing or nonsense: no line and no made-up place.
         for(const auto &odd:{QVariantMap{},QVariantMap{{"name","?"},{"longitude",900},{"latitude",0}}}){
             join(odd,japan);CHECK(rest()&&zoom()==1&&!near_->isVisible()&&!line()&&there(138.2));
