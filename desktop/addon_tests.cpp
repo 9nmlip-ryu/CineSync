@@ -383,7 +383,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(home()&&waitCard(false,"dark"));
     desk.preference("light",true);
     CHECK(waitCard(false,"light"));
-    desk.preference("simpleHome",true);
+    desk.leanOffered=true;desk.preference("simpleHome",true);
     CHECK(waitCard(true,"light")&&!alphaCard()->property("awake").toBool());
     desk.preference("simpleHome",false);desk.preference("light",false);
     CHECK(waitCard(false,"dark"));

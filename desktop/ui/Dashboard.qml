@@ -13,55 +13,41 @@ Item {
     // Only the two session cards move. Module slots, their providers and
     // homepage preferences remain owned by the home scroll view.
     readonly property Item slot:shell.channelDock || null
-    // Leaving the home page with the column folded: the cards step towards the
-    // rail before they are gone.
-    readonly property bool leaving:!!shell.channelsFolded&&!shell.homeActive&&pageMotion&&wing>0
-    readonly property bool started:!slot||shell.homeActive!==false
-    property real wing:started?1:0
-    NumberAnimation {id:wingMove;target:root;property:"wing";easing.type:Easing.OutCubic}
-    // The cards below fade and sink a little, the second one just behind the first.
-    property real lowA:started?1:0
-    property real lowB:started?1:0
-    readonly property bool lingering:lowA>0&&lowMoveA.running||lowB>0&&lowMoveB.running||leaving
-    NumberAnimation {id:lowMoveA;target:root;property:"lowA";easing.type:Easing.OutCubic}
-    SequentialAnimation {
-        id:lowMoveB
-        PauseAnimation {id:lowWait;duration:0}
-        NumberAnimation {id:lowGlide;target:root;property:"lowB";easing.type:Easing.OutCubic}
-    }
-    function step(on,folded){
-        wingMove.stop();lowMoveA.stop();lowMoveB.stop()
-        const goal=on?1:0
-        if(!pageMotion){wing=goal;lowA=goal;lowB=goal;return}
-        wingMove.duration=on?200:160;wingMove.to=goal
-        if(folded)wingMove.start();else wing=goal
-        lowMoveA.duration=on?200:120;lowMoveA.to=goal;lowMoveA.start()
-        lowWait.duration=on?40:0;lowGlide.duration=on?200:120;lowGlide.to=goal;lowMoveB.start()
-    }
-    readonly property bool pageMotion:!!shell.initialized&&!Theme.still&&!shell.viewChanging&&!shell.compact&&!desk.embedding?.active
-    Connections {
-        target:root.shell;ignoreUnknownSignals:true
-        function onHomeActiveChanged(){root.step(root.shell.homeActive,!!root.shell.channelsFolded)}
-    }
-    // One picture while it fades, so that the parts do not shine through each other.
-    readonly property bool asOne:GraphicsInfo.api!==GraphicsInfo.Software
+    // The home page as a whole slides away: the cards stay on it until it is gone.
+    readonly property bool leaving:!!shell.homeSliding
     function tuckCards(){
         if(!docked||deck.t!==1||fusing)return null
-        return {merged:merged,inset:deck.inset,voice:showVoice&&!merged?v:null,room:showRoom?m:null,
+        return {merged:merged,inset:deck.sideX,voice:showVoice&&!merged?v:null,room:showRoom?m:null,
             line:online&&showVoice&&!simple&&voiceTrace.shows>0&&(merged?fj:fv)<.5?voiceTrace:null}
     }
-    readonly property bool docked:!!slot&&!shell.homeActive&&!leaving&&(!shell.compact||!!shell.cardsInMini)
+    readonly property bool inColumn:!!slot&&!shell.homeActive&&!leaving&&(!shell.compact||!!shell.cardsInMini)
     readonly property bool cardMotion:!simple&&!Theme.still&&deck.visible&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden
-    readonly property bool travels:root.slot!==null&&root.shell.initialized&&!root.simple&&!Theme.still&&
-                !root.shell.compact&&!root.shell.viewChanging&&!root.shell.theaterOnly&&!root.shell.channelsFolded&&
-                !root.shell.settingsShown&&!desk.embedding?.active
-    property real dockingBase:docked?1:0
-    readonly property real docking:Math.max(0,Math.min(1,dockingBase+dockCarry.extra))
-    Carry {id:dockCarry;value:root.dockingBase;goal:root.docked?1:0;span:390}
-    Behavior on dockingBase {
-        enabled:root.travels
-        NumberAnimation {duration:390;easing.type:Easing.InOutCubic}
+    readonly property bool travels:!!root.slot&&root.shell.initialized&&!root.simple&&!Theme.still&&
+                !root.shell.compact&&!root.shell.viewChanging&&!root.shell.theaterOnly&&!root.shell.channelsFolded
+    // From the home page (0) to a page (1): the home page is pressed together into the
+    // side bar. These three change together, so that nothing sees half a change.
+    property bool docked:false
+    property bool flying:false
+    property real docking:0
+    property bool begun:false
+    NumberAnimation {
+        id:dockMove;target:root;property:"docking";duration:500
+        easing.type:Easing.BezierSpline;easing.bezierCurve:[.45,0,.12,1,1,1]
+        onFinished:root.flying=false
     }
+    function dock(){
+        const goal=inColumn?1:0
+        dockMove.stop()
+        if(!begun||!travels){flying=false;docked=inColumn;docking=goal;return}
+        docking=1-goal
+        flying=true
+        docked=inColumn
+        dockMove.to=goal;dockMove.start()
+    }
+    onInColumnChanged:dock()
+    // Another way begins: the one under way arrives at once.
+    function land(){if(flying){dockMove.stop();docking=docked?1:0;flying=false}}
+    onTravelsChanged:if(!travels)land()
     readonly property bool cardsHere:deck.home
     component Carry:QtObject {
         id:carry
@@ -209,7 +195,7 @@ Item {
         switching=false
     }
     onHabitChanged:if(awake)loadHabits()
-    Component.onCompleted:{loadHabits();awake=true;switching=true;measureV();measureR();measureJ();fuse();switching=false}
+    Component.onCompleted:{begun=true;loadHabits();awake=true;switching=true;measureV();measureR();measureJ();fuse();switching=false}
     // For the layout reset and its undo: both sets, as saved.
     function habits(){
         const all={miniCardsReady:desk.setting("miniCardsReady")}
@@ -454,7 +440,7 @@ Item {
         if(merged||!online||talk.guard||!room.online||!showVoice||!showRoom)return true
         const play=!!time.ready&&!!room.canControl,line=m.lineWidth
         const choose=play?0:span(f14,line<250?"选片":room.leading?"选片放映":"选择本机片源")+(line>230?47:24)
-        return root.voiceKeys(v.inner).named&&root.roomKeys(line-choose,line,play,false,m.leaveLabel,time.playing?"暂停":"播放",mateR>.5).named
+        return !!root.voiceKeys(v.inner).named&&!!root.roomKeys(line-choose,line,play,false,m.leaveLabel,time.playing?"暂停":"播放",mateR>.5).named
     }
     function restoreWidths(){
         topSize=.436;first=columns===2?.55:.34;last=.32
@@ -660,12 +646,18 @@ Item {
             PointHandler {id:finger;acceptedDevices:PointerDevice.TouchScreen;onActiveChanged:if(active)root.touched=true;else afterTouch.restart()}
         }
         Timer {id:afterTouch;interval:700}
-        opacity:home?root.wing:1;layer.enabled:root.asOne&&home&&root.wing<1&&root.wing>0
         readonly property real t:root.docking
-        readonly property bool flying:root.travels?(root.docked?t<1:t>0):t>0&&t<1
+        readonly property bool flying:root.flying
         // The arrangement for the column and the one for the page. They change
         // over half way, behind a fading picture of the outgoing one.
-        readonly property bool wantsSide:t>=.5
+        // The cards stay side by side until two narrow ones fit no longer, then one
+        // slides below the other.
+        readonly property real across:root.shell.width-root.shell.navSize
+        readonly property real column:sideX+slim+edge
+        readonly property real early:flying&&pair&&across>=652?Math.max(.2,Math.min(.9,(across-2*slim-46)/Math.max(1,across-column))):1
+        readonly property real u:Math.max(0,Math.min(1,t/early))
+        readonly property real up:root.easeBoth(u)
+        readonly property bool wantsSide:up>=.5
         property bool side:wantsSide
         property real turned:1
         NumberAnimation {id:turning;target:deck;property:"turned";from:0;to:1;duration:110;easing.type:Easing.BezierSpline;easing.bezierCurve:[1/3,0,2/3,1,1,1];onFinished:veil.active=false}
@@ -712,11 +704,19 @@ Item {
         readonly property bool home:parent===root
         readonly property real inset:(root.slot?.width??300)<246?7:11
         parent:flying?root.shell.flightLayer:root.docked?root.slot:root
-        x:flying?root.shell.navSize+mix(16,inset):home?-24*(1-root.wing):0
-        y:flying?root.shell.headSize+mix(16-root.shell.homeScroll,inset-root.slot.scroll):0
+        readonly property real sideX:root.slot?.edgeX??inset
+        readonly property real sideY:root.slot?.edgeY??inset
+        readonly property real edge:inset
+        // Turned to the modules the column has its first page above the window.
+        readonly property real turned_:(root.slot?.turn??0)*(root.slot?.leafHeight??0)
+        readonly property real lift:turned_*root.easeBoth(t)
+        x:flying?root.shell.navSize+mix(16,sideX):0
+        y:flying?root.shell.headSize+16-root.shell.homeScroll+(sideY-root.slot.scroll-16+root.shell.homeScroll)*up-lift:0
         readonly property real wide:flying?root.shell.width-root.shell.navSize-32:root.width
         readonly property real slim:Math.max(164,root.slot?.width||300)
         function mix(a,b){return a+(b-a)*t}
+        function press(a,b){return a+(b-a)*(pair?u:t)}
+        function rise(a,b){return a+(b-a)*up}
         readonly property bool pair:root.showVoice&&root.showRoom
         readonly property real gap:root.gap
         readonly property real pageH:root.simple?210:wide<620?274:306
@@ -756,8 +756,8 @@ Item {
         neck:rings.neck*rings.presence;bend:rings.bend
     }
     Panel {
-        id:v;objectName:"homeVoiceCard";height:deck.mix(deck.pageH,deck.voiceDock)
-        width:deck.mix(!deck.pair||deck.wide<620?deck.wide:deck.homeLeft,deck.slim)
+        id:v;objectName:"homeVoiceCard";height:deck.rise(deck.pageH,deck.voiceDock)
+        width:deck.press(!deck.pair||deck.wide<620?deck.wide:deck.homeLeft,deck.slim)
         visible:root.showVoice&&root.seam<.5;enabled:!root.merged&&root.seam<.12
         CardContext {cardKey:"voice"}
         opacity:root.shade
@@ -980,10 +980,11 @@ Item {
     }
     Panel {
         id:m;objectName:"homeRoomCard";visible:root.showRoom
-        height:deck.mix(deck.pageH,deck.roomDock+(deck.jointDock-deck.roomDock)*root.blend)
+        height:deck.rise(deck.pageH,deck.roomDock+(deck.jointDock-deck.roomDock)*root.blend)
         CardContext {cardKey:"sync"}
-        x:deck.mix(deck.wide<620||!root.showVoice?0:deck.homeLeft+deck.gap,0)*(1-root.blend)
-        y:root.showVoice?deck.mix(deck.wide<620?deck.pageH+deck.gap:0,deck.voiceDock+deck.gap)*(1-root.blend):0
+        readonly property real own:deck.press(deck.wide<620||!root.showVoice?deck.wide:deck.wide-deck.homeLeft-deck.gap,deck.slim)
+        x:(deck.width-own)*(1-root.blend)
+        y:root.showVoice?deck.rise(deck.wide<620?deck.pageH+deck.gap:0,deck.voiceDock+deck.gap)*(1-root.blend):0
         width:deck.width-x
         z:1
         color:root.melting?"transparent":Theme.sheet;border.color:root.melting?"transparent":Theme.line
@@ -1121,7 +1122,7 @@ Item {
         }
         readonly property var rests:[rest(false,false),rest(true,false),rest(false,true),rest(true,true)]
         function placed(key){
-            const t=deck.t,u=root.blend,q=rests
+            const t=deck.up,u=root.blend,q=rests
             return (1-t)*((1-u)*q[0][key]+u*q[2][key])+t*((1-u)*q[1][key]+u*q[3][key])
         }
         readonly property real printW:placed("w")
@@ -1867,7 +1868,7 @@ Item {
         // How much of the line is left while the merged card shares it.
         readonly property real shows:(root.blend>.5?foyer.ramp(.2,.55,m.waveShare):1-root.mateV)
         // Where the line rests: on the page, in the column, alone and merged.
-        readonly property real way:foyer.ramp(.3,.7,deck.t)
+        readonly property real way:foyer.ramp(.3,.7,deck.up)
         function between(a,b){return a+(b-a)*way}
         // On a wide home page the merged line leaves the right side to the names.
         readonly property real names:m.homeNames?m.crewWide(m.homeCopy)+16:0
@@ -1935,34 +1936,78 @@ Item {
         readonly property real fromY:home?deck.pageH/2:v.height+deck.gap/2
         property real presence:root.mergeable?1:0
         Behavior on presence {enabled:root.cardMotion;NumberAnimation {duration:165}}
-        seam:root.seam;lie:home;turn:home?0:90*(1-way);united:root.merged
+        seam:root.seam;lie:home;turn:flight?flight.turn:home?0:90*(1-way);united:root.merged
         start:root.simple?Theme.sheet:Theme.mix(Theme.sheet,Theme.logoGreen,home?.085:.0425)
         width:root.seam>=.5?26:home?30:44;height:root.seam>=.5?26:home?44:30
-        x:fromX+(root.padding(deck.width)+11-fromX)*way-width/2
-        y:fromY+(26-fromY)*way-height/2
-        opacity:presence*(1-root.ramp(0,.2,deck.flying?Math.min(deck.t,1-deck.t):0))
+        // Between the pages they stay the same two rings: from between the cards at
+        // the right round the corner of the voice card to its foot, green always
+        // towards that card. In the one card they stay in its head.
+        readonly property var flight:{
+            if(!deck.flying||root.seam>0||deck.wide<620||!deck.pair)return null
+            const half=deck.gap/2,R=v.width+half,F=v.height+half,c=25,bend=c*Math.PI/2
+            const d1=F-c-v.height/2,d2=R-c-deck.slim/2,go=deck.up*(d1+bend+d2),q=Math.max(0,Math.min(1,(go-d1)/bend))*Math.PI/2
+            return {x:R-c+c*Math.cos(q)-Math.max(0,go-d1-bend),y:F-c+c*Math.sin(q)+Math.min(0,go-d1),
+                turn:90*root.easeBoth(Math.max(0,Math.min(1,(go-d1+70)/(bend+140))))}
+        }
+        property real waist:1
+        NumberAnimation {id:waistMove;target:rings;property:"waist";from:0;to:1;duration:180;easing.type:Easing.OutCubic}
+        readonly property bool aloft:deck.flying
+        onAloftChanged:if(!aloft&&root.cardMotion)waistMove.restart();else{waistMove.stop();waist=1}
+        span:aloft?1-root.ramp(0,.1,root.docked?deck.t:1-deck.t):waist
+        x:(flight?flight.x:fromX+(deck.rise(root.padding(deck.wide),root.padding(deck.slim))+11-fromX)*way)-width/2
+        y:(flight?flight.y:fromY+(26-fromY)*way)-height/2
+        opacity:presence
         visible:opacity>0&&root.showVoice&&root.showRoom&&!(deck.side&&root.seam===1&&(root.fj>0||filmNote.on))
-        enabled:root.mergeable
+        enabled:root.mergeable&&!deck.flying
         onClicked:root.joinOrPart()
     }
     }
     Repeater {
         model:StableRows {id:cardRows;keyField:"key";entries:root.cells}
-        Panel {
-            id:moduleCard
+        // The place on the home page. The card itself moves on to the second page of
+        // the side bar and back, like the two session cards.
+        Item {
+            id:place
             required property string rowKey
             required property int index
+            readonly property int row:Math.floor(index/root.columns)
+            x:root.lowerX(index);width:root.lowerWidth(index);height:root.lowerH
+            y:root.secondY+row*(height+root.gap)
+        Panel {
+            id:moduleCard
+            readonly property string rowKey:place.rowKey
+            readonly property int index:place.index
             readonly property var entry:cardRows.byKey[rowKey]
             readonly property int page:entry?.page??-1
             readonly property int col:index%root.columns
             readonly property int rowSize:root.rowCount(index)
-            readonly property bool awake:root.motion&&visible&&root.viewportBottom>y&&root.viewportTop<y+height
+            // The quick keys belong to the home page only.
+            readonly property bool roams:rowKey!=="quick"&&!!root.slot?.modules
+            readonly property bool aloft:deck.flying&&(roams||rowKey==="quick"&&!!root.slot?.modules)
+            readonly property bool aside:!aloft&&roams&&root.docked
+            readonly property bool awake:aside?root.slot.turn>0&&root.slot.visible&&!Theme.still&&!root.simple&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden&&root.shell.channelsShown!==false:
+                root.motion&&visible&&root.viewportBottom>place.y&&root.viewportTop<place.y+height
             objectName:"homeCell-"+rowKey
             CardContext {cardKey:moduleCard.rowKey}
-            x:root.lowerX(index);width:root.lowerWidth(index);height:root.lowerH
-            readonly property real here:index===0?root.lowA:root.lowB
-            y:root.secondY+Math.floor(index/root.columns)*(height+root.gap)+8*(1-here)
-            opacity:here
+            parent:aloft?root.shell.flightLayer:aside?root.slot.modules:place
+            readonly property real dockH:root.slot?.cellHeight??height
+            readonly property var flight:{
+                if(!aloft)return null
+                const E=deck.mix(deck.across,deck.column),gone=rowKey==="quick",base=16-root.shell.homeScroll
+                const w=gone?Math.max(60,place.width*(1-deck.u)):place.width+(deck.slim-place.width)*deck.u
+                const h=gone?place.height:deck.rise(place.height,dockH)
+                const x=!col&&!gone?16+place.x+(deck.sideX-16-place.x)*deck.u:
+                    E-deck.mix(16,deck.edge)-(root.width-place.x-place.width)*(1-deck.u)-w
+                // Always below the cards that come down.
+                const foot=deck.y-root.shell.headSize+deck.height+root.gap+place.row*(place.height+root.gap)*(1-deck.up)
+                const y=Math.max(foot,deck.rise(base+place.y,root.slot.leafHeight+deck.sideY)-deck.lift)+(gone?0:index*(dockH+root.gap)*deck.up)
+                return {x:root.shell.navSize+x,y:root.shell.headSize+y,w,h}
+            }
+            x:flight?flight.x:0
+            y:flight?flight.y:aside?index*(dockH+root.gap):0
+            width:flight?flight.w:aside?root.slot.modules.width:place.width
+            height:flight?flight.h:aside?dockH:place.height
+            opacity:aloft?rowKey==="quick"?1-root.ramp(0,.35,deck.t):1:1
             Loader {
                 anchors.fill:parent
                 sourceComponent:!moduleCard.entry?null:moduleCard.rowKey==="quick"?quick:moduleCard.entry.legacy?network:provided
@@ -1973,7 +2018,7 @@ Item {
                         onOpen:if(moduleCard.page>=0)root.shell.openPage(moduleCard.page)
                     }
                 }
-                Component{id:network;SignalGlobe {simple:root.simple;awake:moduleCard.awake;provider:moduleCard.entry?.source;onOpen:root.shell.openPage(moduleCard.page)}}
+                Component{id:network;SignalGlobe {moving:moduleCard.aloft;simple:root.simple;awake:moduleCard.awake;provider:moduleCard.entry?.source;onOpen:root.shell.openPage(moduleCard.page)}}
                 Component {id:quick
                     Item {
                         id:shortcuts
@@ -1990,7 +2035,7 @@ Item {
                             // page is not redrawn at the full refresh rate.
                             Timer {
                                 interval:42;repeat:true
-                                running:root.motion&&!shortcuts.setup&&root.viewportBottom>moduleCard.y+parent.y&&root.viewportTop<moduleCard.y+parent.y+parent.height
+                                running:root.motion&&!shortcuts.setup&&root.viewportBottom>place.y+parent.y&&root.viewportTop<place.y+parent.y+parent.height
                                 onRunningChanged:if(running)parent.began=Date.now()
                                 onTriggered:{const c=((Date.now()-parent.began)%2900)/1450;parent.opacity=.55+.45*(c<1?c:2-c)}
                             }
@@ -2041,7 +2086,7 @@ Item {
             }
             TapHandler {id:hold;acceptedButtons:Qt.LeftButton;gesturePolicy:TapHandler.WithinBounds}
             DragHandler {
-                id:shift;enabled:moduleCard.page>=0&&root.modules.length>1
+                id:shift;enabled:!moduleCard.aside&&moduleCard.page>=0&&root.modules.length>1
                 target:null;yAxis.enabled:root.lowerRows>1
                 dragThreshold:hold.timeHeld>.42?10:10000
                 acceptedButtons:Qt.LeftButton
@@ -2054,8 +2099,9 @@ Item {
                     if(i>=0&&j>=0)root.shell.reorder(root.shell.entryPages,i,j,true)
                 }
             }
-            Grip {visible:moduleCard.col>0;pair:moduleCard.col-1;rowSize:moduleCard.rowSize;start:true}
-            Grip {visible:moduleCard.col<moduleCard.rowSize-1;pair:moduleCard.col;rowSize:moduleCard.rowSize}
+            Grip {visible:!moduleCard.aside&&moduleCard.col>0;pair:moduleCard.col-1;rowSize:moduleCard.rowSize;start:true}
+            Grip {visible:!moduleCard.aside&&moduleCard.col<moduleCard.rowSize-1;pair:moduleCard.col;rowSize:moduleCard.rowSize}
+        }
         }
     }
 }

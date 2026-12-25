@@ -941,7 +941,7 @@ Item {
                 // A real page change must conceal immediately. During a window
                 // resize the layout can report a transient zero before polish.
                 readonly property bool selected:!!roomPage.shell&&roomPage.shell.mode===2&&
-                    !roomPage.shell.settingsShown&&!roomPage.shell.compact&&roomPage.visible
+                    !roomPage.shell.settingsShown&&!roomPage.shell.compact&&!roomPage.shell.pageMoving&&roomPage.visible
                 onSelectedChanged:{
                     if(!tracking||!roomPage.embedState.active)return
                     if(selected)picture.Window.window?.update()

@@ -16,12 +16,8 @@ Item {
     property int count:0
     property bool pulse:false
     property bool connected:false
-    // A live connection paints the entry green only where nothing else shows it.
-    property bool filled:connected
     // While a card shrinks into the entry, that card is the background.
     property bool bare:false
-    readonly property color liveFill:hot.hovered?(Theme.day?"#b5e8cf":"#20543e")
-                                               :(Theme.day?"#daf4e6":"#15392d")
     property string tip:title
     property bool showTip:tight||tip!==title||title.length>5
     // In the left rail the names may stay away until the pointer comes. The sign is
@@ -44,7 +40,7 @@ Item {
     }
     Rectangle {
         x:entry.lift?8:9;width:parent.width-2*x;height:parent.height;radius:Theme.cornerControl;visible:!entry.bare
-        color:entry.selected?Theme.selected:entry.connected&&entry.filled?entry.liveFill:hot.hovered?Theme.hover:"transparent"
+        color:entry.selected?Theme.selected:hot.hovered?Theme.hover:"transparent"
         border.width:entry.activeFocus&&entry.focusReason!==Qt.MouseFocusReason?2:0
         border.color:entry.connected?Theme.green:Theme.accent
         Behavior on color {ColorAnimation{duration:Theme.fast}}

@@ -507,7 +507,7 @@ Item {
     }
     Decision {
         id:layoutConfirm;parent:Overlay.overlay;title:"恢复全部布局？";confirmText:"恢复布局"
-        message:"首页卡片宽度、导航和模组顺序、频道栏、影厅与影视库布局及窗口模式将恢复默认。配色和个人资料会保留。"
+        message:"首页卡片宽度、导航和模组顺序、侧边栏、影厅与影视库布局及窗口模式将恢复默认。配色和个人资料会保留。"
         onAccepted:{prefs.shell.resetLayout();layoutUndo.restart()}
     }
     Timer {id:layoutUndo;interval:10000;onTriggered:prefs.shell.layoutBackup=null}

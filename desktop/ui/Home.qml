@@ -8,8 +8,6 @@ Flickable {
     id:home
     required property var shell
     readonly property bool cardsHere:cards.cardsHere
-    // Still in sight for a moment after another page has opened.
-    readonly property bool lingering:cards.lingering
     function tuckCards(){return cards.tuckCards()}
     readonly property real foldShare:cards.docked?cards.foldShare:0
     readonly property real cardsEnd:cards.deckEnd
@@ -45,6 +43,12 @@ Flickable {
     }
     function restoreCardWidths(){cards.restoreWidths()}
     function widths(){return [cards.topSize,cards.first,cards.last]}
+    readonly property bool flying:cards.flying
+    function land(){cards.land()}
+    readonly property bool travels:cards.travels
+    readonly property real docking:cards.docking
+    // What does not travel along is gone early on the way.
+    readonly property real rest:1-Math.min(1,cards.docking/.35)
     readonly property bool saying:cards.saying
     readonly property bool holdsSound:cards.holdsSound
     readonly property bool showsRoomChat:cards.showsRoomChat
@@ -92,8 +96,7 @@ Flickable {
 
         // Continue watching.
         ColumnLayout {
-            objectName:"homeRecent";visible:home.recent.length>0;opacity:cards.lowB
-            transform:Translate {y:8*(1-cards.lowB)}
+            objectName:"homeRecent";visible:home.recent.length>0;opacity:home.rest
             TapHandler {acceptedButtons:Qt.RightButton;onTapped:point=>home.cardMenu("recent",parent,point.position)}
             Layout.fillWidth:true;spacing:12
             RowLayout {
@@ -146,8 +149,7 @@ Flickable {
 
         // Modules and extensions.
         Flow {
-            objectName:"homeModules";Layout.fillWidth:true;spacing:8;opacity:cards.lowB
-            transform:Translate {y:8*(1-cards.lowB)}
+            objectName:"homeModules";Layout.fillWidth:true;spacing:8;opacity:home.rest
             visible:modules.count>0
             Caption {text:"模组与扩展";height:30;verticalAlignment:Text.AlignVCenter;font.pixelSize:Theme.textSmall}
             Repeater {
@@ -169,8 +171,7 @@ Flickable {
             }
         }
         ColumnLayout {
-            opacity:cards.lowB
-            transform:Translate {y:8*(1-cards.lowB)}
+            opacity:home.rest
             Layout.alignment:home.empty?Qt.AlignHCenter:Qt.AlignRight
             Layout.topMargin:home.empty?Math.max(48,(home.height-190)/2):0
             spacing:14

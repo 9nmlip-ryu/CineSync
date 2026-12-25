@@ -10,6 +10,7 @@ AbstractButton {
     property real turn:0            // degrees
     property color start:Theme.sheet // colour of the first card where the bridge touches it
     property bool united:false
+    property real span:1            // how much of the bridge is there
     readonly property bool near:zone.hovered||visualFocus||down
     property real hover:near?1:0
     Behavior on hover {id:nearing;enabled:!Theme.still;NumberAnimation {duration:nearing.targetValue===1?230:205;easing.type:Easing.OutCubic}}
@@ -32,6 +33,8 @@ AbstractButton {
             readonly property real seam:key.seam
             readonly property real turn:key.turn
             readonly property bool lie:key.lie
+            readonly property real span:key.span
+            onSpanChanged:requestPaint()
             property color card:Theme.sheet
             property color start:key.start
             property color line:Theme.line
@@ -51,7 +54,7 @@ AbstractButton {
                 const c=getContext("2d")
                 c.reset()
                 c.translate(width/2,height/2)
-                if(seam===0)bridge(c)
+                if(seam===0&&span>0){c.globalAlpha=span;bridge(c);c.globalAlpha=1}
                 const caught=ramp(0,.2,seam),still=.55+(Theme.day?.25:0)
                 const apart=7.6-3.6*hover,joined=4+hover
                 const d=apart+(joined-apart)*caught-.7*Math.sin(Math.PI*ramp(0,.36,seam))

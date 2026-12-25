@@ -880,7 +880,7 @@ struct VoiceChecks {
         QTest::qWait(100);CHECK(!background->property("live").toBool());
         CHECK(QMetaObject::invokeMethod(win,"closePreferences"));
         CHECK(page(4));QTest::qWait(460);feed(20,67,56,44,2);CHECK(count()==4);
-        desk.preference("simpleHome",true);QTest::qWait(160);
+        desk.leanOffered=true;desk.preference("simpleHome",true);QTest::qWait(160);
         CHECK(!w->property("live").toBool()&&count()==0);
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());
@@ -1121,7 +1121,7 @@ struct VoiceChecks {
         const auto center=tab->mapToScene(tab->boundingRect().center()).toPoint();
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));
         v.speaking.insert(3);v.unread[-1]=7;v.mic=false;emit v.changed();
-        CHECK(tab->property("count")==7&&!tab->property("pulse").toBool()&&!get("railWave")&&get("railMicMuted"));
+        CHECK(tab->property("count")==7&&!tab->property("pulse").toBool()&&get("railVoice")&&get("railMicMuted"));
         QTest::mouseMove(win,center);QTest::qWait(460);
         CHECK(!card->property("visible").toBool());
         QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,center);QTest::qWait(100);
@@ -1134,10 +1134,9 @@ struct VoiceChecks {
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(460);
         CHECK(get("channelCards")&&get("homeVoiceCard")&&get("homeRoomCard"));
-        CHECK(!get("railWave"));
         CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(300);
-        // Out of sight, the card leaves its line in the rail.
-        CHECK(get("railWave"));
+        // The line lives in the ring of the rail, whether the card is in sight or not.
+        CHECK(get("railVoice")->property("live").toBool());
         QTest::mouseMove(win,center);QTest::qWait(520);
         CHECK(card->property("visible").toBool());
         if(qEnvironmentVariableIsSet("CINESYNC_VOICE_SHOT"))win->grabWindow().save(qEnvironmentVariable("CINESYNC_VOICE_SHOT"));
@@ -1351,7 +1350,7 @@ struct VoiceChecks {
         v.dataOnly=true;v.preview();v.mic=false;emit v.changed();
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
         QTest::qWait(280);
-        CHECK(!get("voiceLamp")&&get("voiceStart"));
+        CHECK(!get("railVoice")->property("live").toBool()&&get("voiceStart"));
         CHECK(serverArea("闭麦加入语音"));
         snapshot("voice-sync-only");
         v.leave();
@@ -1390,20 +1389,17 @@ struct VoiceChecks {
         Room applicant;
         applicant.join("小林",desk.room.invitation());
         CHECK(QTest::qWaitFor([&]{return applicant.online()&&desk.room.info()["members"].toList().size()==2;},2500));
-        auto lamp=get("movieLamp");
-        CHECK(lamp&&get("navRail")&&!win->property("compact").toBool());
-        const auto normal=lamp->property("color").value<QColor>();
         const auto busy=get("navRail")->property("busyColor").value<QColor>();
-        CHECK(normal.isValid()&&busy.isValid()&&normal!=busy);
+        CHECK(!get("movieLamp")&&busy.isValid()&&!win->property("compact").toBool());
         win->resize(1280,760);QTest::qWait(400);
         snapshot("rail-idle");
         applicant.requestLead(true);
-        CHECK(QTest::qWaitFor([&]{return lamp->property("color").value<QColor>()==busy;},2000));
+        CHECK(QTest::qWaitFor([&]{auto lamp=get("movieLamp");return lamp&&lamp->property("color").value<QColor>()==busy;},2000));
         CHECK(!desk.room.info()["waiting"].toBool());
         QTest::qWait(230);
         snapshot("rail-request");
         applicant.requestLead(false);
-        CHECK(QTest::qWaitFor([&]{return lamp->property("color").value<QColor>()==normal;},2000));
+        CHECK(QTest::qWaitFor([&]{return !get("movieLamp");},2000));
         // The word 主控 in the card opens the rights, only for whoever leads.
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(4))));QTest::qWait(700);
         auto inside=[&](const char *name){
@@ -1452,21 +1448,10 @@ struct VoiceChecks {
         QTest::mouseMove(win,QPoint(22,30));QTest::qWait(170);
         for(bool light:{false,true}){
             desk.preference("light",light);QTest::qWait(220);
-            const auto color=tab->property("tint").value<QColor>();
-            const auto normalFill=tab->property("liveFill").value<QColor>();
-            CHECK(get("voiceLamp")&&get("movieLamp")&&get("railMicMuted"));
-            CHECK(color.green()>color.red()&&color.green()>color.blue());
-            CHECK(color==movie->property("tint").value<QColor>());
-            CHECK(normalFill==movie->property("liveFill").value<QColor>());
-            CHECK(normalFill.green()>normalFill.red()&&normalFill.green()>normalFill.blue());
-            CHECK((normalFill.lightness()>125)==light);
+            // The rings carry the connection; no lamp without a reason.
+            CHECK(get("railVoice")->property("live").toBool()&&get("railFilm")->property("live").toBool());
+            CHECK(!get("movieLamp")&&get("railMicMuted"));
             snapshot(light?"rail-both-light":"rail-both-dark");
-            QTest::mouseMove(win,itemCenter(tab));QTest::qWait(165);
-            const auto fill=tab->property("liveFill").value<QColor>();
-            CHECK(fill!=normalFill&&fill.green()>fill.red()&&fill.green()>fill.blue());
-            CHECK(movie->property("liveFill").value<QColor>()==normalFill);
-            qInfo()<<"PASS rail colors"<<light<<color.name()<<normalFill.name()<<fill.name();
-            QTest::mouseMove(win,QPoint(22,30));QTest::qWait(170);
         }
         desk.preference("light",false);QTest::qWait(200);
         QTest::mouseMove(win,itemCenter(tab));
@@ -1486,7 +1471,7 @@ struct VoiceChecks {
         snapshot("movie-hover");
         QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,itemCenter(leave));
         CHECK(QTest::qWaitFor([&]{return !desk.room.online()&&!card->property("visible").toBool();},1000));
-        CHECK(v.online()&&get("voiceLamp")&&!get("movieLamp"));
+        CHECK(v.online()&&get("railVoice")->property("live").toBool()&&!get("railFilm")->property("live").toBool());
         qInfo()<<"PASS cross-icon hover and explicit room exit preserved voice";
         v.leave();guestHost.leave();
         CHECK(warnings.isEmpty());
@@ -1820,7 +1805,7 @@ Window {
         CHECK(warnings.isEmpty());
         return true;
     }
-    desk.preference("simpleHome",true);
+    desk.leanOffered=true;desk.preference("simpleHome",true);
     CHECK(QTest::qWaitFor([&]{return find("homeVoiceCard")->height()<230;},800));
     desk.preference("simpleHome",false);
     CHECK(QTest::qWaitFor([&]{return find("homeVoiceCard")->height()>250;},800));
@@ -1832,7 +1817,8 @@ Window {
         CHECK(QTest::qWaitFor([&]{return wave->property("phase")!=phase;},1200));
     }else CHECK(!home->property("waveActive").toBool());
     CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(10))));
-    CHECK(!home->property("waveActive").toBool());
+    // It goes on while the cards are on their way into the side bar.
+    CHECK(QTest::qWaitFor([&]{return !home->property("waveActive").toBool();},1200));
     CHECK(QMetaObject::invokeMethod(win,"closePreferences"));
     desk.room.demo(3);
     CHECK(QTest::qWaitFor([&]{return desk.room.online();},3000));
@@ -2232,7 +2218,8 @@ static bool checkBrand(const QString &path,bool light,const QString &shots){
     const auto shot=[&](QQuickWindow *window,const QString &name){
         return shots.isEmpty()||window->grabWindow().save(shots+(light?"/light-":"/dark-")+name+".png");
     };
-    auto logo=findVisible(win->contentItem(),"titleLogo");CHECK(logo);
+    QQmlComponent mark(&engine);mark.setData("import \"qrc:/ui\" as B\nB.Logo{}",QUrl("qrc:/logo.qml"));
+    const std::unique_ptr<QObject> logo(mark.create(context));CHECK(logo);
     CHECK(logo->property("green").value<QColor>()==QColor(light?"#18a866":"#3fcf8e"));
     CHECK(shot(win,"home"));
     desk.logoStyle(1,"#a98bf0");
@@ -2400,7 +2387,7 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
     CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(10))));
     auto page=findVisible(win->contentItem(),"optionsPage");
     CHECK(page&&!prefs->isVisible()&&win->property("settingsShown").toBool()&&page->property("page").toInt()==10);
-    CHECK(QMetaObject::invokeMethod(win,"closePreferences")&&!page->isVisible());
+    CHECK(QMetaObject::invokeMethod(win,"closePreferences")&&QTest::qWaitFor([&]{return !page->isVisible();},1200));
     CHECK(warnings.isEmpty());
     return true;
 }

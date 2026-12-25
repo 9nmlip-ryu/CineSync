@@ -248,9 +248,14 @@ FocusScope {
         }
         Image {
             id:emptyCase
-            width:Math.max(1,Math.round(Math.min(stack.height*.9,stack.width*.565,stack.width-106)))
+            // Beside the words on a wide card, below them on a tall one.
+            readonly property real tall:box.ease((stack.height/Math.max(1,stack.width)-.62)/.42)
+            readonly property real wideW:Math.min(stack.height*.9,stack.width*.565,stack.width-106)
+            readonly property real tallW:Math.min(stack.width*.8,(stack.height-160)*265/224)
+            width:Math.max(1,wideW+(tallW-wideW)*tall)
             height:width*224/265
-            x:stack.width*(box.compact?.975:.96)-width;y:stack.height*(box.compact?.53:.5)-height/2
+            x:(stack.width*(box.compact?.975:.96)-width)*(1-tall)+(stack.width-width)/2*tall
+            y:(stack.height*(box.compact?.53:.5)-height/2)*(1-tall)+(88+Math.max(0,stack.height-88-66-height)/2)*tall
             opacity:box.work?0:1;visible:opacity>0;scale:box.work?.91:1
             Behavior on opacity {enabled:box.awake;NumberAnimation {duration:260}}
             Behavior on scale {enabled:box.awake;NumberAnimation {duration:460;easing.type:Easing.OutBack;easing.overshoot:1.2}}

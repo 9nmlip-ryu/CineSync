@@ -203,7 +203,7 @@ Rectangle {
                 objectName:chat?"voiceTab":"movieTab"
                 title:bar.shell.railName(page)
                 base:26
-                connected:live;filled:false
+                connected:live
                 bare:bar.tucking&&live
                 art:[
                     RailSign {

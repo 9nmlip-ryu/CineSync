@@ -59,8 +59,10 @@ ApplicationWindow {
             readonly property bool running:!!plugin?.panel
             objectName:"addonContainer"
             anchors.fill:parent
-            visible:win.mode===page
-            enabled:visible
+            visible:pages.shows(page)
+            enabled:win.mode===page
+            opacity:pages.shareOf(page)
+            transform:Translate {y:pages.shiftOf(page)}
             readonly property var themeTokens:win.paletteTokens
             function applyPalette(){
                 if(running&&themeTokens&&typeof plugin.palette==="function")plugin.palette(themeTokens)
@@ -172,6 +174,7 @@ ApplicationWindow {
         if(mode===n){
             const candidates=openTabs.filter(k=>k!==n&&(k<5||providers.some(p=>p.page===k&&p.plugin?.panel)))
             const prev=recents.find(k=>candidates.includes(k))
+            if(!settingsShown)pages.turn()
             mode=prev!==undefined?prev:candidates.length?candidates[0]:4
         }
     }
@@ -270,11 +273,16 @@ ApplicationWindow {
         desk.layoutValue("channels",foldedByUser?1:0)
     }
     // 0 = folded, 1 = open. The column slides in under the rail.
-    property real channelsOpen:channelsShown?1:0
-    Behavior on channelsOpen {
-        enabled:win.initialized&&!win.compact&&!win.viewChanging&&!B.Theme.still&&
-                (win.channelCommand||!pages.pinnedPicture)
-        NumberAnimation {id:channelMotion;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
+    // On the way from and to the home page it stands at once: the cards bring it along.
+    property real channelsOpen:0
+    property bool columnHome:true
+    NumberAnimation {id:channelMotion;target:win;property:"channelsOpen";duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
+    onChannelsShownChanged:{
+        const goal=channelsShown?1:0,sameSide=columnHome===homeActive
+        columnHome=homeActive
+        channelMotion.stop()
+        if(!sameSide||!initialized||compact||viewChanging||B.Theme.still||!channelCommand&&pages.pinnedPicture){channelsOpen=goal;return}
+        channelMotion.to=goal;channelMotion.start()
     }
     readonly property bool channelSliding:channelMotion.running
     readonly property bool channelDragging:railHandle.pressed
@@ -339,7 +347,10 @@ ApplicationWindow {
     property int fullWidth:1240
     property int sideWidth:315
     property int mode:4
-    property int rail:Math.min(520,Math.max(205,Number(desk.preferenceText("layout/rail"))||330))
+    // A page is on its way: pressed in beside the home page, or sliding.
+    readonly property bool pageMoving:pages.moving
+    readonly property bool homeSliding:pages.sliding&&pages.gone===4&&!homeActive
+    property int rail:Math.min(520,Math.max(205,Number(desk.preferenceText("layout/rail"))||341))
     property real split:(Number(desk.preferenceText("layout/split"))||66.67)/100
     property bool voiceFold:desk.setting("voiceFold")
     property bool roomFold:desk.setting("roomFold")
@@ -390,8 +401,8 @@ ApplicationWindow {
             return
         }
         const preference=desk.preferenceText("layout/"+scene)
-        if(room.online&&!roomOpen){roomOpen=true;mode=2}
-        if(talk.online&&!voiceOpen){voiceOpen=true;if(!room.online&&!homeVoiceStarted)mode=3}
+        if(room.online&&!roomOpen){roomOpen=true;if(mode!==2&&!settingsShown)pages.turn();mode=2}
+        if(talk.online&&!voiceOpen){voiceOpen=true;if(!room.online&&!homeVoiceStarted){if(mode!==3&&!settingsShown)pages.turn();mode=3}}
         if(sessionCardsVisible&&!compact&&(homeVoiceStarted||homeRoomStarted)){
             if(!voiceSession)voiceOpen=false
             if(!movieSession)roomOpen=false
@@ -514,9 +525,8 @@ ApplicationWindow {
             if(!providers.some(p=>p.page===n&&!!p.plugin?.panel))return
         }
         if((n===0||n===1)&&!hasLibrary)return
-        const fromHome=homeActive
-        if(settingsShown){settingsShown=false;if(!compact&&!theaterOnly&&visible&&initialized)pages.turn(false)}
-        if(n!==mode&&!compact&&!theaterOnly&&visible&&initialized)pages.turn(fromHome)
+        if(settingsShown||(n===1?0:n)!==mode)pages.turn()
+        settingsShown=false
         if(n!==2)theater=false
         if(compact)resizePanel()
         const downloads=n===1
@@ -570,12 +580,12 @@ ApplicationWindow {
         if(compact||theaterOnly||!visible){preferencesWindow(n);return}
         if(options.visible)options.close()
         optionsPage.go(Number(n)||0)
-        if(!settingsShown&&initialized)pages.turn(homeActive)
+        if(!settingsShown)pages.turn()
         if(!settingsShown&&!goingForward)forwardStack=[]
         settingsShown=true
     }
     function closePreferences(){
-        if(settingsShown&&initialized)pages.turn(false)
+        if(settingsShown)pages.turn()
         settingsShown=false
     }
     function preferencesWindow(n){
@@ -912,20 +922,25 @@ ApplicationWindow {
     // Clip a full-width column behind the rail. The workspace shares this
     // moving edge at every frame, including when a gesture reverses.
     Item {
-        x:viewTransition.railEdge;y:win.headSize;width:viewTransition.column;height:parent.height-y
+        x:viewTransition.railEdge;y:win.headSize;width:pages.pressing?win.leftSize:viewTransition.column;height:parent.height-y
         clip:true;visible:width>0||win.channelsShown
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
+            ground:pages.pressing?homeView.docking:1
             B.Dusk {news:homeView.saying}
         }
     }
-    Item {id:cardFlight;anchors.fill:parent;z:11}
+    // Nothing on its way crosses the title bar.
+    Item {
+        y:win.headSize;width:parent.width;height:parent.height-y;z:11;clip:pages.pressing
+        Item {id:cardFlight;y:-win.headSize;width:win.width;height:win.height}
+    }
     // One handle on the channel column's edge: drag to resize, drag past the minimum
     // to fold, drag out from the rail's edge to unfold, click to toggle, double-click to reset.
     B.Split {
         id:railHandle;objectName:"railHandle";horizontal:true;z:10
-        visible:!win.homeActive&&!win.compact&&!win.theaterOnly&&!win.viewChanging
+        visible:!win.homeActive&&!win.compact&&!win.theaterOnly&&!win.viewChanging&&!pages.pressing
         x:win.navSize+win.channelWidth-6;y:win.headSize;height:win.height-y;width:12
         property real pull:0
         property bool folding:false
@@ -942,7 +957,7 @@ ApplicationWindow {
             desk.layoutValue("rail",win.rail)
         }
         onTapped:win.toggleChannels()
-        onReset:{if(win.channelsFolded)win.toggleChannels();win.rail=330;desk.layoutValue("rail",330)}
+        onReset:{if(win.channelsFolded)win.toggleChannels();win.rail=341;desk.layoutValue("rail",341)}
         opacity:folding?.4:1
         ToolTip.visible:containsMouse&&!pressed
         ToolTip.delay:700
@@ -953,34 +968,55 @@ ApplicationWindow {
         required property int page
         anchors.fill:parent
         readonly property bool selected:page===win.mode
-        visible:selected&&!win.settingsShown
-        enabled:visible
+        visible:pages.shows(page)
+        enabled:selected&&!win.settingsShown
+        opacity:pages.shareOf(page)
+        transform:Translate {y:pages.shiftOf(page)}
     }
     Item {
         id:pages;objectName:"pageContent"
         // A native video window cannot follow a QML fade. On return to a
         // docked player, expose the page at its final origin in one frame.
         readonly property bool pinnedPicture:win.mode===2&&!win.settingsShown&&!!desk.embedding?.active
-        property real rise:0
-        property real fade:1
         opacity:pinnedPicture?1:viewTransition.pageAlpha
-        // A page that follows the home page starts from nothing: the cards of
-        // the home page are still leaving.
-        function turn(fromHome){fadeIn.from=B.Theme.still?1:fromHome?0:.6;pageTransition.restart()}
-        ParallelAnimation {
-            id:pageTransition
-            NumberAnimation {id:fadeIn;target:pages;property:"fade";from:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-            NumberAnimation {target:pages;property:"rise";from:B.Theme.still?0:8;to:0;duration:B.Theme.layoutMotion;easing.type:Easing.OutCubic}
+        // 4 is the home page and -1 the settings, which lie over a page.
+        readonly property int current:win.settingsShown?-1:win.mode
+        property int gone:4
+        // From the home page and back it is one movement with the cards. Between the
+        // other pages the new one slides in from where it stands in the rail.
+        readonly property bool pressing:homeView.flying&&(gone===4||current===4)
+        readonly property bool sliding:slideIn.running&&!pressing&&gone!==current
+        readonly property bool moving:pressing||sliding
+        property real glide:1
+        readonly property int heading:Math.sign(rank(current)-rank(gone))
+        function rank(n){return n===4?0:n===3?1:n===2?2:n===-1?99:3+Math.max(0,win.entryPages.indexOf(n))}
+        function shows(n){return n===current||n===gone&&moving}
+        function shareOf(n){
+            if(!sliding)return 1
+            return n===current?Math.max(0,Math.min(1,(glide-.15)/.6)):1-Math.min(1,glide/.4)
         }
-        clip:true;visible:!win.compact||win.viewChanging;enabled:!win.compact
+        function shiftOf(n){
+            const y=!sliding?0:n===current?heading*30*(1-glide):-heading*14*glide
+            return Math.round(y*Screen.devicePixelRatio)/Screen.devicePixelRatio
+        }
+        // Called before the page changes. A way that is under way ends first.
+        function turn(){
+            slideIn.stop();homeView.land();gone=current;glide=1
+            if(!win.initialized||!win.visible||win.compact||win.theaterOnly||win.viewChanging||B.Theme.still)return
+            slideIn.start()
+        }
+        NumberAnimation {id:slideIn;target:pages;property:"glide";from:0;to:1;duration:250;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,0,.1,1,1,1]}
+        clip:!pressing;visible:!win.compact||win.viewChanging;enabled:!win.compact
         x:viewTransition.pageEdge;y:win.headSize
         width:viewTransition.resizing?viewTransition.pageWidth:Math.max(0,parent.width-x)
         height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         // Everything but the home page, which has a way of its own to come and go.
         Item {
-            id:stage;anchors.fill:parent
-            opacity:pages.pinnedPicture?1:pages.fade
-            transform:Translate {y:pages.pinnedPicture?0:Math.round(pages.rise*Screen.devicePixelRatio)/Screen.devicePixelRatio}
+            id:stage;height:parent.height
+            readonly property real wide:win.width-win.navSize
+            // On the way it keeps the size it has beside the side bar.
+            x:pages.pressing?win.navSize+win.leftSize+(wide-win.leftSize)*(1-homeView.docking)-pages.x:0
+            width:pages.pressing?wide-win.leftSize:parent.width
             Page {
                 id:lib;objectName:"workspaceView";page:0;source:desk.workspace?.page||""
                 readonly property bool keep:desk.workspace?.runMode==="resident"
@@ -1015,20 +1051,25 @@ ApplicationWindow {
             }
             Page {id:voiceView;page:3;source:desk.modulePage("voice");onLoaded:if(item.hasOwnProperty("shell"))item.shell=win}
             Item {
-                id:addonHost;anchors.fill:parent;visible:win.mode>=5;enabled:visible
+                id:addonHost;anchors.fill:parent;visible:win.mode>=5||pages.gone>=5&&pages.moving;enabled:win.mode>=5&&!win.settingsShown
                 Component.onCompleted:if(win.legacyPlugin)win.createAddonSlot(5,win.legacyPlugin)
                 readonly property var themeTokens:win.paletteTokens
             }
             // Covers the current page while open; any rail entry returns to a page.
             B.Preferences {
                 id:optionsPage;shell:win;z:2
-                anchors.fill:parent;visible:win.settingsShown;enabled:visible
+                anchors.fill:parent;visible:pages.shows(-1);enabled:win.settingsShown
+                opacity:pages.shareOf(-1);transform:Translate {y:pages.shiftOf(-1)}
                 onDone:win.closePreferences()
             }
         }
         B.Home {
             id:homeView;objectName:"homeView";shell:win;fullViewport:pages.parent.height-pages.y
-            anchors.fill:parent;visible:win.mode===4&&!win.settingsShown||!win.compact&&(cardsHere||lingering);enabled:win.homeActive||cardsHere&&!lingering
+            x:pages.pressing?win.navSize-pages.x:0
+            width:pages.pressing?win.width-win.navSize:parent.width;height:parent.height
+            visible:pages.shows(4)&&(!win.compact||win.viewChanging)||!win.compact&&cardsHere;enabled:win.homeActive||cardsHere&&!pages.moving
+            opacity:pages.shareOf(4);transform:Translate {y:pages.shiftOf(4)}
+            onFlyingChanged:if(!flying&&win.homeActive)side.turnTo(0,true)
         }
     }
     // While the room plays but its page is not shown, a bar under the page
