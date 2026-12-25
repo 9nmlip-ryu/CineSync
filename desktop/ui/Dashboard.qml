@@ -399,7 +399,7 @@ Item {
     property real tj:chatJ?1:0
     // The room card in the middle form: poster or ticket in the middle, names below.
     property real lr:column&&levelR>0&&!chatR?1:0
-    property real lj:column&&levelJ===2&&!chatJ?1:0
+    property real lj:column&&levelJ===2&&!chatJ&&!listed?1:0
     Behavior on tv {id:tvMove;enabled:root.unrolls;Unroll {opening:tvMove.targetValue===1}}
     Behavior on tr {id:trMove;enabled:root.unrolls;Unroll {opening:trMove.targetValue===1}}
     Behavior on tj {id:tjMove;enabled:root.unrolls;Unroll {opening:tjMove.targetValue===1}}
@@ -439,6 +439,8 @@ Item {
     // Only beside its own page it goes without the play key, the time and the bar.
     readonly property bool sheeted:resting&&(!fusing||mateS===1)&&room.online&&m.showing&&foyer.settled&&!chatR
     property real mateS:sheeted?1:0
+    // The watch page lists the members and has its own key to invite: one is enough.
+    readonly property bool listed:docked&&shell.mode===2&&!shell.compact&&!shell.settingsShown&&!!room.online&&shell.filmShowsMembers===true
     property real mateV:besideVoice?1:0
     property real mateR:besideRoom?1:0
     component Pairing:NumberAnimation {
@@ -1098,7 +1100,7 @@ Item {
         readonly property real bared:joined||root.fusing?1:1-foyer.ramp(0,.32,root.mateS)
         readonly property real headed:joined||root.fusing?1:1-foyer.ramp(0,.32,Math.min(root.mateR,root.mateS))
         // The invitation has the left end of the last row.
-        readonly property int askLow:besideNow&&!root.fusing&&roomSheet.below?46:0
+        readonly property int askLow:besideNow&&!root.fusing&&roomSheet.below&&!root.listed?46:0
         // Who leads opens the rights behind the word 主控. The watch page has its own key.
         readonly property bool mine:!!root.room.online&&!!root.room.leading&&!root.besideRoom
         readonly property bool terse:mine&&width<(joined?236:304)
@@ -1634,7 +1636,7 @@ Item {
                         }
                     }
                     Btn {
-                        id:copyInvite;objectName:"homeInvite";opacity:calm?0:ready?1:.46
+                        id:copyInvite;objectName:"homeInvite";opacity:calm||root.listed?0:ready?1:.46;visible:opacity>0
                         readonly property bool calm:!root.room.online
                         Behavior on opacity {enabled:root.cardMotion;NumberAnimation {duration:165}}
                         MouseArea {anchors.fill:parent;enabled:parent.calm}
@@ -1772,7 +1774,7 @@ Item {
                     readonly property var bar:now.bar
                     Btn {objectName:"homeChooseSource";visible:!roomKeys.playable;text:roomKeys.chooseText;opacity:m.fresh
                         symbol:roomKeys.now.wide?"play":"";size:16;width:roomKeys.glide("main");height:38
-                        kind:"primary";x:beside(width)*root.easeBoth(1-roomKeys.plays)*(m.askLow?1:0);onClicked:source.open()
+                        kind:"primary";x:beside(width)*root.easeBoth(1-roomKeys.plays)*(m.besideNow?1:0);onClicked:source.open()
                         function beside(w){return roomKeys.beside(w)}}
                     // Beside the watch page it stands at the left of the exit.
                     function beside(w){return Math.max(0,width-roomExit.width-8-w)}
@@ -1855,11 +1857,12 @@ Item {
             readonly property real big:Math.min(240,m.inner*.99)
             property bool low:false
             property bool roomy:false
-            readonly property string measures:deck.roomRest+" "+m.inner+" "+alone
+            readonly property bool listed:!alone&&root.listed
+            readonly property string measures:deck.roomRest+" "+m.inner+" "+alone+" "+listed
             function measure(){
                 const h=deck.roomRest
                 low=h<(low?270:258)+(alone?36:0)
-                roomy=!low&&h>=big+(roomy?228:242)+(alone?46:0)
+                roomy=!low&&!listed&&h>=big+(roomy?228:242)+(alone?46:0)
             }
             onMeasuresChanged:measure()
             Component.onCompleted:measure()
@@ -1875,7 +1878,7 @@ Item {
             readonly property real side:clamp(tall-rows-96-14*(1-own),64,150)      // the poster at the right
             readonly property var at:{
                 const top=42,free=tall-rows-54-top,p0=side
-                const pa=clamp(free-30-mix(33,24,own),80,big),pb=clamp(free-75-names,big,Math.max(big,Math.min(300,m.inner*1.11))),p1=mix(pa,pb,b),p=mix(p0,p1,c)
+                const pa=clamp(free-30-mix(33,24,own),80,listed?Math.min(300,m.inner*1.11):big),pb=clamp(free-75-names,big,Math.max(big,Math.min(300,m.inner*1.11))),p1=mix(pa,pb,b),p=mix(p0,p1,c)
                 const gap=mix((free-30-pa)/3,Math.max(8,(free-42-names-pb)/3),b),y1=top+gap,n1=y1+p1+gap
                 return {h:p,w:p/1.5,x:mix(m.width-m.pad-p0/1.5,(m.width-p/1.5)/2,c),y:mix(top+(free-p0)/2,y1,c),name:mix(top+(free-30-36*own)/2,n1,c),
                     space:mix(m.inner-p0/1.5-14,mix(m.inner,m.inner-askW-10,b),c),mid:c*(1-b),list:n1+42}
@@ -1951,7 +1954,7 @@ Item {
                     onOpened:if(typeof root.shell.syncDetails==="function")root.shell.syncDetails()
                 }
                 Btn {
-                    objectName:"sheetInvite"
+                    objectName:"sheetInvite";visible:opacity>.01
                     readonly property real low:roomSheet.mix(m.height-54,roomSheet.mix(roomSheet.at.name+36,roomSheet.barY-36,roomSheet.c),roomSheet.own)
                     readonly property real aside:Math.max(roomSheet.b,roomSheet.c*roomSheet.own)
                     x:Math.round(roomSheet.mix(m.plan.askX,roomSheet.mix(m.pad,m.width-m.pad-width,aside),roomSheet.k))
