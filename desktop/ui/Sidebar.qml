@@ -19,14 +19,127 @@ Rectangle {
     readonly property real comeShare:1-Math.pow(1-Math.max(0,Math.min(1,(age-45)/185)),3)
     readonly property int way:directory?1:-1
     function slideX(leaving){return leaving?-way*12*Math.min(1,age/95):way*18*(1-comeShare)}
-    Flickable {
-        id:stack;objectName:"channelCards";anchors.fill:parent;anchors.bottomMargin:foot.tools?60:anchors.margins;anchors.margins:rail.width<260?7:11
-        clip:true;visible:rail.useCards||rail.directory&&rail.parting;enabled:rail.useCards;boundsBehavior:Flickable.StopAtBounds
-        contentHeight:Math.max(height,slot.childrenRect.height)
+    // Two pages of cards: voice and film, then the modules of the home page. The wheel
+    // turns them, or the two dots that come up in the left margin.
+    readonly property int modules:useCards?(shell.homeEntries||[]).filter(e=>e.card&&shell.homeShows(e.key)).length:0
+    readonly property bool paged:modules>0
+    readonly property real leafHeight:height-(foot.tools?foot.height:0)
+    property int leaf:0
+    property real turn:leaf
+    Behavior on turn {id:turning;enabled:!Theme.still&&rail.visible&&rail.shell.initialized!==false&&!rail.jumping;NumberAnimation {duration:380;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,0,.1,1,1,1]}}
+    property bool jumping:false
+    onPagedChanged:if(!paged)turnTo(0,true)
+    function turnTo(n,atOnce){jumping=!!atOnce;leaf=paged?n:0;jumping=false}
+    // A list under the pointer scrolls first. At its end the wheel has to rest for a
+    // moment before the page turns. A step the lists did not take arrives at `last`.
+    QtObject {
+        id:wheel
+        property bool open:false        // a step has been seen and nobody refused it yet
+        property double heldUntil:0
+        property bool inList:false
+        property real sum:0
+        function came(){
+            const now=Date.now()
+            if(open){heldUntil=now+350;inList=true}
+            open=true
+        }
+        function refused(event){
+            open=false
+            const now=Date.now(),dy=event.pixelDelta.y||event.angleDelta.y
+            if(!rail.paged||rail.directory||event.modifiers&Qt.ControlModifier||!dy)return
+            if(now<heldUntil){if(inList)heldUntil=Math.max(heldUntil,now+120);return}
+            inList=false
+            sum=Math.sign(sum)===Math.sign(dy)?sum+dy:dy
+            if(Math.abs(sum)<24)return
+            const down=sum<0;sum=0
+            if(down===!rail.leaf){heldUntil=now+450;rail.turnTo(down?1:0)}
+        }
+    }
+    WheelHandler {acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad;enabled:rail.useCards;onWheel:event=>wheel.refused(event)}
+    Item {
+        anchors.fill:parent;z:30;visible:rail.useCards
+        WheelHandler {acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad;blocking:false;onWheel:wheel.came()}
+    }
+    Item {
+        id:leaves;width:parent.width;height:rail.leafHeight;clip:rail.turn>0||second.contentHeight>second.height
+        visible:rail.useCards||rail.directory&&rail.parting;enabled:rail.useCards
         opacity:rail.directory?rail.partShare:rail.comeShare
         transform:Translate {x:rail.slideX(rail.directory)}
-        ScrollBar.vertical:Scroll {}
-        Item {id:slot;width:stack.width;height:stack.height;readonly property real scroll:stack.contentY}
+        readonly property int edge:rail.width<260?7:11
+        // Alike at both sides. The dots stand in the left one.
+        readonly property int margin:rail.width<260?12:15
+        Flickable {
+            id:stack;objectName:"channelCards"
+            x:leaves.margin;y:leaves.edge-rail.turn*rail.leafHeight
+            width:leaves.width-2*x+(x>12?1:0);height:leaves.height-2*leaves.edge+(foot.tools?6:0)
+            visible:rail.turn<1;enabled:rail.leaf===0;boundsBehavior:Flickable.StopAtBounds
+            contentHeight:Math.max(height,slot.childrenRect.height);clip:contentHeight>height
+            ScrollBar.vertical:Scroll {}
+            Item {
+                id:slot;width:stack.width;height:stack.height
+                readonly property real scroll:stack.contentY
+                readonly property real edgeX:stack.x
+                readonly property real edgeY:leaves.edge
+                readonly property real turn:rail.turn
+                readonly property real leafHeight:rail.leafHeight
+                readonly property Item modules:rail.paged?cellSlot:null
+                readonly property real cellHeight:cellSlot.one
+                function turnTo(n){rail.turnTo(n,true)}
+            }
+        }
+        Flickable {
+            id:second;objectName:"moduleCards"
+            x:stack.x;y:leaves.edge+(1-rail.turn)*rail.leafHeight;width:stack.width;height:stack.height
+            visible:rail.paged&&rail.turn>0;enabled:rail.leaf===1;boundsBehavior:Flickable.StopAtBounds
+            contentHeight:Math.max(height,rail.modules*(cellSlot.one+14)-14);clip:contentHeight>height
+            ScrollBar.vertical:Scroll {}
+            Item {
+                id:cellSlot;width:second.width;height:second.contentHeight
+                readonly property real one:Math.max(210,(second.height-14*(Math.max(2,rail.modules)-1))/Math.max(2,rail.modules))
+            }
+        }
+        Column {
+            id:dots;objectName:"sidePages";x:Math.round((stack.x-width)/2);anchors.verticalCenter:parent.verticalCenter
+            visible:rail.paged&&!rail.directory
+            // Only when they are of use. The cards never move for them.
+            readonly property bool wanted:nearDots.hovered||turning.running||rail.leaf>0||pageDots.count>0&&(pageDots.itemAt(0).visualFocus||pageDots.itemAt(1).visualFocus)
+            opacity:wanted&&!rail.shell.pageMoving?1:0
+            // They stay a moment longer than the pointer.
+            Behavior on opacity {
+                enabled:!Theme.still
+                SequentialAnimation {
+                    PauseAnimation {duration:dots.wanted||rail.shell.pageMoving?0:500}
+                    NumberAnimation {duration:200}
+                }
+            }
+            HoverHandler {id:nearDots;target:null;parent:leaves}
+            Repeater {
+                id:pageDots;model:["语音和观影","模组"]
+                AbstractButton {
+                    id:dot
+                    required property int index
+                    required property string modelData
+                    readonly property bool now:rail.leaf===index
+                    // Something new stands on the page that is turned away.
+                    readonly property bool news:!index&&!now&&(rail.talk.unread>0||rail.shell.news?.roomNews.count>0)
+                    objectName:"sidePage"+index;width:11;height:20;hoverEnabled:true
+                    Accessible.name:modelData;Accessible.checked:now
+                    ToolTip.visible:hovered;ToolTip.delay:650;ToolTip.text:modelData
+                    onClicked:rail.turnTo(index)
+                    HoverHandler {cursorShape:Qt.PointingHandCursor}
+                    background:Rectangle {visible:dot.visualFocus;radius:5;color:"transparent";border.color:Theme.accent}
+                    contentItem:Item {
+                        Rectangle {
+                            anchors.centerIn:parent;width:5;height:dot.now?18:5;radius:2.5
+                            color:dot.news?Theme.brand:dot.now&&nearDots.hovered?Theme.ink:dot.now||nearDots.hovered?Theme.bareDim:Theme.bareOff
+                            opacity:dot.news||nearDots.hovered?1:dot.now?.8:.75
+                            Behavior on height {enabled:!Theme.still;NumberAnimation {duration:200;easing.type:Easing.OutCubic}}
+                            Behavior on color {ColorAnimation {duration:Theme.fast}}
+                        }
+                    }
+                }
+            }
+        }
     }
     function focusSearch(){
         directory=true
@@ -47,26 +160,10 @@ Rectangle {
     property var hiddenChannels:({})
     property bool revealFiltered:false
     property string profile:""
-    property int selectedPeer:-1
     property int selectedChannel:-1
-    property var memberStamp
-    readonly property var person:talk.all.find(u=>u.id===selectedPeer&&u.serial===memberStamp)||({})
     readonly property var channelInfo:talk.channels.find(c=>c.id===selectedChannel)||({})
-    function peerAction(op){
-        if(person.id!==undefined)voice.action(op,person.id)
-    }
     function roomAction(op){
         if(channelInfo.id!==undefined)voice.action(op,channelInfo.id)
-    }
-    ActionMenu {
-        id:memberMenu;objectName:"voiceMemberMenu"
-        MenuItem {objectName:"voiceOpenPrivateChat";text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
-        MenuItem {text:"成员音量与座位";onTriggered:if(rail.person.id!==undefined)voice.memberVolume(rail.selectedPeer)}
-        MenuItem {text:rail.person.muted?"恢复成员音量":"本地静音";onTriggered:rail.peerAction("mute")}
-        MenuItem {text:rail.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:rail.peerAction("ignore")}
-        MenuItem {text:"切换到密语";enabled:!rail.talk.guard;onTriggered:{rail.peerAction("whisper");rail.shell.openPage(3)}}
-        MenuItem {text:"跟随加入频道";enabled:rail.person.channel!==rail.talk.channel;onTriggered:rail.peerAction("follow")}
-        MenuItem {text:"成员详情与管理…";onTriggered:rail.peerAction("person")}
     }
     ActionMenu {
         id:channelMenu;objectName:"voiceChannelMenu"
@@ -101,7 +198,8 @@ Rectangle {
                 onClicked:{voice.action("factor",rail.selectedChannel,String(Math.round(listenBar.value)));levelPopup.close()}}
         }
     }
-    color:Theme.side
+    property real ground:1
+    color:Qt.rgba(Theme.veil.r,Theme.veil.g,Theme.veil.b,Theme.veil.a*ground)
     function fold(chat){
         if(chat){
             shell.voiceFold=!shell.voiceFold
@@ -156,7 +254,7 @@ Rectangle {
         Btn {
             visible:!section.closed;symbol:section.chat?"plus":"network";size:17
             implicitWidth:34;implicitHeight:34;ink:Theme.dim
-            tip:section.chat?"添加语音服务器":"房间与连接"
+            tip:section.chat?"添加语音服务器":"影厅与连接"
             onClicked:{
                 if(section.chat)desk.shellOptions("addServer")
                 else rail.shell.connection()
@@ -224,7 +322,8 @@ Rectangle {
         id:sections;visible:!rail.useCards||rail.treeBelow||!rail.directory&&rail.parting
         readonly property bool leaving:!rail.directory&&!rail.treeBelow
         opacity:leaving?rail.partShare:rail.comeShare*(rail.treeBelow?rail.shell.foldShare:1)
-        transform:Translate {x:rail.slideX(sections.leaving)}
+        transform:Translate {x:rail.slideX(sections.leaving);y:rail.treeBelow?-rail.turn*rail.leafHeight:0}
+        enabled:!rail.treeBelow||rail.leaf===0
         anchors {top:parent.top;topMargin:rail.treeBelow?rail.shell.cardsEnd+24:10;left:parent.left;right:parent.right;margins:12;bottom:foot.top;bottomMargin:3}
         Item {
             id:voices
@@ -356,7 +455,7 @@ Rectangle {
                         onClicked:m=>{
                             if(m.button===Qt.RightButton){
                                 if(row.person&&row.id===rail.talk.session)rail.shell.preferences(3)
-                                else if(row.person){rail.selectedPeer=row.id;rail.memberStamp=(rail.talk.all.find(u=>u.id===row.id)||{}).serial;memberMenu.popup()}
+                                else if(row.person)rail.shell.memberMenu(row.id)
                                 else if(row.channel){rail.selectedChannel=row.id;voice.action("permissions",row.id);channelMenu.popup()}
                                 else if(row.profile){rail.profile=row.profile;serverMenu.popup()}
                                 else voice.options("servers")
@@ -371,7 +470,8 @@ Rectangle {
                             if(m.button!==Qt.LeftButton)return
                             if(row.active)rail.shell.openPage(3)
                             else if(row.profile)voice.server("join",row.profile)
-                            else if(row.person){voice.privateChat(row.id===rail.talk.session?-1:row.id);rail.shell.openPage(3)}
+                            else if(row.person&&row.id!==rail.talk.session)rail.shell.openTalk("private",row.id)
+                            else if(row.person)rail.shell.openPage(3)
                             else if(row.channel&&(!rail.talk.canListen||m.x<=width-35)){voice.changeChannel(row.id);voice.privateChat(-1);rail.shell.openPage(3)}
                         }
                     }
@@ -406,7 +506,7 @@ Rectangle {
                 id:roomCard;objectName:"roomCard"
                 visible:!rail.shell.roomFold;width:parent.width
                 readonly property bool live:rail.room.online
-                readonly property string title:live?(rail.room.demo?"周末放映室":"观影房间"):rail.room.connecting?"正在连接…":"创建或加入房间"
+                readonly property string title:live?(rail.room.demo?"周末放映室":"影厅"):rail.room.connecting?"正在连接…":"创建或加入影厅"
                 implicitHeight:live?52:44;rounding:12
                 kind:live?"outline":"normal";ink:live?Theme.accent:Theme.dim
                 fill:live?Theme.selected:"transparent"
@@ -447,7 +547,7 @@ Rectangle {
             Layout.fillWidth:true;spacing:1
             Txt {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textSmall;font.bold:true
-                text:link.movie?"观影 · "+(rail.room.demo?"周末放映室":"观影房间"):"语音 · "+(rail.talk.room||rail.talk.title||"")
+                text:link.movie?"观影 · "+(rail.room.demo?"周末放映室":"影厅"):"语音 · "+(rail.talk.room||rail.talk.title||"")
             }
             Txt {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textCaption;color:Theme.dim
@@ -460,7 +560,7 @@ Rectangle {
             readonly property bool ending:link.movie&&!!rail.room.host&&rail.room.members.length>1
             text:ending?"结束影厅":link.viaChannel?"关闭语音":"退出";pixels:Theme.textCaption;ink:Theme.red
             implicitHeight:28;implicitWidth:link.viaChannel||ending?72:48;rounding:8
-            tip:ending?"结束所有成员的同步":link.movie?"退出观影房间":link.viaChannel?"关闭语音，保留同步":"退出语音"
+            tip:ending?"结束所有成员的同步":link.movie?"退出影厅":link.viaChannel?"关闭语音，保留同步":"退出语音"
             onClicked:{
                 if(link.movie)desk.roomMenu("leave")
                 else if(link.viaChannel)voice.setAudioEnabled(false)

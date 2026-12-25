@@ -8,11 +8,10 @@ Item {
     property var keys:["voice"]
     property bool allowed:true
     property bool sticky:false
-    property bool named:keys.length>1 // says which conversation it is
     property bool pill:false          // no room for more than "新消息"
     property bool motion:true
     property bool live:false
-    signal opened(string key)
+    signal opened(string key,int peer)
     height:pill?34:66
     readonly property var pick:{
         if(!news||!allowed||!sticky&&!live)return null
@@ -87,26 +86,30 @@ Item {
                 NumberAnimation {target:sheet;property:"scale";to:away.small;duration:away.span}
             }
             readonly property bool voiced:said.key==="voice"
-            Accessible.role:Accessible.Button;Accessible.name:(voiced?"语音，":"影厅，")+(said.who||"")+"："+(said.text||"")+"，打开聊天"
-            Accessible.onPressAction:note.opened(said.key)
+            readonly property bool secret:said.key==="private"
+            Accessible.role:Accessible.Button;Accessible.name:(secret?"私信，":voiced?"语音，":"影厅，")+(said.who||"")+"："+(said.text||"")+"，打开聊天"
+            Accessible.onPressAction:note.opened(said.key,said.peer??-1)
             activeFocusOnTab:up
-            Keys.onReturnPressed:note.opened(said.key)
-            Keys.onSpacePressed:note.opened(said.key)
+            Keys.onReturnPressed:note.opened(said.key,said.peer??-1)
+            Keys.onSpacePressed:note.opened(said.key,said.peer??-1)
             border.width:activeFocus?2:1
-            MouseArea {id:tap;anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:note.opened(sheet.said.key)}
+            MouseArea {id:tap;anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:note.opened(sheet.said.key,sheet.said.peer??-1)}
             Rectangle {
                 id:face;x:note.pill?2:11;y:note.pill?2:11;width:30;height:30;radius:15;color:Theme.avatarColor(sheet.said.person,voice.info)
                 Txt {anchors.centerIn:parent;color:"white";font.pixelSize:text.length>1?11:13;text:Theme.avatarText(sheet.said.person,voice.info)}
             }
             Txt {
-                visible:note.pill;x:38;height:parent.height;width:parent.width-46;font.pixelSize:12;color:Theme.accent
-                text:note.rest||"新消息";elide:Text.ElideRight
+                visible:note.pill;x:38;height:parent.height;width:parent.width-46;font.pixelSize:12;color:sheet.secret?Theme.whisper:Theme.accent
+                text:note.rest||(sheet.secret?"新私信":"新消息");elide:Text.ElideRight
             }
             Row {
                 id:head;visible:!note.pill;x:51;y:10;height:18;spacing:7
+                // The sign of the conversation: a ring for the two shared ones, a word
+                // for what only the two of us can read.
+                Sign {visible:!sheet.secret;y:.5;size:17;width:17;height:17;film:!sheet.voiced;live:true}
                 Rectangle {
-                    visible:note.named;width:place.implicitWidth+10;height:18;radius:6;color:Qt.alpha(place.color,.15)
-                    Txt {id:place;anchors.centerIn:parent;font.pixelSize:11;text:sheet.voiced?"语音":"影厅";color:sheet.voiced?Theme.green:Theme.accent}
+                    visible:sheet.secret;width:place.implicitWidth+12;height:18;radius:5;color:Qt.alpha(Theme.whisper,.18)
+                    Txt {id:place;anchors.centerIn:parent;font.pixelSize:11;text:"私信";color:Theme.whisper}
                 }
                 Txt {
                     id:who;height:18;font.pixelSize:13;font.bold:true;text:sheet.said.who||"";elide:Text.ElideRight

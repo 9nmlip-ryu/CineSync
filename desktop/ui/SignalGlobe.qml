@@ -8,6 +8,17 @@ Item {
     required property bool awake
     required property bool simple
     signal open()
+    // On its way between the home page and the side bar the card changes its size with
+    // every frame. The drawing is only scaled then and made anew at the end.
+    property bool moving:false
+    // Beside the words on a wide card, below them on a tall one.
+    readonly property real tall:{const n=Math.max(0,Math.min(1,(height/Math.max(1,width)-.62)/.42));return n<.5?4*n*n*n:1-Math.pow(2-2*n,3)/2}
+    function between(a,b,t){return a+(b-a)*t}
+    function smooth(a,b,n){const t=Math.max(0,Math.min(1,(n-a)/(b-a)));return t*t*(3-2*t)}
+    readonly property real ball:Math.max(20,between(Math.min(height*.424,width*.36),Math.min(width*.44,(height-150)*.5),tall))
+    readonly property real ballX:between(width-ball-17*smooth(431,478,width)-26*smooth(478,613,width)+44*smooth(431,332,width),width*.5,tall)
+    readonly property real ballY:between(height*.5,96+ball+Math.max(0,height-96-100-2*ball)/2,tall)
+    readonly property real fadeFrom:between(Math.min(pad+textWidth,width-90),-60,tall)
     readonly property bool dormant:!!provider?.dormant
     readonly property var activity:dormant?({}):(provider?.plugin?.railActivity||{})
     readonly property string status:dormant?"休眠":activity.state==="error"?"运行异常":
@@ -20,7 +31,13 @@ Item {
     // latitude bands. Restore the small sea dots on that same grid once.
     Canvas {
         id:globe
-        anchors.fill:parent;anchors.margins:1
+        // Round the ball only, a little larger for the dots at the limb.
+        property real drawn:net.ball
+        function fit(){if(!net.moving)drawn=net.ball}
+        width:Math.ceil(2*drawn)+4;height:width
+        x:net.ballX-width/2;y:net.ballY-height/2
+        scale:net.ball/drawn
+        Connections {target:net;function onBallChanged(){globe.fit()}function onMovingChanged(){globe.fit();globe.requestPaint()}function onFadeFromChanged(){if(!net.moving)globe.requestPaint()}}
         visible:!net.simple
         antialiasing:true
         property real longitude:93
@@ -54,16 +71,8 @@ Item {
             if(!sphere)sphere=makeSphere()
             const dots=sphere,ctx=getContext("2d")
             ctx.reset()
-            function smooth(a,b,n){
-                const t=Math.max(0,Math.min(1,(n-a)/(b-a)))
-                return t*t*(3-2*t)
-            }
-            const r=height*.424,cy=height*.5
-            const margin=17*smooth(431,478,width)+26*smooth(478,613,width)
-            const crop=44*smooth(431,332,width)
-            const cx=width-r-margin+crop
-            const extent=net.pad+net.textWidth
-            const fadeStart=Math.min(extent,width-90),fadeEnd=fadeStart+49
+            const smooth=net.smooth,r=drawn,cx=width/2,cy=height/2,card=net.width-net.ballX+cx
+            const fadeStart=net.fadeFrom-net.ballX+cx,fadeEnd=fadeStart+49
             const angle=longitude*Math.PI/180,ca=Math.cos(angle),sa=Math.sin(angle)
             const pitch=17*Math.PI/180,cb=Math.cos(pitch),sb=Math.sin(pitch)
             const ct=Math.cos(-.19),st=Math.sin(-.19)
@@ -77,7 +86,7 @@ Item {
                 const east=ca*y-sa*x,south=sb*along-cb*z
                 const xx=ct*east-st*south,yy=ct*south+st*east
                 const px=cx+r*xx
-                if(px<fadeStart||px>width+2)continue
+                if(px<fadeStart||px>card)continue
                 const py=cy+r*yy,land=dots[i+3]
                 const shade=Math.max(0,Math.min(1,.52+.35*depth-.24*xx-.27*yy))
                 const a=(land?1.09+.15*shade:.63+.10*shade)*(.53+.47*Math.sqrt(depth))
@@ -113,8 +122,8 @@ Item {
         ToolTip.text:details.text
     }
     Btn {
-        x:net.pad;y:net.height-height-(net.simple?24:50);width:119;height:40
-        kind:"primary";symbol:"route";size:16;text:"打开网络代理"
+        x:net.pad;y:net.height-height-(net.simple?24:net.between(50,20,net.tall));width:119;height:40
+        kind:"normal";symbol:"route";size:16;text:"打开网络代理"
         onClicked:net.open()
     }
 }

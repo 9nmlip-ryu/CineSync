@@ -1,5 +1,6 @@
 #include "platform_paths.h"
 #include "desktop.h"
+#include "ground.h"
 #include "frozenframe.h"
 #include "fx/layer.h"
 #include "vault.h"
@@ -25,8 +26,10 @@
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <cmath>
+QObject *Desktop::groundColours()const{return ground;}
 Desktop::Desktop(const QString &base):
     voice(base+"/voice.ini"),home(base), prefs(base+"/native.ini",QSettings::IniFormat) {
+    ground=new GroundSource(this);
     room.setChatRoot(base);
     room.saveChat=voice.saveChat=prefs.value("chat/save",true).toBool();
     auto prune=new QTimer(this);
@@ -86,12 +89,12 @@ Desktop::Desktop(const QString &base):
     room.correct=prefs.value("sync/correct",true).toBool();
     room.bufferWait=prefs.value("sync/wait",true).toBool();
     web.enterRoom=[this](QString name,QString link,bool create)->QString{
-        if(!installed("sync")||room.connected())return "请先退出当前房间";
+        if(!installed("sync")||room.connected())return "请先退出当前影厅";
         if(name.isEmpty())name=prefs.value("nickname").toString().simplified();
         if(name.isEmpty())name="朋友";
         static const QRegularExpression phone(R"(^\+?(?:[\s().-]*\d){10,15}[\s().-]*$)");
         if(phone.match(name.normalized(QString::NormalizationForm_KC)).hasMatch())
-            return "房间昵称疑似手机号，请改用其他昵称";
+            return "影厅昵称疑似手机号，请改用其他昵称";
         room.setProperty("requestMethod","auto");
         if(!create&&link.startsWith("cinesync://"))room.join(name,link);
         else{
@@ -259,7 +262,7 @@ void Desktop::preference(const QString &key,bool value) {
         configureInteraction(key.mid(12),value);
         return;
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","hallDusk","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
                    "miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardJoined","miniCardsReady",
                    "cardTalkOffVoice","cardTalkOffRoom","cardTalkOffJoint","cardJointVoice",
                    "miniCardTalkOffVoice","miniCardTalkOffRoom","miniCardTalkOffJoint","miniCardJointVoice"}.contains(key)) prefs.setValue(key,value);

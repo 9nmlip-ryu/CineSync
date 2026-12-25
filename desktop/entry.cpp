@@ -302,7 +302,7 @@ static int runClient(QApplication &app){
                 if(app.arguments().contains("--lab-search"))QTimer::singleShot(360,&app,[window]{
                     for(auto obj:window->findChildren<QObject*>("settingsSearch"))obj->setProperty("text","首页样式");
                 });
-                if(app.arguments().contains("--lab-simple"))desktop.preference("simpleHome",true);
+                if(app.arguments().contains("--lab-simple")){desktop.leanOffered=true;desktop.preference("simpleHome",true);}
                 if(app.arguments().contains("--lab-cards"))QTimer::singleShot(50,&app,[window]{
                     QMetaObject::invokeMethod(window,"manageHomeCards");
                 });
@@ -333,7 +333,7 @@ static int runClient(QApplication &app){
                         else if(app.arguments().contains("--show-update"))desktop.shellOptions("update");
                         else if(app.arguments().contains("--show-diag"))desktop.voice.options("stats");
                         else if(app.arguments().contains("--show-volume"))desktop.voice.memberVolume(2);
-                        else{extern bool pictureDialog(QImage,QString);pictureDialog(QImage(":/icon64.png"),"观影房间");}
+                        else{extern bool pictureDialog(QImage,QString);pictureDialog(QImage(":/icon64.png"),"影厅");}
                     });
                     return;
                 }

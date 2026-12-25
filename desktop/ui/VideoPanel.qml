@@ -9,6 +9,28 @@ Window {
     property bool editing:false
     property bool failed:false
     property alias draft:input.text
+    // The last messages of a conversation and its field, in place of the marks.
+    readonly property bool talking:section===3
+    property string topic:""
+    property int peer:-1
+    readonly property int talkHeight:Math.max(40,Math.min(300,bottom-marginTop-18))
+    readonly property var talks:hud.page.shell?.talk??({})
+    // Whom it was written to is gone. Later, not at once: it changes what this is bound to.
+    readonly property bool lost:!!topic&&(topic==="room"?!hud.page.inRoom:!talks.online||topic==="private"&&!talks.all?.some(p=>p.id===peer))
+    onLostChanged:Qt.callLater(()=>{if(lost)hud.closePanel(false)})
+    function talk(key,id){
+        leave.stop();sent.stop()
+        voice.openBeside(id);topic=key;peer=id;section=3
+        body.x=0;body.opacity=1
+        open();focusText(true)
+        Qt.callLater(pane.type)
+    }
+    function openTalk(key,id){hud.talkTo(key,id)}
+    function forget(){
+        if(topic==="private")voice.openBeside(-1)
+        if(!topic)return
+        topic="";peer=-1;hud.page.talkGone?.()
+    }
     readonly property int leftBytes:!!draft&&screening.info.mumble?screening.messageBudget(draft,"","",true):1000
     readonly property bool over:draft.length>100||leftBytes<0
     readonly property bool held:editing||draft.length>0||section!==0
@@ -18,7 +40,7 @@ Window {
     flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowDoesNotAcceptFocus|Qt.NoDropShadowWindowHint|Qt.WindowStaysOnTopHint
     transientParent:null;color:"transparent"
     width:Math.max(80,Math.min(384,(hud.area.w||404)-20))
-    height:Math.max(40,Math.min(body.implicitHeight+18,bottom-marginTop))
+    height:Math.max(40,Math.min((talking?talkHeight:body.implicitHeight)+18,bottom-marginTop))
     Behavior on height {enabled:hud.opened&&panel.visible;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
     x:(hud.area.x||0)+(handle.right?hud.area.w-width-inset:inset)
     y:(hud.area.y||0)+Math.max(marginTop,Math.min(handle.cy-height/2,bottom-height))
@@ -30,13 +52,14 @@ Window {
     function shut(now){
         if(!visible)return
         focusText(false);leave.stop();sent.stop();enter.stop()
-        if(now||Theme.still){exit.stop();hide();section=0}
+        if(now||Theme.still){exit.stop();hide();section=0;forget()}
         else exit.restart()
     }
     function focusText(on){
-        if(editing===on||on&&!cfg.danmaku)return
+        if(editing===on||on&&!cfg.danmaku&&!talking)return
         editing=on;desk.videoInput(panel,on)
-        if(on)input.forceActiveFocus()
+        if(on&&talking)pane.type()
+        else if(on)input.forceActiveFocus()
         else surface.forceActiveFocus()
     }
     function change(i){
@@ -59,7 +82,7 @@ Window {
     }
     onActiveChanged:if(editing&&!active)focusText(false)
     onDraftChanged:{failed=false;if(draft)sent.stop()}
-    Timer {id:sent;interval:350;onTriggered:if(!panel.draft){hud.blockHover=true;hud.closePanel(false)}}
+    Timer {id:sent;interval:350;onTriggered:if(panel.talking?!pane.holds:!panel.draft){hud.blockHover=true;hud.closePanel(false)}}
     Timer {id:leave;interval:hud.keyboard?4000:600;onTriggered:if(!panel.held)hud.closePanel(false)}
     function outside(away){if(!away||held)leave.stop();else if(!leave.running)leave.start()}
     ParallelAnimation {
@@ -71,7 +94,7 @@ Window {
         id:exit
         NumberAnimation {target:surface;property:"opacity";to:0;duration:110;easing.type:Easing.InCubic}
         NumberAnimation {target:surface;property:"scale";to:.985;duration:110;easing.type:Easing.InCubic}
-        onFinished:{panel.hide();panel.section=0;surface.scale=.96}
+        onFinished:{panel.hide();panel.section=0;panel.forget();surface.scale=.96}
     }
     SequentialAnimation {
         id:slide;PauseAnimation{duration:45}
@@ -83,7 +106,20 @@ Window {
     Rectangle {
         id:surface;anchors.fill:parent;color:Theme.card;border.color:Theme.edge;radius:16;opacity:0;scale:.96;clip:true
         transformOrigin:handle.right?Item.Right:Item.Left
+        Item {
+            objectName:"panelTalk";visible:panel.talking;anchors.fill:parent;anchors.margins:9
+            // The window takes the keyboard only for its field.
+            PointHandler {onActiveChanged:if(active)panel.focusText(true)}
+            Keys.onEscapePressed:hud.closePanel(false)
+            TalkName {x:3;width:parent.width-6;talk:panel.talks;key:panel.topic;peer:panel.peer;nameId:"panelTitle"}
+            TalkPane {
+                id:pane;y:32;width:parent.width;height:parent.height-y
+                shell:hud.page.shell??({talk:{},voiceDrafts:null,roomTalk:null});key:panel.topic;sheet:surface;ground:surface.color;feedName:"panelFeed"
+                onSubmitted:sent.restart()
+            }
+        }
         Flickable {
+            visible:!panel.talking
             anchors.fill:parent;anchors.margins:9;clip:true;contentHeight:body.implicitHeight
             boundsBehavior:Flickable.StopAtBounds
             Column {

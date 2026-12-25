@@ -24,9 +24,12 @@ Item {
     property real originCharge:0
     property int transitionKind:0
     readonly property bool ready:previousStage!==""
-    readonly property color warm:Theme.logoBlue
-    readonly property color cool:Theme.logoGreen
-    readonly property color tone:person<0?cool:Theme.speakerInk(person,info.session)
+    // The two ends have the colours of the logo, voice at the left. A connected line is
+    // green all over.
+    readonly property color warm:Theme.logoGreen
+    readonly property color cool:Theme.logoBlue
+    readonly property color steady:Theme.logoGreen
+    readonly property color tone:person<0?steady:Theme.speakerInk(person,info.session)
     opacity:background ? .64:1
 
     // What the previous state was still doing when the stage changed. It is
@@ -157,6 +160,7 @@ Item {
     onToneChanged:requestPaint()
     onWarmChanged:requestPaint()
     onCoolChanged:requestPaint()
+    onSteadyChanged:requestPaint()
     onFocusXChanged:if(activeCount)requestPaint()
     onLayoutGainChanged:if(activeCount)requestPaint()
     Connections {
@@ -311,21 +315,20 @@ Item {
                 return Qt.rgba(mix(grey,c.r,.54),mix(grey,c.g,.54),mix(grey,c.b,.54),1)
             }
             const translucent=(c,a)=>Qt.rgba(c.r,c.g,c.b,sat(a))
-            const C={warm:ink(warm),cool:ink(cool),
+            const C={warm:ink(warm),cool:ink(cool),on:ink(steady),duo:ink(Theme.day?"#2391a6":"#8fe3ea"),
                 glow:ink(Theme.day?"#0c9a58":"#6df2b4"),spark:ink(Theme.day?"#fffef9":"#f0fff7"),
-                bad:ink(Theme.day?"#ce382d":"#ff5969"),beacon:ink(Theme.day?"#e1372e":"#ff564c"),
-                hot:ink(Theme.day?"#fff0dd":"#fff0e7")}
+                bad:ink(Theme.day?"#ce382d":"#ff5969")}
             function line(paint,thick,alpha=1){
                 if(alpha<.002)return
                 g.strokeStyle=paint;g.globalAlpha=sat(alpha);g.lineWidth=thick*strokeScale;g.stroke();g.globalAlpha=1
             }
             // A connected line with nobody talking.
             function rest(a){
-                if(wave.hush<.002)return bar(0,w,C.cool,1.52,a)
+                if(wave.hush<.002)return bar(0,w,C.on,1.52,a)
                 const A=wave.hush*(background?1.15:1.7)
                 g.beginPath();g.moveTo(0,cy)
                 for(let i=1;i<=72;i++)g.lineTo(w*i/72,cy+A*wave.swell(i/72,phase))
-                line(C.cool,1.52,a)
+                line(C.on,1.52,a)
             }
             function bar(x1,x2,c,thick,a=1){
                 g.beginPath();g.moveTo(x1,cy);g.lineTo(x2,cy);line(c,thick,a)
@@ -342,7 +345,7 @@ Item {
                 g.globalAlpha=sat(a);g.fillStyle=halo;g.fillRect(-1,-1,2,2);g.restore()
             }
             function strand(side,p,t,opacity,trail=null){
-                const left=side<0,c=left?C.warm:C.cool,start=left?0:w,dir=-side
+                const left=side<0,c=left?C.warm:C.cool,own=Theme.day?c:Theme.mix(c,"#ffffff",.22),start=left?0:w,dir=-side
                 const angle=t*tau/7.2,phase=angle+(left?0:1.31)
                 const u=p.lock,wait=p.pull,charge=p.charge
                 const reach=.808+.013*sin(phase),inflect=.82+config.curve*.023
@@ -484,7 +487,7 @@ Item {
                     }
                     if(trail.heat>.002){
                         trace(0,limit)
-                        for(const [color,wide,a] of [[C.beacon,8,.11],[C.beacon,3.4,.74],[C.spark,1.42,.93]]){
+                        for(const [color,wide,a] of [[own,8,.11],[own,3.4,.74],[C.spark,1.42,.93]]){
                             const ink=g.createLinearGradient(start,0,x,0)
                             ink.addColorStop(0,color);ink.addColorStop(sat(1-soft/limit),color)
                             ink.addColorStop(sat(1-.045*off/limit),translucent(color,0))
@@ -500,14 +503,14 @@ Item {
                             if(i)g.lineTo(xx,yy);else g.moveTo(xx,yy)
                         }
                         const glare=g.createLinearGradient(x-dir*length*reach*w,y,x,y)
-                        glare.addColorStop(0,translucent(C.beacon,0))
-                        glare.addColorStop(.69,translucent(C.beacon,.42))
-                        glare.addColorStop(1,C.beacon)
+                        glare.addColorStop(0,translucent(own,0))
+                        glare.addColorStop(.69,translucent(own,.42))
+                        glare.addColorStop(1,own)
                         line(glare,2.05,power)
-                        glow(x,y,15+13*trail.speed,10,C.beacon,.31*power)
-                        glow(x,y,9.2,8.8,C.beacon,.61*power)
-                        dot(x,y,3.32,C.beacon,power)
-                        dot(x,y,1.38,C.hot,.94*power)
+                        glow(x,y,15+13*trail.speed,10,own,.31*power)
+                        glow(x,y,9.2,8.8,own,.61*power)
+                        dot(x,y,3.32,own,power)
+                        dot(x,y,1.38,C.spark,.94*power)
                     }
                     if(trail.sinceCross>0&&trail.sinceCross<.91)sparks()
                 }
@@ -545,7 +548,7 @@ Item {
                     const tail=.69+.024*cos(k*2.12+phase)
                     if(opening&&left&&part<.265){
                         const marker=1-out(part/.265)
-                        ink.addColorStop(0,C.cool);ink.addColorStop(marker,C.cool);ink.addColorStop(marker,c)
+                        ink.addColorStop(0,C.on);ink.addColorStop(marker,C.on);ink.addColorStop(marker,c)
                     }else{
                         ink.addColorStop(0,translucent(c,.94));ink.addColorStop(.42,c)
                         ink.addColorStop(tail,translucent(c,.84+.15*inkTension))
@@ -605,11 +608,11 @@ Item {
                             const lag=min(r-origin,.0025+.0085*(1-sat(age/.45)))
                             const [xx,yy]=path(r-lag);g.beginPath()
                             g.moveTo(xx+dir*ahead,yy+side*fan*.93);g.lineTo(x,y)
-                            line(C.beacon,radius*.92,alpha*.58)
-                            glow(x,y,4.7,3.9,C.beacon,alpha*.25)
+                            line(own,radius*.92,alpha*.58)
+                            glow(x,y,4.7,3.9,own,alpha*.25)
                         }
-                        dot(x,y,radius,C.beacon,alpha)
-                        if(bright)dot(x,y,radius*.43,C.hot,alpha*.85)
+                        dot(x,y,radius,own,alpha)
+                        if(bright)dot(x,y,radius*.43,C.spark,alpha*.85)
                     }
                 }
                 if(error>.003){
@@ -656,13 +659,13 @@ Item {
                         flash(link.age+age-contact,C.glow,null,1-ramp(0,.12,age))
                     }else if(tail)speaking(t,1,tail)
                     else rest(.88)
-                    if(trail.heat>0)streak(C.beacon,trail.heat)
+                    if(trail.heat>0)streak(C.duo,trail.heat)
                     g.restore()
                 }
                 if(u>.0001){
                     strand(-1,base,t,1,trail);strand(1,base,t,1,trail)
                 }
-                flash(sinceCross,C.beacon,trail.tips,gain,true)
+                flash(sinceCross,C.duo,trail.tips,gain,true)
             }
             function flare(at){return ramp(-.041,.006,at)*(1-ramp(.057,finish-contact,at))}
             function streak(color,level){

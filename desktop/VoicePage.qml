@@ -18,7 +18,7 @@ Item {
     Component.onCompleted:Qt.callLater(report)
     // Conversations shown as tabs: the channel, read-only offline messages,
     // then private chats with people here or with unread messages.
-    readonly property var audience:[{name:stateInfo.room||"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
+    readonly property var audience:[{name:"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
         stateInfo.offlineDM?[{name:"离线私信",id:-2,badge:stateInfo.offlineBadge||0,icon:"bell"}]:[],
         stateInfo.all.filter(u=>u.id!==stateInfo.session&&(u.channel===stateInfo.channel||u.badge||u.id===stateInfo.peer))
                      .map(u=>({name:u.name,id:u.id,badge:u.badge||0,icon:"chat"})))
@@ -26,6 +26,7 @@ Item {
     readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
     // 成员 shows member cards with per-member volume; 聊天 the text chat. Remembered.
     property bool cards:desk.setting("voiceCards")
+    function typeHere(){compose.input.forceActiveFocus()}
     function showChat(){cards=false;desk.preference("voiceCards",false)}
     property string memberView:desk.preferenceText("layout/memberView")||"auto"
     readonly property var here:{
@@ -63,7 +64,7 @@ Item {
     }
     B.Card {
         anchors.fill:parent;anchors.margins:16;anchors.leftMargin:20;anchors.rightMargin:20;anchors.bottomMargin:20
-        color:page.stateInfo.online&&page.cards?B.Theme.bg:B.Theme.card
+        color:B.Theme.sheet
         radius:18;border.color:B.Theme.line
         Item {
             id:backdrop
@@ -426,7 +427,10 @@ Item {
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
                             info:page.stateInfo;shell:page.shell;compact:voiceCards.compact
                             width:Math.floor((cardFlow.width+cardFlow.spacing)/voiceCards.countAcross)-cardFlow.spacing
-                            onChatRequested:{page.cards=false;desk.preference("voiceCards",false)}
+                            onChatRequested:{
+                                if(page.shell)page.shell.openTalk("private",person.id)
+                                else {voice.privateChat(person.id);page.showChat()}
+                            }
                         }
                     }
                 }
@@ -464,7 +468,7 @@ Item {
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 store:page.shell?.voiceDrafts??null
                 targetKey:page.stateInfo.online?(page.stateInfo.peer??-1)<0?page.stateInfo.channelTarget:page.stateInfo.destination:""
-                placeholder:"发送到"+page.stateInfo.recipient
+                placeholder:page.stateInfo.peer>=0?"写私信给 "+(page.stateInfo.all.find(u=>u.id===page.stateInfo.peer)?.name||""):"发到语音频道"
                 onSubmitted:msgs.positionViewAtEnd()
             }
         }

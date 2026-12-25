@@ -47,10 +47,10 @@ ColumnLayout {
                 objectName:"colorMode"+index
                 hoverEnabled:true
                 readonly property bool chosen:index===Theme.scheme
-                readonly property color base:index===0?"#0e1014":index===1?"#f3f5f8":Theme.baseSurface
+                readonly property color base:index===0?"#0c1016":index===1?"#f3f5f8":Theme.baseSurface
                 readonly property bool pale:Theme.luminance(base)>.18
                 readonly property color textInk:pale?"#1d2637":"#ffffff"
-                readonly property color pane:index===0?"#161920":index===1?"white":Theme.mix(base,"white",pale?.62:.09)
+                readonly property color pane:index===0?"#151a24":index===1?"white":Theme.mix(base,"white",pale?.62:.09)
                 readonly property color accent:Theme.legible(Theme.colors.base,pane,2)
                 Accessible.name:modelData;Accessible.checked:chosen
                 onClicked:picker.selectMode(index)
@@ -265,7 +265,7 @@ ColumnLayout {
                         }
                         Column {x:62;y:12;spacing:3
                             Txt {text:"周末放映室";font.pixelSize:15;font.weight:Font.DemiBold}
-                            Txt {text:"同步观影  ·  3 人在房间内";font.pixelSize:12;color:Theme.dim}
+                            Txt {text:"同步观影  ·  3 人在影厅内";font.pixelSize:12;color:Theme.dim}
                         }
                         Rectangle {x:15;y:65;width:parent.width-30;height:4;radius:2;color:Theme.edge
                             Rectangle {width:parent.width*.61;height:4;radius:2;color:Theme.brand}

@@ -50,7 +50,7 @@ QVariantMap makePalette(int mode,const QString &surface,const QString &chosen,co
     const bool day=isDay(mode,surface);
     const bool personal=mode==2;
     const QColor source(chosen),white(Qt::white),black(Qt::black);
-    const QColor bg(personal?surface:QString(day?"#f3f5f8":"#0e1014"));
+    const QColor bg(personal?surface:QString(day?"#f3f5f8":"#0c1016"));
     const auto pale=mix(bg,white,.94), dark=mix(bg,black,.88);
     const auto opposite=day?dark:pale;
     const auto toward=day?black:white;
@@ -61,7 +61,7 @@ QVariantMap makePalette(int mode,const QString &surface,const QString &chosen,co
         if(contrast(result,toward)<4.5)return readable(result,toward,day?white:black);
         return result;
     };
-    const auto card=personal?(day?mix(bg,pale,.63):surfaceTone(.07)):QColor(day?"#ffffff":"#161920");
+    const auto card=personal?(day?mix(bg,pale,.63):surfaceTone(.07)):QColor(day?"#ffffff":"#151a24");
     auto textOnAll=[&](QColor color,double ratio){
         return readable(color,day?bg:card,toward,ratio);
     };

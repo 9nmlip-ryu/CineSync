@@ -1,5 +1,6 @@
 #include "platform_paths.h"
 #include "desktop.h"
+#include "ground.h"
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QTemporaryFile>
@@ -131,10 +132,16 @@ private:
     Desktop &desk;QSet<int> ids;
 };
 // The task bar has its own light or dark setting, apart from that of the programs.
+// Of the two rings the one that is connected is lit: green the voice, blue the film.
 class TaskbarColours final:public QObject,public QAbstractNativeEventFilter{
 public:
     explicit TaskbarColours(QSystemTrayIcon *tray):QObject(tray),tray(tray){
         qApp->installNativeEventFilter(this);follow();
+    }
+    void lit(bool voice,bool film){
+        const int next=(voice?1:0)|(film?2:0);
+        if(next==state)return;
+        state=next;show();
     }
     ~TaskbarColours()override{if(qApp)qApp->removeNativeEventFilter(this);}
     bool nativeEventFilter(const QByteArray &,void *raw,qintptr *)override{
@@ -150,9 +157,13 @@ private:
             L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
         if(int(light!=0)==shown)return;
         shown=light!=0;
-        tray->setIcon(QIcon(shown?":/brand/tray-light.ico":":/brand/tray-dark.ico"));
+        show();
     }
-    QSystemTrayIcon *tray;int shown=-1;
+    void show(){
+        static const char *const parts[]{"-idle","-voice","-film",""};
+        tray->setIcon(QIcon(QString(":/brand/tray-%1%2.ico").arg(QString(shown==1?"light":"dark")).arg(QString(parts[state]))));
+    }
+    QSystemTrayIcon *tray;int shown=-1,state=0;
 };
 #else
 class Keys final:public QObject{
@@ -197,6 +208,10 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="hall/screen"&&value==-1)prefs.remove(key);
     else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
+    else if(key=="ui/ground"||key=="ui/railNames")prefs.setValue(key,qBound(0,value,1));
+    else if(key=="ui/groundShow")prefs.setValue(key,qBound(10,value,50));
+    else if(key=="cards/cardPart"||key=="cards/miniCardPart")prefs.setValue(key,qBound(100,value,900));
+    else if(key=="hall/dusk")prefs.setValue(key,qBound(10,value,90));
     else if(key=="ui/scale"){if(value!=100&&value!=110&&value!=125)return;prefs.setValue(key,value);}
     else if(key=="notify/volume")prefs.setValue(key,qBound(0,value,100));
     else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,3));
@@ -214,7 +229,7 @@ void Desktop::shell(QWindow *window){
         if(personal){
             // Map the dark stylesheet's neutral roles before resolving accent tokens.
             const QMap<QString,QString> roles{
-                {"#eef1f6","text"},{"#eef5ff","text"},{"#0e1014","bg"},{"#161920","card"},
+                {"#eef1f6","text"},{"#eef5ff","text"},{"#0c1016","bg"},{"#151a24","card"},
                 {"#2a2f3a","stroke"},{"#0b0d11","field"},{"#343a46","border"},{"#1f232c","button"},
                 {"#232833","line"},{"#6b7383","dim"},{"#272c36","buttonHover"},{"#2f3542","checked"},
                 {"#9aa3b2","dim"},{"#262b35","checked"},{"#1b1f27","side"},{"#444a55","border"},{"#757c89","dim"}
@@ -326,9 +341,14 @@ void Desktop::shell(QWindow *window){
         connect(qApp,&QCoreApplication::aboutToQuit,this,save);
     }
     applyKeys();
+    // The colours behind the glass: now, and each time the window comes back.
+    ground->refresh();
+    connect(window,&QWindow::visibleChanged,ground,[this](bool shown){if(shown)ground->refresh();});
 #ifdef Q_OS_WIN
     // Without the tile, in the colours that show on the task bar.
-    auto tray=new QSystemTrayIcon(this);new TaskbarColours(tray);
+    auto tray=new QSystemTrayIcon(this);auto lamps=new TaskbarColours(tray);
+    const auto lamp=[this,lamps]{lamps->lit(voice.online()&&!voice.syncOnly(),room.online());};
+    connect(&voice,&Voice::changed,lamps,lamp);connect(&room,&Room::changed,lamps,lamp);lamp();
 #else
     auto tray=new QSystemTrayIcon(QApplication::windowIcon(),this);
 #endif
@@ -388,11 +408,11 @@ void Desktop::alerts(bool isVoice,QVariantMap state){
         for(auto i=after.cbegin();i!=after.cend();++i)if(!before.contains(i.key()))changes<<i.value();
         if(changes.isEmpty())continue;
         if(!alerts||!prefs.value("notify/popup",true).toBool())
-            emit room.event(QString(isVoice?"语音频道":"观影房间")+(joined?"加入 ":"离开 ")+changes.join("、"));
+            emit room.event(QString(isVoice?"语音频道":"影厅")+(joined?"加入 ":"离开 ")+changes.join("、"));
         if(!alerts)continue;
         if(prefs.value("notify/popup",true).toBool())
             emit memberAlert(joined,changes.first()+(changes.size()>1?QString(" 等 %1 人").arg(changes.size()):QString()),
-                             isVoice?"语音频道":"观影房间");
+                             isVoice?"语音频道":"影厅");
         cue(joined);
     }
 }
@@ -513,7 +533,7 @@ void Desktop::shellOptions(QString op){
     box.setWindowTitle("成员进出通知");
     QMap<QString,QCheckBox*> flags;
     for(auto key:QStringList{"voice","movie","popup"}){
-        auto cb=new QCheckBox(key=="voice"?"语音频道":key=="movie"?"观影房间":"显示右下角通知");
+        auto cb=new QCheckBox(key=="voice"?"语音频道":key=="movie"?"影厅":"显示右下角通知");
         cb->setChecked(prefs.value("notify/"+key,true).toBool());form.addRow(cb);flags[key]=cb;
     }
     auto volume=new QSpinBox;volume->setRange(0,100);volume->setValue(prefs.value("notify/volume",30).toInt());volume->setSuffix("%");form.addRow("音量",volume);

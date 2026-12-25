@@ -383,7 +383,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(home()&&waitCard(false,"dark"));
     desk.preference("light",true);
     CHECK(waitCard(false,"light"));
-    desk.preference("simpleHome",true);
+    desk.leanOffered=true;desk.preference("simpleHome",true);
     CHECK(waitCard(true,"light")&&!alphaCard()->property("awake").toBool());
     desk.preference("simpleHome",false);desk.preference("light",false);
     CHECK(waitCard(false,"dark"));
@@ -428,7 +428,11 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
     CHECK(!settings->isVisible()&&toggle->isVisible());
-    CHECK(w->property("mode")==6&&second->isVisible());
+    // The neighbour takes the place of the page. It rests while the settings, which let
+    // the ground through, cover it, and is there as soon as they close.
+    CHECK(w->property("mode")==6&&!second->isVisible());
+    CHECK(QMetaObject::invokeMethod(w,"closePreferences")&&second->isVisible());
+    CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11)))&&toggle->isVisible());
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&panel(a)&&settings->isVisible()&&open("addonTab-alpha"));
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
     net.requested.clear();

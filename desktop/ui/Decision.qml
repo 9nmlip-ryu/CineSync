@@ -12,7 +12,7 @@ Popup {
     anchors.centerIn:parent
     width:Math.min(360,parent.width-22)
     modal:true;padding:20;focus:true
-    background:Card{}
+    background:Card{raised:true}
     // While it grows, the content is scaled as one picture.
     Binding {target:prompt.contentItem;property:"layer.enabled";value:prompt.scale!==1}
     Binding {target:prompt.contentItem;property:"layer.smooth";value:true}

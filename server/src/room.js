@@ -1,5 +1,5 @@
-// CineSync 房间：按 cloudflare-server/src/index.js 的协议、字段和时序一比一移植到普通 Node 进程。
-// 不转发语音（v），不保存聊天文字和图片；房间只在内存里，可选把最少的房间状态写入状态文件。
+// CineSync 影厅：按 cloudflare-server/src/index.js 的协议、字段和时序一比一移植到普通 Node 进程。
+// 不转发语音（v），不保存聊天文字和图片；影厅只在内存里，可选把最少的影厅状态写入状态文件。
 import './video-id.js';
 
 export const MAX_MEMBERS = 8;
@@ -102,7 +102,7 @@ export class Room {
     r.seq++;
   }
 
-  // 已通过房间密钥校验的连接。params 为 /ws/{id} 的查询参数。
+  // 已通过影厅密钥校验的连接。params 为 /ws/{id} 的查询参数。
   join(w, id, params) {
     const r = this.r, now = this.now();
     const rejectWS = message => {
@@ -110,10 +110,10 @@ export class Room {
       send(w, {t: 'error', text: message});
       w.close(4003, 'rejected');
     };
-    if (now >= r.expires) return rejectWS('房间已关闭或邀请无效');
+    if (now >= r.expires) return rejectWS('影厅已关闭或邀请无效');
     const peers = this.peers().filter(p => p !== w);
     const old = peers.find(p => this.member(p).id === id);
-    if (!old && peers.length >= MAX_MEMBERS) return rejectWS('房间已满（最多 8 人）');
+    if (!old && peers.length >= MAX_MEMBERS) return rejectWS('影厅已满（最多 8 人）');
     if (old) {
       this.member(old).left = true;
       try { old.close(4001, 'replaced'); } catch {}
@@ -287,7 +287,7 @@ export class Room {
     this.members.delete(w);
   }
 
-  // 定时检查。返回 true 表示房间应当回收。
+  // 定时检查。返回 true 表示影厅应当回收。
   sweep() {
     const now = this.now(), r = this.r;
     for (const w of this.peers()) if (now - this.member(w).seen > MEMBER_TIMEOUT) this.close(w, 4000, 'timeout');

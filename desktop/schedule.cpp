@@ -150,7 +150,7 @@ void soloSchedule(Desktop &app){
         qint64 ms=due-clockMs();
         if(ms>0&&!app.room.connected()){msg->setText(QString("距开播 %1 秒").arg((ms+999)/1000));return;}
         timer.stop();stop->setText("关闭");
-        if(app.room.connected()||ms<-2000){msg->setText("已加入房间或超过约定时间，任务取消");return;}
+        if(app.room.connected()||ms<-2000){msg->setText("已加入影厅或超过约定时间，任务取消");return;}
         auto result=exchangePlayer(players.at(selected->currentIndex()),{true,true,pos->value()-ms/1000.},epoch,1);
         msg->setText(result.valid?"已按计划播放":"播放器已关闭或已换片，定时已取消");
     });

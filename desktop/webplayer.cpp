@@ -127,7 +127,7 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
         }
         const auto status=room.info();
         send({{"t","status"},{"rid",rid},{"memberCount",int(status["members"].toList().size())},
-              {"roomLabel",room.online()?(room.overMumble()?"频道观影":status["cloud"].toBool()?"网页房间":"同步观影"):""},{"ok",true},{"version",CINESYNC_VERSION},{"connected",room.online()},
+              {"roomLabel",room.online()?(room.overMumble()?"频道观影":status["cloud"].toBool()?"网页影厅":"同步观影"):""},{"ok",true},{"version",CINESYNC_VERSION},{"connected",room.online()},
               {"nickname",status["nickname"].toString()},{"error",!room.connected()?status["status"].toString():QString()},
               {"source",room.webActive()?"browser":"potplayer"},{"cloud",room.info()["cloud"].toBool()},{"room_link",room.invitation()},
               {"localRoom",room.manualWebPage()},{"bound_tab",bound.isEmpty()?QJsonValue(QJsonValue::Null):QJsonValue(bound)}});
@@ -142,10 +142,10 @@ void WebPlayer::receive(QWebSocket *s,const QString &data){
         if(!QRegularExpression("^[0-9]{1,12}$").match(tab).hasMatch()||link.size()>2800||!pendingTab.isEmpty())
             return reject("标签页无效或正在连接中");
         if(room.connected()){
-            if(!room.online()||create||(!link.isEmpty()&&link!=room.invitation()))return reject("请先退出当前桌面房间");
+            if(!room.online()||create||(!link.isEmpty()&&link!=room.invitation()))return reject("请先退出当前桌面影厅");
             bindTab(tab);
         }else{
-            if(!enterRoom||create!=link.isEmpty())return reject("请先创建或加入房间");
+            if(!enterRoom||create!=link.isEmpty())return reject("请先创建或加入影厅");
             auto why=enterRoom(msg["name"].toString().simplified().left(20),link,create);
             if(!why.isEmpty()||!room.connected())return reject(why.isEmpty()?"连接失败":why);
             pendingTab=tab;sync();

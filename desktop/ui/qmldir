@@ -77,6 +77,8 @@ CrewList 1.0 CrewList.qml
 VoiceBars 1.0 VoiceBars.qml
 CardKeys 1.0 CardKeys.qml
 CardMelt 1.0 CardMelt.qml
+CardHalo 1.0 CardHalo.qml
+Dusk 1.0 Dusk.qml
 RingKey 1.0 RingKey.qml
 RoomTalk 1.0 RoomTalk.qml
 NewsDesk 1.0 NewsDesk.qml
@@ -85,10 +87,16 @@ AimKey 1.0 AimKey.qml
 HallChat 1.0 HallChat.qml
 CardBar 1.0 CardBar.qml
 CardChat 1.0 CardChat.qml
-SyncBrief 1.0 SyncBrief.qml
+FilmSign 1.0 FilmSign.qml
+FloatChat 1.0 FloatChat.qml
+TalkPane 1.0 TalkPane.qml
+TalkName 1.0 TalkName.qml
 HostKey 1.0 HostKey.qml
 GainSheet 1.0 GainSheet.qml
 SoundKey 1.0 SoundKey.qml
 Cover 1.0 Cover.qml
 PrintSway 1.0 PrintSway.qml
 PrintShine 1.0 PrintShine.qml
+Sign 1.0 Sign.qml
+RailSign 1.0 RailSign.qml
+MemberMenu 1.0 MemberMenu.qml

@@ -172,7 +172,7 @@ async function findDesktop(){
 function invite(link){
   let u;try{u=new URL(link);}catch{}
   if(!u || normalOrigin(u.origin)!==u.origin || u.pathname!=='/join'||u.username||u.password||u.search||
-     !/^#[a-f0-9]{32}\.[a-f0-9]{32}$/.test(u.hash))throw Error('请粘贴完整的网页房间邀请链接');
+     !/^#[a-f0-9]{32}\.[a-f0-9]{32}$/.test(u.hash))throw Error('请粘贴完整的网页影厅邀请链接');
   if(!isTrusted(u.origin)){
     lastUntrusted=u.origin;
     throw Error('邀请来自尚未确认的同步服务器 '+u.origin+'。请点击工具栏的 M&C 图标，在「同步服务器」里确认后再加入');
@@ -273,7 +273,7 @@ function connectCloud(){
   sock.onclose=e=>{
     if(sock!==ws)return;
     room=me=null;paint();
-    if([4001,4003].includes(e.code))return leaveCloud('房间已结束或会话已被替换');
+    if([4001,4003].includes(e.code))return leaveCloud('影厅已结束或会话已被替换');
     lastError='网络中断，正在重连';paint();
     setTimeout(()=>{if(sock===ws&&active)connectCloud();},2500);
   };
@@ -284,7 +284,7 @@ async function beginCloud(msg,id){
     if(online(desktop)&&(bound!=null||ds.bound_tab!=null))throw Error('请先解除桌面版的网页绑定');
   }
   checkRoute();
-  if(mode==='cloud')throw Error('请先退出当前房间');
+  if(mode==='cloud')throw Error('请先退出当前影厅');
   const name=(msg.name||'').trim().slice(0,20)||'朋友';
   let link=(msg.link||'').trim();
   const token=random();
@@ -305,7 +305,7 @@ async function beginCloud(msg,id){
     if(!res.ok){
       const body=await res.json().catch(()=>({}));
       if(res.status===403&&entry){entry.code=null;await saveServers();}
-      throw Error(res.status===429?'创建过于频繁，请稍后再试':String(body.error||'暂时无法创建房间').slice(0,60));
+      throw Error(res.status===429?'创建过于频繁，请稍后再试':String(body.error||'暂时无法创建影厅').slice(0,60));
     }
     link=(await res.json()).link;
     if(typeof link!=='string'||!link.startsWith(origin+'/join#'))throw Error('服务器返回的邀请地址不一致');
@@ -508,7 +508,7 @@ async function handle(m,sender){
       rtt:mode==='cloud'?rtt:0,video:!!local&&Date.now()-local.rx<4000};
   }
   if(m.op==='create'||m.op==='join'){
-    if(active)return {ok:false,text:'请先退出独立网页房间'};
+    if(active)return {ok:false,text:'请先退出独立网页影厅'};
     m.name=roomAlias(m.name);
     if(phoneAlias(m.name))return {ok:false,text:'昵称疑似手机号，请改用其他昵称'};
     const useDesktop=m.route!=='web'&&await findDesktop();
@@ -516,14 +516,14 @@ async function handle(m,sender){
     if(m.op==='join'&&!useDesktop)invite(m.link);
     if(m.op==='create'){
       const url=sender.tab?sender.url:(await chrome.tabs.get(id)).url;
-      if(!/^https?:\/\//i.test(url))return {ok:false,text:'请在普通网页的视频播放页创建房间'};
+      if(!/^https?:\/\//i.test(url))return {ok:false,text:'请在普通网页的视频播放页创建影厅'};
       if(!movie(url)){
         const video=await chrome.tabs.sendMessage(id,{op:'hasVideo'},{frameId:0}).catch(()=>false);
         if(!video)return {ok:false,text:'未发现网页视频，请播放正片或刷新网页后重试'};
       }
     }
     if(useDesktop){
-      if(ds.version&&ds.version.startsWith('2.3.'))throw Error('请同步更新桌面版至 2.5，或退出桌面版使用网页房间');
+      if(ds.version&&ds.version.startsWith('2.3.'))throw Error('请同步更新桌面版至 2.5，或退出桌面版使用网页影厅');
       lastError='';
       const result=await desktopCall({t:'bind',tab:String(id),title:m.title,
          create:m.op==='create',name:m.name,link:m.link||''});
@@ -586,7 +586,7 @@ chrome.runtime.onMessage.addListener((m,s,cb)=>{
   }
   if(m.t!=='ui')return;
   const joining=m.op==='create'||m.op==='join';
-  if(joining && joiningNow){cb({ok:false,text:'正在连接房间'});return;}
+  if(joining && joiningNow){cb({ok:false,text:'正在连接影厅'});return;}
   if(joining)joiningNow=true;
   handle(m,s).then(cb).catch(e=>cb({ok:false,text:e.message||'操作失败'})).finally(()=>{if(joining)joiningNow=false;});return true;
 });

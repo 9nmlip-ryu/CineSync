@@ -20,7 +20,7 @@ Popup {
     width: Math.min(548, parent ? parent.width - 22 : 548)
     height: Math.min(parent ? parent.height - 22 : 570,
                      !catalog.length ? 248 : 205 + (catalog.length>columns?44:0) + Math.min(2, Math.ceil(works.length / columns)) * tileHeight)
-    background: Card { radius: Theme.cornerCard }
+    background: Card { raised:true; radius: Theme.cornerCard }
     // While it grows, the content is scaled as one picture.
     Binding {target:chooser.contentItem;property:"layer.enabled";value:chooser.scale!==1}
     Binding {target:chooser.contentItem;property:"layer.smooth";value:true}
@@ -318,7 +318,7 @@ Popup {
             Btn {
                 objectName: "homeSourceLibrary"
                 visible: !!chooser.provider
-                text: chooser.width < 360 ? "影视库 ↗" : "打开影视库 ↗"
+                text: chooser.width < 360 ? "影视库" : "打开影视库"
                 pixels: Theme.textSmall
                 ink: Theme.dim
                 onClicked: { chooser.close(); chooser.openLibrary() }

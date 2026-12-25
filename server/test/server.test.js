@@ -112,7 +112,7 @@ test('入房、主控、满员、替换与关闭码', async () => {
     const ninth = connect(s.base, host.body.link);
     const [full] = await once(ninth, 'close');
     assert.equal(full, 4003);
-    assert.match(ninth.inbox[0].text, /房间已满/);
+    assert.match(ninth.inbox[0].text, /影厅已满/);
     const again = connect(s.base, host.body.link, host.token);
     const [replaced] = await once(a, 'close');
     assert.equal(replaced, 4001);
@@ -196,7 +196,7 @@ test('普通网页仅同步播放，地址留在本机，网页成员不接收�
   }finally{await s.stop();}
 });
 
-test('聊天只转发不保存；状态文件不含昵称和聊天，重启后房间可继续', async () => {
+test('聊天只转发不保存；状态文件不含昵称和聊天，重启后影厅可继续', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cs-state-'));
   const stateFile = join(dir, 'rooms.json');
   let s = await boot({REQUIRE_CODE: 'false', STATE_FILE: stateFile});
@@ -230,7 +230,7 @@ test('聊天只转发不保存；状态文件不含昵称和聊天，重启后�
   } finally { await s.stop(); }
 });
 
-test('默认不落盘：没有 STATE_FILE 时不写任何房间文件', async () => {
+test('默认不落盘：没有 STATE_FILE 时不写任何影厅文件', async () => {
   const s = await boot({REQUIRE_CODE: 'false'});
   try {
     const {body} = await create(s.base);
@@ -242,7 +242,7 @@ test('默认不落盘：没有 STATE_FILE 时不写任何房间文件', async ()
   } finally { await s.stop(); }
 });
 
-test('空房 10 分钟后回收，房间 24 小时后过期', async () => {
+test('空房 10 分钟后回收，影厅 24 小时后过期', async () => {
   let clock = Date.now();
   const s = await boot({REQUIRE_CODE: 'false'}, {now: () => clock});
   try {

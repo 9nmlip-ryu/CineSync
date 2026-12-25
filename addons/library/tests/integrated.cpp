@@ -946,7 +946,7 @@ int main(int argc,char **argv){
         d->reject();
     });
     extern bool pictureDialog(QImage,QString);
-    ENSURE(!pictureDialog(QImage(":/icon64.png"),"观影房间")&&imageChecked);
+    ENSURE(!pictureDialog(QImage(":/icon64.png"),"影厅")&&imageChecked);
     QTimer::singleShot(120,&app,[&]{
         if(auto d=qobject_cast<QDialog*>(app.activeModalWidget())){statsChecked=d->objectName()=="voiceDiagnostics";d->accept();}
     });
@@ -961,7 +961,7 @@ int main(int argc,char **argv){
     desk.voice.memberVolume(2);
     ENSURE(!sliderChecked&&QTest::qWaitFor([&]{return sliderChecked;},2000));
     desk.room.leave();desk.voice.leave();QTest::qWait(280);
-    emit desk.memberAlert(true,"成员一","观影房间");
+    emit desk.memberAlert(true,"成员一","影厅");
     QTest::qWait(340);
     bool shown=false;
     for(auto w:app.allWindows())if(w->isVisible()&&w->width()==278&&w->height()==72)shown=true;

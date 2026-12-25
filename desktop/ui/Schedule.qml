@@ -29,7 +29,7 @@ Sheet {
         if(Qt.formatDateTime(d,"yyyy-MM-dd hh:mm:ss")!==at.text||d.getTime()<=Date.now()){error="请选择有效的未来时间";return}
         let s=/^(\d{1,4}):([0-5]\d):([0-5]\d)$/.exec(offset.text)
         if(!s){error="开始进度应为 时:分:秒";return}
-        if(!screening.info.online||screening.inviteUrl()!==original||!screening.info.canControl){error="当前房间或控制权限已改变";return}
+        if(!screening.info.online||screening.inviteUrl()!==original||!screening.info.canControl){error="当前影厅或控制权限已改变";return}
         screening.scheduleAt(d.getTime()/1000,Number(s[1])*3600+Number(s[2])*60+Number(s[3]));close()
     }
     Txt {text:"本地开播时间  ·  "+Qt.formatDateTime(new Date(),"t");color:Theme.dim}

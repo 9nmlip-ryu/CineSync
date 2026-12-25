@@ -30,7 +30,7 @@ Rectangle {
     Behavior on reveal {NumberAnimation {duration:Theme.fast}}
     function primary(){
         if(me)voice.setMic(!info.mic)
-        else {voice.privateChat(person.id);chatRequested()}
+        else chatRequested()
     }
     function secondary(){
         if(me)voice.setDeaf(!info.deaf)
