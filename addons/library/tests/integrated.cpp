@@ -728,9 +728,11 @@ int main(int argc,char **argv){
     // Right-click in the full window. A styled Menu can be open but only as wide as its padding.
     auto voiceMenu=[&](QString kind,int id,int count){
         auto row=item("voice"+kind+"Row"+QString::number(id));
-        auto menu=win->findChild<QObject*>("voice"+kind+"Menu");
-        if(!menu||!row->isVisible())return false;
+        if(!row->isVisible())return false;
         QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,row->mapToScene(row->boundingRect().center()).toPoint());
+        // The menu is built by its first opening.
+        QObject *menu=nullptr;
+        if(!QTest::qWaitFor([&]{return (menu=win->findChild<QObject*>("voice"+kind+"Menu"))!=nullptr;},1300))return false;
         if(!QTest::qWaitFor([&]{return menu->property("opened").toBool();},1300))return false;
         qInfo()<<"Voice menu"<<kind<<menu->property("count")<<menu->property("availableWidth");
         bool ok=menu->property("count").toInt()>=count&&menu->property("availableWidth").toReal()>=165;

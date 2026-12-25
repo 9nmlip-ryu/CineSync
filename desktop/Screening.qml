@@ -42,10 +42,10 @@ Item {
     readonly property string current:!inRoom?(embedded&&panel==="talk"?"connect":""):
         managing?"connect":embedded?(panel==="talk"?"chat":panel):
         saved("hallMembersFold")?"":plainTab
-    onInRoomChanged:{
-        managing=false
-        if(!inRoom)carried=saved("embedIdle")
-    }
+    onInRoomChanged:managing=false
+    // A dropped connection keeps the seat, and with it the picture, while it is restored.
+    readonly property bool seated:!!info.online||!!info.rejoining
+    onSeatedChanged:if(!seated)carried=saved("embedIdle")
     function setPanel(key){panel=key;desk.navigation("embedPanel",key)}
     function canPick(key){return inRoom||key==="connect"}
     function showConnection(){
@@ -157,10 +157,10 @@ Item {
     property bool carried:desk.setting("embedIdle")
     // The form for joining and creating is in sight.
     readonly property bool showsForm:!inRoom&&(embedded?current==="connect":stage.mainWidth>0)
-    readonly property bool embedded:canEmbed&&(inRoom?saved("embedPlayer")||carried:saved("embedIdle"))
+    readonly property bool embedded:canEmbed&&(seated?saved("embedPlayer")||carried:saved("embedIdle"))
     function toggleEmbed(){
         const on=!embedded
-        if(!inRoom){carried=on;desk.preference("embedIdle",on);return}
+        if(!seated){carried=on;desk.preference("embedIdle",on);return}
         desk.preference("embedPlayer",on)
         carried=false
     }
@@ -210,7 +210,7 @@ Item {
         plainTab="hall";desk.navigation("hallTab","");setPanel("")
         stage.desired=360;desk.layoutValue("hall-v4-width",360)
     }
-    function layoutMenu(){layoutPopup.popup(roomPage,Math.max(0,width-246),3)}
+    function layoutMenu(){layoutPopup.need().popup(roomPage,Math.max(0,width-246),3)}
     function seatTalking(m){
         const person=B.Theme.roomIdentity(m,info,voice.info)
         return !!(person&&person.id!==undefined&&person.talking&&!person.mute&&!person.deaf)
@@ -218,44 +218,53 @@ Item {
     function takeSeat(who){
         if(!who.uid)screening.chooseSeat(who.seat)
         else if(info.leading&&who.uid!==info.me){
-            handover.targetName=who.name;handover.targetUid=who.uid;handover.open()
+            const ask=handover.need()
+            ask.targetName=who.name;ask.targetUid=who.uid;ask.open()
         }
     }
-    B.ActionMenu {
-        id:leadMenu;objectName:"leadMenu"
-        MenuItem {
-            objectName:"roomControl";text:"全员可控";checkable:true;enabled:roomPage.info.leading
-            checked:!roomPage.info.locked
-            onTriggered:{screening.setLocked(!roomPage.info.locked);checked=Qt.binding(()=>!roomPage.info.locked)}
+    B.Later {
+        id:leadMenu;owner:roomPage
+        B.ActionMenu {
+            objectName:"leadMenu"
+            MenuItem {
+                objectName:"roomControl";text:"全员可控";checkable:true;enabled:roomPage.info.leading
+                checked:!roomPage.info.locked
+                onTriggered:{screening.setLocked(!roomPage.info.locked);checked=Qt.binding(()=>!roomPage.info.locked)}
+            }
+            MenuItem {text:roomPage.request?"取消申请主控":"申请主控";visible:!roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:screening.requestLead(!roomPage.request)}
+            MenuItem {text:"把所有人同步到我这里";enabled:roomPage.allow;onTriggered:screening.resync(true)}
+            MenuItem {text:"移交主控与影厅操作…";visible:roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("tools")}
         }
-        MenuItem {text:roomPage.request?"取消申请主控":"申请主控";visible:!roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:screening.requestLead(!roomPage.request)}
-        MenuItem {text:"把所有人同步到我这里";enabled:roomPage.allow;onTriggered:screening.resync(true)}
-        MenuItem {text:"移交主控与影厅操作…";visible:roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("tools")}
     }
-    B.ActionMenu {
-        id:playOptions
-        // Fallbacks for when automatic detection picks the wrong window or track.
-        property int windows:0
-        onAboutToShow:windows=desk.playerWindows()
-        MenuItem {text:"选择要同步的 PotPlayer 窗口…";visible:playOptions.windows>1;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("bind")}
-        MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
-        MenuSeparator{}
-        MenuItem {text:"继续上次播放   "+roomPage.stamp(desk.continueAt);visible:desk.continueAt>0;height:visible?implicitHeight:0;enabled:roomPage.allow;onTriggered:desk.roomMenu("resume")}
-        MenuItem {text:"重新同步";enabled:roomPage.time.ready;onTriggered:screening.resync(false)}
-        MenuSeparator{}
-        MenuItem {text:"影厅与连接";onTriggered:roomPage.shell.connection()}
-        MenuItem {text:"查看日志";objectName:"openLogs";onTriggered:roomPage.shell.logs()}
-        MenuItem {text:"影厅操作与分享…";onTriggered:desk.roomMenu("tools")}
+    B.Later {
+        id:playOptions;owner:roomPage
+        B.ActionMenu {
+            id:playMenu
+            // Fallbacks for when automatic detection picks the wrong window or track.
+            property int windows:0
+            onAboutToShow:windows=desk.playerWindows()
+            MenuItem {text:"选择要同步的 PotPlayer 窗口…";visible:playMenu.windows>1;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("bind")}
+            MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
+            MenuSeparator{}
+            MenuItem {text:"继续上次播放   "+roomPage.stamp(desk.continueAt);visible:desk.continueAt>0;height:visible?implicitHeight:0;enabled:roomPage.allow;onTriggered:desk.roomMenu("resume")}
+            MenuItem {text:"重新同步";enabled:roomPage.time.ready;onTriggered:screening.resync(false)}
+            MenuSeparator{}
+            MenuItem {text:"影厅与连接";onTriggered:roomPage.shell.connection()}
+            MenuItem {text:"查看日志";objectName:"openLogs";onTriggered:roomPage.shell.logs()}
+            MenuItem {text:"影厅操作与分享…";onTriggered:desk.roomMenu("tools")}
+        }
     }
-    B.ActionMenu {
-        id:layoutPopup
-        MenuItem {text:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式":"影院模式"
-            onTriggered:roomPage.shell.setView(roomPage.shell.theaterOnly?0:2)}
-        MenuItem {text:"交换左右布局";onTriggered:roomPage.toggle("hallFlip")}
-        MenuSeparator{}
-        MenuItem {text:"播放控制";checkable:true;checked:!roomPage.saved("hallNoPlayer");onTriggered:roomPage.toggle("hallNoPlayer")}
-        MenuSeparator{}
-        MenuItem {text:"恢复默认布局";onTriggered:roomPage.resetLayout()}
+    B.Later {
+        id:layoutPopup;owner:roomPage
+        B.ActionMenu {
+            MenuItem {text:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式":"影院模式"
+                onTriggered:roomPage.shell.setView(roomPage.shell.theaterOnly?0:2)}
+            MenuItem {text:"交换左右布局";onTriggered:roomPage.toggle("hallFlip")}
+            MenuSeparator{}
+            MenuItem {text:"播放控制";checkable:true;checked:!roomPage.saved("hallNoPlayer");onTriggered:roomPage.toggle("hallNoPlayer")}
+            MenuSeparator{}
+            MenuItem {text:"恢复默认布局";onTriggered:roomPage.resetLayout()}
+        }
     }
     component SeatGrid: Item {
         id:seats
@@ -433,7 +442,7 @@ Item {
         RowLayout {
             Layout.fillWidth:true
             B.Btn {kind:"normal";Layout.fillWidth:true;text:"本机偏移  "+roomPage.info.offsetValue.toFixed(2)+" 秒"
-                onClicked:{offsetValue.text=roomPage.info.offsetValue.toFixed(2);adjust.open();offsetValue.selectAll();offsetValue.forceActiveFocus()}}
+                onClicked:{const box=adjust.need(),value=box.value;value.text=roomPage.info.offsetValue.toFixed(2);box.open();value.selectAll();value.forceActiveFocus()}}
             B.SwitchBar {checked:roomPage.info.offsetEnabled;enabled:!!roomPage.info.offsetValue;onClicked:screening.enableOffset(checked)}
         }
         RowLayout {
@@ -506,9 +515,9 @@ Item {
                     text:(roomPage.info.leading?"●  主控":roomPage.request?"取消申请":"申请主控")
                         +(roomPage.info.leading&&!roomPage.small?(roomPage.info.locked?" · 仅主控":" · 全员可控"):"")
                     pixels:B.Theme.textSmall;menu:true;ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
-                    onClicked:leadMenu.popup(leadButton,0,leadButton.height+4)
+                    onClicked:leadMenu.need().popup(leadButton,0,leadButton.height+4)
                 }
-                B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与影厅操作";onClicked:playOptions.popup()}
+                B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与影厅操作";onClicked:playOptions.need().popup()}
                 B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:roomPage.toggle("hallPlayerFold")}
             }
             // The same scrubber moves into the title slot when the controls are folded.
@@ -1124,26 +1133,32 @@ Item {
             }
         }
     }
-    B.Decision {
-        id:handover
-        property string targetUid
-        property string targetName
-        title:"确认转交主控";confirmText:"转交"
-        message:"将主控交给 "+targetName+"？"
-        onAccepted:screening.give(targetUid)
+    B.Later {
+        id:handover;owner:roomPage
+        B.Decision {
+            property string targetUid
+            property string targetName
+            title:"确认转交主控";confirmText:"转交"
+            message:"将主控交给 "+targetName+"？"
+            onAccepted:screening.give(targetUid)
+        }
     }
-    B.Decision {
-        id:adjust
-        width:310
-        title:"本机偏移（秒）"
-        acceptable:offsetValue.acceptableInput
-        fields:[
-            B.Field {
-                id:offsetValue;Layout.fillWidth:true
-                validator:DoubleValidator {bottom:-86400;top:86400;decimals:3;locale:"C";notation:DoubleValidator.StandardNotation}
-                onAccepted:if(acceptableInput){adjust.close();screening.offset(Number(text))}
-            }
-        ]
-        onAccepted:screening.offset(Number(offsetValue.text))
+    B.Later {
+        id:adjust;owner:roomPage
+        B.Decision {
+            id:offsetBox
+            readonly property alias value:offsetValue
+            width:310
+            title:"本机偏移（秒）"
+            acceptable:offsetValue.acceptableInput
+            fields:[
+                B.Field {
+                    id:offsetValue;Layout.fillWidth:true
+                    validator:DoubleValidator {bottom:-86400;top:86400;decimals:3;locale:"C";notation:DoubleValidator.StandardNotation}
+                    onAccepted:if(acceptableInput){offsetBox.close();screening.offset(Number(text))}
+                }
+            ]
+            onAccepted:screening.offset(Number(offsetValue.text))
+        }
     }
 }

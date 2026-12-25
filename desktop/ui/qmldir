@@ -29,6 +29,7 @@ ChannelPicker 1.0 ChannelPicker.qml
 Dashboard 1.0 Dashboard.qml
 Foyer 1.0 Foyer.qml
 HomeCardSlot 1.0 HomeCardSlot.qml
+PlaceGlobe 1.0 PlaceGlobe.qml
 SignalGlobe 1.0 SignalGlobe.qml
 Segmented 1.0 Segmented.qml
 MemberCard 1.0 MemberCard.qml
@@ -47,6 +48,7 @@ Combo 1.0 Combo.qml
 ActionMenu 1.0 ActionMenu.qml
 Messages 1.0 Messages.qml
 ChannelNotice 1.0 ChannelNotice.qml
+Later 1.0 Later.qml
 StableRows 1.0 StableRows.qml
 Composer 1.0 Composer.qml
 Split 1.0 Split.qml

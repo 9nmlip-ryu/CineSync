@@ -101,8 +101,8 @@ struct PotHint {
 PotHint potControlHint(quintptr window,PotReading last,qint64 now,bool readPosition=true);
 #endif
 QList<PotTarget> openPlayers();
-bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next);
 PotTarget selectPlayer(const QList<PotTarget> &players,quintptr previous);
+QList<PotTarget> followable(QList<PotTarget> players,const std::function<struct Transport(const PotTarget&)> &read);
 double filteredPosition(double expected,double actual);
 struct AudioTrack { QString description; bool primary=false; };
 QList<AudioTrack> parseTracks(const QString &text);
@@ -176,7 +176,7 @@ public:
     Q_INVOKABLE void setLocalVolume(int percent);
     Q_INVOKABLE void choose(int id);
     void catalogue(const QVariantList &rows,bool automatic);
-    quint64 beginOpen();
+    quint64 beginOpen(quintptr keep=0);
     void opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce);
     void failed(quint64 ticket,const QString &why);
     bool adopt(Room &candidate);
@@ -203,6 +203,12 @@ public:
     PotTarget activePlayer()const{return ready&&!browser&&!simulated?target:PotTarget{};}
     QString localPath()const{return target.path;}
     Epoch openEpoch()const{return epoch;}
+    // The player whose film just stopped or changed. Its window may stay in the page meanwhile.
+    // Not when the player has to be picked by hand: the page offers that in its place.
+    quintptr lostPlayer()const{return awaitsPlayer()?heldPlayer:0;}
+    bool awaitsPlayer()const{return discoverPlayers&&!ready&&!browser&&!simulated&&!choosing;}
+    // Dropped out of a room, on the way back in.
+    bool rejoining()const{return joinedBefore&&connected()&&!online();}
     bool changingMedia()const{return opening;}
     quint64 mediaGeneration()const{return epoch->load();}
     bool correct=true,bufferWait=true;
@@ -419,10 +425,11 @@ private:
     int missingSamples=0;
     bool opening=false,identifying=false;
     qint64 lastScan=-1500,lastCorrection=-3000;
-    quintptr previousPlayer=0;
+    quintptr previousPlayer=0,heldPlayer=0;
+    bool choosing=false;
     void discover();
     void ingest(Transport st,bool applied);
     void push(double pos,bool playing,const QString &reason);
     void updateMatches(bool allowAuto);
-    void invalidate();
+    void invalidate(bool rejoin=false);
 };

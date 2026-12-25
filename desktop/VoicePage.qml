@@ -6,10 +6,12 @@ Item {
     id:page
     property var shell:null
     readonly property var stateInfo:voice.info
-    B.HomeVoice {
-        id:switcher
-        objectName:"voicePagePicker"
-        shell:page.shell||({talk:page.stateInfo,room:screening.info})
+    B.Later {
+        id:switcher;owner:page
+        B.HomeVoice {
+            objectName:"voicePagePicker"
+            shell:page.shell||({talk:page.stateInfo,room:screening.info})
+        }
     }
     readonly property bool readingNow:visible&&enabled&&Window.active
     // The window reports it together with the card that may show the same conversation.
@@ -201,12 +203,14 @@ Item {
                         page.memberView=mode
                         voiceCards.contentY=0
                     }
-                    onClicked:layoutMenu.popup(memberLayout,0,height+4)
-                    B.ActionMenu {
-                        id:layoutMenu
-                        MenuItem {text:"自动";checkable:true;checked:page.memberView==="auto";onTriggered:memberLayout.selectMode("auto")}
-                        MenuItem {text:"卡片";checkable:true;checked:page.memberView==="cards";onTriggered:memberLayout.selectMode("cards")}
-                        MenuItem {text:"紧凑";checkable:true;checked:page.memberView==="compact";onTriggered:memberLayout.selectMode("compact")}
+                    onClicked:layoutMenu.need().popup(memberLayout,0,height+4)
+                    B.Later {
+                        id:layoutMenu;owner:memberLayout
+                        B.ActionMenu {
+                            MenuItem {text:"自动";checkable:true;checked:page.memberView==="auto";onTriggered:memberLayout.selectMode("auto")}
+                            MenuItem {text:"卡片";checkable:true;checked:page.memberView==="cards";onTriggered:memberLayout.selectMode("cards")}
+                            MenuItem {text:"紧凑";checkable:true;checked:page.memberView==="compact";onTriggered:memberLayout.selectMode("compact")}
+                        }
                     }
                 }
                 Item {Layout.fillWidth:true;visible:page.stateInfo.online&&page.cards}
@@ -307,27 +311,29 @@ Item {
                     text:page.stateInfo.demo?"本地演示":(page.stateInfo.udp?"UDP":"TLS")+" · "+Math.max(0,page.stateInfo.rtt)+" ms"
                     tip:"连接统计";onClicked:voice.options("stats")
                 }
-                B.Btn {objectName:"voicePageMore";visible:page.stateInfo.online;implicitHeight:34;kind:"normal";text:"更多";pixels:B.Theme.textSmall;onClicked:actions.popup()
-                    B.ActionMenu {
-                        id:actions
-                        MenuItem {objectName:"voicePageSwitch";text:"切换频道…";enabled:!page.stateInfo.guard&&!page.stateInfo.moving;onTriggered:switcher.open()}
-                        MenuSeparator {}
-                        MenuItem {text:"说话方式";enabled:false}
-                        MenuItem {text:(page.speech==="gate"?"✓  ":"     ")+"语音激活";onTriggered:{voice.option("ptt",false);voice.option("gate",true)}}
-                        MenuItem {text:(page.speech==="ptt"?"✓  ":"     ")+"按键说话";onTriggered:voice.option("ptt",true)}
-                        MenuItem {text:(page.speech==="open"?"✓  ":"     ")+"持续发言";onTriggered:{voice.option("ptt",false);voice.option("gate",false)}}
-                        MenuSeparator {}
-                        MenuItem {text:"服务器与个人资料…";onTriggered:voice.action("server")}
-                        MenuItem {text:"当前频道详情…";onTriggered:voice.action("channel",page.stateInfo.channel)}
-                        MenuItem {text:"访问令牌…";onTriggered:voice.action("token")}
-                        MenuItem {text:page.stateInfo.monitoring?"关闭耳返":"本地耳返（请佩戴耳机）";enabled:!page.stateInfo.deaf&&!page.stateInfo.demo;onTriggered:voice.action("monitor")}
-                        MenuItem {text:"服务器回环试音";enabled:!page.stateInfo.guard;onTriggered:voice.action("loop")}
-                        MenuSeparator {}
-                        MenuItem {
-                            objectName:"voicePageLeave"
-                            readonly property bool together:!!screening.info.mumble
-                            text:together?"关闭语音，保留同步":"退出语音"
-                            onTriggered:if(together)voice.setAudioEnabled(false);else voice.leave()
+                B.Btn {id:moreKey;objectName:"voicePageMore";visible:page.stateInfo.online;implicitHeight:34;kind:"normal";text:"更多";pixels:B.Theme.textSmall;onClicked:actions.need().popup()
+                    B.Later {
+                        id:actions;owner:moreKey
+                        B.ActionMenu {
+                            MenuItem {objectName:"voicePageSwitch";text:"切换频道…";enabled:!page.stateInfo.guard&&!page.stateInfo.moving;onTriggered:switcher.need().open()}
+                            MenuSeparator {}
+                            MenuItem {text:"说话方式";enabled:false}
+                            MenuItem {text:(page.speech==="gate"?"✓  ":"     ")+"语音激活";onTriggered:{voice.option("ptt",false);voice.option("gate",true)}}
+                            MenuItem {text:(page.speech==="ptt"?"✓  ":"     ")+"按键说话";onTriggered:voice.option("ptt",true)}
+                            MenuItem {text:(page.speech==="open"?"✓  ":"     ")+"持续发言";onTriggered:{voice.option("ptt",false);voice.option("gate",false)}}
+                            MenuSeparator {}
+                            MenuItem {text:"服务器与个人资料…";onTriggered:voice.action("server")}
+                            MenuItem {text:"当前频道详情…";onTriggered:voice.action("channel",page.stateInfo.channel)}
+                            MenuItem {text:"访问令牌…";onTriggered:voice.action("token")}
+                            MenuItem {text:page.stateInfo.monitoring?"关闭耳返":"本地耳返（请佩戴耳机）";enabled:!page.stateInfo.deaf&&!page.stateInfo.demo;onTriggered:voice.action("monitor")}
+                            MenuItem {text:"服务器回环试音";enabled:!page.stateInfo.guard;onTriggered:voice.action("loop")}
+                            MenuSeparator {}
+                            MenuItem {
+                                objectName:"voicePageLeave"
+                                readonly property bool together:!!screening.info.mumble
+                                text:together?"关闭语音，保留同步":"退出语音"
+                                onTriggered:if(together)voice.setAudioEnabled(false);else voice.leave()
+                            }
                         }
                     }
                 }
@@ -474,7 +480,7 @@ Item {
         }
     }
     onVisibleChanged:{
-        if(!visible&&switcher.visible)switcher.close()
+        if(!visible)switcher.item?.close()
         if(visible&&stateInfo.online)Qt.callLater(()=>compose.input.forceActiveFocus())
     }
 }

@@ -424,7 +424,7 @@ void Desktop::openRoomMenu(QString op){
 }
 void Desktop::takePlayer(const PotTarget &chosen){
     auto row=manualMedia(chosen.path);if(row.isEmpty())return;
-    room.opened(room.beginOpen(),row,chosen.window,false);
+    room.opened(room.beginOpen(chosen.window),row,chosen.window,false);
 }
 bool Desktop::playerInstalled()const{return !locatePlayer(prefs.value("player").toString()).isEmpty();}
 // PotPlayer windows playing a local file, for the embedded picture's chooser.

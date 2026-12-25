@@ -49,14 +49,22 @@ AbstractButton {
             spacing:((b.text&&b.symbol)||b.menu?6:0)*(b.menu?1:b.words)
             anchors.verticalCenter:parent.verticalCenter
             x:b.alignLeft?10:Math.round((parent.width-width)/2)
-            Icon {visible:!!b.symbol;name:b.symbol;size:b.size;tint:b.alarmed?b.word:b.iconColor;anchors.verticalCenter:parent.verticalCenter}
+            // Most buttons have a symbol or a text, and few open a menu: the parts
+            // a button does not use are not created.
+            Loader {
+                visible:active;active:!!b.symbol;anchors.verticalCenter:parent.verticalCenter
+                sourceComponent:Icon {name:b.symbol;size:b.size;tint:b.alarmed?b.word:b.iconColor}
+            }
             Txt {
                 id:label;visible:!!b.text;text:b.text;font.pixelSize:b.pixels;color:b.word
                 anchors.verticalCenter:parent.verticalCenter
                 width:Math.max(0,Math.min(implicitWidth,b.width-(b.symbol?b.size+7:0)-(b.menu?18:0)-(b.alignLeft?18:4))*b.words)
                 opacity:b.words;clip:b.words<1;elide:b.words<1?Text.ElideNone:Text.ElideRight
             }
-            Icon {visible:b.menu;name:"down";size:12;tint:b.ink;opacity:.8;anchors.verticalCenter:parent.verticalCenter}
+            Loader {
+                visible:active;active:b.menu;opacity:.8;anchors.verticalCenter:parent.verticalCenter
+                sourceComponent:Icon {name:"down";size:12;tint:b.ink}
+            }
         }
     }
 }

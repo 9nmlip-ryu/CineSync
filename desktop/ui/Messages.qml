@@ -18,7 +18,8 @@ ListView {
     property var historical:null
     property int unread:0
     property string tail:""
-    readonly property bool searching:search.visible
+    readonly property var search:finder.item
+    readonly property bool searching:!!search?.visible
     property bool follow:true
     property var target:null
     property bool selection:false
@@ -36,7 +37,7 @@ ListView {
     }
     model:StableRows {id:lines;entries:feed.rows;keyField:"lineId"}
     function filmStamp(r){return new Date((r.at||0)*1000).toISOString().slice(11,19)}
-    function searchHistory(){hideActions();search.open(false)}
+    function searchHistory(){hideActions();finder.need().open(false)}
     function locate(id,old){
         if(!rows.some(r=>r.lineId===id)){
             if(!old)return
@@ -60,7 +61,7 @@ ListView {
         const text=selected?"“"+selected+"”":selectedRow.text||selectedRow.body||"[图片]"
         if(room)room.reply(selectedRow,text)
         else composer.reply(selectedRow,text)
-        menu.close();hideActions();composer.input.forceActiveFocus()
+        closeMenus();hideActions();composer.input.forceActiveFocus()
     }
     // Whoever wrote it, if exactly one person in the voice has this name.
     function writer(name){
@@ -84,19 +85,19 @@ ListView {
         if(!target)return
         const text=target.content
         if(!text.selectedText)text.selectAll()
-        text.copy();text.deselect();menu.close();hideActions()
+        text.copy();text.deselect();closeMenus();hideActions()
     }
     function react(row,mark){
         if(!row)return
         const mine=Object.values(row.reactions?.[mark]||{}).some(p=>p.mine)
         if(room)screening.react(row.lineId,mark,!mine)
         else voice.react(row.lineId,mark,!mine)
-        picker.remember(mark);menu.close();hideActions()
+        picker.need().remember(mark);menu.item?.close();hideActions()
     }
     function removeLine(){
         if(pending)commitRemoval()
         const id=selectedRow?.lineId,archive=selectedRow?._archive||""
-        menu.close();hideActions()
+        closeMenus();hideActions()
         if(id){deletion=desk.pendingDelete(!!room,id,archive);if(deletion){pending=id;undo.restart()}else warning="未能删除本机记录"}
     }
     function commitRemoval(){
@@ -104,8 +105,8 @@ ListView {
         if(!desk.finishDelete(deletion,false))warning="未能删除本机记录"
         else {
             if(historical?.lineId===pending)historical=null
-            if(search.visible)search.run(false)
-            else if(search.cursor>=0)search.reset()
+            if(searching)search.run(false)
+            else if(search?.cursor>=0)search.reset()
         }
         pending=""
     }
@@ -119,11 +120,13 @@ ListView {
     // Reply, reactions and deletion work on the open conversation. Off for a feed
     // that shows another one.
     property bool acts:true
-    onActsChanged:if(!acts){menu.close();picker.close();hideActions()}
-    function hideActions(){appear.stop();actions.shown=false;if(!menu.visible&&!picker.visible)target=null}
+    onActsChanged:if(!acts){closeMenus();hideActions()}
+    readonly property bool choosing:!!menu.item?.visible||!!picker.item?.visible
+    function closeMenus(){menu.item?.close();picker.item?.close()}
+    function hideActions(){appear.stop();actions.shown=false;if(!choosing)target=null}
     function showActions(item,selected){
         if(!acts)return
-        if(moving||search.visible||menu.visible||picker.visible||!item||item.row.welcome||item.row.peer===-2||item.row.failed)return
+        if(moving||searching||choosing||!item||item.row.welcome||item.row.peer===-2||item.row.failed)return
         target=item;selection=selected
         if(selected)actions.shown=true
         else appear.restart()
@@ -131,22 +134,22 @@ ListView {
     function openMenu(item){
         if(!acts||!item||item.row.welcome||item.row.peer===-2)return
         target=item;actions.shown=false;appear.stop()
-        menu.present(actions.x+actions.width/2,actions.y+20)
+        menu.need().present(actions.x+actions.width/2,actions.y+20)
     }
     Timer {id:appear;interval:80;onTriggered:if(feed.target)actions.shown=true}
     Timer {interval:150;running:actions.shown&&!feed.selection&&!feed.target?.hovered&&!over.hovered;onTriggered:feed.hideActions()}
     Connections {target:desk;function onHistoryReset(){
-        undo.stop();desk.finishDelete(feed.deletion,true);feed.pending="";feed.deletion=0;feed.historical=null;feed.hideActions();search.reset()
+        undo.stop();desk.finishDelete(feed.deletion,true);feed.pending="";feed.deletion=0;feed.historical=null;feed.hideActions();feed.search?.reset()
         if(feed.composer)feed.composer.cancelQuote()
     }}
     onConversationChanged:{
         if(pending){undo.stop();commitRemoval()}
         follow=true;unread=0;tail="";historical=null;failed=null;warning="";pending=""
-        if(search)search.reset()
-        if(menu){menu.close();picker.close();hideActions()}
+        search?.reset()
+        if(menu){closeMenus();hideActions()}
         Qt.callLater(followLatest)
     }
-    onMovementStarted:{follow=false;hideActions();menu.close();picker.close()}
+    onMovementStarted:{follow=false;hideActions();closeMenus()}
     onHeightChanged:if(follow)Qt.callLater(followLatest)
     onMovementEnded:{follow=contentHeight+originY-contentY-height<24;if(follow)unread=0}
     onEntriesChanged:{
@@ -180,41 +183,55 @@ ListView {
         }
         x:Math.max(6,Math.min(feed.width-width-6,point.x));y:Math.max(4,Math.min(feed.height-height-4,point.y))
         HoverHandler {id:over}
-        Row {
-            anchors.centerIn:parent;visible:!feed.selection
-            Btn {symbol:"chatSmile";enabled:feed.canReact;size:16;width:29;height:28;onClicked:{actions.shown=false;picker.present(actions.x,actions.y+20)}}
-            Btn {symbol:"chatReply";size:16;width:29;height:28;onClicked:feed.reply()}
-            Btn {symbol:"more";size:18;width:29;height:28;onClicked:feed.openMenu(feed.target)}
-        }
-        Row {
-            anchors.centerIn:parent;visible:feed.selection
-            Btn {text:"引用";pixels:12;width:46;height:28;onClicked:feed.reply()}
-            Btn {text:"复制";pixels:12;width:46;height:28;onClicked:feed.copy()}
+        // The keys come with the first line that is pointed at.
+        property bool used:false
+        onShownChanged:if(shown)used=true
+        Loader {
+            anchors.fill:parent;active:actions.used
+            sourceComponent:Item {
+                Row {
+                    anchors.centerIn:parent;visible:!feed.selection
+                    Btn {symbol:"chatSmile";enabled:feed.canReact;size:16;width:29;height:28;onClicked:{actions.shown=false;picker.need().present(actions.x,actions.y+20)}}
+                    Btn {symbol:"chatReply";size:16;width:29;height:28;onClicked:feed.reply()}
+                    Btn {symbol:"more";size:18;width:29;height:28;onClicked:feed.openMenu(feed.target)}
+                }
+                Row {
+                    anchors.centerIn:parent;visible:feed.selection
+                    Btn {text:"引用";pixels:12;width:46;height:28;onClicked:feed.reply()}
+                    Btn {text:"复制";pixels:12;width:46;height:28;onClicked:feed.copy()}
+                }
+            }
         }
     }
-    EmojiGrid {id:picker;view:feed;reactions:true;onSelected:m=>feed.react(feed.selectedRow,m)}
-    ChatPopup {
-        id:menu;objectName:"lineMenu";view:feed;desiredHeight:156;desiredWidth:256
-        Flickable {
-            clip:true;anchors.fill:parent;contentHeight:menuItems.height
-            Column {
-                id:menuItems;width:parent.width
-                Row {
-                    visible:feed.canReact;width:parent.width;height:36
-                    Repeater {
-                        model:picker.recent.slice(0,6)
-                        Btn {
-                            required property string modelData
-                            width:menuItems.width/7;height:33;text:modelData;pixels:18
-                            checked:Object.values(feed.selectedRow?.reactions?.[modelData]||{}).some(v=>v.mine)
-                            onClicked:feed.react(feed.selectedRow,modelData)
+    Later {
+        id:picker;owner:feed
+        EmojiGrid {view:feed;reactions:true;onSelected:m=>feed.react(feed.selectedRow,m)}
+    }
+    Later {
+        id:menu;owner:feed
+        ChatPopup {
+            id:lineMenu;objectName:"lineMenu";view:feed;desiredHeight:156;desiredWidth:256
+            Flickable {
+                clip:true;anchors.fill:parent;contentHeight:menuItems.height
+                Column {
+                    id:menuItems;width:parent.width
+                    Row {
+                        visible:feed.canReact;width:parent.width;height:36
+                        Repeater {
+                            model:(picker.item?.recent||Theme.usualMarks).slice(0,6)
+                            Btn {
+                                required property string modelData
+                                width:menuItems.width/7;height:33;text:modelData;pixels:18
+                                checked:Object.values(feed.selectedRow?.reactions?.[modelData]||{}).some(v=>v.mine)
+                                onClicked:feed.react(feed.selectedRow,modelData)
+                            }
                         }
+                        Btn {width:menuItems.width/7;height:33;text:"＋";onClicked:{lineMenu.close();picker.need().present(lineMenu.atX,lineMenu.atY)}}
                     }
-                    Btn {width:menuItems.width/7;height:33;text:"＋";onClicked:{menu.close();picker.present(menu.atX,menu.atY)}}
+                    Btn {width:parent.width;text:feed.target?.content.selectedText?"引用选中文字":"回复";alignLeft:true;onClicked:feed.reply()}
+                    Btn {width:parent.width;text:feed.target?.content.selectedText?"复制选中文字":"复制";enabled:!!feed.target?.content.text;alignLeft:true;onClicked:feed.copy()}
+                    Btn {width:parent.width;text:"删除本机记录";ink:Theme.dangerInk;alignLeft:true;onClicked:feed.removeLine()}
                 }
-                Btn {width:parent.width;text:feed.target?.content.selectedText?"引用选中文字":"回复";alignLeft:true;onClicked:feed.reply()}
-                Btn {width:parent.width;text:feed.target?.content.selectedText?"复制选中文字":"复制";enabled:!!feed.target?.content.text;alignLeft:true;onClicked:feed.copy()}
-                Btn {width:parent.width;text:"删除本机记录";ink:Theme.dangerInk;alignLeft:true;onClicked:feed.removeLine()}
             }
         }
     }
@@ -233,29 +250,42 @@ ListView {
         }
         Btn {visible:!!feed.pending;text:"撤销";anchors.right:parent.right;onClicked:{undo.stop();desk.finishDelete(feed.deletion,true);feed.pending=""}}
     }
-    Rectangle {
-        parent:feed;visible:!!feed.failed;z:18;anchors.bottom:parent.bottom
-        width:parent.width;height:62;radius:8;color:Theme.card
-        Txt {x:8;width:parent.width-16;height:24;text:feed.failed?.body||""}
-        Row {
-            y:25
-            Txt {text:"没发出去";color:Theme.red;height:32}
-            Btn {text:"重发";onClicked:feed.composer?.send()}
-            Btn {text:"删除";onClicked:feed.composer?.discardFailed()}
+    Later {
+        id:failure;owner:feed
+        Rectangle {
+            parent:feed;visible:!!feed.failed;z:18;anchors.bottom:parent.bottom
+            width:parent.width;height:62;radius:8;color:Theme.card
+            Txt {x:8;width:parent.width-16;height:24;text:feed.failed?.body||""}
+            Row {
+                y:25
+                Txt {text:"没发出去";color:Theme.red;height:32}
+                Btn {text:"重发";onClicked:feed.composer?.send()}
+                Btn {text:"删除";onClicked:feed.composer?.discardFailed()}
+            }
         }
     }
-    ChatSearch {id:search;parent:feed;width:feed.width;height:feed.height;feed:feed}
-    Rectangle {
-        parent:feed;visible:!search.visible&&search.cursor>=0;z:14;width:parent.width;height:32;radius:8;color:Theme.btn
-        RowLayout {
-            anchors.fill:parent;spacing:0
-            Btn {text:"返回结果";pixels:12;onClicked:search.open(true)}
-            Txt {Layout.fillWidth:true;text:(search.cursor+1)+" / "+search.matches.total;font.pixelSize:12}
-            Btn {text:feed.width<270?"‹":"较新";implicitWidth:feed.width<270?28:48;enabled:search.cursor>0;onClicked:search.jump(search.cursor-1)}
-            Btn {text:feed.width<270?"›":"较早";implicitWidth:feed.width<270?28:48;enabled:search.cursor+1<search.matches.hits.length;onClicked:search.jump(search.cursor+1)}
-            Btn {symbol:"close";onClicked:{search.reset();feed.historical=null}}
+    onFailedChanged:if(failed)failure.need()
+    Later {
+        id:finder;owner:feed
+        ChatSearch {parent:finder.owner;width:parent.width;height:parent.height;feed:finder.owner}
+    }
+    Later {
+        id:results;owner:feed
+        Rectangle {
+            id:strip
+            readonly property var search:feed.search
+            parent:feed;visible:!search.visible&&search.cursor>=0;z:14;width:parent.width;height:32;radius:8;color:Theme.btn
+            RowLayout {
+                anchors.fill:parent;spacing:0
+                Btn {text:"返回结果";pixels:12;onClicked:strip.search.open(true)}
+                Txt {Layout.fillWidth:true;text:(strip.search.cursor+1)+" / "+strip.search.matches.total;font.pixelSize:12}
+                Btn {text:feed.width<270?"‹":"较新";implicitWidth:feed.width<270?28:48;enabled:strip.search.cursor>0;onClicked:strip.search.jump(strip.search.cursor-1)}
+                Btn {text:feed.width<270?"›":"较早";implicitWidth:feed.width<270?28:48;enabled:strip.search.cursor+1<strip.search.matches.hits.length;onClicked:strip.search.jump(strip.search.cursor+1)}
+                Btn {symbol:"close";onClicked:{strip.search.reset();feed.historical=null}}
+            }
         }
     }
+    Connections {target:feed.search;function onCursorChanged(){if(feed.search.cursor>=0)results.need()}}
     delegate:Loader {
         id:msg
         required property string rowKey

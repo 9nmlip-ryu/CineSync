@@ -2,6 +2,8 @@
 #include "desktop.h"
 #include "ground.h"
 #include "frozenframe.h"
+#include "dotglobe.h"
+#include "voiceline.h"
 #include "fx/layer.h"
 #include "vault.h"
 #include <QApplication>
@@ -39,8 +41,10 @@ Desktop::Desktop(const QString &base):
     if(prefs.value("chat/retention").toInt()>0)QTimer::singleShot(0,this,expiry);
     connect(qApp,&QCoreApplication::aboutToQuit,this,&Desktop::finishDeletes);
     static const int animationType=qmlRegisterType<FrozenFrame>("CineSync.Frames",1,0,"FrozenFrame");
+    static const int globeType=qmlRegisterType<DotGlobe>("CineSync.Frames",1,0,"DotGlobe");
+    static const int lineType=qmlRegisterType<VoiceLine>("CineSync.Frames",1,0,"VoiceLine");
     static const int effectType=qmlRegisterType<FxLayer>("CineSync.Frames",1,0,"FxLayer");
-    Q_UNUSED(animationType);Q_UNUSED(effectType);
+    Q_UNUSED(animationType);Q_UNUSED(globeType);Q_UNUSED(lineType);Q_UNUSED(effectType);
     // Capture the previous release hint before refreshing the bundled extension.
     QSettings registry(base+"/addon-host.ini",QSettings::IniFormat);
     if(!registry.contains("profile/origin")){
@@ -148,6 +152,16 @@ Desktop::Desktop(const QString &base):
         opening["_landing"]=result.position;
         opening["_length"]=result.duration;
         if (result.window) {
+            if(!result.replaced.isEmpty()){
+                // The player stores its window on closing. Give an embedded one its own frame
+                // back first, unseen.
+                const auto hidden=result.replaced.contains(snap.window)?snap.window:0;
+                if(hidden)freePlayer(true);
+#ifdef Q_OS_WIN
+                extern void closePlayers(const QList<quintptr> &,quintptr);
+                closing=QtConcurrent::run(closePlayers,result.replaced,hidden);
+#endif
+            }
             playingPath=opening["path"].toString();
             watching={result.window,playingPath};
             playbackIdentity.clear();
@@ -188,7 +202,7 @@ Desktop::~Desktop() {
     disconnect(&voice,nullptr,this,nullptr);
     ++*playbackEpoch;
     progress.waitForFinished();manual.waitForFinished();
-    player.waitForFinished();
+    player.waitForFinished();following.waitForFinished();closing.waitForFinished();
 }
 void Desktop::rememberPlayback(bool force){
     auto source=room.historySource();
@@ -240,7 +254,11 @@ void Desktop::trackPosition(){
         if(progressEpoch!=playbackEpoch->load()||progressHistoryEpoch!=historyEpoch)return;
         if(!p.valid){
 
-            if(++failures>=3){watching={};playbackIdentity.clear();playingPath.clear();remember.stop();publish("media.closed");}
+            if(++failures>=3){
+                // Still in the page: it stays there, stopped, until its window closes.
+                if(!holdsPicture(watching.window))watching={};
+                playbackIdentity.clear();playingPath.clear();remember.stop();publish("media.closed");
+            }
             return;
         }
         failures=0;
@@ -387,10 +405,11 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic){
     auto prior=watching;
     ticket=room.online()?room.beginOpen():0;
     notify(QString("正在等待 %1 确认当前文件…").arg(platform::player));
-    player.setFuture(QtConcurrent::run([exe,row,prior,guard=ticket?room.openEpoch():playbackEpoch,stamp=ticket?ticket:playbackEpoch->load()]() mutable {
+    player.setFuture(QtConcurrent::run([exe,row,prior,owner=home,guard=ticket?room.openEpoch():playbackEpoch,stamp=ticket?ticket:playbackEpoch->load()]() mutable {
 
         const auto warning=row["captionWarning"].toString();
 #ifdef Q_OS_WIN
+        row["_owner"]=owner;
         auto result=launchAndVerify(exe,row,prior,guard,stamp);
 #else
         auto result=launchAndVerify(exe,row,prior);

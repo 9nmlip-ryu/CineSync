@@ -7,4 +7,5 @@
 *.tar.gz binary
 *.png binary
 *.webp binary
+*.mask binary
 *.qsb binary

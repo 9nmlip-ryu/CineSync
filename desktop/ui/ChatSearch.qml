@@ -30,7 +30,7 @@ Rectangle {
     function reset(){
         debounce.stop();request=0;visible=false;cursor=-1;q.clear()
         person="";day="";film="";archive="";matches={hits:[],total:0}
-        filters.close()
+        filters.item?.close()
     }
     function jump(i){
         if(i<0||i>=matches.hits.length)return
@@ -65,7 +65,7 @@ Rectangle {
         NumberAnimation{target:search;property:"opacity";from:0;to:1;duration:185;easing.type:Easing.OutCubic}
     }
     Timer {id:debounce;interval:130;onTriggered:search.run(false)}
-    Shortcut {sequence:"Escape";enabled:search.visible&&!filters.visible;onActivated:search.reset()}
+    Shortcut {sequence:"Escape";enabled:search.visible&&!filters.item?.visible;onActivated:search.reset()}
     ColumnLayout {
         anchors.fill:parent;spacing:4
         RowLayout {
@@ -92,9 +92,10 @@ Rectangle {
                         pixels:12;width:Math.min(100,implicitWidth);height:30
                         onClicked:{
                             if(checked){search[key]="";search.run(false);return}
-                            filters.type=index
-                            if(index===1)filters.month=new Date((search.matches.dates?.slice(-1)[0]||Qt.formatDate(new Date(),"yyyy-MM-dd"))+"T12:00:00")
-                            filters.present(search.width/2,68)
+                            const panel=filters.need()
+                            panel.type=index
+                            if(index===1)panel.month=new Date((search.matches.dates?.slice(-1)[0]||Qt.formatDate(new Date(),"yyyy-MM-dd"))+"T12:00:00")
+                            panel.present(search.width/2,68)
                         }
                     }
                 }
@@ -133,38 +134,41 @@ Rectangle {
             ScrollBar.vertical:Scroll {}
         }
     }
-    ChatPopup {
-        id:filters;objectName:"searchFilters";view:search.feed;property int type:0
-        property date month:new Date()
-        desiredHeight:type===1?230:185
-        readonly property var choices:type===0?search.matches.people||[]:type===2?search.matches.films||[]:search.archives
-        function select(value){search[["person","day","film","archive"][type]]=value;close();search.run(false)}
-        ListView {
-            visible:filters.type!==1;anchors.fill:parent;clip:true;model:filters.choices
-            delegate:Btn {required property var modelData;width:ListView.view.width;text:modelData.label||modelData;onClicked:filters.select(modelData.id||modelData)}
-        }
-        Flickable {
-            anchors.fill:parent;visible:filters.type===1;contentHeight:212;clip:true
-            RowLayout {
-                width:parent.width
-                Btn {text:"‹";onClicked:filters.month=new Date(filters.month.getFullYear(),filters.month.getMonth()-1,1)}
-                Txt {Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;text:Qt.formatDate(filters.month,"yyyy 年 M 月")}
-                Btn {text:"›";onClicked:filters.month=new Date(filters.month.getFullYear(),filters.month.getMonth()+1,1)}
+    Later {
+        id:filters;owner:search
+        ChatPopup {
+            id:panel;objectName:"searchFilters";view:search.feed;property int type:0
+            property date month:new Date()
+            desiredHeight:type===1?230:185
+            readonly property var choices:type===0?search.matches.people||[]:type===2?search.matches.films||[]:search.archives
+            function select(value){search[["person","day","film","archive"][type]]=value;close();search.run(false)}
+            ListView {
+                visible:panel.type!==1;anchors.fill:parent;clip:true;model:panel.choices
+                delegate:Btn {required property var modelData;width:ListView.view.width;text:modelData.label||modelData;onClicked:panel.select(modelData.id||modelData)}
             }
-            Grid {
-                width:parent.width;columns:7;y:36
-                Repeater {
-                    model:42
-                    Btn {
-                        required property int index
-                        readonly property date dateValue:{
-                            const m=filters.month
-                            return new Date(m.getFullYear(),m.getMonth(),index+1-new Date(m.getFullYear(),m.getMonth(),1).getDay())
+            Flickable {
+                anchors.fill:parent;visible:panel.type===1;contentHeight:212;clip:true
+                RowLayout {
+                    width:parent.width
+                    Btn {text:"‹";onClicked:panel.month=new Date(panel.month.getFullYear(),panel.month.getMonth()-1,1)}
+                    Txt {Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter;text:Qt.formatDate(panel.month,"yyyy 年 M 月")}
+                    Btn {text:"›";onClicked:panel.month=new Date(panel.month.getFullYear(),panel.month.getMonth()+1,1)}
+                }
+                Grid {
+                    width:parent.width;columns:7;y:36
+                    Repeater {
+                        model:42
+                        Btn {
+                            required property int index
+                            readonly property date dateValue:{
+                                const m=panel.month
+                                return new Date(m.getFullYear(),m.getMonth(),index+1-new Date(m.getFullYear(),m.getMonth(),1).getDay())
+                            }
+                            readonly property string value:Qt.formatDate(dateValue,"yyyy-MM-dd")
+                            width:parent.width/7;height:29;text:dateValue.getMonth()===panel.month.getMonth()?dateValue.getDate():""
+                            enabled:!!text&&!!search.matches.dates?.includes(value)
+                            ink:enabled?Theme.accent:Theme.dim;onClicked:panel.select(value)
                         }
-                        readonly property string value:Qt.formatDate(dateValue,"yyyy-MM-dd")
-                        width:parent.width/7;height:29;text:dateValue.getMonth()===filters.month.getMonth()?dateValue.getDate():""
-                        enabled:!!text&&!!search.matches.dates?.includes(value)
-                        ink:enabled?Theme.accent:Theme.dim;onClicked:filters.select(value)
                     }
                 }
             }

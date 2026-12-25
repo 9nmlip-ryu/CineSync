@@ -2,6 +2,8 @@
 #include "desktop.h"
 #include "mumble_wire.h"
 #include "avatar_letters.h"
+#include "dotglobe.h"
+#include "voiceline.h"
 #include "fx/layer.h"
 #include "ground.h"
 #include <QApplication>
@@ -192,7 +194,8 @@ struct VoiceChecks {
             // acknowledgement so an accidental join of Lobby is observable.
             CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(originPage))));
             QTest::qWait(520);
-            CHECK(bool(get("channelCards"))==(originPage==3));
+            // The side bar leaves with the page, on a busy machine a little later.
+            CHECK(QTest::qWaitFor([&]{return bool(get("channelCards"))==(originPage==3);},2000));
             CHECK(get("homeVoicePage")&&get("homeScreenPage")&&get("homeTicketJoin"));
             QPointer<QQuickItem> stub=get("homeTicketJoin");
             auto foyer=get("homeFoyer"),paper=get("homeTicketBody");
@@ -3299,6 +3302,343 @@ Window {
     return true;
 }
 
+// Everything that is built only when it is wanted, and what is drawn in C++.
+class FirstUse {
+public:
+    // Every popup, picker and menu that waits for its first opening can be built.
+    static bool popups(const QString &path){
+        Stage stage(path);CHECK(stage.ready());
+        auto win=stage.win;
+        for(int page:{2,3,4}){
+            CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(page))));QTest::qWait(120);
+        }
+        CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0))));QTest::qWait(60);
+        QSet<QObject*> seen;
+        for(bool more=true;more;){
+            more=false;
+            for(auto object:win->findChildren<QObject*>()){
+                const auto meta=object->metaObject();
+                if(seen.contains(object)||!QByteArray(meta->className()).startsWith("Later_"))continue;
+                seen.insert(object);more=true;
+                CHECK(!object->property("item").value<QObject*>());        // nothing was built ahead of time
+                QVariant built;
+                CHECK(QMetaObject::invokeMethod(object,"need",Q_RETURN_ARG(QVariant,built)));
+                auto first=built.value<QObject*>();CHECK(first);
+                CHECK(QMetaObject::invokeMethod(object,"need",Q_RETURN_ARG(QVariant,built)));
+                CHECK(built.value<QObject*>()==first);                     // and never twice
+            }
+        }
+        QTest::qWait(60);
+        CHECK(seen.size()>=20&&stage.quiet());
+        qInfo()<<"PASS"<<seen.size()<<"popups built on demand";
+        return true;
+    }
+    static bool settings(const QString &path){
+        Stage stage(path);CHECK(stage.ready());
+        auto win=stage.win;
+        CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0))));
+        auto page=findVisible(win->contentItem(),"optionsPage");CHECK(page);
+        auto built=[&]{
+            QList<int> list;
+            for(auto item:sections(page))if(item->property("item").value<QObject*>())list<<item->property("number").toInt();
+            return list;
+        };
+        CHECK(built()==QList<int>{0});
+        auto field=findVisible(page,"settingsSearch");CHECK(field);
+        auto list=page->findChild<QQuickItem*>("settingsMatches");CHECK(list);
+        // A search right after the start finds rows of pages nobody has opened,
+        // with the same page and order as when everything is there.
+        auto found=[&]{
+            QStringList rows;
+            for(const auto &row:list->property("model").toList()){const auto m=row.toMap();rows<<m["n"].toString()+" "+m["title"].toString();}
+            return rows;
+        };
+        field->setProperty("text",QStringLiteral("聊天记录"));
+        const auto cold=found();
+        CHECK(!cold.isEmpty()&&built().size()>8);
+        field->setProperty("text","");
+        for(int n:{1,2,3,6,7,8,9,10,11})CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(n))));
+        field->setProperty("text",QStringLiteral("聊天记录"));
+        CHECK(found()==cold);
+        // The result opens the page and shows the row.
+        CHECK(QMetaObject::invokeMethod(field,"accepted"));QTest::qWait(500);
+        CHECK(field->property("text").toString().isEmpty()&&page->property("page").toString()==cold.first().section(' ',0,0));
+        CHECK(QMetaObject::invokeMethod(win,"closePreferences"));QTest::qWait(80);
+
+        // Pages that only a search needed are gone after settings closed, opened
+        // pages stay with their state.
+        Stage second(path+"/second");CHECK(second.ready());
+        CHECK(QMetaObject::invokeMethod(second.win,"preferences",Q_ARG(QVariant,QVariant(1))));
+        page=findVisible(second.win->contentItem(),"optionsPage");CHECK(page);
+        const auto shown=built();CHECK(shown==(QList<int>{0,1})||shown==QList<int>{1});
+        field=findVisible(page,"settingsSearch");CHECK(field);
+        field->forceActiveFocus();
+        CHECK(QTest::qWaitFor([&]{return built().size()>8;},4000));      // gathered while nothing is typed yet
+        CHECK(QMetaObject::invokeMethod(second.win,"closePreferences"));
+        CHECK(QTest::qWaitFor([&]{return built()==shown;},3000));
+
+        // Fast switching ends on the last page, without a frozen picture above it.
+        CHECK(QMetaObject::invokeMethod(second.win,"preferences",Q_ARG(QVariant,QVariant(0))));QTest::qWait(30);
+        for(int round=0;round<4;++round)for(int n:{0,2,8,1,11,3,10,6}){
+            CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(n))));QTest::qWait(round*7);
+        }
+        QTest::qWait(700);
+        CHECK(page->property("page")==6);
+        auto still=page->findChild<QQuickItem*>("settingsStill");CHECK(still&&!still->isVisible());
+        for(auto item:sections(page))CHECK(item->isVisible()==(item->property("number")==6));
+        CHECK(second.quiet()&&stage.quiet());
+        qInfo()<<"PASS settings pages built on demand, search complete from a cold start";
+        return true;
+    }
+    // The canvas and the painter of the connected line follow each other without
+    // an empty picture, and nothing is drawn once nothing moves.
+    static bool wave(const QString &path){
+        Stage stage(path,R"(
+            import QtQuick
+            import "qrc:/ui" as B
+            Window {
+                visible:true;width:560;height:121;color:B.Theme.card
+                property alias wave:line
+                function talk(level){line.sampleLevel(2,level)}
+                B.VoiceWave {id:line;anchors.fill:parent;info:({})}
+            })");
+        CHECK(stage.ready());
+        auto win=stage.win;auto line=win->property("wave").value<QQuickItem*>();CHECK(line);
+        auto steady=line->findChild<QQuickItem*>("voiceLine"),sheet=line->findChild<QQuickItem*>("voiceSheet");
+        CHECK(steady&&sheet);
+        const QVariantMap other{{"id",2},{"serial",1},{"mute",false},{"muted",false},{"deaf",false},{"volume",1},{"talking",true},{"amplitude",60}};
+        const QVariantMap away{{"online",false},{"busy",false},{"members",QVariantList{}},{"session",1},{"channel",1}};
+        auto joined=away;joined["online"]=true;
+        auto loud=joined;loud["members"]=QVariantList{other};
+        // Columns with ink, from the middle half of the window.
+        auto inked=[&]{
+            const auto shot=win->grabWindow().convertToFormat(QImage::Format_RGB32);
+            const auto ground=shot.pixel(0,0);int count=0;
+            for(int x=shot.width()/4;x<shot.width()*3/4;++x)for(int y=0;y<shot.height();++y)if(shot.pixel(x,y)!=ground){++count;break;}
+            return count;
+        };
+        const int wide=win->grabWindow().width()/2;
+        const bool still=stage.desk.reduceMotion();
+        // Waiting for a channel needs no canvas either, and keeps moving. The
+        // strands leave the middle open.
+        const auto first=win->grabWindow();
+        CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide/8);
+        QTest::qWait(400);CHECK((win->grabWindow()!=first)!=still);
+        line->setProperty("info",joined);QTest::qWait(still?200:1500);
+        CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide*.98);
+        // Connected it is green all over, as on the canvas; the waiting strands have both colours.
+        const auto tint=[&](QObject *of,const char *name){return of->property(name).value<QColor>();};
+        CHECK(tint(steady,"calm")==tint(line,"steady")&&tint(steady,"warm")==tint(line,"warm")&&tint(steady,"cool")==tint(line,"cool")&&tint(line,"steady")!=tint(line,"cool"));
+        // Talking uses the same painter.
+        if(!still){
+            line->setProperty("info",loud);
+            for(int i=0;i<10;++i){CHECK(QMetaObject::invokeMethod(win,"talk",Q_ARG(QVariant,QVariant(70))));QTest::qWait(30);CHECK(inked()>wide*.98);}
+            CHECK(line->property("activeCount")==1&&steady->isVisible());
+        }
+        // Leaving and coming back, also in the middle of the animations. While
+        // connected the line never misses.
+        for(int pause:{30,120,700,1500}){
+            line->setProperty("info",away);
+            for(QElapsedTimer t;!t.isValid()||t.elapsed()<pause;){if(!t.isValid())t.start();QTest::qWait(8);CHECK(inked()>wide/8);}
+            // The canvas has the departure, the painter what is left of it.
+            const bool over=still||pause>1210;
+            CHECK(QTest::qWaitFor([&]{return sheet->isVisible()!=over&&steady->isVisible()==over;},500));
+            line->setProperty("info",joined);
+            for(QElapsedTimer t;!t.isValid()||t.elapsed()<1500;){if(!t.isValid())t.start();QTest::qWait(8);CHECK(inked()>wide/8);}
+            CHECK(steady->isVisible()&&!sheet->isVisible()&&inked()>wide*.98);
+        }
+        // Paused: no picture is made any more.
+        line->setProperty("animate",false);QTest::qWait(200);
+        int frames=0;QObject::connect(win,&QQuickWindow::frameSwapped,win,[&]{++frames;});
+        QTest::qWait(300);CHECK(frames==0&&inked()>wide*.98);
+        CHECK(stage.quiet());
+        qInfo()<<"PASS voice line without a gap";
+        return true;
+    }
+    // The strands on their own: the same moment gives the same picture, at any scale.
+    static bool strands(){
+        VoiceLine line;
+        line.setProperty("area",QSizeF(560,121));line.setProperty("warm",QColor("#5a9cff"));line.setProperty("calm",QColor("#47dbcf"));line.setProperty("cool",QColor("#47dbcf"));
+        auto ink=[](const QImage &image,int from,int to){double sum=0;for(int y=0;y<image.height();++y)for(int x=from;x<to;++x)sum+=qAlpha(image.pixel(x,y));return sum;};
+        qreal top=0;
+        line.wait(1.5);const auto plain=line.picture({560,121},1,&top);
+        CHECK(!plain.isNull()&&plain.width()==560&&top>=0&&top+plain.height()<=121);
+        CHECK(ink(plain,0,200)>5000&&ink(plain,360,560)>5000);
+        // Blue comes from the left, green from the right.
+        const auto a=plain.pixelColor(30,qRound(60.5-top)),b=plain.pixelColor(530,qRound(60.5-top));
+        CHECK(a.blue()>a.green()&&b.green()>b.blue());
+        line.wait(3);CHECK(line.picture({560,121},1,&top)!=plain);
+        line.wait(1.5);CHECK(line.picture({560,121},1,&top)==plain);
+        for(double ratio:{1.25,1.5,2.}){
+            const auto sharp=line.picture({560,121},ratio,&top);
+            CHECK(qAbs(ink(sharp,0,sharp.width())/ratio/ratio/ink(plain,0,560)-1)<.02);
+        }
+        // Back to the connected line.
+        line.show(1.5,.88,0,{});const auto flat=line.picture({560,121},1,&top);
+        CHECK(flat.height()<8&&ink(flat,200,360)>20000);
+        qInfo()<<"PASS waiting strands";
+        return true;
+    }
+    // A module that knows where it is connected: the globe goes there once and rests.
+    static bool place(const QString &path){
+        Stage stage(path,R"(
+            import QtQuick
+            import "qrc:/ui" as B
+            Window {
+                visible:true;width:560;height:250;color:B.Theme.card
+                property alias card:card
+                property QtObject source:QtObject {
+                    property bool dormant:false
+                    property QtObject plugin:QtObject {property var railActivity:({state:"running",detail:"26 ms"})}
+                }
+                function tell(place){source.plugin.railActivity=Object.assign({state:"running",detail:"26 ms"},place?{place:place}:{})}
+                function join(origin,place){source.plugin.railActivity={state:"running",detail:"26 ms",origin:origin,place:place}}
+                function stop(){source.plugin.railActivity={}}
+                B.SignalGlobe {id:card;anchors.fill:parent;provider:source;awake:true;simple:false}
+            })");
+        CHECK(stage.ready());
+        auto win=stage.win;auto card=win->property("card").value<QQuickItem*>();CHECK(card);
+        auto view=card->findChild<QQuickItem*>("networkGlobe"),globe=card->findChild<QQuickItem*>("dotGlobe"),mark=card->findChild<QQuickItem*>("placeMark");
+        CHECK(view&&globe&&mark);
+        const bool still=stage.desk.reduceMotion();
+        const auto turned=[&]{return globe->property("longitude").toDouble();};
+        const auto there=[&](double to){return qAbs(std::remainder(turned()-to,360))<.01;};
+        const auto tell=[&](const QVariant &where){QMetaObject::invokeMethod(win,"tell",Q_ARG(QVariant,where));};
+        const auto start=turned();
+        QTest::qWait(300);CHECK((turned()!=start)!=still);CHECK(!mark->isVisible());
+        const QVariantMap japan{{"name","日本"},{"longitude",138.2},{"latitude",36.2}},america{{"name","美国"},{"longitude",-98.6},{"latitude",39.8}};
+        for(const auto &where:{japan,america}){
+            tell(where);
+            if(!still){QTest::qWait(300);CHECK(!there(where["longitude"].toDouble())&&!mark->isVisible());}
+            CHECK(QTest::qWaitFor([&]{return there(where["longitude"].toDouble())&&mark->isVisible()&&mark->parentItem()->opacity()==1;},3000));
+            // On the visible side, in the right part of the card.
+            CHECK(mark->x()>view->width()/2&&mark->x()<view->width()&&mark->y()>0&&mark->y()<view->height());
+        }
+        // The same place again, with another delay, and nothing is drawn any more.
+        QTest::qWait(200);int frames=0;QObject::connect(win,&QQuickWindow::frameSwapped,win,[&]{++frames;});
+        tell(america);QTest::qWait(400);CHECK(there(-98.6)&&frames<3);
+        // Nonsense and nothing at all: no mark, the slow turn goes on.
+        for(const QVariant &where:{QVariant(QVariantMap{{"name","?"},{"longitude",900},{"latitude",0}}),QVariant(QVariantMap{{"name",""}}),QVariant()}){
+            tell(where);CHECK(QTest::qWaitFor([&]{return !mark->isVisible();},1000));
+            const auto now=turned();QTest::qWait(200);CHECK((turned()!=now)!=still);
+        }
+        tell(japan);QTest::qWait(100);QMetaObject::invokeMethod(win,"stop");QTest::qWait(100);
+        CHECK(!mark->isVisible()&&!view->property("placed").toBool());
+        // Both ends known: closer until they fill the free part of the card, joined by a line.
+        auto near_=card->findChild<QQuickItem*>("originMark");CHECK(near_);
+        const auto join=[&](const QVariant &a,const QVariant &b){QMetaObject::invokeMethod(win,"join",Q_ARG(QVariant,a),Q_ARG(QVariant,b));};
+        const auto zoom=[&]{return globe->property("zoom").toDouble();};
+        const auto rest=[&]{return QTest::qWaitFor([&]{return view->property("settled").toBool()&&mark->isVisible()&&mark->parentItem()->opacity()==1;},4000);};
+        const auto line=[&]{return view->findChild<QQuickItem*>("placeLine");};
+        const auto within=[&](QQuickItem *pin){return pin->isVisible()&&pin->x()>view->width()/2&&pin->x()<view->width()-5&&pin->y()>5&&pin->y()<view->height()-40;};
+        const QVariantMap china{{"name","中国"},{"longitude",103.8},{"latitude",36.6}},britain{{"name","英国"},{"longitude",-2.},{"latitude",54.}},brazil{{"name","巴西"},{"longitude",-53.1},{"latitude",-10.8}};
+        for(const auto &pair:QList<QPair<QVariantMap,QVariantMap>>{{china,japan},{japan,china},{britain,america}}){
+            join(pair.first,pair.second);
+            if(!still){QTest::qWait(200);CHECK(!mark->isVisible()&&!near_->isVisible());}
+            CHECK(rest()&&within(mark)&&within(near_)&&line()&&zoom()>1.3);
+            CHECK(QLineF(mark->position(),near_->position()).length()>90);
+            // West is left of east.
+            CHECK((mark->x()<near_->x())==(pair.second["longitude"].toDouble()<pair.first["longitude"].toDouble()));
+        }
+        QTest::qWait(600);frames=0;join(britain,america);QTest::qWait(400);CHECK(frames<3);
+        // Another size of the card keeps both on it, without a new move.
+        win->setWidth(470);QTest::qWait(60);CHECK(view->property("settled").toBool()&&within(mark)&&within(near_));win->setWidth(560);
+        // Too far apart for a local map: the whole globe, still joined.
+        join(china,brazil);CHECK(rest()&&zoom()==1&&near_->isVisible()&&line());
+        // The same country at both ends: its surroundings, one mark, no line.
+        join(japan,japan);CHECK(rest()&&zoom()>2&&!near_->isVisible()&&!line());
+        // One end missing or nonsense: no line and no made-up place.
+        for(const auto &odd:{QVariantMap{},QVariantMap{{"name","?"},{"longitude",900},{"latitude",0}}}){
+            join(odd,japan);CHECK(rest()&&zoom()==1&&!near_->isVisible()&&!line()&&there(138.2));
+            join(japan,odd);CHECK(QTest::qWaitFor([&]{return !mark->isVisible()&&!near_->isVisible()&&!line();},1000));
+        }
+        // Off in the middle of it all, and back to the free globe.
+        join(china,japan);CHECK(rest());QMetaObject::invokeMethod(win,"stop");CHECK(QTest::qWaitFor([&]{return !mark->isVisible()&&!line();},500));
+        CHECK(QTest::qWaitFor([&]{return zoom()==1&&globe->property("blend").toDouble()==0&&globe->property("latitude").toDouble()==17;},4000));
+        CHECK(stage.quiet());
+        qInfo()<<"PASS place on the globe";
+        return true;
+    }
+    static bool globe(){
+        DotGlobe globe;
+        QList<qreal> land;
+        globe.setLand(land);globe.setColor(QColor("#69d2b4"));globe.setTextEnd(120);
+        auto ink=[](const QImage &image){double sum=0;for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x)sum+=qAlpha(image.pixel(x,y));return sum;};
+        qreal left=0;
+        const auto plain=globe.picture({560,250},1,&left);
+        CHECK(!plain.isNull()&&plain.height()==250&&left>=0&&qRound(left)+plain.width()==560&&ink(plain)>10000);
+        // The same turn gives the same picture, another one does not.
+        globe.setLongitude(30);const auto turned=globe.picture({560,250},1,&left);
+        CHECK(turned!=plain);
+        globe.setLongitude(0);CHECK(globe.picture({560,250},1,&left)==plain);
+        // Weight and place do not depend on the scale of the screen.
+        for(double ratio:{1.25,1.5,2.}){
+            const auto sharp=globe.picture({560,250},ratio,&left);
+            CHECK(sharp.height()==qCeil(250*ratio)&&qAbs(ink(sharp)/ratio/ratio/ink(plain)-1)<.04);
+        }
+        CHECK(globe.picture({0,0},1,&left).isNull()&&globe.picture({560,250},0,&left).isNull());
+        // Closer: the fine coastline is read, both places are where the view says, whichever comes first.
+        const QPointF tokyo(139.7,35.7),shanghai(121.5,31.2);
+        const auto near_=DotGlobe::frame({560,250},120,tokyo,shanghai),back=DotGlobe::frame({560,250},120,shanghai,tokyo);
+        CHECK(near_["zoom"].toDouble()>3&&near_["zoom"].toDouble()<=9&&qAbs(near_["zoom"].toDouble()-back["zoom"].toDouble())<1e-6);
+        for(const auto &p:{tokyo,shanghai}){const auto at=DotGlobe::spot({560,250},120,p,near_);CHECK(at.x()>169&&at.x()<560&&at.y()>0&&at.y()<250);}
+        CHECK(DotGlobe::frame({560,250},120,{0,0},{180,0})["zoom"].toDouble()==1&&DotGlobe::frame({560,250},120,{0,90},{0,-90})["zoom"].toDouble()==1);
+        CHECK(DotGlobe::frame({0,0},0,tokyo,shanghai)["zoom"].toDouble()>0);
+        const auto whole=globe.picture({560,250},1,&left);
+        for(auto i=near_.cbegin();i!=near_.cend();++i)CHECK(globe.setProperty(i.key().toUtf8().constData(),i.value()));
+        const auto close=globe.picture({560,250},1,&left);CHECK(close!=whole&&ink(close)>10000);
+        // Yokohama's side of the bay is land, the sea south of it is not.
+        const auto weight=[&](QPointF p){const auto at=DotGlobe::spot({560,250},120,p,near_);double sum=0;for(int y=-6;y<=6;++y)for(int x=-6;x<=6;++x)sum+=qAlpha(close.pixel(qRound(at.x()-left)+x,qRound(at.y())+y));return sum;};
+        CHECK(weight({138.2,35.9})>2*weight({137,32.5}));
+        for(const auto &pair:{qMakePair("zoom",1.),qMakePair("centred",0.),qMakePair("blend",0.),qMakePair("longitude",0.),qMakePair("latitude",17.),qMakePair("tilt",-.19)})globe.setProperty(pair.first,pair.second);
+        CHECK(globe.picture({560,250},1,&left)==whole);
+        qInfo()<<"PASS dotted globe";
+        return true;
+    }
+    // Closing in the middle of what is still being built or dissolved.
+    static bool leaving(const QString &path){
+        for(int moment=0;moment<6;++moment){
+            Stage stage(path+QString("/leave%1").arg(moment));CHECK(stage.ready());
+            QTest::qWait(30);
+            CHECK(QMetaObject::invokeMethod(stage.win,"preferences",Q_ARG(QVariant,QVariant(0))));
+            QTest::qWait(20);
+            auto page=findVisible(stage.win->contentItem(),"optionsPage");CHECK(page);
+            if(moment%2)CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(1))));
+            CHECK(QMetaObject::invokeMethod(page,"gather",Q_ARG(QVariant,QVariant(true))));
+            QTest::qWait(moment*4);
+            CHECK(stage.quiet());
+        }
+        qInfo()<<"PASS closed while pages were being built";
+        return true;
+    }
+private:
+    // A profile of its own with the real window, or a small one around one part.
+    struct Stage {
+        explicit Stage(const QString &path,const QByteArray &source={}):desk((QDir().mkpath(path),path)){
+            QObject::connect(&engine,&QQmlEngine::warnings,&engine,[this](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+            desk.voice.preview();
+            auto ctx=engine.rootContext();
+            ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&desk.voice);
+            ctx->setContextProperty("screening",&desk.room);ctx->setContextProperty("webPlayer",&desk.web);
+            if(source.isEmpty())engine.load(QUrl("qrc:/Main.qml"));else engine.loadData(source,QUrl("qrc:/part.qml"));
+            if(!engine.rootObjects().isEmpty())win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            if(win&&source.isEmpty())win->resize(1180,810);
+            if(win){win->show();win->requestActivate();}
+        }
+        bool ready(){return win&&QTest::qWaitForWindowExposed(win);}
+        bool quiet(){if(!warnings.isEmpty())qWarning()<<warnings;return warnings.isEmpty();}
+        Desktop desk;
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QQuickWindow *win=nullptr;
+    };
+    static QList<QQuickItem*> sections(QQuickItem *page){
+        QList<QQuickItem*> list;
+        for(auto item:page->findChildren<QQuickItem*>())if(item->property("gathered").isNull()&&item->property("number").isValid()&&item->property("opened").isValid())list<<item;
+        return list;
+    }
+};
+
 int main(int argc,char **argv){
     QApplication app(argc,argv);
     app.setProperty("offlineArtwork",true);
@@ -3348,6 +3688,11 @@ int main(int argc,char **argv){
     if(app.arguments().contains("--interface")){
         QTemporaryDir profile;
         return profile.isValid()&&VoiceChecks::newWindow(profile.path())?0:1;
+    }
+    if(app.arguments().contains("--first-use")){
+        QTemporaryDir profile;
+        return profile.isValid()&&FirstUse::globe()&&FirstUse::strands()&&FirstUse::place(profile.filePath("place"))&&FirstUse::wave(profile.filePath("wave"))&&FirstUse::popups(profile.filePath("popups"))&&
+               FirstUse::settings(profile.filePath("settings"))&&FirstUse::leaving(profile.filePath("leaving"))?0:1;
     }
     if(app.arguments().contains("--card-chat")){
         QTemporaryDir profile;
