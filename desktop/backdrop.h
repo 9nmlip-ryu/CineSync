@@ -52,7 +52,7 @@ private:
     std::unique_ptr<System> system;
     QPointer<QQuickWindow> window;
     QTimer glance;
-    bool clear=false,seated=false,broken=false,effects=true,saving=false,pretended=false;
+    bool clear=false,seated=false,broken=false,effects=true,saving=false,pretended=false,cloaked=false;
     bool chosen=true,wanted=false,covered=false,shown=false;
     int softness=1;
 };

@@ -329,6 +329,12 @@ void Backdrop::adopt(QQuickWindow *shell){
     system->power=RegisterPowerSettingNotification(system->handle,&idSaver,DEVICE_NOTIFY_WINDOW_HANDLE);
     connect(shell,&QWindow::visibilityChanged,this,&Backdrop::follow);
     connect(shell,&QObject::destroyed,this,[this]{lifted=nullptr;system->handle=nullptr;system->stop(nullptr);});
+    // Not seen before it has a picture: without its opaque surface only its shadow would be there.
+    attribute(system->handle,13,1);
+    const auto seen=[this]{if(std::exchange(cloaked,false)&&system->handle)attribute(system->handle,13,0);};
+    cloaked=true;
+    connect(shell,&QQuickWindow::frameSwapped,this,seen,Qt::ConnectionType(Qt::QueuedConnection|Qt::SingleShotConnection));
+    connect(shell,&QWindow::visibleChanged,this,[this,seen](bool on){if(on&&cloaked)QTimer::singleShot(1000,this,seen);});
     surroundings();
 #endif
 }
@@ -353,7 +359,7 @@ void Backdrop::follow(){
         if(watch){glance.start();QTimer::singleShot(0,this,&Backdrop::look);}else glance.stop();
     }
     if(wanted&&visible&&able()){
-        static constexpr float soft[]{0,16,40};
+        static constexpr float soft[]{0,30,60};
         shown=system->start(system->handle,soft[softness]*float(window->effectiveDevicePixelRatio()));
         if(!shown){
             system->stop(system->handle);broken=true;

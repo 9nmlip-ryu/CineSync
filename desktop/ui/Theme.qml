@@ -155,7 +155,7 @@ QtObject {
     readonly property color veil:day?Qt.rgba(0,0,0,.028):mix(Qt.rgba(8/255,10/255,15/255,.22),Qt.rgba(110/255,125/255,160/255,.045),cover)
     // Grey text and signs that stand on the ground itself.
     readonly property color bareDim:legible(dim,groundExtreme,4.5)
-    readonly property color bareOff:legible(day?"#7b8594":"#7d8696",groundExtreme,3)
+    readonly property color bareOff:legible(day?"#7b8594":"#7d8696",groundExtreme,3+1.5*clear)
     readonly property color off:legible(day?"#7b8594":"#7d8696",card,3)
     readonly property bool railNames:{let rev=revision;return Number(desk.preferenceText("ui/railNames"))===1}
     readonly property color exitRed:"#c42b1c"

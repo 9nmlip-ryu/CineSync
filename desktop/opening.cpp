@@ -134,11 +134,13 @@ Opening::Opening(const QRect &place,const Look &wanted):look(wanted),clock(std::
     connect(front.get(),&QQuickWindow::frameSwapped,front.get(),[window=front.get(),clock=clock]{if(clock->running)window->update();},Qt::DirectConnection);
     if(look.still)clock->running=false;
 #ifdef Q_OS_WIN
+    std::function<void(DWORD,DWORD)> attribute=[](DWORD,DWORD){};
     if(qApp->platformName()=="windows"){
         using Set=HRESULT(WINAPI*)(HWND,DWORD,LPCVOID,DWORD);
-        const DWORD round=2;
         if(const auto set=reinterpret_cast<Set>(QLibrary::resolve("dwmapi","DwmSetWindowAttribute")))
-            set(reinterpret_cast<HWND>(front->winId()),33,&round,sizeof(round));
+            attribute=[set,handle=reinterpret_cast<HWND>(front->winId())](DWORD which,DWORD value){set(handle,which,&value,sizeof(value));};
+        attribute(33,2);
+        attribute(13,1);                // not seen before it has a picture: only its shadow would be there
     }
 #endif
     clock->since=ticks();
@@ -149,6 +151,9 @@ Opening::Opening(const QRect &place,const Look &wanted):look(wanted),clock(std::
     const auto seen=connect(front.get(),&QQuickWindow::frameSwapped,this,[&drawn]{drawn=true;});
     while(!drawn&&limit.elapsed()<400)QCoreApplication::processEvents(QEventLoop::AllEvents|QEventLoop::WaitForMoreEvents,20);
     disconnect(seen);
+#ifdef Q_OS_WIN
+    attribute(13,0);
+#endif
     // The rounds count from what was seen first.
     if(!look.still)clock->since=ticks();
 }
