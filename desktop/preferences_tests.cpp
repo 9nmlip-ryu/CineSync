@@ -1147,6 +1147,9 @@ Item {
         CHECK(panel->isVisible()&&look("panelTalk")&&!look("panelInput")&&v.beside()==2&&v.info()["peer"].toInt()==-1);
         CHECK(look("panelTitle")&&look("panelTitle")->property("text")=="Yuki"&&look("panelFeed"));
         CHECK(panel->x()==72&&panel->width()==384&&panel->height()<=318&&panel->y()+panel->height()<=720*.84+1);
+        if(!panel->activeFocusItem()||panel->activeFocusItem()->objectName()!="voiceMessage")
+            qWarning()<<"panel focus"<<panel->activeFocusItem()<<"active"<<panel->isActive()<<"editing"<<panel->property("editing")<<"window"<<QGuiApplication::focusWindow()
+                <<"field"<<look("voiceMessage")<<"flags"<<panel->flags();
         CHECK(panel->activeFocusItem()&&panel->activeFocusItem()->objectName()=="voiceMessage");
         CHECK(hud->property("talkKey")=="private");
         // Outside it stays, a press on the film puts it away. What was written waits.
