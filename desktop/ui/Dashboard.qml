@@ -983,7 +983,7 @@ Item {
                     sourceComponent:CardChat {
                         sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null
                         ground:Theme.mix(Theme.card,Theme.green,.04)
-                        hint:root.whisperName?"发私信":"发到语音频道";whisper:root.whisperName;onWhisperEnded:root.leaveWhisper()
+                        hint:root.whisperName?"写私信":"发到语音频道";whisper:root.whisperName;onWhisperEnded:root.leaveWhisper()
                     }
                 }
             }
@@ -1042,7 +1042,7 @@ Item {
                     glyph:"chat";title:(root.talk.peer??-1)<0?"聊天":root.talk.recipient||"聊天"
                     Loader {
                         active:root.besideVoice||root.mateV>0;y:34+10*(1-sheetSwap.late);width:parent.width;height:parent.height-34;opacity:sheetSwap.late
-                        sourceComponent:CardChat {sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null;hint:root.whisperName?"发私信":"发到语音频道";whisper:root.whisperName;onWhisperEnded:root.leaveWhisper()}
+                        sourceComponent:CardChat {sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null;hint:root.whisperName?"写私信":"发到语音频道";whisper:root.whisperName;onWhisperEnded:root.leaveWhisper()}
                     }
                 }
             }
@@ -1834,7 +1834,7 @@ Item {
                 id:channelBox;width:parent.width;height:parent.height;x:12*(1-hallTalk.way);active:hallTalk.visible&&m.joined;visible:hallTalk.way>0||hallTalk.aimed;opacity:hallTalk.way;enabled:hallTalk.aimed
                 sourceComponent:CardChat {
                     sheet:m;talk:root.talk;entries:root.jointWhispers?voice.messages:voice.channelMessages;channelOnly:!root.jointWhispers;drafts:root.shell.voiceDrafts??null
-                    hint:root.jointWhispers?"发私信":"发到语音频道";whisper:root.jointWhispers?root.whisperName:"";onWhisperEnded:root.leaveWhisper()
+                    hint:root.jointWhispers?"写私信":"发到语音频道";whisper:root.jointWhispers?root.whisperName:"";onWhisperEnded:root.leaveWhisper()
                     twoWay:!root.jointWhispers;news:(root.shell.roomTalk?.unread||0)>0;onTurned:keep=>hallTalk.turn(keep)
                 }
             }

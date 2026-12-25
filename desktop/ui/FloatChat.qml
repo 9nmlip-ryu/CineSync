@@ -160,7 +160,7 @@ Item {
             id:privately;mine:chatter.secret
             sourceComponent:CardChat {
                 objectName:privately.mine?"floatFeed":"";sheet:board;ground:board.color;shy:false;talk:chatter.talk;beside:true
-                entries:privately.mine?voice.besideMessages:[];drafts:chatter.shell.voiceDrafts;hint:"私信给 "+chatter.title
+                entries:privately.mine?voice.besideMessages:[];drafts:chatter.shell.voiceDrafts;hint:"写私信"
             }
         }
         Talk {

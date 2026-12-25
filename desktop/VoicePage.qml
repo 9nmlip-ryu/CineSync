@@ -468,7 +468,7 @@ Item {
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 store:page.shell?.voiceDrafts??null
                 targetKey:page.stateInfo.online?(page.stateInfo.peer??-1)<0?page.stateInfo.channelTarget:page.stateInfo.destination:""
-                placeholder:page.stateInfo.peer>=0?"发私信给 "+(page.stateInfo.all.find(u=>u.id===page.stateInfo.peer)?.name||""):"发到语音频道"
+                placeholder:page.stateInfo.peer>=0?"写私信给 "+(page.stateInfo.all.find(u=>u.id===page.stateInfo.peer)?.name||""):"发到语音频道"
                 onSubmitted:msgs.positionViewAtEnd()
             }
         }
