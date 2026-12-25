@@ -1843,6 +1843,8 @@ Item {
         CHECK(press("cardHostKey")&&get("hostEverybody"));
         desk.room.give(applicant.info()["me"].toString());
         CHECK(QTest::qWaitFor([&]{return !get("hostEverybody")&&!get("cardHostKey");},2000));
+        // The other side hears of it a moment later, and can only give back what it already has.
+        CHECK(QTest::qWaitFor([&]{return applicant.leading();},2000));
         applicant.give(desk.room.info()["me"].toString());
         CHECK(QTest::qWaitFor([&]{return desk.room.leading();},2000));
         applicant.leave();
