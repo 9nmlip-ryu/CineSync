@@ -23,8 +23,8 @@ public:
     explicit RoundPicture(QQuickItem *parent=nullptr);
     ~RoundPicture()override;
     void setSource(const QUrl &url);
-    int status()const{return state;}
-    bool ready()const{return state==1;}
+    int status()const{return told;}
+    bool ready()const{return told==1;}
     // Kilobytes of pictures that are kept for the next look at them.
     static int kept();
 signals:
@@ -46,5 +46,5 @@ private:
     QSizeF asked;
     qreal round=0,part=.5,larger=1;
     bool colourless=false,melting=false,fresh=true,seen=false;
-    int state=0,ticket=0;
+    int state=0,told=0,ticket=0;
 };

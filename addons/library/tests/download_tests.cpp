@@ -1065,6 +1065,22 @@ static int downloadsPageTest(Library &desk,QQuickWindow *win,QQuickItem *library
     // The sentence stands beside the lines of the wave, not on them.
     CHECK(page("wholeSpeed")->mapToItem(library,QPointF(page("wholeSpeed")->width(),0)).x()<page("speedWave")->mapToItem(library,QPointF()).x());
     auto press=[&](QQuickItem *item){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centre(item));QTest::qWait(60);};
+    // The menu of a row opens at its key and belongs to that row.
+    {
+        QTest::qWait(150);
+        auto menu=library->findChild<QObject*>("jobMenu");CHECK(menu);
+        for(int id:{17,18}){
+            auto key=itemNamed(page(id==17?"job17":"job18"),"jobMore");CHECK(key&&key->isVisible());
+            press(key);
+            CHECK(QTest::qWaitFor([&]{return menu->property("opened").toBool();},1500));
+            CHECK(menu->property("job").value<QJSValue>().property("id").toInt()==id||menu->property("job").toMap()["id"].toInt()==id);
+            const auto list=menu->property("contentItem").value<QQuickItem*>();CHECK(list);
+            const qreal left=list->mapToScene(QPointF()).x(),at=key->mapToScene(QPointF()).x();
+            CHECK(left<=at+key->width()&&left+list->width()+16>=at);
+            QMetaObject::invokeMethod(menu,"close");
+            CHECK(QTest::qWaitFor([&]{return !menu->property("visible").toBool();},1500));
+        }
+    }
     // One record goes and comes back, then it goes for good. The files stay.
     QTest::qWait(150);
     press(itemNamed(page("job18"),"jobForget"));

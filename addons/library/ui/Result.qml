@@ -283,7 +283,7 @@ Item {
         Rectangle {visible:line.index>0;width:parent.width;height:1;color:B.Theme.line}
         Rectangle {anchors.fill:parent;radius:12;color:B.Theme.hover;visible:over.hovered;opacity:.6}
         HoverHandler {id:over}
-        TapHandler {acceptedButtons:Qt.RightButton;onTapped:more.popup()}
+        TapHandler {acceptedButtons:Qt.RightButton;onTapped:more.show(line.r)}
         Item {
             x:14;width:tail.x-x-10;height:parent.height
             Row {
@@ -332,7 +332,7 @@ Item {
                     C.ToolTip.visible:seedOver.hovered&&!!line.r;C.ToolTip.delay:500;C.ToolTip.text:((line.r?.raw.seeds??-1)>=0?line.r.raw.seeds+" 人做种，":"")+"来自 "+(line.r?.raw.provider||"")
                 }
             }
-            B.Btn {anchors.verticalCenter:parent.verticalCenter;width:30;height:32;symbol:"more";size:16;ink:result.soft;tip:"更多";onClicked:more.popup(0,height+2)}
+            B.Btn {id:moreKey;objectName:"releaseMore"+line.index;anchors.verticalCenter:parent.verticalCenter;width:30;height:32;symbol:"more";size:16;ink:result.soft;tip:"更多";onClicked:more.show(line.r,moreKey)}
             B.Btn {
                 id:getKey;objectName:"getRelease"+line.index;anchors.verticalCenter:parent.verticalCenter;width:86;height:34;pixels:13;size:15
                 visible:result.page.downloadEnabled
@@ -347,14 +347,18 @@ Item {
                 Rectangle {visible:getKey.busy;x:8;y:parent.height-6;width:parent.width-16;height:3;radius:1.5;color:B.Theme.line;Rectangle {height:3;radius:1.5;width:parent.width*(line.job?.fraction||0);color:B.Theme.brand}}
             }
         }
-        B.ActionMenu {
-            id:more
-            C.MenuItem {text:"打开来源页面";enabled:!!line.r?.raw.detail;onTriggered:result.page.request("detail","",line.r.raw.index)}
-            C.MenuItem {text:"复制磁力链接";enabled:/^[0-9a-f]{40}$/i.test(line.r?.raw.identity||"");onTriggered:clip_.put("magnet:?xt=urn:btih:"+line.r.raw.identity)}
-            C.MenuItem {text:"复制资源名";onTriggered:clip_.put(line.r.raw.title)}
-            C.MenuSeparator {}
-            C.MenuItem {readonly property string team:line.a.team?.[0]||"";enabled:!!team;text:result.has("team",team)?"显示全部发布组":"只看这个发布组";onTriggered:result.change({by:Object.assign({},result.st.by,{team:result.has("team",team)?[]:[team]})})}
-        }
+    }
+    // One menu for all releases.
+    B.ActionMenu {
+        id:more;objectName:"releaseMenu"
+        property var r:null
+        readonly property var a:r?Asks.read(r):({})
+        function show(release,at){r=release;if(at)popup(at,0,at.height+2);else popup()}
+        C.MenuItem {text:"打开来源页面";enabled:!!more.r?.raw.detail;onTriggered:result.page.request("detail","",more.r.raw.index)}
+        C.MenuItem {text:"复制磁力链接";enabled:/^[0-9a-f]{40}$/i.test(more.r?.raw.identity||"");onTriggered:clip_.put("magnet:?xt=urn:btih:"+more.r.raw.identity)}
+        C.MenuItem {text:"复制资源名";onTriggered:clip_.put(more.r.raw.title)}
+        C.MenuSeparator {}
+        C.MenuItem {readonly property string team:more.a.team?.[0]||"";enabled:!!team;text:result.has("team",team)?"显示全部发布组":"只看这个发布组";onTriggered:result.change({by:Object.assign({},result.st.by,{team:result.has("team",team)?[]:[team]})})}
     }
     Filter {id:filter;host:result}
     Rectangle {

@@ -224,14 +224,16 @@ Item {
                 readonly property real cell:(width-14*(columns-1))/columns
                 readonly property real rowH:Math.round(cell*1.5)+46+14
                 height:Math.ceil(root.filtered.length/columns)*rowH
-                // Only the lines in sight and one more on each side.
-                readonly property int first:Math.max(0,Math.floor((wall.contentY-y)/rowH)-1)*columns
-                readonly property int last:Math.min(root.filtered.length,(Math.ceil((wall.contentY-y+wall.height)/rowH)+1)*columns)
+                // Only the lines in sight and one more on each side. A poster keeps its place while
+                // the page scrolls; only the line that has left comes back at the other end.
+                readonly property int count:Math.min(root.filtered.length,(Math.max(0,Math.ceil(wall.height/rowH))+3)*columns)
+                readonly property int first:count===root.filtered.length?0:Math.max(0,Math.floor((wall.contentY-y)/rowH)-1)*columns
                 Repeater {
-                    id:shown;model:Math.max(0,tiles.last-tiles.first)
+                    id:shown;model:tiles.count
                     Poster {
                         required property int index
-                        readonly property int place:tiles.first+index
+                        readonly property int place:index+Math.ceil(Math.max(0,tiles.first-index)/tiles.count)*tiles.count
+                        visible:place<root.filtered.length
                         readonly property var w:root.filtered[place]||({id:"",title:"",rows:[],hue:0})
                         readonly property var local:root.localOf(w)
                         readonly property var picture:root.art(w)

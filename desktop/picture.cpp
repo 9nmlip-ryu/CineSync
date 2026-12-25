@@ -56,12 +56,19 @@ void RoundPicture::see(bool on){
     seen=on;inSight+=on?1:-1;
     if(qApp&&!QCoreApplication::closingDown())if(inSight<2)forgetLater();
 }
-void RoundPicture::enter(int value){if(state!=value){state=value;emit statusChanged();}renew();}
+void RoundPicture::enter(int value){
+    state=value;renew();
+    if(told!=value){told=value;emit statusChanged();}
+}
 void RoundPicture::setSource(const QUrl &url){
     if(address==url)return;
     address=url;picture={};asked={};++ticket;
+    // Whatever was there belongs to the picture before. One that is still kept takes its
+    // place at once, and nobody hears of a change.
+    state=0;
     emit sourceChanged();
     read();
+    enter(state);
 }
 void RoundPicture::geometryChange(const QRectF &now,const QRectF &old){
     QQuickItem::geometryChange(now,old);

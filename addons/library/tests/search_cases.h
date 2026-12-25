@@ -330,6 +330,48 @@ static int movieSearchTest(Library &desk,QQuickItem *library,const QString &root
     const auto nextOffset=list->property("contentY").toReal()-list->property("originY").toReal();
     qInfo()<<"Search scroll after next batch"<<offset<<nextOffset;
     CHECK(offset>300&&qAbs(offset-nextOffset)<1);
+    // A poster that stays in sight stays the same item while the page scrolls: only the line
+    // that has left is filled again, not every poster at every line.
+    {
+        for(int i=0;i<60;++i)batches<<QString("Another.Demo.%1.1080p").arg(1950+i);
+        submit("Demo",batches);
+        list->setProperty("contentY",0.);QTest::qWait(80);
+        const auto posters=[&]{
+            QHash<QQuickItem*,QString> out;
+            const std::function<void(QQuickItem*)> look=[&](QQuickItem *item){
+                for(auto child:item->childItems()){
+                    if(child->objectName().startsWith("found")&&child->isVisible())out[child]=child->objectName();
+                    else look(child);
+                }
+            };
+            look(list);
+            return out;
+        };
+        const auto before=posters();
+        QSet<QString> names;for(const auto &name:before)names<<name;
+        CHECK(before.size()>12&&names.size()==before.size()&&names.contains("found0"));
+        const auto line=list->property("contentHeight").toReal()/8;
+        for(int step=1;step<=8;++step){
+            list->setProperty("contentY",qMin(line*step,list->property("contentHeight").toReal()-list->height()));QTest::qWait(20);
+            const auto now=posters();
+            // Whatever is in sight has a poster, and there is one for each work only.
+            QSet<QString> seen;for(const auto &name:now)seen<<name;
+            CHECK(seen.size()==now.size()&&now.size()<=before.size()+1);
+            for(int y:{40,int(list->height())-60}){
+                const auto hit=std::any_of(now.keyBegin(),now.keyEnd(),[&](QQuickItem *item){
+                    const auto at=item->mapToItem(list,QPointF()).y();return at<=y+70&&at+item->height()>=y-70;});
+                CHECK(hit);
+            }
+        }
+        list->setProperty("contentY",0.);QTest::qWait(40);
+        const auto high=posters().begin().key()->height();
+        const auto start=posters();
+        list->setProperty("contentY",high*2.6);QTest::qWait(40);
+        const auto moved=posters();
+        int same=0;for(auto it=moved.cbegin();it!=moved.cend();++it)same+=start.value(it.key())==it.value();
+        CHECK(same*2>=moved.size());
+        list->setProperty("contentY",0.);
+    }
     QStringList hits{"The.Teahouse.1974.1080p","Cha.Guan.1982.BluRay","茶館 (1982) 720p","Teahouse.1982.1080p","Dexter.S02E04.1080p"};
     for(int n=0;n<2;++n){
         submit("茶馆1982",hits);
