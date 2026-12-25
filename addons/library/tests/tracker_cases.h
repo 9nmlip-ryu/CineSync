@@ -112,7 +112,12 @@ static int trackingCases(){
     auto entry=win->findChild<QQuickItem*>("trackSeason");
     CHECK(entry&&entry->isVisible());
     auto popup=win->findChild<QObject*>("trackingPanel");
-    CHECK(popup&&QMetaObject::invokeMethod(entry,"go"));
+    // The key opens the short settings. What is left out there is one click further.
+    CHECK(popup&&QMetaObject::invokeMethod(entry,"clicked"));
+    auto brief=win->findChild<QObject*>("trackBox");
+    CHECK(brief&&QTest::qWaitFor([&]{return brief->property("visible").toBool();},1000));
+    brief->setProperty("loads",true);
+    auto more=win->findChild<QObject*>("trackOptions");CHECK(more&&QMetaObject::invokeMethod(more,"clicked"));
     CHECK(QTest::qWaitFor([&]{return popup->property("visible").toBool();},1000));
     auto current=tracker->state()["current"].toMap();
     CHECK(current["from"].toInt()==4&&current["gaps"]=="2"&&!current["enabled"].toBool());

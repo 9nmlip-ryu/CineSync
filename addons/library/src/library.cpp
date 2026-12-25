@@ -3,6 +3,8 @@
 #include "library.h"
 #include "tracker.h"
 #include "diary.h"
+#include "covers.h"
+#include "downloads.h"
 #include "captions.h"
 
 #include "vault.h"
@@ -46,6 +48,8 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     tracker=new Tracker(this);
     subs=new Captions(this);
     journal=new Diary(this);
+    posterDesk=new Covers(this);
+    downloadDesk=new Downloads(this);
     changeDelay.setSingleShot(true);
     connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
         changedFolders.insert(dir);
@@ -113,12 +117,15 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     });
     if (enabled()) {
         loadJobs();
+        QTimer::singleShot(0,downloadDesk,[this]{downloadDesk->expire();});
         if(installed("organize"))pendingRoots=prefs.value("sort/pending").toStringList();
     }
 }
 
 QObject *Library::tracking()const{return tracker;}
 QObject *Library::diary()const{return journal;}
+QObject *Library::covers()const{return posterDesk;}
+QObject *Library::downloads()const{return downloadDesk;}
 void Library::activate(bool offline){
     if(state("skipHistory").toBool())prefs.setValue("skipHistory",true);
     if(setting("skipHistory"))call("history.policy",{{"skip",true}});
@@ -610,6 +617,11 @@ void Library::preference(const QString &key,bool value) {
         return;
     }
 
+    if(key=="search/translate"){
+        prefs.setValue(key,value);
+        if(value)queueIdentities();else{movieTranslations.clear();identityQueue.clear();}
+        emit updated();return;
+    }
     if(QStringList{"disabled/search","disabled/art","disabled/organize","grid","downloads","autoMatch","skipHistory"}.contains(key))prefs.setValue(key,value);
     if(key=="skipHistory"){
         if(value)recording.clear();

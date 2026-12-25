@@ -2216,7 +2216,11 @@ Item {
             objectName:"homeCell-"+rowKey
             CardContext {cardKey:moduleCard.rowKey}
             parent:aloft?root.shell.flightLayer:aside?root.slot.modules:place
-            readonly property real dockH:root.slot?.cellHeight??height
+            // Its place in the side bar. The library has a list there instead of this card.
+            readonly property var spot:roams&&root.slot.placeOf?root.slot.placeOf(rowKey):({y:0,h:height,shut:false,gone:false})
+            readonly property bool listed:roams&&page===0&&!!root.slot.listed
+            readonly property bool row:aside&&spot.shut
+            readonly property real dockH:spot.h
             readonly property var flight:{
                 if(!aloft)return null
                 const E=deck.mix(deck.across,deck.column),gone=rowKey==="quick",base=16-root.shell.homeScroll
@@ -2226,16 +2230,43 @@ Item {
                     E-deck.mix(16,deck.edge)-(root.width-place.x-place.width)*(1-deck.u)-w
                 // Always below the cards that come down.
                 const foot=deck.y-root.shell.headSize+deck.height+root.gap+place.row*(place.height+root.gap)*(1-deck.up)
-                const y=Math.max(foot,deck.rise(base+place.y,root.slot.leafHeight+deck.sideY)-deck.lift)+(gone?0:index*(dockH+root.gap)*deck.up)
+                const y=Math.max(foot,deck.rise(base+place.y,root.slot.leafHeight+deck.sideY)-deck.lift)+(gone?0:(spot.gone?0:spot.y)*deck.up)
                 return {x:root.shell.navSize+x,y:root.shell.headSize+y,w,h}
             }
             x:flight?flight.x:0
-            y:flight?flight.y:aside?index*(dockH+root.gap):0
+            y:flight?flight.y:aside?spot.y:0
             width:flight?flight.w:aside?root.slot.modules.width:place.width
             height:flight?flight.h:aside?dockH:place.height
-            opacity:aloft?rowKey==="quick"?1-root.ramp(0,.35,deck.t):1:1
+            opacity:aloft?rowKey==="quick"?1-root.ramp(0,.35,deck.t):spot.gone||listed?1-root.ramp(.6,.95,deck.t):1:aside&&(listed||spot.gone)?0:1
+            visible:opacity>0
+            Behavior on y {enabled:moduleCard.aside&&moduleCard.awake&&!moduleCard.listed;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
+            Behavior on height {enabled:moduleCard.aside&&moduleCard.awake&&!moduleCard.listed;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
+            Btn {
+                objectName:"moduleRow-"+moduleCard.rowKey
+                anchors.fill:parent;rounding:18;fill:"transparent";visible:opacity>0;enabled:moduleCard.row;opacity:moduleCard.row?1:0
+                Behavior on opacity {enabled:moduleCard.awake;NumberAnimation {duration:moduleCard.row?230:120}}
+                readonly property var service:moduleCard.entry?.provider
+                readonly property string say:moduleCard.entry?.source?.dormant?"休眠":service?.railActivity?.detail||(service?.railActivity?.state==="running"?"运行中":"未连接")
+                Accessible.name:"展开"+(moduleCard.entry?.label||"")+"，"+say
+                onClicked:root.slot.unfold(moduleCard.rowKey)
+                contentItem:Item {
+                    Icon {x:15;anchors.verticalCenter:parent.verticalCenter;name:Theme.bundledGlyph(moduleCard.entry?.source?.glyph)||"network";size:22;tint:Theme.dim}
+                    Column {
+                        x:49;width:parent.width-x-14;anchors.verticalCenter:parent.verticalCenter;spacing:1
+                        Txt {width:parent.width;text:moduleCard.entry?.label||"";font.pixelSize:15;font.bold:true}
+                        Txt {width:parent.width;text:parent.parent.parent.say;font.pixelSize:13;color:Theme.dim}
+                    }
+                }
+            }
+            // Two clicks on the first line fold it, as with the cards of voice and film.
+            Item {
+                z:5;width:parent.width;height:46;visible:moduleCard.aside&&!moduleCard.row&&!!root.slot.listed
+                TapHandler {onDoubleTapped:root.slot.foldAway(moduleCard.rowKey)}
+            }
             Loader {
-                anchors.fill:parent
+                anchors.fill:parent;enabled:!moduleCard.row
+                opacity:moduleCard.row?0:1;visible:opacity>0
+                Behavior on opacity {enabled:moduleCard.awake;NumberAnimation {duration:moduleCard.row?120:260}}
                 sourceComponent:!moduleCard.entry?null:moduleCard.rowKey==="quick"?quick:moduleCard.entry.legacy?network:provided
                 Component {
                     id:provided

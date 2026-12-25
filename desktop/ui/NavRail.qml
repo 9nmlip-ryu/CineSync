@@ -65,7 +65,11 @@ Rectangle {
     // Where the entry of a connection stands.
     function placeOf(page){return core.y+Math.max(0,shell.railCore.indexOf(page))*step}
     function go(page){
-        if(page===shell.mode&&!shell.settingsShown){shell.toggleChannels();return}
+        if(page===shell.mode&&!shell.settingsShown){
+            if(page===0&&shell.besideLibrary)shell.libraryAgain()
+            else shell.toggleChannels()
+            return
+        }
         shell.openPage(page)
     }
     readonly property bool talking:people.some(u=>u.talking&&!u.mute&&!u.deaf&&!u.muted)
@@ -281,7 +285,15 @@ Rectangle {
                 readonly property string stage:sleeping?"":service?.railActivity?.state||""
                 readonly property string detail:sleeping?"休眠":service?.railActivity?.detail||
                     (stage==="error"?"运行异常":stage==="busy"?"处理中":stage==="running"?"运行中":"")
-                tip:detail?title+" · "+detail:title
+                tip:loads.length?title+"，"+(loading?"正在下载 "+loading+" 项":"下载已暂停")+"，"+Math.floor(100*loaded)+"%":detail?title+" · "+detail:title
+                // How far all downloads are, only while no other bar of them is in sight.
+                readonly property var loads:page===0&&desk.workspace?.jobs?desk.workspace.jobs.filter(j=>!j.completed):[]
+                readonly property int loading:loads.filter(j=>j.active).length
+                readonly property real loaded:{
+                    let all=0,have=0
+                    for(const j of loads){const size=j.size||1;all+=size;have+=size*(j.fraction||0)}
+                    return all?have/all:0
+                }
                 glyph:page===0?"library":Theme.bundledGlyph(provider?.glyph)
                 base:20
                 logo:glyph?"":String(provider?.logo||service?.railIcon||service?.panel?.moduleIcon||"")
@@ -308,6 +320,15 @@ Rectangle {
                     width:9;height:9;radius:4.5;border.width:2;border.color:Theme.side
                     color:tab.stage==="error"?Theme.red:tab.stage==="busy"?bar.busyColor:Theme.green
                     x:parent.width/2+7+2*tab.rest;y:bar.tight?(parent.height-22)/2-3:6+7*tab.rest
+                }
+                Rectangle {
+                    objectName:"railLoads";visible:tab.loads.length>0&&!bar.shell.loadsSeen
+                    x:16;width:parent.width-32;height:3;radius:1.5;anchors.bottom:parent.bottom;anchors.bottomMargin:4
+                    color:Qt.rgba(Theme.ink.r,Theme.ink.g,Theme.ink.b,.2)
+                    Rectangle {
+                        height:3;radius:1.5;width:parent.width*tab.loaded;color:tab.loading?Theme.brand:Theme.dim
+                        Behavior on width {enabled:!Theme.still;NumberAnimation {duration:600}}
+                    }
                 }
                 MouseArea {
                     id:hit;anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton

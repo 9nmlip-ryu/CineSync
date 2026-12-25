@@ -52,7 +52,7 @@ target_link_libraries(cinesyncObjects PUBLIC crypt32 bcrypt winmm sapi shell32 o
 endif()
 target_sources(cinesyncObjects PRIVATE spatial.cpp embed.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp solo.cpp chat.cpp chat_view.cpp video_chat.cpp webplayer.cpp webplayer.h)
 target_link_libraries(cinesyncObjects PUBLIC Qt6::WebSockets)
-target_sources(cinesyncObjects PRIVATE theme.cpp extension.cpp brand.cpp brand.h brand_shapes.h ground.cpp ground.h)
+target_sources(cinesyncObjects PRIVATE theme.cpp extension.cpp brand.cpp brand.h brand_shapes.h picture.cpp picture.h ground.cpp ground.h)
 target_sources(cinesyncObjects PRIVATE fx/layer.cpp fx/layer.h fx/stage.cpp fx/tomato.cpp fx/popcorn.cpp fx/party.cpp)
 # The shaders are compiled beforehand (see the first line of each), so that no build needs Shader Tools.
 qt_add_resources(cinesyncObjects movie_effects PREFIX "/" FILES fx/sprite.vert.qsb fx/sprite.frag.qsb fx/pieces.webp fx/juice.webp)

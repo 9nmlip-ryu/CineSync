@@ -517,57 +517,45 @@ int main(int argc,char **argv){
         testSources.sync();
         click(item("calendarTab"));QTest::qWait(180);
         ENSURE(item("calendarPage")->isVisible());
-        auto dayCell=[&]{return item("calendarDay"+QString::number(now.date().day()));};
-        auto hoverWatch=[&]{
-            const auto row=item("watchRow");
-            QTest::mouseMove(win,row->mapToScene({16,14}).toPoint(),20);QTest::qWait(70);
-        };
-        ENSURE(dayCell()->property("hasPartial").toBool());
-        ENSURE(item("watchStatus")->property("text")=="未看完");
+        const auto today=now.toString("yyyy-MM-dd");
+        auto first=[&]{return testSources.value(path).toList().first().toMap();};
+        ENSURE(item("calendarDay"+QString::number(now.date().day()))->isVisible()&&!find("watchRow"));
+        click(item("calendarDay"+QString::number(now.date().day())));QTest::qWait(380);
+        ENSURE(item("calendarPage")->property("picked")==today);
+        auto entry=[&]{return item("watchRow")->property("entry").toMap();};
+        ENSURE(entry()["title"]=="Fixture"&&entry()["mark"]=="half"&&entry()["label"]=="第 3 集");
+        // The keys lie over the picture and show under the pointer or the focus.
+        auto hoverWatch=[&]{QTest::mouseMove(win,item("watchRow")->mapToScene({16,80}).toPoint(),20);QTest::qWait(200);};
         if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-partial.png");
-        hoverWatch();
-        ENSURE(item("watchDone")->isVisible()&&item("deleteWatch")->isVisible()&&!item("watchStatus")->isVisible());
-        click(item("watchDone"));
-        ENSURE(item("watchStatus")->property("text")=="已看完");
-        ENSURE(dayCell()->property("hasDone").toBool()&&!dayCell()->property("hasPartial").toBool());
-        ENSURE(testSources.value(path).toList().first().toMap()["pos"].toInt()==600);
-        if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-watch.png");
-        hoverWatch();click(item("watchDone"));
-        ENSURE(!dayCell()->property("hasDone").toBool()&&dayCell()->property("hasPartial").toBool());
-        item("watchRow")->forceActiveFocus(Qt::TabFocusReason);
-        click(item("deleteWatch"));ENSURE(item("undoWatch")->isVisible());
-        click(item("undoWatch"));ENSURE(!item("undoWatch")->isVisible());
-        ENSURE(testSources.value(path).toList().first().toMap()["pos"].toInt()==600);
-        ENSURE(!item("editFollow")->isVisible());
-        item("calendarPage")->setProperty("planEditing",true);QTest::qWait(60);
-        item("followRow")->forceActiveFocus(Qt::TabFocusReason);QTest::qWait(75);
-        click(item("editFollow"));
-        if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-plan.png");
-        ENSURE(item("diaryTitle")->property("text")=="Fixture");
-        item("diaryTime")->setProperty("text","25:99");
-        click(item("diarySave"));ENSURE(item("diaryError")->isVisible());
-        item("diaryTime")->setProperty("text","18:40");
-        click(item("diarySave"));QTest::qWait(100);
-        item("calendarPage")->setProperty("planEditing",false);QTest::qWait(60);
-        ENSURE(!item("editAir")->isVisible()&&!item("editFollow")->isVisible());
-        item("calendarPage")->setProperty("planEditing",true);QTest::qWait(60);
-        click(item("editAir"));
-        ENSURE(item("diaryTime")->property("text")=="18:40");
-        click(item("diaryRestore"));ENSURE(item("diaryError")->isVisible());
-        click(item("diaryRestore"));QTest::qWait(120);
-        ENSURE(!find("editAir"));
+        hoverWatch();click(item("watchDone"));QTest::qWait(60);
+        ENSURE(entry()["mark"]=="done"&&first()["pos"].toInt()==600);
+        hoverWatch();click(item("watchDone"));QTest::qWait(60);
+        ENSURE(entry()["mark"]=="half");
+        hoverWatch();click(item("deleteWatch"));QTest::qWait(60);
+        ENSURE(!find("watchRow")&&item("undoWatch")->isVisible());
+        click(item("undoWatch"));QTest::qWait(60);
+        ENSURE(item("watchRow")->isVisible()&&first()["pos"].toInt()==600);
+        // Escape puts the day away, the other spans hold the same record.
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(60);
+        ENSURE(item("calendarPage")->property("picked").toString().isEmpty()&&!find("watchRow"));
+        for(const auto &[span,view]:{std::pair{"year","yearView"},{"season","seasonView"},{"week","weekView"}}){
+            QMetaObject::invokeMethod(item("calendarPage"),"show",Q_ARG(QVariant,QString(span)),Q_ARG(QVariant,now));QTest::qWait(120);
+            ENSURE(item(view)->isVisible());
+        }
+        ENSURE(entry()["title"]=="Fixture");
         // A diary click selects the exact episode without initiating playback.
         lib->setProperty("rows",QVariantList{QVariantMap{{"ident",93421},{"title","Fixture"},
             {"groupId","diary-ui"},{"filename","Fixture - 03 [1080P].mkv"},{"customEpisode",true},{"ep","S01E03"}}});
+        QTest::qWait(60);
         item("watchRow")->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(win,Qt::Key_Return);QTest::qWait(160);
-        ENSURE(lib->property("local").toBool()&&lib->property("selectedId").toInt()==93421);
-        ENSURE(item("episodeProgress0")->isVisible()&&qAbs(item("episodeProgress0")->property("ratio").toDouble()-.48)<.001);
-        click(item("calendarTab"));QTest::qWait(150);
-        hoverWatch();click(item("deleteWatch"));
+        ENSURE(lib->property("chosen")=="diary-ui"&&lib->property("selectedId").toInt()==93421);
+        // Leaving the work comes back to the calendar.
+        QMetaObject::invokeMethod(lib,"leaveWork");QTest::qWait(120);
+        ENSURE(item("calendarPage")->isVisible());
+        hoverWatch();click(item("deleteWatch"));QTest::qWait(60);
         ENSURE(item("undoWatch")->isVisible());
-        ENSURE(QTest::qWaitFor([&]{return !find("watchRow");},7200));
-        ENSURE(testSources.value(path).toList().isEmpty());
+        ENSURE(QTest::qWaitFor([&]{return testSources.value(path).toList().isEmpty();},7200));
         testSources.remove(path);
     }
     click(item("searchTab"));ENSURE(lib->property("online").toBool());

@@ -1431,10 +1431,11 @@ Item {
             CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));
             for(int f=0;f<16;++f){
                 QTest::qWait(16);
-                CHECK(side->mapToScene({side->width(),0}).x()==content->x());
-                CHECK(content->x()+content->width()==win->width());
+                // In a narrow window the side bar slides over the page, which stays where it is.
+                CHECK(content->x()==78&&content->x()+content->width()==win->width());
             }
-            CHECK(content->x()==(i?78:78+side->width()));
+            CHECK(win->property("sideOver").toBool()==!i);
+            if(!i)CHECK(QTest::qWaitFor([&]{return side->mapToScene({side->width(),0}).x()==78+side->width();},1500));
             capture(i?"channels-closed":"channels-open");
         }
         const bool priorMic=v.mic;
@@ -1843,6 +1844,8 @@ Item {
         CHECK(press("cardHostKey")&&get("hostEverybody"));
         desk.room.give(applicant.info()["me"].toString());
         CHECK(QTest::qWaitFor([&]{return !get("hostEverybody")&&!get("cardHostKey");},2000));
+        // The other side hears of it a moment later, and can only give back what it already has.
+        CHECK(QTest::qWaitFor([&]{return applicant.leading();},2000));
         applicant.give(desk.room.info()["me"].toString());
         CHECK(QTest::qWaitFor([&]{return desk.room.leading();},2000));
         applicant.leave();

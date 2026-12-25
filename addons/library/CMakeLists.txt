@@ -24,8 +24,8 @@ if(BUILD_TESTING)
  add_test(NAME native-profile COMMAND ProfileTests)
  set(CINESYNC_UI "${CINESYNC_SDK}/../desktop/ui" CACHE PATH "Shared control resources (tests only)")
  file(GLOB controls "${CINESYNC_UI}/*.qml" "${CINESYNC_UI}/qmldir" "${CINESYNC_UI}/*.svg")
- # The sign of a running search is drawn by the desktop client.
- add_library(testShell OBJECT tests/host.h "${CINESYNC_UI}/../brand.cpp" "${CINESYNC_UI}/../brand.h")
+ # The sign of a running search and the pictures with round corners are drawn by the desktop client.
+ add_library(testShell OBJECT tests/host.h "${CINESYNC_UI}/../brand.cpp" "${CINESYNC_UI}/../brand.h" "${CINESYNC_UI}/../picture.cpp" "${CINESYNC_UI}/../picture.h")
  target_link_libraries(testShell PRIVATE Qt6::Quick Qt6::Widgets)
  qt_add_resources(testShell controls PREFIX "/ui" BASE "${CINESYNC_UI}" FILES ${controls})
  qt_add_resources(testShell shell PREFIX "/" BASE tests FILES tests/test.qml)

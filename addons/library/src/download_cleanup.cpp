@@ -289,6 +289,14 @@ void Library::removeJob(int id,bool clean){
     if(workers.contains(id))stopWorker(id);
     else finishRemoval(id);
 }
+void Library::dismiss(int id,bool clean){
+    if(quitting||!tasks.contains(id)||removals.contains(id))return;
+    quiet.insert(id);
+    removals[id]=clean;
+    if(transferOrder.removeOne(id))saveTransferOrder();
+    if(workers.contains(id))stopWorker(id);
+    else finishRemoval(id);
+}
 void Library::finishRemoval(int id){
     if(!removals.contains(id)||workers.contains(id)||cleaning.contains(id)||!tasks.contains(id))return;
     if(!removals.value(id)){retired(id,{});return;}
@@ -308,7 +316,7 @@ void Library::finishRemoval(int id){
     emit downloadsChanged();
 }
 void Library::retired(int id,QString error){
-    const bool clean=removals.take(id);
+    const bool clean=removals.take(id),silent=quiet.remove(id);
     const auto path=tasks.value(id)["path"].toString(),cfg=configPath(home,id);
     if(error.isEmpty()){
         if(!physicalDir(cfg)||!QFile::rename(cfg+"/job.json",cfg+"/removed.json"))
@@ -336,7 +344,7 @@ void Library::retired(int id,QString error){
     if(!quitting){
         if(clean||removed["complete"].toBool()||removed["pendingRecheck"].toBool())scan();
         emit downloadsChanged();
-        emit toast(clean?"已移除任务并清理下载目录":"已移除任务，文件已保留",true);
+        if(!silent)emit toast(clean?"已移除任务并清理下载目录":"已移除任务，文件已保留",true);
     }
 }
 

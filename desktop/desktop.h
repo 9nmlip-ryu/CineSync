@@ -123,7 +123,7 @@ public:
     Q_INVOKABLE void navigation(QString key,QString value){
         if(key=="memberView" && QStringList{"auto","cards","compact"}.contains(value))
             prefs.setValue("layout/memberView",value);
-        if(QStringList{"homeWidths","homeHidden","roomMethod","roomAddress","tabs","pins","entries","lastPage","hallTab","embedPanel"}.contains(key)&&value.size()<=16384)
+        if(QStringList{"homeWidths","homeHidden","roomMethod","roomAddress","tabs","pins","entries","lastPage","sideOpen","hallTab","embedPanel"}.contains(key)&&value.size()<=16384)
             prefs.setValue("layout/"+key,value);
     }
     // Colours of the logo: 0 its own, 1 one colour, 2 lighter and darker. No colour: that of the text.
