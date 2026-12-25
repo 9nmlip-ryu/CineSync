@@ -45,6 +45,7 @@ ScanResult scanForImport(const QString &source,bool recursive,const std::shared_
 class Tracker;
 class Captions;
 class Diary;
+class Covers;
 namespace platform {inline constexpr auto worker="/CineSyncTransfer.exe";}
 QVariantMap oneMovie(const QString &path);
 class Library final : public QObject {
@@ -53,9 +54,13 @@ class Library final : public QObject {
     friend class Captions;
     Captions *subs;
     friend class Diary;
+    friend class Season;
+    friend class Covers;
     Diary *journal;
+    Covers *posterDesk;
     Q_OBJECT
     Q_PROPERTY(QObject *tracking READ tracking CONSTANT)
+    Q_PROPERTY(QObject *covers READ covers CONSTANT)
     Q_PROPERTY(QObject *captions READ captionService CONSTANT)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
     Q_PROPERTY(QObject *diary READ diary CONSTANT)
@@ -89,6 +94,7 @@ public:
     ~Library() override;
     QObject *tracking()const;
     QObject *diary()const;
+    QObject *covers()const;
     QVariantMap railActivity() const;
     Q_INVOKABLE void popupMenu();
     Q_INVOKABLE void activate(bool offline=false);

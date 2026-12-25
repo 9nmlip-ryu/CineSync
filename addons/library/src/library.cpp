@@ -3,6 +3,7 @@
 #include "library.h"
 #include "tracker.h"
 #include "diary.h"
+#include "covers.h"
 #include "captions.h"
 
 #include "vault.h"
@@ -46,6 +47,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     tracker=new Tracker(this);
     subs=new Captions(this);
     journal=new Diary(this);
+    posterDesk=new Covers(this);
     changeDelay.setSingleShot(true);
     connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
         changedFolders.insert(dir);
@@ -119,6 +121,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
 
 QObject *Library::tracking()const{return tracker;}
 QObject *Library::diary()const{return journal;}
+QObject *Library::covers()const{return posterDesk;}
 void Library::activate(bool offline){
     if(state("skipHistory").toBool())prefs.setValue("skipHistory",true);
     if(setting("skipHistory"))call("history.policy",{{"skip",true}});

@@ -14,10 +14,12 @@ class Diary final:public QObject {
     Q_OBJECT
     Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(QVariantMap status READ status NOTIFY changed)
+    Q_PROPERTY(QObject *season READ season CONSTANT)
 public:
     explicit Diary(Library *);
     int revision()const{return serial;}
     QVariantMap status()const;
+    QObject *season()const;
     void start();
     void stop();
     // Called from media.position with a decorated library row.
@@ -34,6 +36,18 @@ public:
     // Watched rule shared by local files and, mirrored in extension/watch.js, web pages.
     static bool finished(double position,double duration,double runtime,bool web);
     Q_INVOKABLE QVariantMap month(int year,int month)const;
+    // The days of a stretch of time, "yyyy-MM-dd" to {watched, updates} as in month().
+    Q_INVOKABLE QVariantMap span(QString from,int count)const;
+    // What was watched in every month of a year: month to [{group, title}], newest first.
+    Q_INVOKABLE QVariantMap year(int year)const;
+    // Everything followed now, with its episodes: {key, group, title, cover, seen,
+    // eps:[{n, date, time, out, seen}], next, wanted}.
+    Q_INVOKABLE QVariantList followed()const;
+    // Follow a work that is not in the library yet, by its number in a catalogue.
+    Q_INVOKABLE void want(QVariantMap work);
+    Q_INVOKABLE void unwant(QString id);
+    // Seen on the day it came out, today included.
+    Q_INVOKABLE QString markAired(QString date,int id,QString episode);
     Q_INVOKABLE QString backdate(QString date,int id,QString episode,QString source={});
     Q_INVOKABLE bool setWatchDone(QString date,int id,QString episode,bool done,QString source={});
     Q_INVOKABLE bool removeWatch(QString date,int id,QString episode,QString source={});
@@ -62,6 +76,9 @@ signals:
     void changed();
 private:
     Library *lib;
+    class Season *shows=nullptr;
+    QString addViewing(QDate day,int id,QString episode,QString source);
+    QMap<int,QVariantMap> schedule(const QVariantMap &subject)const;
     QTimer timer,step,settle;
     QStringList queue;
     QSet<QString> failed,unmatched;

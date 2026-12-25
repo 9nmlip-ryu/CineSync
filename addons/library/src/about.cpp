@@ -113,6 +113,15 @@ QString choose(const QStringList &ids,bool token){
     }
     return {};
 }
+QUrl address(const QString &id,bool series,QByteArray *body){
+    const auto provider=id.section(':',0,0),ref=id.section(':',1);
+    if(provider=="bangumi")return QUrl("https://api.bgm.tv/v0/subjects/"+ref);
+    if(provider=="tmdb")return QUrl("https://api.themoviedb.org/3/"+QString(series?"tv/":"movie/")+ref+"?language=zh-CN&append_to_response=credits");
+    if(provider=="imdb")return QUrl("https://v3-cinemeta.strem.io/meta/"+QString(series?"series/":"movie/")+ref+".json");
+    *body=QJsonDocument(QJsonObject{{"query","query($id:Int){Media(id:$id){description(asHtml:false) genres duration episodes seasonYear studios(isMain:true){nodes{name}}}}"},
+                                    {"variables",QJsonObject{{"id",ref.toInt()}}}}).toJson(QJsonDocument::Compact);
+    return QUrl("https://graphql.anilist.co");
+}
 }
 
 QString Library::aboutFile(const QString &key)const{return home+"/art/"+pathKey(key)+"/about.json";}
@@ -149,17 +158,9 @@ void Library::needAbout(const QString &key,bool force){
     if(!force&&!have.isEmpty()&&age<(have.contains("text")||have.contains("kinds")?fresh:again))return;
     const auto id=About::choose(knownIds(key),!apiToken.isEmpty());
     if(id.isEmpty())return;
-    const auto provider=id.section(':',0,0),ref=id.section(':',1);
-    const bool series=key.startsWith("series/")||key.endsWith("/s");
-    QUrl url;QByteArray body;
-    if(provider=="bangumi")url=QUrl("https://api.bgm.tv/v0/subjects/"+ref);
-    else if(provider=="tmdb")url=QUrl("https://api.themoviedb.org/3/"+QString(series?"tv/":"movie/")+ref+"?language=zh-CN&append_to_response=credits");
-    else if(provider=="imdb")url=QUrl("https://v3-cinemeta.strem.io/meta/"+QString(series?"series/":"movie/")+ref+".json");
-    else{
-        url=QUrl("https://graphql.anilist.co");
-        body=QJsonDocument(QJsonObject{{"query","query($id:Int){Media(id:$id){description(asHtml:false) genres duration episodes seasonYear studios(isMain:true){nodes{name}}}}"},
-                                       {"variables",QJsonObject{{"id",ref.toInt()}}}}).toJson(QJsonDocument::Compact);
-    }
+    const auto provider=id.section(':',0,0);
+    QByteArray body;
+    const auto url=About::address(id,key.startsWith("series/")||key.endsWith("/s"),&body);
     askingAbout.insert(key);
     fetch(url,4*1024*1024,[=,this](QByteArray data,QString error){
         askingAbout.remove(key);
