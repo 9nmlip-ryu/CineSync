@@ -169,6 +169,22 @@ Rectangle {
         if(to)travel.go(art,from,to)
         return true
     }
+    // One result of the search, over the wall it was found on.
+    readonly property bool results_:online&&resourceSearch.opened
+    function openResult(w,tile){
+        const from=tile?peek.tile===tile?Qt.rect(peek.box.x+(peek.toRight?0:peek.box.width-peek.pw),peek.box.y,peek.pw,peek.box.height):tile.mapToItem(page,0,0,tile.width,tile.posterH):null
+        const art=resourceSearch.art(w)
+        peek.off();resourceSearch.selected=w.id
+        if(from&&resultPage.item)travel.go(art,from,resultPage.item.poster)
+    }
+    function leaveResult(){
+        if(!results_)return false
+        const w=resourceSearch.openWork,item=resultPage.item,from=item?item.poster.mapToItem(page,0,0,item.poster.width,item.poster.height):null
+        resourceSearch.selected=""
+        const to=from?resourceSearch.tileOf(w.id):null
+        if(to)travel.go(resourceSearch.art(w),from,to)
+        return true
+    }
     function manageWork(w){
         const key=w.id,id=w.files[0].ident
         Qt.callLater(()=>{
@@ -229,7 +245,7 @@ Rectangle {
     function seek(title,season,episode,group){
         if(!searchEnabled)return
         chosen="";switchPage(0)
-        resourceSearch.look(title,season||0,episode||0)
+        resourceSearch.look(title,season||0,episode||0,group||"")
     }
     function seekWork(){
         const n=picked?.episode
@@ -248,7 +264,7 @@ Rectangle {
     signal wantsList()               // the search field stands in the side bar
     function focusSearch(){
         if(online)resourceSearch.focusTerm()
-        else if(downloading)downloadsLoader.item?.item?.focusSearch()
+        else if(downloading)downloadsLoader.item?.forceActiveFocus()
         else {
             if(calendar)switchPage(1)
             if(shelf?.listed)shelf.focusList();else{query.forceActiveFocus();query.selectAll()}
@@ -257,9 +273,9 @@ Rectangle {
     // Back (mouse back button, Alt+Left, the header arrow): the open work first, then earlier pages.
     property var pageTrail:[]
     property bool backing:false
-    readonly property bool canGoBack:!!work||pageTrail.length>0
+    readonly property bool canGoBack:!!work||results_||pageTrail.length>0
     function goBack(){
-        if(leaveWork())return true
+        if(leaveWork()||leaveResult())return true
         if(!pageTrail.length)return false
         const trail=pageTrail.slice(),target=trail.pop()
         pageTrail=trail;backing=true;switchPage(target);backing=false
@@ -274,7 +290,7 @@ Rectangle {
         calendar=index===3 && !!diary
         if(online)resourceSearch.focusTerm()
     }
-    Shortcut {sequence:"Escape";enabled:page.visible&&!!page.work&&!page.Window.window?.sideOver&&!(page.Controls.Overlay.overlay?.children||[]).some(c=>c.visible&&c.modal);onActivated:page.leaveWork()}
+    Shortcut {sequence:"Escape";enabled:page.visible&&(!!page.work||page.results_)&&!page.Window.window?.sideOver&&!(page.Controls.Overlay.overlay?.children||[]).some(c=>c.visible&&c.modal);onActivated:page.leaveWork()||page.leaveResult()}
     property bool canOrganize:false
     property var artwork:({})
     property var results:[]
@@ -308,6 +324,7 @@ Rectangle {
     onDownloadEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     // What the larger poster says about a work, and its one key.
     function cardOf(w){
+        if(w?.found)return resourceSearch.cardOf(w)
         if(w?.plain)return newCard(w)
         if(!w?.files)return null
         const said=shelf.about(w,true),n=shelf.fresh[w.id]
@@ -317,7 +334,7 @@ Rectangle {
     // A work that is not on this computer: a new show of the season, or a followed one.
     function newCard(w){
         const known=provider.covers?.about(w.title)||({}),card={title:w.title,tags:w.tags||[known.year,known.kind].filter(t=>!!t).map(String),text:known.text||""}
-        if(!w.show)return Object.assign(card,searchEnabled?{symbol:"search",act:"搜索",run:()=>seek(w.title,1,0,"")}:{})
+        if(!w.show)return Object.assign(card,searchEnabled?{symbol:"chatFind",act:"搜索",run:()=>seek(w.title,1,0,"")}:{})
         const kept=(diary.followed()||[]).find(f=>f.wanted===w.show.id)
         return Object.assign(card,w.followed&&!kept?{}:kept?{symbol:"check",act:"不再追",run:()=>diary.unwant(w.show.id)}:{symbol:"plus",act:"追番",run:()=>diary.want(w.show)})
     }
@@ -384,14 +401,23 @@ Rectangle {
         }
         Wall {id:wall;page:page;visible:page.local;Layout.fillWidth:true;Layout.fillHeight:true}
         // The open work lies over all of it.
-        opacity:1;enabled:!page.work
+        opacity:1;enabled:!page.work&&!page.results_
     }
     states:State {
-        name:"work";when:!!page.work
+        name:"work";when:!!page.work||page.results_
         PropertyChanges {pagesArea.visible:false}
     }
     property alias peek:peek
-    Peek {id:peek;page:page;view:page.calendar?calendarLoader.item?.sheetView??null:wall.view;enabled_:!page.work&&page.visible;card:w=>page.cardOf(w)}
+    Peek {id:peek;page:page;view:page.calendar?calendarLoader.item?.sheetView??null:page.online?resourceSearch.wallView:wall.view;enabled_:!page.work&&!page.results_&&page.visible;card:w=>page.cardOf(w)}
+    Loader {
+        id:resultPage;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
+        active:page.results_;visible:active&&!page.work
+        readonly property var host:page
+        readonly property var desk:resourceSearch
+        sourceComponent:Result {page:resultPage.host;search:resultPage.desk;onLeave:resultPage.host.leaveResult()}
+        onLoaded:if(!B.Theme.still)appear.restart()
+        NumberAnimation {id:appear;target:resultPage;property:"opacity";from:0;to:1;duration:260;easing.type:Easing.OutCubic}
+    }
     Loader {
         id:details;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
         active:!!page.work;visible:active

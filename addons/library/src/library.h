@@ -46,6 +46,7 @@ class Tracker;
 class Captions;
 class Diary;
 class Covers;
+class Downloads;
 namespace platform {inline constexpr auto worker="/CineSyncTransfer.exe";}
 QVariantMap oneMovie(const QString &path);
 class Library final : public QObject {
@@ -56,11 +57,14 @@ class Library final : public QObject {
     friend class Diary;
     friend class Season;
     friend class Covers;
+    friend class Downloads;
     Diary *journal;
     Covers *posterDesk;
+    Downloads *downloadDesk;
     Q_OBJECT
     Q_PROPERTY(QObject *tracking READ tracking CONSTANT)
     Q_PROPERTY(QObject *covers READ covers CONSTANT)
+    Q_PROPERTY(QObject *downloads READ downloads CONSTANT)
     Q_PROPERTY(QObject *captions READ captionService CONSTANT)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
     Q_PROPERTY(QObject *diary READ diary CONSTANT)
@@ -95,6 +99,7 @@ public:
     QObject *tracking()const;
     QObject *diary()const;
     QObject *covers()const;
+    QObject *downloads()const;
     QVariantMap railActivity() const;
     Q_INVOKABLE void popupMenu();
     Q_INVOKABLE void activate(bool offline=false);
@@ -136,6 +141,16 @@ public:
     bool enabled() const { return installed("download"); }
     QVariantList searchSites()const;
     Q_INVOKABLE void editSearchSites();
+    // Sources of the search. What is wrong comes back in words, or nothing.
+    Q_INVOKABLE void useSite(const QString &name,bool on);
+    Q_INVOKABLE QString storeSite(const QString &old,const QVariantMap &site);
+    Q_INVOKABLE void dropSite(const QString &name);
+    Q_INVOKABLE void browseSite(const QString &name,const QString &query);
+    // {asked: [names], failed: {name: reason}} of the last search.
+    Q_INVOKABLE QVariantMap searchState()const;
+    // Short lists of words the pages keep: "recent" searches and own "tags".
+    Q_INVOKABLE QStringList words(const QString &list)const;
+    Q_INVOKABLE void keepWords(const QString &list,const QStringList &words);
     QVariantMap artwork()const{return pictures;}
     Q_INVOKABLE QVariantMap aboutOf(const QString &key)const;
     Q_INVOKABLE void needAbout(const QString &key,bool force=false);
@@ -164,7 +179,7 @@ public:
     bool smoke(const QString &path);
     bool smokeTransfer();
     void scan();
-    Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge").toBool();}
+    Q_INVOKABLE bool setting(QString key)const{return prefs.value(key,key=="webBridge"||key=="search/translate").toBool();}
     void listenBookmarks(quint16 port=52522);
     quint16 bookmarkPort=0;
     Q_INVOKABLE bool autoMatch() const {return prefs.value("autoMatch",false).toBool();}
@@ -333,6 +348,10 @@ private:
     QMap<int,bool> removals;
     QMap<int,QFutureWatcher<QString>*> cleaning;
     void removeJob(int id,bool clean);
+    // The same without a question and without a word about it.
+    void dismiss(int id,bool clean);
+    QSet<int> quiet;
+    QHash<QString,QString> siteOf;   // where a release was found, by its identity
     void finishRemoval(int id);
     void retired(int id,QString error);
     QString cleanupBlock(int id) const;

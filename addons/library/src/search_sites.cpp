@@ -160,3 +160,65 @@ void Library::editSearchSites(){
     prefs.setValue("search/custom",custom);prefs.setValue("search/disabled",disabled);prefs.sync();
     cancelSearch();sources.clear();emit searchSitesChanged();emit resultsReady({},lastSearch.isEmpty()?"":"搜索来源已更新，请重新搜索",false);
 }
+
+void Library::useSite(const QString &name,bool on){
+    for(const auto &v:searchSites()){
+        const auto site=v.toMap();
+        if(site["name"]!=name||site["enabled"].toBool()==on)continue;
+        if(site["builtin"].toBool()){
+            auto off=prefs.value("search/disabled").toStringList();
+            if(on)off.removeAll(name);else off<<name;
+            prefs.setValue("search/disabled",off);
+        }else{
+            auto own=prefs.value("search/custom").toList();
+            for(auto &entry:own){auto row=entry.toMap();if(row["name"]==name){row["enabled"]=on;entry=row;}}
+            prefs.setValue("search/custom",own);
+        }
+        emit searchSitesChanged();return;
+    }
+}
+QString Library::storeSite(const QString &old,const QVariantMap &site){
+    const auto name=site["name"].toString().simplified().left(28),url=site["url"].toString().trimmed();
+    const bool rss=site["kind"]=="rss";
+    if(name.isEmpty())return "请填写名称";
+    if(!validSearchUrl(url)||(rss&&url.contains('#')))return "地址要以 https:// 开头，并用 {q} 表示搜索词";
+    const auto all=searchSites();
+    for(const auto &v:all){
+        const auto other=v.toMap();
+        if(other["name"]!=old&&(other["name"].toString().compare(name,Qt::CaseInsensitive)==0||other["url"]==url))return "已经有这个来源";
+    }
+    auto own=prefs.value("search/custom").toList();
+    QVariantMap row{{"name",name},{"url",url},{"kind",rss?"rss":"web"},{"enabled",true}};
+    bool known=false;
+    for(auto &entry:own)if(!old.isEmpty()&&entry.toMap()["name"]==old){row["enabled"]=entry.toMap().value("enabled",true);entry=row;known=true;}
+    if(!known){
+        if(!old.isEmpty())return "自带的来源不能编辑";
+        if(all.size()>=29)return "来源已经够多了，请先移除一个";
+        own<<row;
+    }
+    prefs.setValue("search/custom",own);emit searchSitesChanged();return {};
+}
+void Library::dropSite(const QString &name){
+    auto own=prefs.value("search/custom").toList();
+    if(own.removeIf([&](const QVariant &v){return v.toMap()["name"]==name;})){prefs.setValue("search/custom",own);emit searchSitesChanged();}
+}
+void Library::browseSite(const QString &name,const QString &query){
+    for(const auto &v:searchSites()){
+        const auto site=v.toMap();
+        if(site["name"]!=name||site["kind"]!="web")continue;
+        auto link=site["url"].toString();
+        if(link.contains("{q}")&&query.trimmed().isEmpty())link="https://"+QUrl(link.section("{q}",0,0),QUrl::TolerantMode).host();
+        const auto url=QUrl::fromEncoded(link.replace("{q}",QUrl::toPercentEncoding(query.trimmed(),{},".")).toUtf8(),QUrl::StrictMode);
+        if(url.scheme()!="https"||!QDesktopServices::openUrl(url))emit toast("无法打开这个网站",false);
+        return;
+    }
+}
+QStringList Library::words(const QString &list)const{
+    return list=="recent"||list=="tags"?prefs.value("search/"+list).toStringList():QStringList{};
+}
+void Library::keepWords(const QString &list,const QStringList &words){
+    if(list!="recent"&&list!="tags")return;
+    QStringList kept;
+    for(const auto &word:words){const auto w=word.simplified().left(80);if(!w.isEmpty()&&!kept.contains(w,Qt::CaseInsensitive))kept<<w;}
+    prefs.setValue("search/"+list,kept.mid(0,list=="recent"?6:30));
+}

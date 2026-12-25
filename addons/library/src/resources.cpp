@@ -373,6 +373,7 @@ void Library::mergeResults(const QVariantList &items){
         }
         if(!key.isEmpty())sourceRows.insert(key,sources.size());
         row["index"]=int(sources.size());
+        row["identity"]=hash;
         sources.append(row);
     }
 }
@@ -401,6 +402,16 @@ void Library::publishSearch(){
     }
     emit resultsReady(sources,notices.join("   ·   ")+(awaiting?"    搜索中…":""),awaiting>0);
 }
+QVariantMap Library::searchState()const{
+    QStringList asked;QVariantMap faults;
+    if(searchBatch){
+        for(const auto &site:std::as_const(searchBatch->sites))asked<<site.toMap()["name"].toString();
+        // A source that answered to one spelling did answer.
+        for(auto it=searchBatch->errors.cbegin();it!=searchBatch->errors.cend();++it)
+            if(!searchBatch->inFlight.value(it.key())&&searchBatch->seen.value(it.key()).isEmpty())faults[it.key()]=it.value();
+    }
+    return {{"asked",asked},{"failed",faults}};
+}
 void Library::request(const QString &op,const QString &value,int index){
     if(draining)return;
     if(op=="manage"||op=="work"||op=="version"){
@@ -425,6 +436,8 @@ void Library::request(const QString &op,const QString &value,int index){
     if(fetchingTorrents.contains(id)){emit toast("正在获取种子文件",false);return;}
     const int ticket=torrentTicket;
     fetchingTorrents.insert(id);emit railActivityChanged();
+    if(siteOf.size()>200)siteOf.clear();
+    siteOf[id]=row["provider"].toString();
     if(ticket!=torrentTicket)return;
     if(urls.isEmpty()&&source.startsWith("magnet:?")){
         QTimer::singleShot(0,this,[this,id,source,title,ticket]{
@@ -469,6 +482,7 @@ void Library::tryTorrent(QStringList urls,QString source,QString title){
             if(!valid||!tmp.isValid()||!file.open(QFile::WriteOnly|QFile::NewOnly)||file.write(body)!=body.size()){
                 QMessageBox::warning(nullptr,"下载管理","无法获取有效种子 "+error);return;
             }
+            if(expected.isEmpty())siteOf[actual]=siteOf.take(source);
             file.close();addJob(false,file.fileName(),title,{},source,ticket);
         });
         race->requests.append(reply);
