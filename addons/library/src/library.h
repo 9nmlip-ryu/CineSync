@@ -100,7 +100,7 @@ public:
     ~Library() override;
     QObject *tracking()const;
     QObject *diary()const;
-    void chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString text,bool complete)> done);
+    void chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString text,bool complete,QString article)> done);
     QObject *covers()const;
     QObject *downloads()const;
     QVariantMap railActivity() const;

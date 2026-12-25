@@ -97,7 +97,10 @@ Item {
                                 B.Btn {visible:!detail.said.waiting&&!detail.web&&detail.page.selectedId>0;text:"手动匹配";kind:"normal";height:30;pixels:13;onClicked:detail.page.manageFile(detail.page.selectedId)}
                             }
                         }
-                        B.Txt {id:by;visible:!!detail.said.by;width:parent.width;text:detail.said.by||"";font.pixelSize:13;color:detail.soft}
+                        B.Txt {
+                            id:by;objectName:"detailCredit";visible:!!by.text;width:parent.width;text:detail.shelf.creditOf(detail.said);font.pixelSize:13;color:detail.soft
+                            MouseArea {anchors.fill:parent;enabled:!!detail.said.article;cursorShape:Qt.PointingHandCursor;onClicked:Qt.openUrlExternally(detail.shelf.articleOf(detail.said))}
+                        }
                     }
                 }
             }

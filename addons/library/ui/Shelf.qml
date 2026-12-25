@@ -117,6 +117,9 @@ QtObject {
         if(ask)provider.needAbout(w.id)
         return provider.aboutOf(w.id)
     }
+    // Who made it, and where the words come from if their licence asks for it.
+    function creditOf(said){return [said?.by,said?.article?"简介摘自中文维基百科（CC BY-SA 4.0）":""].filter(t=>!!t).join(" · ")}
+    function articleOf(said){return said?.article?"https://zh.wikipedia.org/wiki/"+encodeURIComponent(said.article):""}
     function lengthOf(file,said){
         const m=Number(file?.duration)>0?Math.round(file.duration/60):Number(said?.minutes)||0
         return m<=0?"":m>=60&&m%60===0?m/60+" 小时":m>=100?Math.floor(m/60)+" 小时 "+m%60+" 分":m+" 分钟"

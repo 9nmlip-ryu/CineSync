@@ -99,9 +99,10 @@ QVariantMap Covers::about(QString title){
     lib->fetch(url,4*1024*1024,[this,key,series,id=w.id](QByteArray data,QString error){
         if(!error.isEmpty())return;
         const auto found=About::read(id.section(':',0,0),data);
-        lib->chineseWords({id},series,found["text"].toString(),[this,key,found](QString text,bool){
+        lib->chineseWords({id},series,found["text"].toString(),[this,key,found](QString text,bool,QString article){
             auto words=found;
             if(!text.isEmpty())words["text"]=text;
+            if(!article.isEmpty())words["article"]=article;
             words["asked"]=true;works[key].words=words;
             emit told(works[key].title);
         });

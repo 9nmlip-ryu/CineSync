@@ -30,15 +30,29 @@ static int chineseWordsTest(){
     auto fake=std::make_unique<WordsTransport>();auto network=fake.get();
     Library service(dir.path(),dir.filePath("no-worker"),nullptr,std::move(fake));
     // An English description is replaced by the story of the Chinese article, not by its first line.
-    QString text;bool complete=false,done=false;
-    service.chineseWords({"imdb:tt1234567"},false,"A sailor loses the way.",[&](QString t,bool all){text=t;complete=all;done=true;});
+    QString text,article;bool complete=false,done=false;
+    service.chineseWords({"imdb:tt1234567"},false,"A sailor loses the way.",[&](QString t,bool all,QString from){text=t;complete=all;article=from;done=true;});
     CHECK(QTest::qWaitFor([&]{return done;},3000));
     CHECK(complete&&text.startsWith("一位年轻的航海员")&&!text.contains("观众")&&!text.contains("导演"));
+    CHECK(article=="北極星");
     // A Chinese one stays, and nobody is asked.
     const auto before=network->asked.size();done=false;
     const QString own="这是一段本来就有的中文简介，不需要再去别处寻找。";
-    service.chineseWords({"imdb:tt1234567"},false,own,[&](QString t,bool){text=t;done=true;});
-    CHECK(QTest::qWaitFor([&]{return done;},1000)&&text==own&&network->asked.size()==before);
+    service.chineseWords({"imdb:tt1234567"},false,own,[&](QString t,bool,QString from){text=t;article=from;done=true;});
+    CHECK(QTest::qWaitFor([&]{return done;},1000)&&text==own&&article.isEmpty()&&network->asked.size()==before);
+    return 0;
+}
+// The licence of the Wikipedia wants its name beside the words, and only beside its own.
+static int creditTest(QQmlEngine *engine){
+    QQmlComponent part(engine,QUrl("qrc:/Shelf.qml"));
+    std::unique_ptr<QObject> shelf(part.create(engine->rootContext()));
+    if(!shelf)qWarning()<<part.errors();
+    CHECK(shelf);
+    const auto call=[&](const char *name,const QVariantMap &said){QVariant out;QMetaObject::invokeMethod(shelf.get(),name,Q_RETURN_ARG(QVariant,out),Q_ARG(QVariant,said));return out.toString();};
+    CHECK(call("creditOf",{})==""&&call("creditOf",{{"by","导演 甲"}})=="导演 甲"&&call("articleOf",{{"by","导演 甲"}}).isEmpty());
+    const auto both=call("creditOf",{{"by","导演 甲"},{"article","北極星"}});
+    CHECK(both.startsWith("导演 甲 · ")&&both.contains("维基百科")&&both.contains("CC BY-SA"));
+    CHECK(QUrl(call("articleOf",{{"article","北極星"}})).path()=="/wiki/北極星");
     return 0;
 }
 static int calendarStepsTest(Library &desk,QQuickWindow *win,QQmlEngine *engine){
@@ -125,6 +139,7 @@ SideList {
 }
 static int pagesTest(Library &desk,QQuickWindow *win,QQmlEngine *engine){
     if(const int n=chineseWordsTest())return n;
+    if(const int n=creditTest(engine))return n;
     if(const int n=calendarStepsTest(desk,win,engine))return n;
     if(const int n=sideListTest(win,engine))return n;
     qInfo()<<"Chinese words, calendar in two steps, twelve months and the poster beside the list passed";

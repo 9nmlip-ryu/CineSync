@@ -236,11 +236,12 @@ void Library::needAbout(const QString &key,bool force){
     fetch(url,4*1024*1024,[=,this](QByteArray data,QString error){
         if(!error.isEmpty()||quitting){askingAbout.remove(key);if(!quitting)emit aboutChanged(key);return;}
         const auto found=About::read(provider,data);
-        chineseWords(ids,series,found["text"].toString(),[=,this](QString text,bool complete){
+        chineseWords(ids,series,found["text"].toString(),[=,this](QString text,bool complete,QString article){
             askingAbout.remove(key);
             if(quitting)return;
             auto kept=found;
             if(!text.isEmpty())kept["text"]=text;
+            if(!article.isEmpty())kept["article"]=article;
             if(complete)kept["searched"]=true;
             kept["at"]=QDateTime::currentSecsSinceEpoch();
             abouts[key]=kept;
@@ -254,22 +255,26 @@ void Library::needAbout(const QString &key,bool force){
 }
 // Gives a Chinese description of the work with one of these numbers: the one that is there
 // already, else that of TMDB, else what the Chinese Wikipedia says. Nothing found: empty, and
-// `complete` tells whether everybody has answered.
-void Library::chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString,bool)> done){
-    if(About::chinese(have)){done(have,true);return;}
+// `complete` tells whether everybody has answered. Words of the Wikipedia come with the name
+// of their article, because its licence wants the source named beside them.
+void Library::chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString,bool,QString)> done){
+    if(About::chinese(have)){done(have,true,{});return;}
     const auto wiki=[=,this]{
         // Wikidata is asked with a number only, and not at all once it was switched off.
         QString id;
         for(const auto &provider:{"imdb:","tmdb:","anilist:","bangumi:"})for(const auto &v:ids)if(id.isEmpty()&&v.startsWith(provider))id=v;
         const auto url=About::entry(id,series);
-        if(url.isEmpty()||quitting||!prefs.value("search/translate",true).toBool()){done({},true);return;}
+        if(url.isEmpty()||quitting||!prefs.value("search/translate",true).toBool()){done({},true,{});return;}
         fetch(url,256*1024,[=,this](QByteArray data,QString error){
             const auto found=About::entries(data);
-            if(!error.isEmpty()||found.isEmpty()||quitting){done({},error.isEmpty());return;}
+            if(!error.isEmpty()||found.isEmpty()||quitting){done({},error.isEmpty(),{});return;}
             fetch(About::article(found),1024*1024,[=,this](QByteArray links,QString failure){
                 const auto title=About::title(links);
-                if(!failure.isEmpty()||title.isEmpty()||quitting){done({},failure.isEmpty());return;}
-                fetch(About::words(title),2*1024*1024,[done](QByteArray page,QString fault){done(fault.isEmpty()?About::plot(page):QString(),fault.isEmpty());});
+                if(!failure.isEmpty()||title.isEmpty()||quitting){done({},failure.isEmpty(),{});return;}
+                fetch(About::words(title),2*1024*1024,[done,title](QByteArray page,QString fault){
+                    const auto text=fault.isEmpty()?About::plot(page):QString();
+                    done(text,fault.isEmpty(),text.isEmpty()?QString():title);
+                });
             });
         });
     };
@@ -279,7 +284,7 @@ void Library::chineseWords(const QStringList &ids,bool series,const QString &hav
     QByteArray body;
     fetch(About::address(film,series,&body),4*1024*1024,[=](QByteArray data,QString error){
         const auto text=error.isEmpty()?About::read("tmdb",data)["text"].toString():QString();
-        if(About::chinese(text))done(text,true);else wiki();
+        if(About::chinese(text))done(text,true,{});else wiki();
     });
 }
 

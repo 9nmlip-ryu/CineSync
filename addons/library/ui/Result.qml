@@ -173,7 +173,10 @@ Item {
             id:right;x:scroll.pad+result.posterW+(result.tight?16:24);y:scroll.pad+scroll.titleH+scroll.gap;width:scroll.width-x-scroll.pad;spacing:10
             Tags {width:parent.width;rows:2;tags:result.local?result.shelf.tagsOf(result.local,result.said):[result.work?.year||result.said.year||"",(result.said.countries||[]).slice(0,2).join(" / "),result.said.episodes?"共 "+result.said.episodes+" 集":"",result.said.minutes?result.said.minutes+" 分钟":"",result.work?.edition||""].concat(result.said.kinds?.length?result.said.kinds:[result.search.kindOf(result.work||{})]).filter(t=>!!t)}
             B.Txt {objectName:"resultAbout";visible:!!text;width:Math.min(parent.width,640);text:result.said.text||"";wrapMode:Text.Wrap;maximumLineCount:result.low?2:4;elide:Text.ElideRight;font.pixelSize:15;lineHeight:26;lineHeightMode:Text.FixedHeight}
-            B.Txt {visible:!!text;width:parent.width;text:result.said.by||"";font.pixelSize:13;color:result.soft}
+            B.Txt {
+                objectName:"resultCredit";visible:!!text;width:parent.width;text:result.shelf.creditOf(result.said);font.pixelSize:13;color:result.soft
+                MouseArea {anchors.fill:parent;enabled:!!result.said.article;cursorShape:Qt.PointingHandCursor;onClicked:Qt.openUrlExternally(result.shelf.articleOf(result.said))}
+            }
             Item {
                 width:parent.width;height:34
                 B.Txt {id:head;height:34;text:"下载资源";font.pixelSize:15;font.bold:true}
