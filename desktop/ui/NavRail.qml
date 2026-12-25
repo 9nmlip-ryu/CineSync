@@ -30,6 +30,9 @@ Rectangle {
             actions.open()
         }
     }
+    // Whether the card of a connection is out of sight: the side bar folded or turned to
+    // another page, and not on the home page either.
+    function unseen(page){return !!(shell.cardsAway??shell.channelsFolded)&&!(shell.homeActive&&shell.homeShows(page===3?"voice":"sync"))}
     readonly property bool tight:height<510
     readonly property int gap:4
     readonly property int step:(tight?46:58)+gap
@@ -86,6 +89,8 @@ Rectangle {
         target:bar.shell
         function onModeChanged(){bar.untuck();Qt.callLater(bar.reveal)}
         function onCompactChanged(){bar.untuck()}
+        ignoreUnknownSignals:true
+        function onCardsAwayChanged(){delay.stop();card.close()}
         function onChannelsFoldedChanged(){delay.stop();card.close();bar.tuckCards()}
     }
     Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:Theme.line}
@@ -213,7 +218,7 @@ Rectangle {
                 objectName:chat?"voiceTab":"movieTab"
                 title:bar.shell.railName(page)
                 base:26
-                connected:live
+                connected:live;filled:bar.unseen(page)
                 bare:bar.tucking&&live
                 art:[
                     RailSign {
@@ -462,7 +467,7 @@ Rectangle {
         // Crossing a neighbouring live icon on the diagonal must not redirect
         // the exit button to the other connection.
         function offer(item){
-            if(!bar.shell.channelsFolded)return
+            if(!bar.unseen(item.page))return
             if(visible&&item===anchorItem){delay.stop();candidate=null;hide.stop();return}
             candidate=item
             delay.restart()
@@ -487,7 +492,7 @@ Rectangle {
         y:Math.max(0,Math.min(bar.height,bottomEdge)-height)
         x:bar.width+6;width:248;padding:14
         background:Card{raised:true}
-        Timer {id:delay;interval:380;onTriggered:if(bar.shell.channelsFolded&&card.candidate?.hovered&&!card.inside)card.show(card.candidate)}
+        Timer {id:delay;interval:380;onTriggered:if(card.candidate?.hovered&&!card.inside&&bar.unseen(card.candidate.page))card.show(card.candidate)}
         Timer {id:hide;interval:460;onTriggered:if(!card.inside&&!card.anchorItem?.hovered&&!delay.running)card.close()}
         contentItem:Column {
             spacing:6

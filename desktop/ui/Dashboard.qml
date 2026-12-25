@@ -108,7 +108,10 @@ Item {
     readonly property real total:Math.max(1,width-gap*(columns-1))
     readonly property real splitWidth:width-gap
     property var saved:desk.preferenceText("layout/homeWidths").split(",").map(Number)
-    property real topSize:saved[0]||.436
+    // As wide as each other, until somebody drags. The share that was the first one before
+    // was stored along with the widths of the lower row, nobody had chosen it.
+    readonly property real evenly:.5
+    property real topSize:saved[0]&&Math.abs(saved[0]-.436)>1e-6?saved[0]:evenly
     property real first:saved[1]||(columns===2?.55:.34)
     property real last:saved[2]||.32
     property real minVoice:Math.min(335,splitWidth*.427)
@@ -550,7 +553,7 @@ Item {
         return !!root.voiceKeys(v.inner).named&&!!root.roomKeys(line-choose-m.askLow,line,play,false,m.leaveLabel,time.playing?"暂停":"播放",mateR>.5).named
     }
     function restoreWidths(){
-        topSize=.436;first=columns===2?.55:.34;last=.32
+        topSize=evenly;first=columns===2?.55:.34;last=.32
         desk.navigation("homeWidths","")
     }
     function persist(){desk.navigation("homeWidths",[topSize,first,last].join(","))}

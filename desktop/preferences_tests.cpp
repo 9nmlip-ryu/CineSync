@@ -982,12 +982,13 @@ QtObject {
             CHECK(side.adjusted(-1,-1,1,1).contains(card));
             CHECK(page(4)&&settled());QTest::qWait(300);
         }
-        // ---- the chat field: one key for emoji and pictures, sending only with text
+        // ---- the chat field: a key each for emoji and pictures, sending only with text
         CHECK(page(3)&&settled());QTest::qWait(400);
         v.privateChat(-1);
-        CHECK(get("voiceMessage")&&get("addKey"));
-        CHECK(click("addKey"));
-        CHECK(QTest::qWaitFor([&]{auto o=win->findChild<QObject*>("addMenu");return o&&o->property("visible").toBool();},1000)||get("addEmoji"));
+        CHECK(get("voiceMessage")&&get("addEmoji")&&get("addPicture")&&!get("addKey"));
+        CHECK(get("addPicture")->mapToScene(QPointF()).x()<get("addEmoji")->mapToScene(QPointF()).x());
+        CHECK(click("addEmoji"));
+        CHECK(QTest::qWaitFor([&]{auto o=win->findChild<QObject*>("emojiPicker");return o&&o->property("visible").toBool();},1500));
         QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(300);
         // ---- a private conversation opens where it is asked for
         auto talk=[&](const char *key,int peer){return QMetaObject::invokeMethod(win,"openTalk",Q_ARG(QVariant,QVariant(key)),Q_ARG(QVariant,QVariant(peer)));};
@@ -1585,8 +1586,9 @@ Item {
         CHECK(!win->property("channelsShown").toBool()&&!get("railHandle"));
         CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
         QTest::qWait(460);
-        CHECK(get("channelCards")&&get("homeVoiceCard")&&get("homeRoomCard"));
+        CHECK(get("channelCards")&&get("homeVoiceCard")&&get("homeRoomCard")&&!tab->property("filled").toBool());
         CHECK(QMetaObject::invokeMethod(win,"toggleChannels"));QTest::qWait(300);
+        CHECK(tab->property("connected").toBool()&&tab->property("filled").toBool());
         // The line lives in the ring of the rail, whether the card is in sight or not.
         CHECK(get("railVoice")->property("live").toBool());
         QTest::mouseMove(win,center);QTest::qWait(520);
@@ -2290,6 +2292,11 @@ Window {
     CHECK(seats&&seats->isEnabled()&&timer&&timer->isEnabled()&&panel&&preview&&!panel->isVisible());
     auto connectionTab=find("connectTab");
     CHECK(connectionTab&&connectionTab->isEnabled());
+    // Hovering it opens the same as a popup, without unfolding the panel.
+    QTest::mouseMove(win,center(connectionTab));
+    CHECK(QTest::qWaitFor([&]{return preview->property("visible").toBool()&&find("roomConnection");},2000)&&!panel->isVisible());
+    QTest::mouseMove(win,QPoint(220,36));
+    CHECK(QTest::qWaitFor([&]{return !preview->property("visible").toBool();},1800));
     click(connectionTab);
     CHECK(QTest::qWaitFor([&]{return find("roomConnection")&&panel->opacity()==1;},1300));
     click(connectionTab);

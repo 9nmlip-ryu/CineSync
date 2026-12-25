@@ -901,12 +901,18 @@ Item {
                 id:preview;objectName:"roomPreview"
                 property string key:""
                 property var anchorEntry:null
-                readonly property bool allowed:roomPage.visible&&roomPage.enabled&&!roomPage.shell?.compact&&roomPage.info.online&&!stage.open&&
+                readonly property bool allowed:roomPage.visible&&roomPage.enabled&&!roomPage.shell?.compact&&!stage.open&&
                     !roomPage.shell?.settingsShown&&!roomPage.embedState.fullscreen
                 onAllowedChanged:if(!allowed)dismiss()
-                function duplicate(entry){return entry?.modelData?.key==="connect"||entry?.modelData?.key==="chat"&&!roomPage.embedded&&stage.mainWidth>0}
+                // Without a room there is only the way into one.
+                function useful(k){return roomPage.info.online||k==="connect"}
+                readonly property bool orphan:visible&&!useful(key)
+                onOrphanChanged:if(orphan)dismiss()
+                function duplicate(entry){const k=entry?.modelData?.key;return !useful(k)||k==="connect"&&(roomPage.current===k||strip.mainKey===k||!roomPage.inRoom&&!roomPage.embedded)||k==="chat"&&!roomPage.embedded&&stage.mainWidth>0}
                 function dismiss(){offer.stop();linger.stop();anchorEntry=null;close()}
                 function hover(entry){
+                    // A half written address is not lost to a pointer that passes by.
+                    if(visible&&key==="connect"&&previewInput.item?.typing)return
                     if(!allowed||duplicate(entry)){dismiss();return}
                     anchorEntry=entry
                     linger.stop()
@@ -924,7 +930,7 @@ Item {
                 }
                 Timer {id:offer;interval:380;onTriggered:preview.present()}
                 Timer {id:linger;interval:320;onTriggered:{
-                    if(overPreview.hovered||preview.anchorEntry?.hovered||preview.key==="chat"&&previewInput.item?.typing)restart()
+                    if(overPreview.hovered||preview.anchorEntry?.hovered||previewInput.item?.typing)restart()
                     else preview.dismiss()
                 }}
                 popupType:roomPage.embedState.active?Popup.Window:Popup.Item
@@ -941,12 +947,12 @@ Item {
                 background:B.Card{raised:true}
                 contentItem:Item {
                     HoverHandler {id:overPreview}
-                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
+                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({connect:roomPage.inRoom?"连接":"加入或创建影厅",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
                     Loader {
                         id:previewInput
                         x:0;y:48;width:parent.width;height:parent.height-48
                         active:preview.visible
-                        sourceComponent:preview.key==="chat"?chatPanel:preview.key==="timer"?timerPanel:hallPanel
+                        sourceComponent:preview.key==="connect"?roomPage.inRoom?connectionPanel:joinPanel:preview.key==="chat"?chatPanel:preview.key==="timer"?timerPanel:hallPanel
                     }
                 }
             }
@@ -1075,6 +1081,21 @@ Item {
                 B.Btn {visible:!roomPage.info.mumble;Layout.fillWidth:true;kind:"outline";symbol:"copy";text:"复制邀请链接";onClicked:screening.copyInvite()}
                 B.Btn {Layout.fillWidth:true;kind:"normal";symbol:"route";text:"管理连接与切换影厅";onClicked:roomPage.shell.connection()}
                 B.Btn {Layout.fillWidth:true;kind:"danger";symbol:"leave";text:roomPage.info.host&&roomPage.info.members.length>1?"结束影厅":"退出影厅";onClicked:desk.roomMenu("leave")}
+            }
+        }
+    }
+    Component {
+        id:joinPanel
+        Flickable {
+            id:joinView
+            // Somebody writes an address, or the connection is being made.
+            readonly property bool typing:joinForm.busy||joinForm.leadJoin||within(Window.activeFocusItem)
+            function within(o){for(;o;o=o.parent)if(o===joinForm)return true;return false}
+            contentHeight:joinForm.implicitHeight+24;clip:true;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:B.Scroll {}
+            B.RoomStart {
+                id:joinForm;objectName:"previewStart";shell:roomPage.shell;inlineView:true
+                x:14;y:2;width:joinView.width-28;goalWidth:width;viewportHeight:joinView.height-24
             }
         }
     }
