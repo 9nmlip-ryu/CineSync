@@ -4,13 +4,11 @@ import CineSync.Frames
 // The interface is a picture with a transparent ground; only the ground differs.
 Window {
     id:win
-    property int kind:1                     // 0 plain, 1 real, 2 Windows' acrylic, 3 plain blur, 4 today's glass
+    property int kind:1                     // 0 plain, 1 real, 2 Windows' acrylic, 3 real with our own blur, 4 today's glass
     property int show:30
     property int softness:0
     property bool whole:true
     property bool restWhenBig:true
-    property int trial:0
-    onTrialChanged:apply()
     property int behind:0                   // 0 nothing, 1 black, 2 red, 3 white, 4 moving
     property bool film:false
     readonly property bool big:visibility===Window.Maximized
@@ -21,8 +19,11 @@ Window {
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.WindowMinMaxButtonsHint|Qt.WindowSystemMenuHint
     x:Math.max(0,(Screen.desktopAvailableWidth-width-panel.width-20)/2);y:Math.max(0,(Screen.desktopAvailableHeight-height)/2)
     function tint(clear){return Qt.rgba(base.r,base.g,base.b,clear?1-show/100:1)}
-    function apply(){probe.apply(win,now>3?0:now,[0,16,40][softness],whole,420,37,trial);probe.round(win,!big)}
-    onNowChanged:apply()
+    function apply(){probe.apply(win,now>3?0:now,(now===3?[24,40,64]:[0,16,40])[softness],whole,420,37);probe.round(win,!big)}
+    // While the window hid it, the one behind may have skipped a picture.
+    Timer {id:wake;interval:120;onTriggered:ground.requestUpdate()}
+    onNowChanged:{apply();wake.restart()}
+    onBehindChanged:wake.restart()
     onSoftnessChanged:apply()
     onWholeChanged:apply()
     onBigChanged:apply()
@@ -34,7 +35,7 @@ Window {
     }
     Item {
         anchors.fill:parent;visible:win.now!==4&&win.now!==2
-        readonly property bool part:win.now===1&&!win.whole
+        readonly property bool part:(win.now===1||win.now===3)&&!win.whole
         id:cover
         Rectangle {width:parent.width;height:37;color:win.tint(win.seen)}
         Rectangle {y:37;width:420;height:parent.height-37;color:win.tint(win.seen)}
@@ -102,9 +103,8 @@ Window {
     Timer {
         property int step:0
         property var plan:{
-            const list=[{kind:5,behind:2,whole:true,soft:0,away:false},{kind:5,behind:0,whole:true,soft:0,away:false}]
-            list.push({kind:5,behind:5,whole:true,soft:0,away:false},{kind:3,behind:5,whole:true,soft:0,away:false},{kind:3,behind:5,whole:true,soft:0,away:true})
-            for(const t of [0,2,3,6])for(const s of [0,1,2])list.push({kind:1,behind:5,whole:true,soft:s,away:false,trial:t})
+            const list=[]
+            for(const k of [1,3])for(const t of [0,1,2])list.push({kind:k,behind:5,whole:true,soft:t,away:false})
             for(const k of [0,1,2,3,4])for(const b of [1,2,3])list.push({kind:k,behind:b,whole:true,soft:0,away:false})
             list.push({kind:1,behind:2,whole:false,soft:0,away:false},{kind:1,behind:2,whole:true,soft:2,away:false},{kind:1,behind:4,whole:true,soft:0,away:false},{kind:1,behind:4,whole:true,soft:2,away:false},{kind:2,behind:4,whole:true,soft:0,away:false},{kind:3,behind:4,whole:true,soft:0,away:false})
             for(const k of [1,2,3])list.push({kind:k,behind:2,whole:true,soft:0,away:true})
@@ -113,7 +113,7 @@ Window {
         running:checking;interval:1100;repeat:true
         onTriggered:{
             if(step>0&&step<=plan.length){
-                const p=plan[step-1],name=[p.kind,p.behind,p.whole?"whole":"side",p.soft,p.away?"away":"here",p.trial||0].join("-")
+                const p=plan[step-1],name=[p.kind,p.behind,p.whole?"whole":"side",p.soft,p.away?"away":"here"].join("-")
                 probe.say(name+"  "+probe.picture(win,name,p.behind>3)+"  active "+win.active+"  "+JSON.stringify(probe.usage())+" "+probe.failure)
             }
             if(step>=plan.length){
@@ -122,7 +122,7 @@ Window {
                 return
             }
             const p=plan[step++]
-            win.kind=p.kind;win.behind=p.behind;win.whole=p.whole;win.softness=p.soft;win.trial=p.trial||0
+            win.kind=p.kind;win.behind=p.behind;win.whole=p.whole;win.softness=p.soft
             if(p.away)panel.requestActivate();else win.requestActivate()
             ground.low()
         }

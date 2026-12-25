@@ -12,13 +12,12 @@ enum BackdropKind {
     BackdropNone=0,
     BackdropReal=1,         // composition's host backdrop: the real picture behind, already blurred by Windows
     BackdropAcrylic=2,      // the ready-made material of Windows 11
-    BackdropBlur=3          // the undocumented plain blur
+    BackdropOwn=3           // what composition hands to a see-through window, sharp; every blur is ours
 };
 struct BackdropLook {
     int kind;
-    float blur;             // extra blur in pixels on top of the one of Windows, 0: none (kind 1)
-    int whole;              // 0: only the side bar and the title bar (kind 1)
-    int trial;              // for the check: 1 the older permission, 2 the brush of the own window, 4 the frame drawn in
+    float blur;             // extra blur in pixels on top of the one of Windows, 0: none (kinds 1 and 3)
+    int whole;              // 0: only the side bar and the title bar (kinds 1 and 3)
     int side,top;           // their size in pixels
 };
 struct BackdropLoad {double gpuAll,gpuDwm,gpuSelf,cpuDwm,cpuSelf;};     // per cent, negative: not known

@@ -74,13 +74,6 @@ ui::Desktop::DesktopWindowTarget target{nullptr};
 HWND seat=nullptr;
 
 void attribute(HWND window,DWORD which,DWORD value){DwmSetWindowAttribute(window,which,&value,sizeof(value));}
-void accent(HWND window,int state){
-    struct Policy{int state,flags;DWORD colour;int animation;} policy{state,0,0,0};
-    struct Data{int attribute;void *data;ULONG size;} data{19,&policy,sizeof(policy)};
-    using Set=BOOL(WINAPI*)(HWND,Data*);
-    static const auto set=reinterpret_cast<Set>(GetProcAddress(GetModuleHandleW(L"user32"),"SetWindowCompositionAttribute"));
-    if(set)set(window,&data);
-}
 ui::CompositionBrush brush(float blur,bool inner){
     const auto host=inner?compositor.CreateBackdropBrush():compositor.CreateHostBackdropBrush();
     if(blur<=0)return host;
@@ -165,16 +158,12 @@ long __stdcall backdropStart()try{
 }catch(...){return winrt::to_hresult();}
 
 long __stdcall backdropShow(HWND window,const BackdropLook *look)try{
-    const bool real=look->kind==BackdropReal;
+    const bool real=look->kind==BackdropReal||look->kind==BackdropOwn;
     if(target&&(!real||seat!=window)){target.Root(nullptr);target.Close();target=nullptr;}
     seat=window;
-    // First: it takes the permission for the host backdrop away again.
-    static int state=0;
-    const int wanted=look->kind==BackdropBlur?3:real&&look->trial&1?5:0;
-    if(state!=wanted)accent(window,state=wanted);
-    attribute(window,17,real);                                          // DWMWA_USE_HOSTBACKDROPBRUSH
+    attribute(window,17,look->kind==BackdropReal);                                          // DWMWA_USE_HOSTBACKDROPBRUSH
     attribute(window,20,1);                                             // DWMWA_USE_IMMERSIVE_DARK_MODE
-    const MARGINS frame=look->kind==BackdropAcrylic||look->trial&4?MARGINS{-1,-1,-1,-1}:MARGINS{};
+    const MARGINS frame=look->kind==BackdropAcrylic?MARGINS{-1,-1,-1,-1}:MARGINS{};
     DwmExtendFrameIntoClientArea(window,&frame);
     attribute(window,38,look->kind==BackdropAcrylic?3:1);               // DWMWA_SYSTEMBACKDROP_TYPE
     if(!real)return S_OK;
@@ -194,7 +183,7 @@ long __stdcall backdropShow(HWND window,const BackdropLook *look)try{
     }
     const auto root=compositor.CreateContainerVisual();
     root.RelativeSizeAdjustment({1,1});
-    const auto paint=brush(look->blur,look->trial&2);
+    const auto paint=brush(look->blur,look->kind==BackdropOwn);
     const auto add=[&](winrt::Windows::Foundation::Numerics::float2 relative,winrt::Windows::Foundation::Numerics::float2 size,winrt::Windows::Foundation::Numerics::float3 at){
         const auto s=compositor.CreateSpriteVisual();
         s.RelativeSizeAdjustment(relative);s.Size(size);s.Offset(at);s.Brush(paint);root.Children().InsertAtTop(s);

@@ -31,10 +31,10 @@ public:
     }
     ~Probe()override{if(auto stop=reinterpret_cast<decltype(&backdropStop)>(library.resolve("backdropStop")))stop();}
     QObject *groundSource(){return &ground;}
-    Q_INVOKABLE void apply(QQuickWindow *window,int kind,double blur,bool whole,double side,double top,int trial=0){
+    Q_INVOKABLE void apply(QQuickWindow *window,int kind,double blur,bool whole,double side,double top){
         if(!show||!window)return;
         const double ratio=window->effectiveDevicePixelRatio();
-        const BackdropLook look{kind,float(blur*ratio),whole,trial,qRound(side*ratio),qRound(top*ratio)};
+        const BackdropLook look{kind,float(blur*ratio),whole,qRound(side*ratio),qRound(top*ratio)};
         const long made=show(reinterpret_cast<HWND>(window->winId()),&look);
         failure=made<0?QString("这种背景在这台电脑上用不了（0x%1）").arg(quint32(made),8,16,QChar('0')):QString();
         emit failed();
@@ -42,7 +42,8 @@ public:
     Q_INVOKABLE void round(QQuickWindow *window,bool on){
         using Set=HRESULT(WINAPI*)(HWND,DWORD,LPCVOID,DWORD);
         static const auto set=reinterpret_cast<Set>(QLibrary::resolve("dwmapi","DwmSetWindowAttribute"));
-        const DWORD value=on?2:1;if(set)set(reinterpret_cast<HWND>(window->winId()),33,&value,sizeof(value));
+        const DWORD value=on?2:1,dark=1;if(set)set(reinterpret_cast<HWND>(window->winId()),20,&dark,sizeof(dark));
+        if(set)set(reinterpret_cast<HWND>(window->winId()),33,&value,sizeof(value));
     }
     Q_INVOKABLE void under(QQuickWindow *window,QQuickWindow *above){
         SetWindowPos(reinterpret_cast<HWND>(window->winId()),reinterpret_cast<HWND>(above->winId()),0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
@@ -69,7 +70,7 @@ public:
         if(keep)image.save(out.filePath(name+".png"));
         // The side bar between its two cards, the title bar, the main part between film and controls.
         const double k=window->effectiveDevicePixelRatio();QStringList said;
-        for(const QPoint p:{QPoint(40,560),QPoint(500,18),QPoint(700,730)}){const QColor c(image.pixel(p*k));said<<c.name();}
+        for(const QPoint p:{QPoint(40,560),QPoint(500,18),QPoint(700,730)}){const QColor c(image.rect().contains(p*k)?image.pixel(p*k):0);said<<c.name();}
         // How sharp the stripes behind still are, in the gap below the film.
         int low=255,high=0;const int y=int(730*k);
         for(int x=int(440*k);x<qMin(w,int(1000*k));++x){const int v=qGray(image.pixel(x,y));low=qMin(low,v);high=qMax(high,v);}
@@ -89,6 +90,7 @@ private:
 static Probe *witness=nullptr;
 int main(int argc,char **argv){
     qputenv("QT_QPA_DISABLE_REDIRECTION_SURFACE","1");
+    qputenv("QSG_RHI_DISABLE_DISK_CACHE","1");      // leaves nothing behind
     QQuickWindow::setDefaultAlphaBuffer(true);
     QQuickStyle::setStyle("Basic");
     QGuiApplication app(argc,argv);
