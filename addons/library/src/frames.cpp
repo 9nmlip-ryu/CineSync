@@ -1,6 +1,7 @@
 #include "frames.h"
 #include "art_selection.h"
 #include "library.h"
+#include "archive.h"
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -49,11 +50,17 @@ Frames::Frames(Library *owner):QObject(owner),take(episodeStill),lib(owner){
 }
 Frames::~Frames(){stop();}
 void Frames::stop(){ended=true;queue.clear();rest.stop();pool.clear();work.waitForFinished();}
+QString Frames::fileOf(const QVariantMap &row)const{
+    if(row.value("bytes").toLongLong()<=0)return {};
+    const auto sample=row.value("sample").toString();
+    return lib->home+"/frames/"+pathKey((sample.isEmpty()?row.value("path").toString():sample)+"|"+row.value("bytes").toString())+".jpg";
+}
 Frames::Film Frames::film(int ident)const{
     const auto it=lib->viewRows.constFind(ident);
-    if(it==lib->viewRows.cend()||it->view.value("offline").toBool()||it->view.value("bytes").toLongLong()<=1024)return {};
-    const auto path=it->view.value("path").toString(),sample=it->view.value("sample").toString();
-    return {path,lib->home+"/frames/"+pathKey((sample.isEmpty()?path:sample)+"|"+it->view.value("bytes").toString())+".jpg"};
+    // Of a film that is gone there may still be the picture.
+    if(it==lib->viewRows.cend())return {{},fileOf(lib->past->row(ident))};
+    if(it->view.value("offline").toBool()||it->view.value("bytes").toLongLong()<=1024)return {};
+    return {it->view.value("path").toString(),fileOf(it->view)};
 }
 QString Frames::look(int ident){
     const auto one=film(ident);

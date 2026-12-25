@@ -13,7 +13,8 @@ Item {
     readonly property var shelf:page.shelf
     readonly property var provider:page.provider
     readonly property var work:search.openWork
-    readonly property var local:search.localOf(work)
+    readonly property var kept:{const w=search.localOf(work);return w?.absent?w:null}
+    readonly property var local:kept?null:search.localOf(work)
     readonly property var said:local?shelf.about(local,true):search.saidOf(work)
     readonly property bool series:!!work?.series
     readonly property color soft:B.Theme.mix(B.Theme.card,B.Theme.ink,.74)
@@ -124,7 +125,7 @@ Item {
                     contentItem:Item {
                         Column {
                             x:12;width:parent.width-x-(result.local?30:10);anchors.verticalCenter:parent.verticalCenter
-                            B.Txt {width:parent.width;text:result.local?box.file?.quality||"本地资源":"还没有本地资源";font.weight:Font.DemiBold;font.pixelSize:result.local?14:13;color:result.local?B.Theme.ink:result.soft}
+                            B.Txt {width:parent.width;text:result.local?box.file?.quality||"本地资源":result.kept?"已归档，没有本地文件":"还没有本地资源";font.weight:Font.DemiBold;font.pixelSize:result.local?14:13;color:result.local?B.Theme.ink:result.soft}
                             B.Txt {visible:!!result.local;width:parent.width;font.pixelSize:12;color:result.soft
                                 text:[result.series?(result.local?.episodes||0)+" 集":"",Asks.big(box.bulk)].filter(t=>!!t).join(" · ")}
                         }

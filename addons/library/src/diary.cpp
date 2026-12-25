@@ -394,6 +394,27 @@ void Diary::deferRemoval(QString date,int id,QString episode,QString source){
 void Diary::undoWatch(int ticket){
     if(ticket>0&&removals.remove(removals.key(ticket)))bump();
 }
+QHash<QString,QVariantList> Diary::finishedWorks()const{
+    lib->prefs.beginGroup("diary/log");
+    auto months=lib->prefs.childKeys();
+    lib->prefs.endGroup();
+    months.sort();
+    QHash<QString,QMap<QString,QVariantMap>> found;
+    for(const auto &month:std::as_const(months))for(const auto &v:lib->prefs.value(logPrefix+month).toList()){
+        const auto e=v.toMap();
+        const auto key=e["group"].toString(),ep=e["ep"].toString();
+        if(!e["done"].toBool()||e["web"].toBool()||e["id"].toInt()<=0||key.isEmpty())continue;
+        const auto names=e["names"].toStringList();
+        const bool film=key.startsWith("film/");
+        found[key][ep]={{"ident",e["id"]},{"ep",ep},{"at",e["at"]},{"displayTitle",e["work"]},{"groupId",key},
+            {"work",names.value(0,e["work"].toString())},{"title",names.value(0,e["work"].toString())},{"seriesName",names.value(0,e["work"].toString())},
+            {"aliases",QVariant(names.mid(1)).toList()},{"autoId",e["providerId"]},{"customTitle",true},{"customEpisode",true},
+            {"category",e["anime"].toBool()?"动画":film?"电影":"电视剧"},{"year",film?key.section('/',-1):QString()}};
+    }
+    QHash<QString,QVariantList> out;
+    for(auto it=found.cbegin();it!=found.cend();++it)for(const auto &row:it.value())out[it.key()]<<row;
+    return out;
+}
 QVariantMap Diary::progress()const{
     if(progressReady)return progressCache;
     QVariantMap result;

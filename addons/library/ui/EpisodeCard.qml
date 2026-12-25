@@ -21,7 +21,7 @@ Item {
     readonly property real share:part||seen?0:Math.max((entry.files||[]).reduce((m,f)=>Math.max(m,card.page.progress[f.ident]||0),0),file?.position>0&&file?.duration>0?Math.min(1,file.position/file.duration):0)
     readonly property var caption:part?({count:0}):card.page.subtitleStatus(entry)
     objectName:"episode"+index;width:wide;height:tall+25
-    Accessible.role:Accessible.Button;Accessible.name:"播放"+word.text
+    Accessible.role:Accessible.Button;Accessible.name:(card.file?.absent?"搜索资源 ":"播放")+word.text
     function choose(){if(part)card.page.webSelection=part.url;else card.page.fileId=entry.files[0].ident;host.currentIndex=index}
     function run(){choose();card.page.play()}
     // A picture out of this very film, as soon as there is one. It is asked for only while
@@ -51,9 +51,9 @@ Item {
     }
     Rectangle {
         width:parent.width;height:card.tall;radius:9;color:B.Theme.btn
-        RoundPicture {anchors.fill:parent;radius:9;source:card.frame||card.host.art;zoom:card.frame?1:[1.5,2.1,1.8,2.4,1.7,2,2.25,1.6][card.index%8];keep:card.frame?.5:[.6,.3,.8,1,.45,.7,.1,.9][card.index%8];opacity:card.seen&&!card.now?.55:1}
+        RoundPicture {anchors.fill:parent;radius:9;source:card.frame||card.host.art;zoom:card.frame?1:[1.5,2.1,1.8,2.4,1.7,2,2.25,1.6][Math.max(0,card.index)%8];keep:card.frame?.5:[.6,.3,.8,1,.45,.7,.1,.9][Math.max(0,card.index)%8];opacity:card.seen&&!card.now?.55:1}
         Rectangle {anchors.fill:parent;radius:9;color:"#77000000";opacity:over.hovered?1:0;Behavior on opacity {NumberAnimation {duration:B.Theme.fast}}
-            B.Icon {anchors.centerIn:parent;name:"play";size:22;tint:"white"}}
+            B.Icon {anchors.centerIn:parent;name:card.file?.absent?"chatFind":"play";size:22;tint:"white"}}
         Rectangle {
             visible:card.seen;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:7;width:20;height:20;radius:10;color:"#b0000000"
             B.Icon {anchors.centerIn:parent;name:"check";size:13;tint:"#5fd69a"}

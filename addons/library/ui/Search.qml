@@ -45,7 +45,7 @@ Item {
     readonly property int matches:work?work.rows.length:0
     property var wish:null           // {title, season, episode, group}: come from a known work
     property var asks:({})           // the filter of every result that was open
-    // The same work in the library, when there is one.
+    // The same work in the library, when there is one, with or without its files.
     function localOf(w){
         if(!w)return null
         return library.works.find(x=>x.series===w.series&&!x.web&&x.names.some(n=>[w.title,w.original,w.lookup].some(t=>t&&Releases.key(n)===Releases.key(t)))
@@ -76,9 +76,15 @@ Item {
     onSelectedChanged:if(selected&&visible)artDelay.restart()
     onWorksChanged:Qt.callLater(meet)
     // Come from a known work: straight to its releases, without the wall between.
+    // The number in a catalogue settles it, where both have one of the same catalogue.
     function meet(){
         if(!wish||!works.length)return
-        const w=works.find(x=>wish.names.some(n=>Releases.key(n)===Releases.key(x.title)))||(!library.waiting&&works.length===1?works[0]:null)
+        const from=id=>id.split(":")[0],ids=wish.ids||[]
+        const other=x=>(x.ids||[]).length>0&&!x.ids.some(id=>ids.includes(id))&&x.ids.some(id=>ids.some(n=>from(n)===from(id)))
+        const alike=x=>wish.series===undefined||x.series===wish.series
+        const fits=works.filter(x=>!other(x)).sort((a,b)=>alike(b)-alike(a))
+        const named=fits.filter(x=>wish.names.some(n=>Releases.key(n)===Releases.key(x.title)))
+        const w=fits.find(x=>(x.ids||[]).some(id=>ids.includes(id)))||named.find(x=>!!wish.year&&String(x.year)===String(wish.year))||named[0]||(!library.waiting&&works.length===1?fits[0]:null)
         if(!w)return
         const st=stateOf(w)
         st.season=w.seasons.includes(wish.season)?wish.season:0
@@ -97,7 +103,8 @@ Item {
     }
     function look(title,season,episode,group){
         const known=library.shelf?.byId[group||""]
-        wish={names:known?known.names.concat([title]):[title],season:season||0,episode:episode||0}
+        const ids=known&&!known.web?known.files.reduce((l,f)=>l.concat(f.providerIds||[],f.autoId||[]),[]).filter(t=>/:/.test(t)):[]
+        wish={ids:ids,year:known&&!known.series?known.year:"",series:known?known.series:undefined,names:known?known.names.concat([title]):[title],season:season||0,episode:episode||0}
         term.text=title;submit(true)
     }
     function focusTerm(){if(!opened)term.forceActiveFocus()}
@@ -240,7 +247,7 @@ Item {
                         objectName:"found"+place
                         x:(place%tiles.columns)*(tiles.cell+14);y:Math.floor(place/tiles.columns)*tiles.rowH;width:tiles.cell
                         art:picture;waiting:!!picture.waiting;name:w.caption||w.title;say:name
-                        sub:[root.kindOf(w),w.edition,w.rows.length+" 个资源"].filter(t=>!!t).join(" · ");mark:local?"已有":""
+                        sub:[root.kindOf(w),w.edition,w.rows.length+" 个资源"].filter(t=>!!t).join(" · ");mark:!local?"":local.absent?"已归档":"已有"
                         peek:root.library.peek;subject:({found:w,local:local})
                         onPicked:root.library.openResult(w,this)
                     }

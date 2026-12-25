@@ -25,6 +25,8 @@ public:
     // Called from media.position with a decorated library row.
     void record(const QVariantMap &row,double position,double duration,bool done);
     void clearLog();
+    // Every work with something seen to its end, one row for each film or episode.
+    QHash<QString,QVariantList> finishedWorks()const;
     // Opening episode N marks N-1 as watched when 70% of it was seen (skipped credits).
     void invalidateIndex(){indexValid=false;}
     bool opened(const QVariantMap &row);

@@ -34,6 +34,8 @@ struct ScanResult {
     QStringList offline;
     QStringList nonVideoRoots;
     bool unchanged=false;
+    // Known to the last scan and not there any more. Only asked for by a first, complete scan.
+    QVariantList lost;
 };
 ScanResult indexMovies(const QString &database, const QStringList &roots,
                        const std::shared_ptr<std::atomic_bool> &stop);
@@ -47,6 +49,7 @@ class Captions;
 class Diary;
 class Covers;
 class Frames;
+class Archive;
 class Downloads;
 namespace platform {inline constexpr auto worker="/CineSyncTransfer.exe";}
 QVariantMap oneMovie(const QString &path);
@@ -59,18 +62,22 @@ class Library final : public QObject {
     friend class Season;
     friend class Covers;
     friend class Frames;
+    friend class Archive;
     friend class Downloads;
     Diary *journal;
     Covers *posterDesk;
     Frames *frameDesk;
+    Archive *past;
     Downloads *downloadDesk;
     Q_OBJECT
     Q_PROPERTY(QObject *tracking READ tracking CONSTANT)
     Q_PROPERTY(QObject *covers READ covers CONSTANT)
     Q_PROPERTY(QObject *frames READ frames CONSTANT)
+    Q_PROPERTY(QObject *archive READ archive CONSTANT)
     Q_PROPERTY(QObject *downloads READ downloads CONSTANT)
     Q_PROPERTY(QObject *captions READ captionService CONSTANT)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
+    Q_PROPERTY(QString undoKey READ undoKey NOTIFY undoChanged)
     Q_PROPERTY(QObject *diary READ diary CONSTANT)
     Q_PROPERTY(bool hasDirectories READ hasDirectories NOTIFY updated)
     bool hasDirectories()const{return !prefs.value("roots").toStringList().isEmpty();}
@@ -107,6 +114,7 @@ public:
     void chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString text,bool complete,QString article)> done);
     QObject *covers()const;
     QObject *frames()const;
+    QObject *archive()const;
     QObject *downloads()const;
     QVariantMap railActivity() const;
     Q_INVOKABLE void popupMenu();
@@ -178,6 +186,7 @@ public:
     bool posters() const { return prefs.value("grid",true).toBool(); }
     Q_INVOKABLE void request(const QString &op,const QString &value,int index);
     QString undoText()const{return undoStack.isEmpty()?QString{}:undoStack.last().text;}
+    QString undoKey()const{return undoStack.isEmpty()?QString{}:undoStack.last().key;}
     Q_INVOKABLE void undoRemoval();
     Q_INVOKABLE bool importDrop(const QList<QUrl> &urls);
     Q_INVOKABLE void webPart(int id,QString url,QString action);
@@ -242,9 +251,9 @@ private:
     int revision=0;
     QTimer titleRefresh;
     int undoId=0;
-    struct UndoEntry {int id;QString text;std::function<bool()> restore;};
+    struct UndoEntry {int id;QString text;std::function<bool()> restore;QString key;};
     QList<UndoEntry> undoStack;
-    void offerUndo(QString text,std::function<bool()> restore,int timeout=10000);
+    void offerUndo(QString text,std::function<bool()> restore,int timeout=10000,QString key="撤销");
     QMap<QString,QVariantMap> identityQueue;
     bool identityBusy=false;
     bool canResolveIdentity()const;
@@ -316,7 +325,7 @@ private:
     QSet<QString> changedFolders;
     QStringList indexedRoots,indexedDirs,offlineRoots;
     bool refreshAvailability();
-    QVariantList indexedRows;
+    QVariantList indexedRows,lostRows;
     QSet<QString> stable, filingAttempts;
     const QString home, helper;
     mutable QSettings prefs;

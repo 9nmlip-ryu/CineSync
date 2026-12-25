@@ -1,5 +1,6 @@
 #include "about.h"
 #include "library.h"
+#include "archive.h"
 #include "diary.h"
 #include "titles.h"
 #include <QCoreApplication>
@@ -209,7 +210,7 @@ QStringList Library::knownIds(const QString &key)const{
     }
     const auto stamp=pictures.value(key).toMap()["identityStamp"].toString();
     if(!stamp.isEmpty())ids<<prefs.value("recognition/v2/"+stamp).toMap()["ids"].toStringList();
-    ids<<journal->catalogueOf(key);
+    ids<<journal->catalogueOf(key)<<past->catalogue(key);
     ids.removeIf([](const QString &id){return !Titles::validId(id);});
     ids.removeDuplicates();
     return ids;
@@ -309,6 +310,7 @@ void Library::setWatchState(const QString &key,const QString &state){
     emit statesChanged();
 }
 void Library::markWork(const QString &key,bool seen){
+    if(past->mark(key,seen))return;
     bool changed=false;
     for(const auto &item:std::as_const(viewRows)){
         if(item.view.value("groupId").toString()!=key||item.view.contains("extraKind"))continue;
@@ -328,9 +330,10 @@ void Library::hideWork(const QString &key){
     }
     if(hidden.isEmpty())return;
     for(const auto &field:std::as_const(hidden))prefs.setValue(field,true);
-    offerUndo("已从影视库移除“"+title+"”，文件没有改动",[this,hidden]{
+    const auto back=past->drop(key);
+    offerUndo("已从影视库移除“"+title+"”，文件没有改动",[this,hidden,back]{
         for(const auto &field:hidden)prefs.remove(field);
-        render();return true;
+        render();back();return true;
     },6000);
     render();
 }

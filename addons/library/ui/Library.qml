@@ -51,7 +51,7 @@ Rectangle {
         Row {
             id:noticeRow;anchors.centerIn:parent;spacing:16
             B.Txt {anchors.verticalCenter:parent.verticalCenter;text:page.provider?.undoText||""}
-            B.Btn {kind:"primary";text:"撤销";height:30;onClicked:page.provider.undoRemoval()}
+            B.Btn {objectName:"libraryUndoKey";kind:"primary";text:page.provider?.undoKey||"撤销";height:30;onClicked:page.provider.undoRemoval()}
         }
     }
     LibraryCaptions {id:captionPopup;service:page.captions}
@@ -98,6 +98,9 @@ Rectangle {
     readonly property var works:shelf?shelf.works:[]
     readonly property var found:shelf?shelf.found:[]
     readonly property var items:shelf?shelf.items:[]
+    readonly property var kept:shelf?shelf.kept:[]
+    readonly property var archive:provider&&provider.archive?provider.archive:null
+    readonly property var archived:work&&archive?archive.works[chosen]||null:null
     readonly property var work:chosen&&shelf?shelf.byId[chosen]||null:null
     readonly property var picked:work?Series.pick(work,seasonId,fileId,managedEpisode):null
     readonly property var file:picked?picked.file:null
@@ -187,6 +190,7 @@ Rectangle {
         return true
     }
     function manageWork(w){
+        if(w.absent){keptMenu.present(w);return}
         const key=w.id,id=w.files[0].ident
         Qt.callLater(()=>{
             const match=page.items.find(row=>row.id===key)
@@ -240,7 +244,8 @@ Rectangle {
         if(chosen!==id||!work)choose(id)
         origin=1
     }
-    function play() {if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
+    KeptMenu {id:keptMenu;provider:page.provider;finds:page.searchEnabled;onOpen:id=>page.choose(id);onFind:id=>page.seekKept(page.shelf.byId[id])}
+    function play() {if(file?.absent)seekWork();else if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
     function playEpisode(group,id,season,episode){if(id<0)showDiaryItem(id,"S"+season+"E"+episode);else action("play",id)}
     // Resources for a work, or for one episode of it.
     function seek(title,season,episode,group){
@@ -248,6 +253,7 @@ Rectangle {
         chosen="";switchPage(0)
         resourceSearch.look(title,season||0,episode||0,group||"")
     }
+    function seekKept(w){if(w)seek(w.title,w.series?w.seasons.find(s=>s.id>0)?.id||0:0,0,w.id)}
     function seekWork(){
         const n=picked?.episode
         seek(work.title,work.series?picked.season.id:0,work.series&&n.num>0&&!n.kind?n.num:0,work.id)
@@ -332,6 +338,7 @@ Rectangle {
         if(w?.plain)return newCard(w)
         if(!w?.files)return null
         const said=shelf.about(w,true),n=shelf.fresh[w.id]
+        if(w.absent)return Object.assign({title:w.title,tags:["无本地文件"].concat(shelf.tagsOf(w,said)),text:said.text||"",waiting:!!said.waiting},searchEnabled?{symbol:"chatFind",act:"搜索",run:()=>seekKept(w)}:{})
         return {title:w.title,tags:shelf.tagsOf(w,said),text:said.text||"",waiting:!!said.waiting,symbol:"play",
             act:shelf.playWord(w,true),run:()=>shelf.play(w)}
     }

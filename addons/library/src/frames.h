@@ -44,5 +44,6 @@ private:
     QString file;                    // of the current film
     bool ended=false,pruned=false;
     Film film(int ident)const;
+    QString fileOf(const QVariantMap &row)const;
     void next();
 };

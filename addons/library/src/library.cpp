@@ -5,6 +5,7 @@
 #include "diary.h"
 #include "covers.h"
 #include "frames.h"
+#include "archive.h"
 #include "downloads.h"
 #include "captions.h"
 
@@ -51,6 +52,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
     journal=new Diary(this);
     posterDesk=new Covers(this);
     frameDesk=new Frames(this);
+    past=new Archive(this);
     downloadDesk=new Downloads(this);
     changeDelay.setSingleShot(true);
     connect(&directoryChanges,&QFileSystemWatcher::directoryChanged,this,[this](const QString &dir){
@@ -101,6 +103,8 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
                 indexedRows=std::move(result.raw);
                 library=std::move(result.rows);
                 indexTitles(library);
+                lostRows=std::move(result.lost);
+                indexTitles(lostRows);
                 markDownloadSources();
                 subs->index();
                 note=filingNote.isEmpty()?"选中作品后，可播放、一起看或整理文件":filingNote;
@@ -110,6 +114,7 @@ Library::Library(const QString &base,const QString &worker,QObject *services,std
                 if (!refresh&&!draining) automaticFiling(result.nonVideoRoots);
                 refreshPictures();
                 render(result.retained>0);
+                if(result.offline.isEmpty())past->readLog();
             }
         }
         emit scanned();
@@ -128,6 +133,7 @@ QObject *Library::tracking()const{return tracker;}
 QObject *Library::diary()const{return journal;}
 QObject *Library::covers()const{return posterDesk;}
 QObject *Library::frames()const{return frameDesk;}
+QObject *Library::archive()const{return past;}
 QObject *Library::downloads()const{return downloadDesk;}
 void Library::activate(bool offline){
     if(state("skipHistory").toBool())prefs.setValue("skipHistory",true);
@@ -272,7 +278,7 @@ void Library::eventFromHost(QString topic,QVariantMap data){
         updatePlaybackRows(playingPath);
     }else if(topic=="media.closed"){
         auto path=playingPath;playingPath.clear();opening.clear();recording.clear();
-        if(!path.isEmpty())updatePlaybackRows(path);else emit updated();
+        if(!path.isEmpty()){updatePlaybackRows(path);past->review();}else emit updated();
         frameDesk->resume();
     }
     else if(topic=="media.failed"){opening.clear();frameDesk->resume();notify(data["message"].toString());}
@@ -336,7 +342,7 @@ bool Library::quiesce(){
 Library::~Library(){
     tracker->cancel();
     cancelSearch();
-    frameDesk->stop();
+    frameDesk->stop();past->stop();
     preparing.waitForFinished();
     quitting=true;
     stop->store(true);
@@ -355,10 +361,10 @@ Library::~Library(){
 
     verifier.waitForFinished();
 }
-void Library::offerUndo(QString text,std::function<bool()> restore,int timeout){
+void Library::offerUndo(QString text,std::function<bool()> restore,int timeout,QString key){
     if(undoStack.size()>=16)undoStack.removeFirst();
     const int id=++undoId;
-    undoStack.append(UndoEntry{id,text,std::move(restore)});
+    undoStack.append(UndoEntry{id,text,std::move(restore),std::move(key)});
     QTimer::singleShot(timeout,Qt::PreciseTimer,this,[this,id]{
         if(undoStack.removeIf([id](const UndoEntry &entry){return entry.id==id;}))emit undoChanged();
     });
@@ -580,6 +586,19 @@ void Library::render(bool incremental) {
         item.view=std::move(row);
         append(ident,std::move(item));
     }
+    // What is left of the last view are files that are not there any more.
+    QList<QVariantMap> lost;
+    for(auto &old:prior)lost<<std::move(old.view);
+    for(const auto &row:std::exchange(lostRows,{})){
+        auto item=decorate(row.toMap());
+        item["title"]=prefs.value("items/"+item["ident"].toString()+"/name",item["title"]);
+        item["customTitle"]=prefs.contains("items/"+item["ident"].toString()+"/name");
+        item["seriesName"]=item["work"];
+        const QFileInfo fi(item["path"].toString());
+        item["filename"]=fi.fileName();item["folder"]=fi.dir().dirName();
+        lost<<item;
+    }
+    past->review(lost);
     filterRows();
     addWebRows();
     call("media.catalogue",{{"rows",matchedCatalogue},{"automatic",autoMatch()}});
@@ -608,6 +627,14 @@ void Library::filterRows(){
         if((kind&&row.value("category")!=category)||category=="重复文件"||category=="已看"||category=="想看")continue;
         if(Titles::matches(row.value("title").toString()+" "+row.value("sub").toString()+" "+row.value("displayTitle").toString(),
                             term,row.value("aliases").toStringList()+QStringList{row.value("title").toString(),row.value("displayTitle").toString()}))
+            visible.append(row);
+    }
+    if(!kind&&category!="全部影片"&&category!="已看")return;
+    for(const auto &v:past->rows()){
+        const auto row=v.toMap();
+        if((kind&&row.value("category")!=category)||(category=="已看"&&!row.value("seen").toBool()))continue;
+        if(term.isEmpty()||Titles::matches(row.value("title").toString()+" "+row.value("displayTitle").toString()+" "+row.value("year").toString(),
+                                           term,row.value("aliases").toStringList()+QStringList{row.value("title").toString(),row.value("displayTitle").toString()}))
             visible.append(row);
     }
 }

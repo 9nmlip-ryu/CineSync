@@ -112,13 +112,14 @@ Item {
     }
     B.ActionMenu {
         id:more
-        Controls.MenuItem {text:"播放";onTriggered:reel.page.play()}
+        readonly property bool absent:!!reel.page.file?.absent
+        Controls.MenuItem {text:more.absent?"搜索资源":"播放";enabled:!more.absent||reel.page.searchEnabled;onTriggered:reel.page.play()}
         Controls.MenuItem {visible:reel.online;height:visible?implicitHeight:0;text:reel.page.webEntry?.watched?"撤销已看过":"标为已看过"
             onTriggered:reel.page.provider.webPart(reel.page.file.ident,reel.page.webEntry.url,reel.page.webEntry.watched?"undo":"mark")}
         Controls.MenuItem {visible:reel.online;height:visible?implicitHeight:0;text:"修正分集…";onTriggered:Qt.callLater(()=>reel.page.provider.webPart(reel.page.file.ident,reel.page.webEntry.url,"edit"))}
         Controls.MenuItem {visible:reel.online;height:visible?implicitHeight:0;text:"复制地址";onTriggered:reel.page.provider.webPart(reel.page.file.ident,reel.page.webEntry.url,"copy")}
-        Controls.MenuItem {visible:!reel.online;height:visible?implicitHeight:0;text:"打开所在文件夹";onTriggered:reel.page.action("folder",reel.page.selectedId)}
-        Controls.MenuItem {visible:!reel.online;height:visible?implicitHeight:0;text:"管理这一集…";onTriggered:reel.page.manageFile(reel.page.selectedId)}
+        Controls.MenuItem {visible:!reel.online&&!more.absent;height:visible?implicitHeight:0;text:"打开所在文件夹";onTriggered:reel.page.action("folder",reel.page.selectedId)}
+        Controls.MenuItem {visible:!reel.online&&!more.absent;height:visible?implicitHeight:0;text:"管理这一集…";onTriggered:reel.page.manageFile(reel.page.selectedId)}
     }
     HoverHandler {id:near}
     component Arrow:B.Btn {

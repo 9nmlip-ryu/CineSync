@@ -30,6 +30,7 @@ Item {
     readonly property int leftW:Math.max(posterW,236)
     property alias poster:poster
     property string fromPage:"主页"
+    readonly property bool absent:!!work?.absent       // it is kept, its files are gone
     readonly property bool strip:!!work&&(work.series||work.extraCount>0||page.webParts.length>1)
     signal leave()
     function reveal(){episodes.centre()}
@@ -70,7 +71,7 @@ Item {
                                 Component.onCompleted:text.contentHeight=Qt.binding(()=>visible?40:about.implicitHeight)
                                 Searching {objectName:"detailWaiting";running:!!detail.said.waiting;side:22;anchors.verticalCenter:parent.verticalCenter}
                                 B.Txt {text:detail.said.waiting?"正在获取资料…":"没有找到资料";color:detail.soft;height:30}
-                                B.Btn {visible:!detail.said.waiting&&!detail.web&&detail.page.selectedId>0;text:"手动匹配";kind:"normal";height:30;pixels:13;onClicked:detail.page.manageFile(detail.page.selectedId)}
+                                B.Btn {visible:!detail.said.waiting&&!detail.web&&!detail.absent&&detail.page.selectedId>0;text:"手动匹配";kind:"normal";height:30;pixels:13;onClicked:detail.page.manageFile(detail.page.selectedId)}
                             }
                         }
                         B.Txt {
@@ -95,14 +96,14 @@ Item {
                             pressed_:lit
                             Accessible.name:"本地资源"
                             onClicked:if(versions.length>1)versionMenu.popup(0,height+4)
-                            TapHandler {acceptedButtons:Qt.RightButton;onTapped:detail.page.manageFile(detail.page.selectedId,"version")}
+                            TapHandler {enabled:!detail.absent;acceptedButtons:Qt.RightButton;onTapped:detail.page.manageFile(detail.page.selectedId,"version")}
                             contentItem:Item {
                                 Column {
                                     x:13;anchors.verticalCenter:parent.verticalCenter;width:parent.width-26-(source.versions.length>1?20:0)
-                                    B.Txt {objectName:"localQuality";width:parent.width;font.weight:Font.DemiBold;text:!detail.file?"还没有本地资源":detail.web?detail.file.folder||"网页视频":detail.file.quality||detail.file.edition||"本地文件"}
+                                    B.Txt {objectName:"localQuality";width:parent.width;font.weight:Font.DemiBold;text:!detail.file?"还没有本地资源":detail.absent?"没有本地文件":detail.web?detail.file.folder||"网页视频":detail.file.quality||detail.file.edition||"本地文件"}
                                     B.Txt {objectName:"localFile";width:parent.width;font.pixelSize:12;color:detail.soft;elide:Text.ElideMiddle
-                                        text:!detail.file?"":detail.web?(detail.page.webParts.length?"已发现 "+detail.page.webParts.length+" 个入口":"网页"):[detail.file.size,detail.file.retainedDownload?"保留的下载原件":detail.file.downloadSource?"下载原件":"",detail.file.filename].filter(t=>!!t).join(" · ")
-                                        Controls.ToolTip.visible:source.hovered&&!!detail.file&&!detail.web;Controls.ToolTip.delay:650;Controls.ToolTip.text:(detail.file?.filename||"")+"\n"+(detail.file?.location||detail.file?.folder||"")}
+                                        text:!detail.file?"":detail.absent?detail.page.archived?"归档于 "+Qt.formatDate(new Date(detail.page.archived.at*1000),"yyyy-MM-dd"):"":detail.web?(detail.page.webParts.length?"已发现 "+detail.page.webParts.length+" 个入口":"网页"):[detail.file.size,detail.file.retainedDownload?"保留的下载原件":detail.file.downloadSource?"下载原件":"",detail.file.filename].filter(t=>!!t).join(" · ")
+                                        Controls.ToolTip.visible:source.hovered&&!!detail.file&&!detail.web&&!detail.absent;Controls.ToolTip.delay:650;Controls.ToolTip.text:(detail.file?.filename||"")+"\n"+(detail.file?.location||detail.file?.folder||"")}
                                 }
                                 B.Icon {visible:source.versions.length>1;anchors.right:parent.right;anchors.rightMargin:13;anchors.verticalCenter:parent.verticalCenter;name:"down";size:15;tint:B.Theme.dim}
                             }
@@ -137,7 +138,7 @@ Item {
                                 }
                             }
                             Key {
-                                id:captionKey;objectName:"subtitleEntry";visible:!!detail.page.captions&&!!detail.file&&!detail.web&&!detail.file.extraKind;symbol:"chat"
+                                id:captionKey;objectName:"subtitleEntry";visible:!!detail.page.captions&&!!detail.file&&!detail.web&&!detail.absent&&!detail.file.extraKind;symbol:"chat"
                                 readonly property var found:detail.picked?detail.page.subtitleStatus(detail.picked.episode):({count:0})
                                 text:width<74?"字幕":found.count?"字幕"+(found.chinese?" · 中文":""):"没有字幕";tip:found.tip||""
                                 onClicked:detail.page.openCaptions()
@@ -151,15 +152,22 @@ Item {
                     Row {
                         width:parent.width;height:detail.low?40:46;spacing:8
                         B.Btn {
-                            objectName:"playSelection";kind:"primary";symbol:!detail.file&&detail.page.searchEnabled?"chatFind":"play";size:17;pixels:15;rounding:11;height:parent.height
-                            width:parent.width-(calendarKey.visible?parent.height+8:0)
-                            text:detail.web?"打开网页":!detail.file?"播放":(Number(detail.file.position)>0?"继续播放":detail.file.seen&&!detail.work?.series?"再看一遍":"播放")+(detail.work?.series&&detail.picked?.episode.num>0?" "+detail.picked.episode.label.replace(/^第 0+/,"第 "):"")
-                            enabled:!!detail.file;onClicked:detail.page.play()
+                            objectName:"playSelection";kind:"primary";symbol:detail.absent||!detail.file&&detail.page.searchEnabled?"chatFind":"play";size:17;pixels:15;rounding:11;height:parent.height
+                            width:parent.width-(calendarKey.visible?parent.height+8:0)-(archiveKey.visible?parent.height+8:0)
+                            text:detail.absent?"搜索资源":detail.web?"打开网页":!detail.file?"播放":(Number(detail.file.position)>0?"继续播放":detail.file.seen&&!detail.work?.series?"再看一遍":"播放")+(detail.work?.series&&detail.picked?.episode.num>0?" "+detail.picked.episode.label.replace(/^第 0+/,"第 "):"")
+                            enabled:!!detail.file&&(!detail.absent||detail.page.searchEnabled);onClicked:detail.absent?detail.page.seekKept(detail.work):detail.page.play()
                         }
                         B.Btn {
-                            id:calendarKey;objectName:"trackSeason";visible:detail.page.canTrack&&!!detail.work?.series&&!detail.web;width:parent.height;height:parent.height;rounding:11;kind:"normal"
+                            id:calendarKey;objectName:"trackSeason";visible:detail.page.canTrack&&!!detail.work?.series&&!detail.web&&!detail.absent;width:parent.height;height:parent.height;rounding:11;kind:"normal"
                             symbol:"calendar";size:21;tip:"追番设置";ink:detail.state_==="following"?B.Theme.accent:B.Theme.ink
                             onClicked:detail.page.track()
+                        }
+                        B.Btn {
+                            id:archiveKey;objectName:"archiveWork";visible:!!detail.page.archive&&!!detail.work&&!detail.web;width:parent.height;height:parent.height;rounding:11;kind:"normal"
+                            readonly property bool on:!!detail.page.archived
+                            symbol:"archive";size:21;ink:on?B.Theme.accent:B.Theme.ink
+                            tip:detail.absent?"删除归档记录":on?"已归档，删掉文件后仍会保留":"归档：删掉文件后仍保留海报和观看记录"
+                            onClicked:detail.page.archive.set(detail.page.chosen,!on)
                         }
                     }
                 }

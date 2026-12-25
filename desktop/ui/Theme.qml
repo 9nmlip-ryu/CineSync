@@ -241,6 +241,7 @@ QtObject {
     "chatReply": "M10 5L3 12l7 7v-5q9 0 11 5-1-11-11-10Z",
     "send": "M2 10l20-8-8 20-4-8z M10 14L22 2",
     "calendar":"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 14h.1 M12 14h.1 M16 14h.1 M8 17h.1 M12 17h.1 M16 17h.1",
+    "archive": "M3 4h18v5H3z M5 9v11h14V9 M9.5 13h5",
     "clock": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2",
     "align": "M3 10v4 M7 6v12 M12 2v20 M17 7v10 M21 10v4",
     "back": "M6 2L2 6l4 4 M2 6h11a8 8 0 1 1-8 10",

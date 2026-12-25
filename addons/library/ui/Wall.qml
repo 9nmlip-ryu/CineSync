@@ -8,17 +8,18 @@ FocusScope {
     required property var page       // Library.qml
     readonly property var shelf:page.shelf
     readonly property var items:page.items
+    readonly property var kept:page.kept     // their files are gone, they stand below the others
     readonly property bool named:!shelf?.listed
     // Without the list beside it the wall has the way to add something: an empty poster in
     // the first place, unless something is searched for.
-    readonly property bool adds:named&&items.length>0&&!page.committedQuery
+    readonly property bool adds:named&&items.length+kept.length>0&&!page.committedQuery
     readonly property var cells:adds?[{id:"+"}].concat(items):items
     function focusSearch(){grid.scrolled=false;grid.toTop();grid.headerItem.field.forceActiveFocus();grid.headerItem.field.selectAll()}
     property alias view:grid
     property var picks:({})
-    function reveal(id){const n=cells.findIndex(w=>w.id===id);if(n<0)return;grid.positionViewAtIndex(n,GridView.Contain);grid.scrolled=!grid.atYBeginning}
+    function reveal(id){const n=cells.findIndex(w=>w.id===id);if(n<0){grid.footerItem.show(kept.findIndex(w=>w.id===id));return}grid.positionViewAtIndex(n,GridView.Contain);grid.scrolled=!grid.atYBeginning}
     function tileOf(id){
-        const n=cells.findIndex(w=>w.id===id),cell=n<0?null:grid.itemAtIndex(n)
+        const n=cells.findIndex(w=>w.id===id),cell=n<0?grid.footerItem.cellOf(kept.findIndex(w=>w.id===id)):grid.itemAtIndex(n)
         if(!cell)return null
         const y=cell.mapToItem(wall,0,0).y
         return y>-cell.height*.8&&y<wall.height-20?cell.poster:null
@@ -40,6 +41,7 @@ FocusScope {
         Connections {target:grid.headerItem;function onHeightChanged(){Qt.callLater(grid.toTop)}}
         model:StableRows {id:rows;entries:wall.cells}
         Keys.onPressed:e=>{
+            if(e.key===Qt.Key_Down&&wall.kept.length&&Math.floor(currentIndex/columns)===Math.floor((count-1)/columns)){footerItem.enter();e.accepted=true;return}
             const w=wall.cells[currentIndex];if(!w)return
             if(w.id==="+"){if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return){currentItem.add();e.accepted=true}return}
             if(e.key===Qt.Key_Menu||e.key===Qt.Key_F10&&(e.modifiers&Qt.ShiftModifier))wall.page.manageWork(w)
@@ -107,7 +109,7 @@ FocusScope {
                 FindBox {
                     id:find;objectName:"libraryFind";visible:wall.named;shelf:wall.shelf
                     anchors.right:parent.right;width:Math.max(150,Math.min(240,parent.width*.4))
-                    onAccepted:if(wall.items.length)wall.page.choose(wall.items[0].id)
+                    onAccepted:{const first=wall.items[0]||wall.kept[0];if(first)wall.page.choose(first.id)}
                     onDown:{grid.currentIndex=wall.adds?1:0;grid.forceActiveFocus()}
                 }
                 Row {
@@ -117,6 +119,63 @@ FocusScope {
                     B.Btn {objectName:"wallWiden";visible:!!wall.shelf?.narrowed;text:"清除筛选";pixels:12;height:29;ink:B.Theme.dim;onClicked:wall.shelf.widen()}
                     Searching {objectName:"libraryWaiting";running:wall.page.working&&wall.items.length>0;side:22;y:4}
                     B.Txt {objectName:"libraryStatus";text:wall.items.length||!wall.page.working?wall.page.status:"";color:B.Theme.dim;font.pixelSize:12;height:30;width:Math.min(implicitWidth,Math.max(0,grid.width-(wall.named?find.width+20:0)-260))}
+                }
+            }
+        }
+        // The works that are kept without their files. Only the rows in sight exist: this grid is
+        // as high as the window at most and goes along with the page.
+        footer:FocusScope {
+            id:past;objectName:"wallKept"
+            readonly property int lines:Math.ceil(wall.kept.length/grid.columns)
+            readonly property int head:44
+            width:grid.width;height:lines?head+lines*grid.cellHeight:0;visible:lines>0
+            function enter(){old.currentIndex=Math.min(Math.max(0,grid.currentIndex)%grid.columns,wall.kept.length-1);old.forceActiveFocus();show(old.currentIndex)}
+            function show(n){
+                if(n<0)return
+                const top=y+head+Math.floor(n/grid.columns)*grid.cellHeight
+                grid.contentY=Math.max(Math.min(grid.contentY,top-14),top+grid.cellHeight-grid.height);grid.scrolled=true
+            }
+            function cellOf(n){return n<0?null:old.itemAtIndex(n)}
+            Row {
+                spacing:9;y:6;height:30
+                B.Txt {text:"已归档";font.pixelSize:15;font.bold:true;height:30}
+                B.Txt {objectName:"wallKeptCount";text:String(wall.kept.length);color:B.Theme.dim;height:30}
+                B.Txt {text:"没有本地文件";color:B.Theme.dim;font.pixelSize:12;height:30}
+            }
+            GridView {
+                id:old;objectName:"wallKeptGrid"
+                readonly property real over:Math.max(0,Math.min(past.lines*cellHeight-height,grid.contentY-past.y-past.head))
+                y:past.head+over;width:parent.width;height:Math.min(past.lines*cellHeight,grid.height+cellHeight);contentY:over
+                cellWidth:grid.cellWidth;cellHeight:grid.cellHeight;interactive:false;cacheBuffer:0
+                model:StableRows {id:oldRows;entries:wall.kept}
+                Keys.onPressed:e=>{
+                    const n=currentIndex+(({[Qt.Key_Left]:-1,[Qt.Key_Right]:1,[Qt.Key_Up]:-grid.columns,[Qt.Key_Down]:grid.columns})[e.key]||0),w=wall.kept[currentIndex]
+                    if(n!==currentIndex){
+                        if(n<0){grid.currentIndex=grid.count-1;grid.forceActiveFocus()}
+                        else if(n<count){currentIndex=n;past.show(n)}
+                    }else if(!w)return
+                    else if(e.key===Qt.Key_Menu||e.key===Qt.Key_F10&&(e.modifiers&Qt.ShiftModifier))wall.page.manageWork(w)
+                    else if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return)wall.page.activate(w,currentItem?.poster)
+                    else return
+                    e.accepted=true
+                }
+                keyNavigationEnabled:false
+                delegate:Item {
+                    id:slot_
+                    required property string rowKey
+                    required property int index
+                    readonly property var work:oldRows.byKey[rowKey]||null
+                    property alias poster:oldPoster
+                    width:grid.cellWidth;height:grid.cellHeight;z:oldPoster.taken?1:0
+                    Poster {
+                        id:oldPoster;objectName:"kept"+slot_.index;width:grid.cellWidth-14;activeFocusOnTab:false;grey:true;mark:"无本地文件"
+                        art:slot_.work&&wall.shelf?wall.page.currentArt(slot_.work):null
+                        say:slot_.work?.title||"";name:wall.named?say:"";sub:wall.named&&slot_.work?[slot_.work.year,slot_.work.series?slot_.work.episodes+" 集":slot_.work.category].filter(t=>!!t).join(" · "):""
+                        lit:wall.shelf?.lit===slot_.rowKey||old.activeFocus&&old.currentIndex===slot_.index
+                        peek:wall.page.peek;subject:slot_.work
+                        onPicked:{old.currentIndex=slot_.index;wall.page.activate(slot_.work,oldPoster)}
+                        onMenu:wall.page.manageWork(slot_.work)
+                    }
                 }
             }
         }
@@ -144,7 +203,7 @@ FocusScope {
             }
         }
         Column {
-            anchors.horizontalCenter:parent.horizontalCenter;y:Math.max(120,grid.height*.36);visible:!wall.items.length;spacing:14
+            anchors.horizontalCenter:parent.horizontalCenter;y:Math.max(120,grid.height*.36);visible:!wall.items.length&&!wall.kept.length;spacing:14
             readonly property bool narrowed:!!wall.page.committedQuery||!!wall.shelf?.narrowed
             // The first directory is being read: nothing to show yet, but it is coming.
             readonly property bool reading:!narrowed&&wall.page.working

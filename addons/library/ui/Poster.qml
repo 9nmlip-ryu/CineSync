@@ -14,6 +14,7 @@ Item {
     property string mark             // a small word on the poster
     property bool follow:false
     property bool lit:false
+    property bool grey:false         // the files are gone
     property bool waiting:false
     property bool flat:false         // grows upwards inside its own row only
     property var peek:null
@@ -31,7 +32,7 @@ Item {
     Keys.onMenuPressed:menu()
     Item {
         id:card;width:parent.width;height:tile.posterH;opacity:tile.taken?0:1
-        Picture {anchors.fill:parent;art:tile.art;visible:!tile.waiting}
+        Picture {anchors.fill:parent;art:tile.art;grey:tile.grey;opacity:tile.grey?.8:1;visible:!tile.waiting}
         Rectangle {
             anchors.fill:parent;visible:tile.waiting;radius:9;color:B.Theme.btn;border.color:B.Theme.line
             Loader {anchors.centerIn:parent;active:tile.waiting;sourceComponent:B.LoadingMark {running:true;side:32}}

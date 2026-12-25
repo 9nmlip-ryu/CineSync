@@ -37,6 +37,7 @@ FocusScope {
         const names=["番剧","剧集","电影","其他"],by=({})
         for(const w of shelf.items){const g=shelf.groupOf(w);(by[g]=by[g]||[]).push(w)}
         const out=[]
+        if(shelf.kept?.length){names.push("已归档");by["已归档"]=shelf.kept}
         for(const g of names)if(by[g]){
             const shut=!!shelf.folded[g]&&!shelf.query
             out.push({key:"g/"+g,head:g,count:by[g].length,shut:shut})
@@ -44,6 +45,7 @@ FocusScope {
         }
         return out
     }
+    KeptMenu {id:keptMenu;provider:side.provider;onOpen:id=>side.open(id)}
     // ---- one row
     B.Btn {
         id:row;objectName:"librarySideRow"
@@ -62,7 +64,7 @@ FocusScope {
                 id:fan;width:66;height:46;anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter
                 visible:side.width>250
                 Repeater {
-                    model:side.folded&&side.shelf?.works?side.shelf.works.filter(w=>!!side.shelf.artOf(w).cover).sort((a,b)=>b.latest-a.latest).slice(0,3).reverse():[]
+                    model:side.folded&&side.shelf?.works?side.shelf.works.filter(w=>!w.absent&&!!side.shelf.artOf(w).cover).sort((a,b)=>b.latest-a.latest).slice(0,3).reverse():[]
                     Picture {
                         required property var modelData
                         required property int index
@@ -107,7 +109,7 @@ FocusScope {
             onClicked:{if(side.shelf)side.shelf.chosen="";side.open("")}
         }
         FindBox {id:query;objectName:"librarySideQuery";y:86;width:parent.width;shelf:side.shelf
-            onAccepted:if(side.shelf?.items.length)side.open(side.shelf.items[0].id)
+            onAccepted:{const first=side.shelf?.items[0]||side.shelf?.kept?.[0];if(first)side.open(first.id)}
             onDown:{list.forceActiveFocus();if(list.currentIndex<0)list.currentIndex=0}
         }
         ListView {
@@ -133,7 +135,7 @@ FocusScope {
                 readonly property var entry:groupsModel.byKey[rowKey]||{}
                 readonly property var work:entry.work||null
                 readonly property bool here:!!work&&side.onPage&&work.id===side.shelf?.chosen
-                readonly property var now:work&&side.shelf?side.shelf.nowOf(work):null
+                readonly property var now:work&&!work.absent&&side.shelf?side.shelf.nowOf(work):null
                 readonly property bool fresh:!!work&&!!side.shelf?.fresh[work.id]
                 width:list.width;height:work?42:32
                 objectName:work?"librarySideWork"+index:"librarySideGroup"+index
@@ -160,10 +162,10 @@ FocusScope {
                     B.Txt {height:parent.height;text:line.entry.head||"";font.pixelSize:12;color:over.hovered?B.Theme.ink:B.Theme.dim}
                     B.Txt {height:parent.height;text:String(line.entry.count||"");font.pixelSize:12;color:B.Theme.dim;opacity:.75}
                 }
-                Picture {x:9;y:3;width:24;height:36;radius:4;visible:!!line.work;art:line.work&&side.shelf?side.shelf.artOf(line.work):null}
+                Picture {x:9;y:3;width:24;height:36;radius:4;visible:!!line.work;grey:!!line.work?.absent;opacity:grey?.8:1;art:line.work&&side.shelf?side.shelf.artOf(line.work):null}
                 B.Marquee {
                     visible:!!line.work;x:44;height:parent.height;width:parent.width-x-10-(tail.width?tail.width+8:0)-(line.fresh?15:0)
-                    text:line.work?.title||"";color:line.here?B.Theme.accent:B.Theme.ink;font.pixelSize:14
+                    text:line.work?.title||"";color:line.here?B.Theme.accent:line.work?.absent?B.Theme.dim:B.Theme.ink;font.pixelSize:14
                 }
                 Rectangle {visible:line.fresh;width:7;height:7;radius:3.5;color:B.Theme.brand;anchors.verticalCenter:parent.verticalCenter;x:parent.width-width-11-(tail.width?tail.width+8:0)}
                 B.Txt {
@@ -174,7 +176,8 @@ FocusScope {
                     anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
                     onClicked:m=>{
                         if(m.button===Qt.LeftButton){line.act();return}
-                        if(line.work){side.hush(true);side.provider.request("work",line.work.id,line.work.files[0].ident)}
+                        if(line.work?.absent){side.hush(true);keptMenu.present(line.work)}
+                        else if(line.work){side.hush(true);side.provider.request("work",line.work.id,line.work.files[0].ident)}
                     }
                 }
             }

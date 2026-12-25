@@ -1,4 +1,5 @@
 #include "library.h"
+#include "archive.h"
 #include "titles.h"
 #include "art_selection.h"
 #include <QFileDialog>
@@ -103,6 +104,7 @@ void Library::refreshPictures(){
         auto item=it.value();
         queueArtwork(key,item["title"].toString(),{},item["category"]=="动画",item["category"]=="动画"||item["category"]=="电视剧");
     }
+    past->addPictures();
     QMap<QString,QVariantMap> representatives;
     QMap<QString,QVariantMap> local;
     for(auto &v:library){
@@ -205,11 +207,13 @@ void Library::refreshPictures(){
 void Library::artMenu(const QString &key,int id){
     QString title=links.value(id)["title"].toString();
     for(auto &v:library)if(v.toMap()["ident"].toInt()==id)title=decorate(v.toMap())["work"].toString();
+    const bool present=!title.isEmpty();
+    if(!present)title=past->title(key);
     if(title.isEmpty())return;
     QMenu menu;
     auto rename=menu.addAction("修正影片显示名称…");
     auto retry=menu.addAction("重新识别");
-    retry->setVisible(id>0&&installed("art"));retry->setEnabled(!recognizing);
+    retry->setVisible(id>0&&present&&installed("art"));retry->setEnabled(!recognizing);
     menu.addAction("选择封面…")->setData("poster");
     menu.addAction("选择横幅…")->setData("banner");
     menu.addAction("选择透明标题 Logo…")->setData("logo");
