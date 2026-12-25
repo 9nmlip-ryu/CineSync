@@ -182,10 +182,17 @@ Item {
         foldJoint=desk.setting(habit+"FoldJoint");joinCards=desk.setting(habit+"Joined")
         talkOffVoice=desk.setting(habit+"TalkOffVoice");talkOffRoom=desk.setting(habit+"TalkOffRoom")
         talkOffJoint=desk.setting(habit+"TalkOffJoint");jointVoice=desk.setting(habit+"JointVoice")
+        part=savedPart(habit)
     }
+    // How the two cards of the column share its height: the part of the voice card.
+    property real part:.5
+    Behavior on part {enabled:root.cardMotion&&!root.switching&&!seamGrip.pressed;NumberAnimation {duration:205;easing.type:Easing.OutCubic}}
+    function savedPart(set){return (Number(desk.preferenceText("cards/"+set+"Part"))||500)/1000}
+    function setPart(share,keep){part=share;if(keep)desk.uiValue("cards/"+habit+"Part",Math.round(share*1000))}
     function loadHabits(){
         if(shell.compact&&!desk.setting("miniCardsReady")){
             for(const key of habitKeys)desk.preference("miniCard"+key,desk.setting("card"+key))
+            desk.uiValue("cards/miniCardPart",Math.round(savedPart("card")*1000))
             desk.preference("miniCardsReady",true)
         }
         // The window has its own transition. The cards are simply there.
@@ -200,10 +207,12 @@ Item {
     function habits(){
         const all={miniCardsReady:desk.setting("miniCardsReady")}
         for(const key of habitKeys)for(const set of ["card","miniCard"])all[set+key]=desk.setting(set+key)
+        for(const set of ["card","miniCard"])all[set+"Part"]=savedPart(set)
         return all
     }
     function restoreHabits(all){
         for(const key of habitKeys)for(const set of ["card","miniCard"])desk.preference(set+key,!!all[set+key])
+        for(const set of ["card","miniCard"])desk.uiValue("cards/"+set+"Part",Math.round((all[set+"Part"]||.5)*1000))
         desk.preference("miniCardsReady",!!all.miniCardsReady)
         readHabits()
     }
@@ -798,14 +807,17 @@ Item {
         readonly property real pageH:root.simple?210:wide<620?274:306
         readonly property real least:root.simple?210:200
         readonly property real dockH:Math.max(least,root.slot?.height||0)
-        readonly property real half:Math.max(least,(dockH-gap)/2)
+        // Both cards have at least their smallest height, the rest is shared as the user set it.
+        readonly property real shared:Math.max(2*least,dockH-gap)
+        readonly property real voiceHalf:Math.max(least,Math.min(shared-least,shared*root.part))
+        readonly property real roomHalf:shared-voiceHalf
         readonly property real full:Math.max(root.simple?240:420,dockH)
         // A folded card leaves its height to the other one.
         readonly property real folded:64
-        readonly property real freed:Math.max(half,dockH-gap-folded)
+        readonly property real freed:Math.max(least,dockH-gap-folded)
         function lerp(a,b,k){return a+(b-a)*k}
-        readonly property real voiceRest:pair?lerp(half,freed,root.fr):dockH
-        readonly property real roomRest:pair?lerp(half,freed,root.fv):dockH
+        readonly property real voiceRest:pair?lerp(voiceHalf,freed,root.fr):dockH
+        readonly property real roomRest:pair?lerp(roomHalf,freed,root.fv):dockH
         readonly property real voiceDock:lerp(voiceRest,folded,root.fv)
         readonly property real roomDock:lerp(roomRest,folded,root.fr)
         readonly property real jointDock:lerp(full,folded,root.fj)
@@ -2036,6 +2048,53 @@ Item {
         strength:rings.visible?rings.hover*(1-root.ramp(0,.3,root.seam)+root.ramp(.8,1,root.seam)):0
         seam:root.seam;lie:!deck.upright;gap:deck.gap;cut:deck.upright?v.height:deck.homeLeft
         neck:rings.neck;bend:rings.bend;at:Qt.point(rings.x+rings.width/2,rings.y+rings.height/2)
+    }
+    // The gap between the cards of the column can be dragged, like the one between the
+    // cards of the home page. Pulled well past the smallest height a card folds.
+    MouseArea {
+        id:seamGrip;objectName:"cardSeam";z:4
+        readonly property bool ready:deck.side&&!deck.flying&&deck.pair&&root.seam===0&&!root.merged&&!root.foldVoice&&!root.foldRoom&&root.fv===0&&root.fr===0
+        visible:ready;y:v.height-1;width:deck.width;height:deck.gap+2
+        property real was:.5
+        property real wanted:0
+        property real from:0
+        property string goal:""
+        readonly property bool lit:containsMouse||pressed
+        cursorShape:Qt.SplitVCursor;hoverEnabled:true;preventStealing:true
+        ToolTip.visible:containsMouse&&!pressed;ToolTip.delay:700;ToolTip.text:"上下拖动改变高度，双击恢复一样高"
+        onPressed:mouse=>{was=root.part;wanted=deck.voiceHalf;from=mapToGlobal(mouse.x,mouse.y).y;goal=""}
+        onPositionChanged:mouse=>{
+            if(!pressed)return
+            const y=mapToGlobal(mouse.x,mouse.y).y,all=deck.shared,low=deck.least
+            wanted+=y-from;from=y
+            goal=wanted<low-70?"Voice":wanted>all-low+70?"Room":""
+            const h=Math.max(low,Math.min(all-low,wanted))
+            root.setPart(Math.abs(h-all/2)<8?.5:h/all,false)
+        }
+        onReleased:{
+            const end=goal
+            goal=""
+            if(end){root.setPart(was,false);root.foldCard(end,true)}
+            else if(root.part!==was)root.setPart(root.part,true)
+        }
+        onCanceled:{goal="";root.setPart(was,false)}
+        onDoubleClicked:root.setPart(.5,true)
+        Repeater {
+            model:2
+            Rectangle {
+                required property int index
+                x:(index?parent.width*.75:parent.width*.25)-width/2;anchors.verticalCenter:parent.verticalCenter
+                width:Math.min(46,parent.width*.18);height:3;radius:1.5;color:seamGrip.pressed?Theme.accent:Theme.bareDim
+                opacity:seamGrip.lit?1:0
+                Behavior on opacity {enabled:!Theme.still;NumberAnimation {duration:120}}
+            }
+        }
+        Rectangle {
+            objectName:"cardSeamHint";visible:!!seamGrip.goal;color:Theme.brand;height:34;radius:17
+            width:Math.min(seamWord.implicitWidth+28,parent.width-16);anchors.horizontalCenter:parent.horizontalCenter
+            y:seamGrip.goal==="Voice"?-52:32
+            Txt {id:seamWord;anchors.centerIn:parent;font.pixelSize:Theme.textSmall;color:Theme.brandText;text:seamGrip.goal==="Voice"?"松开，收起语音卡片":"松开，收起影厅卡片"}
+        }
     }
     RingKey {
         id:rings;objectName:"cardRings";z:6
