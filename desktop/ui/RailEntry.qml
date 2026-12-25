@@ -51,6 +51,13 @@ Item {
         visible:entry.selected&&!entry.lift;x:entry.barRight?parent.width-5:2;width:3;radius:1.5;color:Theme.brand
         height:parent.height-20;anchors.verticalCenter:parent.verticalCenter
     }
+    // In the left rail it grows at the left edge of the plate.
+    Rectangle {
+        objectName:"railMarker";visible:entry.lift&&!entry.bare&&height>0;x:8;width:3;radius:1.5;color:Theme.brand
+        height:entry.selected?24:0;opacity:entry.selected?1:0;anchors.verticalCenter:parent.verticalCenter
+        Behavior on height {enabled:!Theme.still;NumberAnimation {duration:Theme.motion;easing.type:Easing.OutCubic}}
+        Behavior on opacity {enabled:!Theme.still;NumberAnimation {duration:Theme.fast}}
+    }
     HoverHandler {id:hot;cursorShape:Qt.PointingHandCursor}
     Item {
         id:mark;width:entry.lift?entry.base:22;height:width;anchors.horizontalCenter:parent.horizontalCenter

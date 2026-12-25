@@ -27,7 +27,9 @@ Item {
         const x=from.x+(to.x-from.x)*.64,y=from.y-height*.05,u=1-t
         return Qt.point(u*u*from.x+2*u*t*x+t*t*to.x,u*u*from.y+2*u*t*y+t*t*to.y)
     }
+    property bool flying:false              // from here on it is the picture of this window
     function play(){
+        flying=true
         if(!still&&lands)goal.opacity=0
         if(still){fade.start();return}
         if(lands){
@@ -45,8 +47,10 @@ Item {
         width:opening.letters*(part==="round"?5.6:1.6);height:opening.letters*1.9;letters:opening.letters
         green:opening.paint.green;blue:opening.paint.blue;blend:opening.paint.blend;ink:opening.paint.ink
     }
+    // Until then the running one, see opening.cpp: a round never breaks off.
+    RunningSign {id:running;objectName:"openingRunning";anchors.fill:parent;visible:live&&!opening.flying}
     Part {
-        part:"round";visible:opening.first&&opacity>0
+        part:"round";visible:opening.first&&opacity>0&&!running.visible
         anchors.centerIn:parent;opacity:1-opening.gone;scale:1-.06*opening.gone
     }
     // The ring that opens around the picture as the & arrives.
@@ -58,7 +62,7 @@ Item {
     }
     Part {
         readonly property point at:opening.spot(opening.way)
-        part:"sign";mipmap:true
+        objectName:"openingSign";part:"sign";mipmap:true;visible:!running.visible
         x:at.x-width/2;y:at.y-height/2
         scale:1+(24/opening.letters-1)*opening.way
         opacity:1-(opening.lands?Math.min(1,opening.landing/.35):Math.max(0,(opening.way-.8)/.2))

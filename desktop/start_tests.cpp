@@ -130,6 +130,30 @@ static int window(const QString &dir){
         CHECK(QTest::qWaitFor([&]{return content->opacity()==1&&win->property("unfold").toDouble()==1&&avatar->opacity()==1&&avatar->property("arrival").toDouble()==1&&
             !win->property("starting").toBool();},4000));
     }
+    // ---- loaded in the middle of a round: both windows go on writing it to its end, only
+    // then the interface comes. Never the finished sign before.
+    {
+        auto wanted=look;wanted.first=false;wanted.still=false;
+        QElapsedTimer clock;clock.start();
+        auto opening=std::make_unique<Opening>(win->geometry(),wanted);
+        opening->adopt(win);win->show();
+        const auto running=find(win->contentItem(),"openingRunning"),sign=find(win->contentItem(),"openingSign");
+        CHECK(running&&sign&&running->property("live").toBool()&&running->isVisible()&&!sign->isVisible());
+        const auto ink=[&]{const auto shot=win->grabWindow();const auto base=shot.pixelColor(shot.width()/2,shot.height()/4);int n=0;
+            for(int y=shot.height()/2-70;y<shot.height()/2+70;++y)for(int x=shot.width()/2-70;x<shot.width()/2+70;++x){const auto c=shot.pixelColor(x,y);n+=qAbs(c.red()-base.red())+qAbs(c.green()-base.green())+qAbs(c.blue()-base.blue())>90;}return n;};
+        QTest::qWait(250);
+        bool left=false;QObject::connect(opening.get(),&Opening::finished,win,[&]{left=true;});
+        opening->loaded([]{return false;});
+        const int half=ink();const bool early=clock.elapsed()<800;
+        CHECK(QTest::qWaitFor([&]{return sign->isVisible();},8000));
+        const auto took=clock.elapsed();
+        CHECK(took>=qint64(Brand::firstRound*1000));
+        const double over=std::fmod(took/1000.-Brand::firstRound,Brand::laterRound);
+        std::cout<<"opening left after "<<took<<" ms, "<<over<<" s after a round"<<std::endl;
+        const int whole=ink();
+        CHECK(whole>200&&(!early||half<whole*.9));
+        CHECK(QTest::qWaitFor([&]{return left&&!win->property("starting").toBool()&&content->opacity()==1;},4000));
+    }
     // ---- the home page shows the last works without the library
     CHECK(win->property("hasLibrary").toBool()&&win->property("libraryRests").toBool());
     QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,4));

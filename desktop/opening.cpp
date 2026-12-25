@@ -105,6 +105,35 @@ protected:
 private:
     std::shared_ptr<Opening::Clock> clock;Opening::Look look;
 };
+// The start that runs just now, for the main window: whichever of the two windows is in front,
+// the same round is seen and goes on to its end.
+std::weak_ptr<Opening::Clock> current;
+Opening::Look currentLook;
+class RunningSign:public QQuickItem {
+    Q_OBJECT
+    Q_PROPERTY(bool live READ live CONSTANT)
+public:
+    explicit RunningSign(QQuickItem *parent=nullptr):QQuickItem(parent),clock(current.lock()),look(currentLook){setFlag(ItemHasContents,bool(clock));}
+    bool live()const{return bool(clock);}
+protected:
+    void itemChange(ItemChange change,const ItemChangeData &data)override{
+        if(change==ItemSceneChange){
+            disconnect(link);
+            if(data.window&&clock)link=connect(data.window,&QQuickWindow::frameSwapped,data.window,
+                [window=data.window,clock=clock]{if(clock->running)window->update();},Qt::DirectConnection);
+        }
+        QQuickItem::itemChange(change,data);
+    }
+    QSGNode *updatePaintNode(QSGNode *old,UpdatePaintNodeData *)override{
+        auto node=static_cast<Picture*>(old);
+        if(!node)node=new Picture(window(),clock,look);
+        node->place(size(),window()->effectiveDevicePixelRatio());
+        return node;
+    }
+    void geometryChange(const QRectF &now,const QRectF &before)override{QQuickItem::geometryChange(now,before);update();}
+private:
+    std::shared_ptr<Opening::Clock> clock;Opening::Look look;QMetaObject::Connection link;
+};
 }
 
 bool picturesLoading(QQuickWindow *window){
@@ -133,6 +162,7 @@ Opening::Opening(const QRect &place,const Look &wanted):look(wanted),clock(std::
     // One picture asks for the next, without the main thread.
     connect(front.get(),&QQuickWindow::frameSwapped,front.get(),[window=front.get(),clock=clock]{if(clock->running)window->update();},Qt::DirectConnection);
     if(look.still)clock->running=false;
+    current=clock;currentLook=look;
 #ifdef Q_OS_WIN
     std::function<void(DWORD,DWORD)> attribute=[](DWORD,DWORD){};
     if(qApp->platformName()=="windows"){
@@ -168,6 +198,11 @@ void Opening::adopt(QQuickWindow *window){
     // Above the main window until it takes over, wherever that opens in the end.
     front->setTransientParent(window);
     const auto follow=[this]{if(front&&main)front->setGeometry(main->geometry());};
+    // It was there before the main window had one of its own, so the system does not know yet
+    // that it belongs above it.
+    const auto above=[this]{if(front&&main&&main->isVisible())front->raise();};
+    connect(window,&QWindow::visibleChanged,this,above,Qt::QueuedConnection);
+    connect(window,&QWindow::activeChanged,this,above,Qt::QueuedConnection);
     connect(window,&QWindow::xChanged,this,follow);connect(window,&QWindow::yChanged,this,follow);
     connect(window,&QWindow::widthChanged,this,follow);connect(window,&QWindow::heightChanged,this,follow);
 }
@@ -198,6 +233,6 @@ void Opening::leave(){
     QTimer::singleShot(0,this,[this]{front.reset();emit finished();});
 }
 
-static void registerSign(){qmlRegisterType<SteadySign>("CineSync.Frames",1,0,"SteadySign");}
+static void registerSign(){qmlRegisterType<RunningSign>("CineSync.Frames",1,0,"RunningSign");qmlRegisterType<SteadySign>("CineSync.Frames",1,0,"SteadySign");}
 Q_COREAPP_STARTUP_FUNCTION(registerSign)
 #include "opening.moc"
