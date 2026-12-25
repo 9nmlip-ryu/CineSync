@@ -54,13 +54,14 @@ jobs:
           if (!$p.WaitForExit(120000)) { $p.Kill(); 'did not finish' }
           Get-Content "$dev/check/check.txt" -Encoding utf8
           "exit $($p.ExitCode)"
+          Copy-Item "$dev/check","$dev/MnC-background-test" $env:RUNNER_TEMP -Recurse
           if (!(Select-String -Path "$dev/check/check.txt" -Pattern 'Windows 版本' -Quiet)) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: check
-          path: ../Dev/check
+          path: ${{ runner.temp }}/check
       - uses: actions/upload-artifact@v4
         with:
           name: MnC-background-test
-          path: ../Dev/MnC-background-test
+          path: ${{ runner.temp }}/MnC-background-test

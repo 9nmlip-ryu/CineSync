@@ -57,7 +57,7 @@ public:
         return file.open(QIODevice::WriteOnly)&&file.write(text.toUtf8())>0;
     }
     // Only for the check on the build machine: one picture of the place where the window stands.
-    Q_INVOKABLE QString picture(QQuickWindow *window,const QString &name){
+    Q_INVOKABLE QString picture(QQuickWindow *window,const QString &name,bool keep=true){
         RECT r;GetWindowRect(reinterpret_cast<HWND>(window->winId()),&r);
         const int w=r.right-r.left,h=r.bottom-r.top;
         HDC screen=GetDC(nullptr),memory=CreateCompatibleDC(screen);HBITMAP map=CreateCompatibleBitmap(screen,w,h);
@@ -65,7 +65,7 @@ public:
         QImage image(w,h,QImage::Format_RGB32);BITMAPINFO info{};info.bmiHeader={sizeof(BITMAPINFOHEADER),w,-h,1,32,BI_RGB,0,0,0,0,0};
         GetDIBits(memory,map,0,h,image.bits(),&info,DIB_RGB_COLORS);
         DeleteObject(map);DeleteDC(memory);ReleaseDC(nullptr,screen);
-        image.save(out.filePath(name+".png"));
+        if(keep)image.save(out.filePath(name+".png"));
         // The side bar between its two cards, the title bar, the main part between film and controls.
         const double k=window->effectiveDevicePixelRatio();QStringList said;
         for(const QPoint p:{QPoint(40,560),QPoint(500,18),QPoint(700,730)}){const QColor c(image.pixel(p*k));said<<c.name();}
@@ -81,6 +81,7 @@ private:
     decltype(&backdropLoad) load=nullptr;decltype(&backdropSystem) about=nullptr;
 };
 
+static Probe *witness=nullptr;
 int main(int argc,char **argv){
     qputenv("QT_QPA_DISABLE_REDIRECTION_SURFACE","1");
     QQuickWindow::setDefaultAlphaBuffer(true);
@@ -90,11 +91,15 @@ int main(int argc,char **argv){
     Probe probe;
     const auto arguments=app.arguments();const int at=arguments.indexOf("--check");
     const bool check=at>0&&at+1<arguments.size();
-    if(check){probe.out=QDir(arguments[at+1]);probe.out.mkpath(".");}
+    if(check){
+        probe.out=QDir(arguments[at+1]);probe.out.mkpath(".");witness=&probe;
+        qInstallMessageHandler([](QtMsgType,const QMessageLogContext &,const QString &text){witness->say("QT "+text);});
+    }
     QQmlApplicationEngine engine;
     QObject::connect(&engine,&QQmlApplicationEngine::warnings,&probe,[&](const QList<QQmlError> &list){if(check)for(const auto &e:list)probe.say("QML "+e.toString());});
     engine.rootContext()->setContextProperty("probe",&probe);
     engine.rootContext()->setContextProperty("checking",check);
+    if(check)qputenv("QSG_INFO","1");
     engine.load(QUrl("qrc:/Main.qml"));
     return engine.rootObjects().isEmpty()?1:app.exec();
 }

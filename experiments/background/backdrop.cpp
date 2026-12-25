@@ -61,8 +61,11 @@ private:
 using MakeTarget=HRESULT(STDMETHODCALLTYPE*)(IDCompositionDevice*,HWND,BOOL,IDCompositionTarget**);
 MakeTarget makeTarget=nullptr;
 bool own=false;
+std::wstring story;             // who asked for which layer, for the check
 HRESULT STDMETHODCALLTYPE upperTarget(IDCompositionDevice *device,HWND window,BOOL top,IDCompositionTarget **target){
-    return makeTarget(device,window,own?top:TRUE,target);
+    const HRESULT made=makeTarget(device,window,own?top:TRUE,target);
+    wchar_t line[96];swprintf_s(line,L"%s target %s: %08lx; ",own?L"own":L"Qt",own?L"below":L"above",made);story+=line;
+    return made;
 }
 winrt::com_ptr<IDCompositionDevice> held;
 winrt::Windows::System::DispatcherQueueController queue{nullptr};
@@ -218,6 +221,6 @@ void __stdcall backdropSystem(wchar_t *text,int room){
         factory->Release();
     }
     DEVMODEW mode{};mode.dmSize=sizeof(mode);EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&mode);
-    swprintf_s(text,room,L"Windows 版本 %s.%u\n显卡：%s\n主屏幕：%u×%u，%u Hz\n系统的“透明效果”：%s\n省电模式：%s",build.c_str(),revision,
-        cards.empty()?L"没有独立的图形硬件":cards.c_str(),mode.dmPelsWidth,mode.dmPelsHeight,mode.dmDisplayFrequency,clear==0?L"关":L"开",power.SystemStatusFlag&1?L"开":L"关");
+    swprintf_s(text,room,L"Windows 版本 %s.%u\n显卡：%s\n主屏幕：%u×%u，%u Hz\n系统的“透明效果”：%s\n省电模式：%s\n%s",build.c_str(),revision,
+        cards.empty()?L"没有独立的图形硬件":cards.c_str(),mode.dmPelsWidth,mode.dmPelsHeight,mode.dmDisplayFrequency,clear==0?L"关":L"开",power.SystemStatusFlag&1?L"开":L"关",story.c_str());
 }

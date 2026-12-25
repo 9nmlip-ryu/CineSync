@@ -14,12 +14,12 @@ Window {
     readonly property bool big:visibility===Window.Maximized
     readonly property int now:big&&restWhenBig&&kind!==4?0:kind
     readonly property color base:"#0c1016"
-    readonly property bool seen:now===1||now===3
+    readonly property bool seen:now===1||now===3||now===5
     width:1240;height:810;visible:true;title:"M&C 背景测试";color:"transparent"
     flags:Qt.Window|Qt.FramelessWindowHint|Qt.WindowMinMaxButtonsHint|Qt.WindowSystemMenuHint
     x:Math.max(0,(Screen.desktopAvailableWidth-width-panel.width-20)/2);y:Math.max(0,(Screen.desktopAvailableHeight-height)/2)
     function tint(clear){return Qt.rgba(base.r,base.g,base.b,clear?1-show/100:1)}
-    function apply(){probe.apply(win,now===4?0:now,[0,16,40][softness],whole,420,37);probe.round(win,!big)}
+    function apply(){probe.apply(win,now>3?0:now,[0,16,40][softness],whole,420,37);probe.round(win,!big)}
     onNowChanged:apply()
     onSoftnessChanged:apply()
     onWholeChanged:apply()
@@ -99,7 +99,7 @@ Window {
     Timer {
         property int step:0
         property var plan:{
-            const list=[]
+            const list=[{kind:5,behind:2,whole:true,soft:0,away:false},{kind:5,behind:0,whole:true,soft:0,away:false}]
             for(const k of [0,1,2,3,4])for(const b of [1,2,3])list.push({kind:k,behind:b,whole:true,soft:0,away:false})
             list.push({kind:1,behind:2,whole:false,soft:0,away:false},{kind:1,behind:2,whole:true,soft:2,away:false},{kind:1,behind:4,whole:true,soft:0,away:false},{kind:1,behind:4,whole:true,soft:2,away:false},{kind:2,behind:4,whole:true,soft:0,away:false},{kind:3,behind:4,whole:true,soft:0,away:false})
             for(const k of [1,2,3])list.push({kind:k,behind:2,whole:true,soft:0,away:true})
@@ -107,9 +107,9 @@ Window {
         }
         running:checking;interval:1100;repeat:true
         onTriggered:{
-            if(step>0){
+            if(step>0&&step<=plan.length){
                 const p=plan[step-1],name=[p.kind,p.behind,p.whole?"whole":"side",p.soft,p.away?"away":"here"].join("-")
-                probe.say(name+"  "+probe.picture(win,name)+"  active "+win.active+"  "+JSON.stringify(probe.usage())+" "+probe.failure)
+                probe.say(name+"  "+probe.picture(win,name,step<4||p.behind===4)+"  active "+win.active+"  "+JSON.stringify(probe.usage())+" "+probe.failure)
             }
             if(step>=plan.length){
                 if(step===plan.length){probe.say(probe.system());panel.measure(1);++step}
