@@ -65,6 +65,9 @@ public:
     Q_INVOKABLE void refresh(bool force=true);
     Q_INVOKABLE void rematch(QString key);
     Q_INVOKABLE void hide(QString key);
+    // The first episode that is waited for, 1 unless the owner chose a later one.
+    Q_INVOKABLE int startOf(QString key)const;
+    Q_INVOKABLE void startAt(QString key,int episode);
     // The catalogue number found for a work by its name, "" when none was.
     QString catalogueOf(const QString &group)const;
     // Parsers, public for tests. Each returns [{n, date:"yyyy-MM-dd", at:secs or 0}].

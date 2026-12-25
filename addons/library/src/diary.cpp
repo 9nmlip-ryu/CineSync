@@ -14,6 +14,7 @@
 namespace {
 const QString planPrefix="diary/plan/";
 const QString wantedKey="diary/wanted";
+const QString startPrefix="diary/start/";
 const QString logPrefix="diary/log/",airPrefix="diary/air/",matchPrefix="diary/match/";
 constexpr qint64 freshFor=6*3600,missRetry=24*3600;
 const QString bangumi="https://api.bgm.tv",anilist="https://graphql.anilist.co",cinemeta="https://v3-cinemeta.strem.io";
@@ -671,7 +672,17 @@ QMap<int,QVariantMap> Diary::schedule(const QVariantMap &s)const{
     QMap<int,QVariantMap> eps;
     for(const auto &v:air(key)["eps"].toList())eps[v.toMap()["n"].toInt()]=v.toMap();
     for(const auto &v:lib->prefs.value(planPrefix+hash(key)).toMap()["dates"].toMap())eps[v.toMap()["n"].toInt()]=v.toMap();
+    // Followed from a later episode on: the ones before are not waited for.
+    const int from=startOf(key);
+    eps.removeIf([&](const auto &it){return it.key()<from;});
     return eps;
+}
+int Diary::startOf(QString key)const{return qMax(1,lib->prefs.value(startPrefix+hash(key),1).toInt());}
+void Diary::startAt(QString key,int episode){
+    if(key.isEmpty()||episode==startOf(key))return;
+    if(episode>1)lib->prefs.setValue(startPrefix+hash(key),qMin(episode,9999));
+    else lib->prefs.remove(startPrefix+hash(key));
+    bump();
 }
 QVariantMap Diary::span(QString from,int count)const{
     const auto first=inputDate(from);
@@ -901,11 +912,16 @@ void Diary::hide(QString key){
     const bool resume=!rule.isEmpty()&&s["enabled"].toBool();
     if(resume)lib->tracker->enable(rule,false);
     const auto paused=lib->prefs.value("tracking/rules/"+rule);
+    // A work marked as followed would come straight back.
+    const auto group=groupOf(s),said=lib->watchStates().value(group).toString();
+    const bool park=!group.isEmpty()&&(said=="following"||said=="watching");
+    if(park)lib->setWatchState(group,"parked");
     hidden<<hash(key);
-    lib->offerUndo(resume?"已停止追番并暂停下载":"已停止追番",[this,key,rule,resume,paused]{
+    lib->offerUndo(resume?"已停止追番并暂停下载":"已停止追番",[this,key,rule,resume,paused,park,group,said]{
         auto current=lib->prefs.value("diary/hidden").toStringList();
         if(!current.removeAll(hash(key)))return false;
         lib->prefs.setValue("diary/hidden",current);
+        if(park&&lib->watchStates().value(group)=="parked")lib->setWatchState(group,said);
         if(resume&&lib->prefs.value("tracking/rules/"+rule)==paused)lib->tracker->enable(rule,true);
         bump();return true;
     },6000);

@@ -189,7 +189,19 @@ Rectangle {
         if(name==="following"&&had!=="following"&&canTrack&&!web_&&!(provider.tracking?.state.rules||[]).some(r=>r.group===id))track()
     }
     readonly property bool web_:!!file?.web
-    function track(){trackingPopup.present(selectedId)}
+    function track(){if(work)trackWork(work.id)}
+    // The settings of a followed series, its newest season.
+    function trackWork(id){
+        const w=shelf?.byId[id]
+        const here=w===work?picked?.season:null,s=here?.id>0?here:w?.seasons.filter(s=>s.id>0).slice(-1)[0]
+        const file=s?.entries.find(e=>!e.kind&&e.num>0)?.files[0]
+        if(file)trackBox.present(w,s.id,file.ident)
+        else provider.toast("没有找到可以追的集数",false)
+    }
+    Track {
+        id:trackBox;service:trackingPopup.service;diary:page.diary;provider:page.provider
+        onMore:id=>trackingPopup.present(id)
+    }
     function openFromHome(section){
         if(section==="downloads"){
             if(downloadEnabled)switchPage(2)
@@ -296,13 +308,29 @@ Rectangle {
     onDownloadEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     // What the larger poster says about a work, and its one key.
     function cardOf(w){
+        if(w?.plain)return newCard(w)
         if(!w?.files)return null
         const said=shelf.about(w,true),n=shelf.fresh[w.id]
         return {title:w.title,tags:shelf.tagsOf(w,said),text:said.text||"",symbol:"play",
             act:shelf.playWord(w,true),run:()=>shelf.play(w)}
     }
+    // A work that is not on this computer: a new show of the season, or a followed one.
+    function newCard(w){
+        const known=provider.covers?.about(w.title)||({}),card={title:w.title,tags:w.tags||[known.year,known.kind].filter(t=>!!t).map(String),text:known.text||""}
+        if(!w.show)return Object.assign(card,searchEnabled?{symbol:"search",act:"搜索",run:()=>seek(w.title,1,0,"")}:{})
+        const kept=(diary.followed()||[]).find(f=>f.wanted===w.show.id)
+        return Object.assign(card,w.followed&&!kept?{}:kept?{symbol:"check",act:"不再追",run:()=>diary.unwant(w.show.id)}:{symbol:"plus",act:"追番",run:()=>diary.want(w.show)})
+    }
+    // The page is a card of its own, in line with the one in the side bar.
+    readonly property int gutter:width<560?8:15
+    readonly property int rim:Math.min(gutter,11)
+    Rectangle {
+        anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim}
+        visible:B.Theme.sheet!==undefined;color:B.Theme.sheet||"transparent";radius:18;border.color:B.Theme.edge
+    }
     ColumnLayout {
-        id:pagesArea;anchors.fill:parent;spacing:0
+        id:pagesArea;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
+        spacing:0
         GridLayout {
             id:header;objectName:"libraryHeader"
             readonly property bool own:page.local&&!page.shelf?.listed
@@ -344,8 +372,9 @@ Rectangle {
             id:calendarLoader
             Layout.fillWidth:true;Layout.fillHeight:true;visible:active
             active:page.calendar&&!page.online&&!page.downloading
+            readonly property var host:page
             sourceComponent:Calendar {
-                library:page;service:page.diary;tracking:trackingPopup.service;canTrack:page.canTrack
+                library:calendarLoader.host;service:page.diary;tracking:trackingPopup.service;canTrack:page.canTrack
                 onManageTracking:trackingPopup.present(0)
             }
         }
@@ -362,9 +391,10 @@ Rectangle {
         PropertyChanges {pagesArea.visible:false}
     }
     property alias peek:peek
-    Peek {id:peek;page:page;view:wall.view;enabled_:!page.work&&page.visible;card:w=>page.cardOf(w)}
+    Peek {id:peek;page:page;view:page.calendar?calendarLoader.item?.sheetView??null:wall.view;enabled_:!page.work&&page.visible;card:w=>page.cardOf(w)}
     Loader {
-        id:details;anchors.fill:parent;active:!!page.work;visible:active
+        id:details;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
+        active:!!page.work;visible:active
         readonly property var host:page
         sourceComponent:Detail {page:details.host;fromPage:["资源搜索","主页","下载中心","观影日历"][details.host.pageIndex];onLeave:details.host.leaveWork()}
         onLoaded:if(!B.Theme.still)arrive.restart()
