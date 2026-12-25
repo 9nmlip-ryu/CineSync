@@ -76,7 +76,7 @@ Window {
             Head {text:"在窗口后面放一个"}
             GridLayout {
                 columns:3;columnSpacing:4;rowSpacing:0
-                Repeater {model:["不放","黑窗口","红窗口","白窗口","会动的窗口"];Pick {required property int index;required property string modelData;text:modelData;checked:test.behind===index;onClicked:test.behind=index}}
+                Repeater {model:["不放","黑窗口","红窗口","白窗口","会动的窗口","条纹窗口"];Pick {required property int index;required property string modelData;text:modelData;checked:test.behind===index;onClicked:test.behind=index}}
             }
             Tick {text:"影片位置放一个播放器替身";checked:test.film;onToggled:test.film=checked}
             Head {text:"占用，每 2 秒更新（%）"}

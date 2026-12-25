@@ -205,6 +205,12 @@ long __stdcall backdropShow(HWND window,const BackdropLook *look)try{
     return S_OK;
 }catch(...){return winrt::to_hresult();}
 
+void __stdcall backdropStop(){
+    try{if(target){target.Root(nullptr);target.Close();target=nullptr;}}catch(...){}
+    // The rest ends with the process: Windows takes it down in an order of its own.
+    winrt::detach_abi(compositor);winrt::detach_abi(queue);held.detach();
+}
+
 long __stdcall backdropLoad(BackdropLoad *load){static Meter meter;meter.read(*load);return S_OK;}
 
 void __stdcall backdropSystem(wchar_t *text,int room){

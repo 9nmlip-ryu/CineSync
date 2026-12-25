@@ -54,6 +54,18 @@ jobs:
           if (!$p.WaitForExit(120000)) { $p.Kill(); 'did not finish' }
           Get-Content "$dev/check/check.txt" -Encoding utf8
           "exit $($p.ExitCode)"
+          # One small sheet of the pictures in the log.
+          Add-Type -AssemblyName System.Drawing
+          $files = @(Get-ChildItem "$dev/check" -Filter *.png | Sort-Object Name)
+          $sheet = New-Object System.Drawing.Bitmap (4*420), ([math]::Ceiling($files.Count/4)*290)
+          $g = [System.Drawing.Graphics]::FromImage($sheet); $font = New-Object System.Drawing.Font 'Arial', 10
+          for ($i = 0; $i -lt $files.Count; $i++) {
+            $x = ($i % 4)*420; $y = [math]::Floor($i/4)*290
+            $one = [System.Drawing.Image]::FromFile($files[$i].FullName); $g.DrawImage($one, $x, $y+16, 416, [int](416*$one.Height/$one.Width)); $one.Dispose()
+            $g.DrawString($files[$i].BaseName, $font, [System.Drawing.Brushes]::White, $x, $y)
+          }
+          $sheet.Save("$dev/check/sheet.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          'SHEET'; [Convert]::ToBase64String([IO.File]::ReadAllBytes("$dev/check/sheet.jpg"), 'InsertLineBreaks'); 'TEEHS'
           Copy-Item "$dev/check","$dev/MnC-background-test" $env:RUNNER_TEMP -Recurse
           if (!(Select-String -Path "$dev/check/check.txt" -Pattern 'Windows 版本' -Quiet)) { exit 1 }
       - uses: actions/upload-artifact@v4

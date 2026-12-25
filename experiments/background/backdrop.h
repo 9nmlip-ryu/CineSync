@@ -26,6 +26,8 @@ struct BackdropLoad {double gpuAll,gpuDwm,gpuSelf,cpuDwm,cpuSelf;};     // per c
 // Before the first window: lets the interface be drawn above the backdrop.
 BACKDROP_API long __stdcall backdropStart();
 BACKDROP_API long __stdcall backdropShow(HWND window,const BackdropLook *look);
+// Before the program ends.
+BACKDROP_API void __stdcall backdropStop();
 // Averages since the call before.
 BACKDROP_API long __stdcall backdropLoad(BackdropLoad *load);
 // Windows build, graphics card, transparency effects, power saving; one line each.

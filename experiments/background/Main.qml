@@ -62,9 +62,10 @@ Window {
         id:ground;visible:win.behind>0&&win.visibility!==Window.Minimized;transientParent:null
         flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowDoesNotAcceptFocus
         x:win.x-70;y:win.y-50;width:win.width+140;height:win.height+100
-        color:["black","black","#d01818","white","#101418"][win.behind]
+        color:["black","black","#d01818","white","#101418","black"][win.behind]
         function low(){if(visible)probe.under(ground,win)}
         onVisibleChanged:Qt.callLater(low)
+        Row {Repeater {model:win.behind===5?Math.ceil(ground.width/80):0;Row {Rectangle{width:40;height:ground.height;color:"white"}Item{width:40;height:1}}}}
         Repeater {
             model:win.behind===4?5:0
             Rectangle {
@@ -102,7 +103,8 @@ Window {
         property int step:0
         property var plan:{
             const list=[{kind:5,behind:2,whole:true,soft:0,away:false},{kind:5,behind:0,whole:true,soft:0,away:false}]
-            for(const t of [0,1,2,3,4,5,6,7])for(const b of [2,3])list.push({kind:1,behind:b,whole:true,soft:t===2||t===3?1:0,away:false,trial:t})
+            list.push({kind:5,behind:5,whole:true,soft:0,away:false},{kind:3,behind:5,whole:true,soft:0,away:false},{kind:3,behind:5,whole:true,soft:0,away:true})
+            for(const t of [0,2,3,6])for(const s of [0,1,2])list.push({kind:1,behind:5,whole:true,soft:s,away:false,trial:t})
             for(const k of [0,1,2,3,4])for(const b of [1,2,3])list.push({kind:k,behind:b,whole:true,soft:0,away:false})
             list.push({kind:1,behind:2,whole:false,soft:0,away:false},{kind:1,behind:2,whole:true,soft:2,away:false},{kind:1,behind:4,whole:true,soft:0,away:false},{kind:1,behind:4,whole:true,soft:2,away:false},{kind:2,behind:4,whole:true,soft:0,away:false},{kind:3,behind:4,whole:true,soft:0,away:false})
             for(const k of [1,2,3])list.push({kind:k,behind:2,whole:true,soft:0,away:true})
@@ -112,7 +114,7 @@ Window {
         onTriggered:{
             if(step>0&&step<=plan.length){
                 const p=plan[step-1],name=[p.kind,p.behind,p.whole?"whole":"side",p.soft,p.away?"away":"here",p.trial||0].join("-")
-                probe.say(name+"  "+probe.picture(win,name,step<4||p.behind===4)+"  active "+win.active+"  "+JSON.stringify(probe.usage())+" "+probe.failure)
+                probe.say(name+"  "+probe.picture(win,name,p.behind>3)+"  active "+win.active+"  "+JSON.stringify(probe.usage())+" "+probe.failure)
             }
             if(step>=plan.length){
                 if(step===plan.length){probe.say(probe.system());panel.measure(1);++step}

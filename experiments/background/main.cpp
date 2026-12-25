@@ -29,6 +29,7 @@ public:
         else if(start()<0)failure="Windows 没有提供合成接口";
         ground.refresh();
     }
+    ~Probe()override{if(auto stop=reinterpret_cast<decltype(&backdropStop)>(library.resolve("backdropStop")))stop();}
     QObject *groundSource(){return &ground;}
     Q_INVOKABLE void apply(QQuickWindow *window,int kind,double blur,bool whole,double side,double top,int trial=0){
         if(!show||!window)return;
@@ -69,6 +70,10 @@ public:
         // The side bar between its two cards, the title bar, the main part between film and controls.
         const double k=window->effectiveDevicePixelRatio();QStringList said;
         for(const QPoint p:{QPoint(40,560),QPoint(500,18),QPoint(700,730)}){const QColor c(image.pixel(p*k));said<<c.name();}
+        // How sharp the stripes behind still are, in the gap below the film.
+        int low=255,high=0;const int y=int(730*k);
+        for(int x=int(440*k);x<qMin(w,int(1000*k));++x){const int v=qGray(image.pixel(x,y));low=qMin(low,v);high=qMax(high,v);}
+        said<<QString("%1..%2").arg(low).arg(high);
         return said.join(' ');
     }
     Q_INVOKABLE void say(const QString &line){QFile f(out.filePath("check.txt"));if(f.open(QIODevice::Append)){f.write(line.toUtf8()+"\n");}}
