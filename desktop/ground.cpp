@@ -43,7 +43,7 @@ void cover(QPainter &p,const QRectF &seat,const QImage &image,int fit){
     const QSizeF s=seat.size()/std::max(a,b);
     p.drawImage(seat,image,QRectF(part.center()-QPointF(s.width(),s.height())/2,s));
 }
-QImage small(const QString &file){
+QImage shrunk(const QString &file){
     QImageReader reader(file);reader.setDecideFormatFromContent(true);
     const auto size=reader.size();
     if(size.isValid())reader.setScaledSize(size.scaled(512,512,Qt::KeepAspectRatioByExpanding));
@@ -135,7 +135,7 @@ Desk readDesktop(const QList<Display> &displays){
             LPWSTR id=nullptr,file=nullptr;RECT r;
             if(FAILED(wall->GetMonitorDevicePathAt(i,&id)))continue;
             if(SUCCEEDED(wall->GetMonitorRECT(id,&r))&&SUCCEEDED(wall->GetWallpaper(id,&file))&&file){
-                const auto image=small(QString::fromWCharArray(file));
+                const auto image=shrunk(QString::fromWCharArray(file));
                 if(fit==DWPOS_SPAN&&!image.isNull()){
                     cover(p,desk.picture.rect(),image,DWPOS_FILL);drawn=int(count);
                 }else for(const auto &d:displays)if(d.corner==QPoint(r.left,r.top)&&!image.isNull()){
@@ -150,7 +150,7 @@ Desk readDesktop(const QList<Display> &displays){
     if(own)CoUninitialize();
     if(!drawn){
         // The copy Windows keeps of the picture in use, whatever its own format is.
-        const auto image=small(qEnvironmentVariable("APPDATA")+"/Microsoft/Windows/Themes/TranscodedWallpaper");
+        const auto image=shrunk(qEnvironmentVariable("APPDATA")+"/Microsoft/Windows/Themes/TranscodedWallpaper");
         if(!image.isNull())for(const auto &d:displays)cover(p,spot(d.seat),image,DWPOS_FILL);
     }
     return desk;
@@ -277,10 +277,10 @@ void GroundItem::itemChange(ItemChange change,const ItemChangeData &data){
 void GroundItem::mix(){
     const double b[3]={base.redF()*255,base.greenF()*255,base.blueF()*255};
     const auto level=[](double v){return std::clamp(qRound(v),0,255);};
-    double far=-1;QColor spot=base;
+    double worse=-1;QColor spot=base;
     const auto judge=[&](QRgb c){
         const double v=.21*qRed(c)+.72*qGreen(c)+.07*qBlue(c),d=day?255-v:v;
-        if(d>far){far=d;spot=QColor(c);}
+        if(d>worse){worse=d;spot=QColor(c);}
     };
     if(glass&&from&&from->ready()){
         picture=from->colours();
