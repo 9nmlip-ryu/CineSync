@@ -344,21 +344,26 @@ void Backdrop::surroundings(){
 }
 void Backdrop::follow(){
     const bool before=shown;
-    if(pretended||!clear){shown=pretended&&wanted;if(shown!=before)emit changed();return;}
+    if(pretended||!clear){shown=pretended&&wanted;if(shown!=before)emit runs();return;}
 #ifdef Q_OS_WIN
     const bool visible=window&&window->isVisible()&&window->visibility()!=QWindow::Minimized;
     const bool watch=visible&&chosen&&able();
     system->watch(watch);
     if(watch!=glance.isActive()){
-        if(watch){glance.start();look();}else glance.stop();
+        if(watch){glance.start();QTimer::singleShot(0,this,&Backdrop::look);}else glance.stop();
     }
     if(wanted&&visible&&able()){
         static constexpr float soft[]{0,16,40};
         shown=system->start(system->handle,soft[softness]*float(window->effectiveDevicePixelRatio()));
-        if(!shown){system->stop(system->handle);broken=true;emit changed();return;}
+        if(!shown){
+            system->stop(system->handle);broken=true;
+            if(before)emit runs();
+            QMetaObject::invokeMethod(this,&Backdrop::changed,Qt::QueuedConnection);
+            return;
+        }
     }else{system->stop(system->handle);shown=false;}
 #endif
-    if(shown!=before)emit changed();
+    if(shown!=before)emit runs();
 }
 void Backdrop::look(){
 #ifdef Q_OS_WIN
@@ -370,15 +375,15 @@ void Backdrop::look(){
 }
 void Backdrop::setChosen(bool on){
     if(on==chosen)return;
-    chosen=on;emit changed();follow();
+    chosen=on;emit asked();follow();
 }
 void Backdrop::setWanted(bool on){
     if(on==wanted)return;
-    wanted=on;emit changed();follow();
+    wanted=on;emit asked();follow();
 }
 void Backdrop::setSoftness(int level){
     level=qBound(0,level,2);
     if(level==softness)return;
-    softness=level;emit changed();follow();
+    softness=level;emit asked();follow();
 }
 void Backdrop::pretend(bool can,bool full){pretended=can;covered=full;emit changed();follow();}
