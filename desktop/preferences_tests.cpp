@@ -641,6 +641,10 @@ struct VoiceChecks {
         CHECK(shown()==0&&desk.setting("cardTalkOffVoice"));
         v.post("Yuki","在吗",-1);QTest::qWait(300);
         CHECK(shown()==0&&v.unread.value(-1)==1);
+        // While the key carries a number it leads to what is new, in the floating chat.
+        CHECK(click("voiceTalkKey")&&QTest::qWaitFor([&]{return get("floatChat")&&!v.unread.value(-1);},2000));
+        CHECK(desk.setting("cardTalkOffVoice"));
+        QTest::qWait(400);CHECK(click("floatClose")&&QTest::qWaitFor([&]{return !get("floatChat");},2000));
         CHECK(click("voiceTalkKey"));QTest::qWait(500);
         CHECK(shown()==1&&!desk.setting("cardTalkOffVoice")&&!v.unread.value(-1));
         // With a private chat open, a line for the channel goes to the channel. So
@@ -660,8 +664,8 @@ struct VoiceChecks {
         CHECK(v.unread.value(2)==1&&get("messageNote")->property("secret").toBool());
         QTest::qWait(350);
         CHECK(click("messageNote")&&QTest::qWaitFor([&]{return !v.unread.value(2)&&!get("messageNote");},2500));
-        CHECK(v.info()["peer"].toInt()==2&&win->property("mode")==3);
-        v.privateChat(-1);CHECK(page(2));QTest::qWait(900);
+        CHECK(get("floatChat")&&v.beside()==2&&v.info()["peer"].toInt()==-1&&win->property("mode")==2);
+        QTest::qWait(400);CHECK(click("floatClose")&&QTest::qWaitFor([&]{return !get("floatChat")&&v.beside()==-1;},2000));
         CHECK(shown()==0);
         v.post("小九","自己说的",-1,{},true);QTest::qWait(400);
         CHECK(!get("messageNote"));
@@ -669,20 +673,24 @@ struct VoiceChecks {
         CHECK(QTest::qWaitFor([&]{return get("messageNote")&&get("messageNote")->opacity()>.99;},1500));
         CHECK(get("messageNote")->property("said").toMap()["text"]=="周六还有人吗");
         QTest::qWait(350);
-        CHECK(click("messageNote")&&QTest::qWaitFor([&]{return shown()==1&&!get("messageNote")&&!v.unread.value(-1);},2000));
+        CHECK(click("messageNote")&&QTest::qWaitFor([&]{return get("floatChat")&&!get("messageNote")&&!v.unread.value(-1);},2000));
+        QTest::qWait(400);CHECK(click("floatClose")&&QTest::qWaitFor([&]{return !get("floatChat");},2000));
+        CHECK(click("voiceTalkKey"));QTest::qWait(500);CHECK(shown()==1);
         // Folded, the second line of the bar says it.
         CHECK(click("foldVoiceCard"));QTest::qWait(600);
         v.post("Yuki","还在吗",-1);QTest::qWait(300);
         CHECK(!get("messageNote")&&get("voiceCardBar")&&get("voiceCardBar")->property("note")=="Yuki：还在吗");
         CHECK(click("voiceCardBar"));QTest::qWait(600);
         CHECK(shown()==1&&!v.unread.value(-1));
-        // The home page keeps it until it is read, and opens the chat of the voice page.
+        // The home page keeps it until it is read, and opens the chat without leaving.
         CHECK(page(4));QTest::qWait(900);
         v.post("Yuki","第一条",-1);v.post("Yuki","第二条",-1);QTest::qWait(6600);
         CHECK(get("voiceNote")&&get("messageNote")&&get("messageNote")->property("said").toMap()["text"]=="第二条");
         CHECK(get("voiceNote")->property("rest")=="还有 1 条");
         CHECK(click("messageNote"));QTest::qWait(900);
-        CHECK(win->property("mode")==3&&shown()==1&&!v.unread.value(-1)&&!get("messageNote"));
+        CHECK(win->property("mode")==4&&get("floatChat")&&!v.unread.value(-1)&&!get("messageNote"));
+        CHECK(click("floatClose")&&QTest::qWaitFor([&]{return !get("floatChat");},2000));
+        CHECK(page(3));QTest::qWait(900);CHECK(shown()==1);
         // With the column folded it comes from the rail, but not on the watch page.
         CHECK(QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0))));QTest::qWait(500);
         v.post("Yuki","卡片还在",-1);QTest::qWait(300);
@@ -933,13 +941,113 @@ QtObject {
         CHECK(QTest::qWaitFor([&]{auto o=win->findChild<QObject*>("addMenu");return o&&o->property("visible").toBool();},1000)||get("addEmoji"));
         QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(300);
         // ---- a private conversation opens where it is asked for
-        CHECK(QMetaObject::invokeMethod(win,"openTalk",Q_ARG(QVariant,QVariant("private")),Q_ARG(QVariant,QVariant(2))));
-        CHECK(settled()&&v.info()["peer"].toInt()==2&&mode()==3);
-        CHECK(QMetaObject::invokeMethod(win,"openTalk",Q_ARG(QVariant,QVariant("private")),Q_ARG(QVariant,QVariant(999))));
-        CHECK(v.info()["peer"].toInt()==2);                                 // someone who is gone
+        auto talk=[&](const char *key,int peer){return QMetaObject::invokeMethod(win,"openTalk",Q_ARG(QVariant,QVariant(key)),Q_ARG(QVariant,QVariant(peer)));};
+        auto gone=[&]{return QTest::qWaitFor([&]{return !get("floatChat");},2000);};
+        auto typed=[&]{auto o=win->activeFocusItem();return o?o->property("text").toString():QString("-");};
+        auto write=[&](const QString &text){auto o=win->activeFocusItem();if(o)o->setProperty("text",text);QTest::qWait(30);return bool(o);};
+        auto mine=[&](int peer){QStringList out;for(auto &m:v.chat)if(m.toMap()["mine"].toBool()&&m.toMap()["peer"].toInt()==peer)out<<m.toMap()["body"].toString();return out;};
+        auto title=[&]{auto t=get("floatTitle");return t?t->property("text").toString():QString("-");};
+        CHECK(!desk.setting("voiceCards")&&talk("private",2)&&settled());QTest::qWait(400);
+        CHECK(get("floatChat")&&title()=="Yuki"&&v.beside()==2&&v.info()["peer"].toInt()==-1&&mode()==3);
+        CHECK(talk("private",999)&&talk("private",1)&&title()=="Yuki");      // someone who is gone, and oneself
+        // It keeps its own draft and never writes into the chat of the page.
+        CHECK(write("只给 Yuki")&&page(4)&&settled());QTest::qWait(500);
+        CHECK(get("floatChat")&&title()=="Yuki");                          // stays when the page changes
+        CHECK(talk("private",2));QTest::qWait(100);CHECK(typed()=="只给 Yuki");
+        QTest::keyClick(win,Qt::Key_Return);QTest::qWait(60);
+        CHECK(mine(2)==QStringList{"只给 Yuki"}&&mine(-1).isEmpty());
+        v.post("Yuki","收到",2);QTest::qWait(120);
+        CHECK(!v.unread.value(2)&&v.besideMessages().size()>=2);            // in sight, so it is read
+        // One at a time: another conversation takes its place, the draft waits.
+        CHECK(write("写到一半")&&talk("voice",-1));QTest::qWait(200);
+        CHECK(title()!="Yuki"&&v.beside()==-1&&typed().isEmpty());
+        v.post("Yuki","没人看见",2);QTest::qWait(60);CHECK(v.unread.value(2)==1);
+        CHECK(talk("private",2));QTest::qWait(200);CHECK(typed()=="写到一半"&&!v.unread.value(2));
+        // The title row moves it, inside the window; it is found there again.
+        {
+            auto box=get("floatChat"),head=get("floatHead");CHECK(box&&head);
+            const auto from=head->mapToScene(QPointF(box->width()*.6,20)).toPoint();const auto was=box->mapToScene({}).toPoint();
+            QTest::mousePress(win,Qt::LeftButton,{},from);QTest::mouseMove(win,from-QPoint(60,40));QTest::mouseMove(win,from-QPoint(200,120));
+            QTest::mouseRelease(win,Qt::LeftButton,{},from-QPoint(200,120));QTest::qWait(40);
+            const auto now=box->mapToScene({}).toPoint();
+            CHECK((was-now-QPoint(200,120)).manhattanLength()<=4);
+            QTest::mousePress(win,Qt::LeftButton,{},from-QPoint(200,120));QTest::mouseMove(win,from-QPoint(300,200));QTest::mouseMove(win,QPoint(-900,-900));
+            QTest::mouseRelease(win,Qt::LeftButton,{},QPoint(-900,-900));QTest::qWait(40);
+            CHECK(QRectF(0,0,win->width(),win->height()).contains(box->mapRectToScene(box->boundingRect())));
+        }
+        QTest::keyClick(win,Qt::Key_Escape);CHECK(gone()&&v.beside()==-1);
+        // What the page shows already gets the cursor instead, and opening it there closes this one.
+        CHECK(page(3)&&settled()&&talk("voice",-1));QTest::qWait(200);
+        CHECK(!get("floatChat")&&win->activeFocusItem()&&win->activeFocusItem()->objectName()=="voiceMessage");
+        CHECK(talk("private",2));QTest::qWait(200);CHECK(get("floatChat"));
+        v.privateChat(2);CHECK(gone());v.privateChat(-1);
+        // The small window answers in its cards.
+        CHECK(talk("private",2));QTest::qWait(300);
+        CHECK(QMetaObject::invokeMethod(win,"resizePanel")&&gone());QTest::qWait(500);
+        CHECK(QMetaObject::invokeMethod(win,"resizePanel"));QTest::qWait(700);win->resize(1360,810);CHECK(settled());
+        v.privateChat(-1);
+        // ---- the side bar: pulled very wide it leads home and keeps its width, pulled narrow it folds
+        CHECK(page(3)&&settled());QTest::qWait(500);
+        auto drag=[&](const QString &name,QPoint by,QPointF at={.5,.5},bool drop=true){
+            auto o=get(name);if(!o)return false;
+            const auto from=o->mapToScene({o->width()*at.x(),o->height()*at.y()}).toPoint();
+            QTest::mousePress(win,Qt::LeftButton,{},from);
+            for(int i=1;i<=8;++i){QTest::mouseMove(win,from+by*i/8);QTest::qWait(8);}
+            if(drop)QTest::mouseRelease(win,Qt::LeftButton,{},from+by);
+            return true;
+        };
+        const double rail=win->property("rail").toDouble();
+        CHECK(drag("railHandle",{330,0},{.5,.5},false));CHECK(get("railHint")&&get("railHint")->property("goal")=="home");
+        {
+            auto handle=get("railHandle");CHECK(handle);
+            const auto spot=handle->mapToScene({6,handle->height()/2}).toPoint();
+            QTest::mouseMove(win,spot-QPoint(80,0));QTest::qWait(30);
+            CHECK(handle->property("goal").toString()!="home");              // back again: nothing happens
+            QTest::mouseRelease(win,Qt::LeftButton,{},spot-QPoint(80,0));QTest::qWait(300);CHECK(mode()==3);
+        }
+        win->setProperty("rail",rail);QTest::qWait(60);
+        CHECK(drag("railHandle",{520,0})&&settled()&&mode()==4&&qAbs(win->property("rail").toDouble()-rail)<1);
+        CHECK(page(3)&&settled());QTest::qWait(500);
+        CHECK(drag("railHandle",{-260,0}));QTest::qWait(500);
+        CHECK(!get("homeVoiceCard")&&mode()==3&&qAbs(win->property("rail").toDouble()-rail)<1);
+        win->setProperty("foldedByUser",false);QTest::qWait(600);
+        // ---- the watch card: the poster first, the name below it, and what the page lacks
+        r.demo(3);QTest::qWait(900);
+        CHECK(QTest::qWaitFor([&]{return get("roomCardSheet")&&get("cardFilmSign")&&get("sheetProgress")&&get("cardPlay");},6000));
+        QTest::qWait(500);
+        CHECK(!get("sheetCrew")&&get("sheetInvite"));
+        CHECK(page(2)&&settled()&&QTest::qWaitFor([&]{return get("roomCardSheet")&&!get("sheetProgress")&&!get("cardPlay");},3000));
+        CHECK(win->property("filmShowsMembers").toBool()?!get("sheetInvite"):bool(get("sheetInvite")));
+        CHECK(page(3)&&settled()&&QTest::qWaitFor([&]{return get("sheetProgress")&&get("cardPlay");},3000));QTest::qWait(500);
+        // ---- the gap between the cards: taller shows more, half way and a double click level it
+        const auto half=[&]{return get("homeRoomCard")->height();};
+        const double level=half();
+        CHECK(drag("cardSeam",{0,-166},{.2,.5}));QTest::qWait(700);
+        CHECK(half()>level+100&&get("sheetCrew")&&get("sheetProgress"));
+        CHECK(drag("cardSeam",{0,162},{.2,.5}));QTest::qWait(700);
+        CHECK(qAbs(half()-level)<2&&!get("sheetCrew"));                    // close to the half it snaps
+        CHECK(drag("cardSeam",{0,80},{.2,.5}));QTest::qWait(500);CHECK(half()<level-60);
+        {
+            auto seam=get("cardSeam");CHECK(seam);
+            QTest::mouseDClick(win,Qt::LeftButton,{},seam->mapToScene({seam->width()*.2,seam->height()/2}).toPoint());QTest::qWait(500);
+            CHECK(qAbs(half()-level)<2);
+        }
+        CHECK(drag("cardSeam",{0,330},{.2,.5}));QTest::qWait(600);
+        CHECK(get("roomCardBar"));                                         // pulled past the lowest it folds
+        CHECK(click("roomCardBar"));QTest::qWait(1000);
+        // ---- a double click folds a card, on its first line only and not on a key there
+        CHECK(!get("roomCardBar"));
+        auto twice=[&](const QString &name,double x,double y){
+            auto c=get(name);if(!c)return false;
+            QTest::mouseDClick(win,Qt::LeftButton,{},c->mapToScene({x,y}).toPoint());QTest::qWait(500);return true;
+        };
+        CHECK(twice("homeRoomCard",30,140)&&!get("roomCardBar"));
+        CHECK(twice("homeRoomCard",50,60)&&!get("roomCardBar"));
+        CHECK(twice("homeRoomCard",130,38)&&get("roomCardBar"));
+        CHECK(click("roomCardBar"));QTest::qWait(1000);CHECK(!get("roomCardBar"));
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());
-        qInfo()<<"PASS links, history, ground, two side pages, field and private chats";
+        qInfo()<<"PASS links, history, ground, two side pages, floating chat, side bar, watch card and seam";
         return true;
     }
     static bool voiceLayers(const QString &path,bool snapshots){
@@ -1196,7 +1304,8 @@ QtObject {
         QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(180);
         other->forceActiveFocus();
         QTest::keyClick(win,Qt::Key_Return);
-        CHECK(v.info()["peer"].toInt()==2&&!desk.setting("voiceCards"));
+        // The members stay on the page, the private chat floats over them.
+        CHECK(QTest::qWaitFor([&]{return get("floatChat")&&v.beside()==2;},1500)&&v.info()["peer"].toInt()==-1&&desk.setting("voiceCards"));
         CHECK(warnings.isEmpty());
         return true;
     }

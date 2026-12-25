@@ -56,7 +56,7 @@ Item {
     function show(which,id){
         const fresh=!open,same=key===which&&peer===id
         leaving.stop()
-        if(which==="private")voice.openBeside(id)
+        voice.openBeside(which==="private"?id:-1)
         if(!same){peer=id;key=which}
         note.stop()
         measure()
