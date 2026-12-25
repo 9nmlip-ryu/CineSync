@@ -20,7 +20,7 @@ FocusScope {
     onProviderChanged:{attach();count()}
     function attach(){
         if(!provider)return
-        if(!provider.shelf)provider.shelf=Qt.createComponent("qrc:/Shelf.qml").createObject(provider,{provider:provider})
+        if(!provider.shelf)provider.needShelf(side)
         visible_=true
     }
     property bool counted:false

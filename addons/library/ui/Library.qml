@@ -62,12 +62,8 @@ Rectangle {
     property bool counted:false
     function attach(){
         if(shelf)return
-        if(provider&&provider.shelf)shelf=provider.shelf
-        else{
-            const made=Qt.createComponent("Shelf.qml").createObject(provider||page,{provider:provider})
-            if(provider&&"shelf" in provider)provider.shelf=made
-            shelf=made
-        }
+        // A page on its own, as in a test of one view, has a shelf of its own.
+        shelf=typeof provider?.needShelf==="function"?provider.needShelf(page):Qt.createComponent("Shelf.qml").createObject(page,{provider:provider})
         chosen=shelf.chosen;committedQuery=shelf.query;sortMode=shelf.sort
     }
     readonly property bool wants:!!shelf&&visible

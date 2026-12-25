@@ -196,6 +196,9 @@ public:
     Q_INVOKABLE void action(const QString &key,int id=0);
     Q_INVOKABLE void search(const QString &words,bool download);
     Q_INVOKABLE void preference(const QString &key,bool value);
+    // Makes the shared view model for a view that is shown first. It belongs to no view: one
+    // made in the QML of the page would stop working with the page, which rests after a minute.
+    Q_INVOKABLE QObject *needShelf(QObject *view);
     bool smoke(const QString &path);
     bool smokeTransfer();
     void scan();

@@ -308,7 +308,7 @@ Item {
                         visible:modelData.page===11&&!!prefs.shell.signedAddons?.updateIds?.length
                         width:7;height:7;radius:4;color:"#479fff"
                     }
-                    onClicked:if(!checked)prefs.go(modelData.page)
+                    onClicked:if(!checked)prefs.go(modelData.page);else if(prefs.deep)prefs.rise()
                 }
             }
         }

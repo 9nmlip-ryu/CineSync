@@ -1161,6 +1161,9 @@ QtObject {
         auto settings=[&](int n){return QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(n)))&&settled();};
         CHECK(settings(0)&&get("colorMode")&&!get("groundStyle")&&!get("railNames")&&!get("uiScale")&&!get("lookPreview"));
         CHECK(click("settingsDoor14")&&settled()&&!get("colorMode"));
+        // Its group in the list leads back to the first level, like the arrow.
+        CHECK(click("preference0")&&settled()&&get("colorMode")&&options());
+        CHECK(click("settingsDoor14")&&settled()&&!get("colorMode"));
         for(const char *name:{"interfacePalette","logoColours","groundStyle","groundSoft","groundShow","railNames","uiScale","useOpening","lookPreview"})CHECK(get(name));
         CHECK(!get("groundReason"));                                    // it can be shown here
         {

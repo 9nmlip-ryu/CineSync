@@ -13,7 +13,9 @@
 #include <QApplication>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
+#include <QQmlInfo>
 #include <QtConcurrentRun>
 #include <QMenu>
 #include <QMessageBox>
@@ -308,6 +310,17 @@ void Library::eventFromHost(QString topic,QVariantMap data){
         if(property("bandwidthBusy").toBool()!=busy){setProperty("bandwidthBusy",busy);dispatchTransfers();}
     }else if(topic=="link.receive"&&enabled())addJob(true,data["url"].toString());
     else if(topic=="media.manual")play(data,state("leading").toBool());
+}
+QObject *Library::needShelf(QObject *view){
+    auto engine=qmlEngine(view);
+    if(!sharedShelf&&engine){
+        QQmlComponent maker(engine,QUrl("qrc:/Shelf.qml"),QQmlComponent::PreferSynchronous);
+        sharedShelf=maker.createWithInitialProperties({{"provider",QVariant::fromValue<QObject*>(this)}},engine->rootContext());
+        if(!sharedShelf){qWarning()<<maker.errors();return nullptr;}
+        sharedShelf->setParent(this);QQmlEngine::setObjectOwnership(sharedShelf,QQmlEngine::CppOwnership);
+        emit shelfChanged();
+    }
+    return sharedShelf;
 }
 bool Library::quiesce(){
     if(draining)return workers.isEmpty()&&!checkpointFailed;

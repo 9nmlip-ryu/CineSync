@@ -60,6 +60,25 @@ static int creditTest(QQmlEngine *engine){
     CHECK(QUrl(call("articleOf",{{"article","北極星"}})).path()=="/wiki/北極星");
     return 0;
 }
+// The page of the library rests after a minute. What it shares with the side bar goes on working.
+static int shelfOutlivesViewTest(QQmlEngine *engine){
+    QTemporaryDir dir;CHECK(dir.isValid());
+    Library service(dir.path(),dir.filePath("no-worker"));
+    const auto view=[&]{
+        QQmlComponent part(engine,QUrl("qrc:/SideList.qml"));
+        std::unique_ptr<QObject> made(part.createWithInitialProperties({{"provider",QVariant::fromValue<QObject*>(&service)},{"width",240},{"height",400}},engine->rootContext()));
+        if(!made)qWarning()<<part.errors();
+        return made;
+    };
+    QPointer<QObject> shelf;
+    {auto first=view();CHECK(first);shelf=service.property("shelf").value<QObject*>();CHECK(shelf);}
+    QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+    CHECK(shelf&&service.property("shelf").value<QObject*>()==shelf);
+    QVariant group;
+    CHECK(QMetaObject::invokeMethod(shelf,"groupOf",Q_RETURN_ARG(QVariant,group),Q_ARG(QVariant,QVariantMap({{"series",true},{"category","动画"}})))&&group.toString()=="番剧");
+    auto second=view();CHECK(second&&service.property("shelf").value<QObject*>()==shelf);
+    return 0;
+}
 static int calendarStepsTest(Library &desk,QQuickWindow *win,QQmlEngine *engine){
     QQmlComponent part(engine,QUrl("qrc:/Calendar.qml"));
     if(part.isError())qWarning()<<part.errors();
@@ -340,6 +359,7 @@ static int workPagesTest(Library &desk,QQuickWindow *win,QQuickItem *library,con
 }
 // The settings of the library: what is changed often first, the rest one level deeper.
 static int settingsTest(Library &desk,QQuickWindow *win,QQmlEngine *engine,const QString &root){
+    {const int bad=shelfOutlivesViewTest(engine);if(bad)return bad;}
     QQmlComponent part(engine,desk.settingsPage());
     std::unique_ptr<QObject> made(part.create(engine->rootContext()));
     auto page=qobject_cast<QQuickItem*>(made.get());

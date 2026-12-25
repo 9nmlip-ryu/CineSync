@@ -107,7 +107,7 @@ FocusScope {
     }
     Covers {id:covers;desk:cal.library?.provider?.covers??null}
     // ---- what a click does
-    function openWork(group,title){if(shelf?.byId[group])library.openWork(group);else library.seek(title,1,0,"")}
+    function openWork(group,title){if(shelf?.byId[group]){library.peek.off();library.choose(group)}else library.seek(title,1,0,"")}
     function openEntry(e){
         if(e.rows&&e.id<0){library.showDiaryItem(e.id,e.rows[0].episode||"",e.rows[0].sourceId||"");return}
         if(e.act==="web")library.showDiaryItem(e.id,"S"+e.season+"E"+e.a)

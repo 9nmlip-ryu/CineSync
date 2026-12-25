@@ -32,7 +32,7 @@ Column {
         const n=Math.floor((cal.parse(cal.today)-from)/6048e5)+1
         return [s.time,"第 "+(s.episodes?Math.min(n,s.episodes):n)+" 集"].filter(t=>!!t).join(" · ")
     }
-    function open(s){const w=workOf(s);if(w)cal.library.openWork(w.id);else cal.library.seek(s.title,1,0,"")}
+    function open(s){const w=workOf(s);if(w)cal.openWork(w.id,s.title);else cal.library.seek(s.title,1,0,"")}
     Item {
         width:parent.width;height:bar.height
         Flow {
