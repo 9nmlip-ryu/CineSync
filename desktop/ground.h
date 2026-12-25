@@ -1,16 +1,20 @@
 #pragma once
 #include <QColor>
 #include <QImage>
+#include <QList>
 #include <QPointF>
 #include <QPointer>
 #include <QQuickItem>
 #include <QRectF>
+#include <QSize>
 
 // The ground of the main window: soft light from above, or dark frosted glass.
 // The glass is one finished picture of the whole desktop, blurred once by the app.
 // The window shows the piece it stands on, so moving it computes nothing, and the
 // desktop is never recorded: its colours are read at the start, when the wallpaper
 // changes and when the window returns from the tray.
+struct GroundDisplay {QRectF seat;QPoint corner;QSize pixels;};   // logical place, native place
+struct GroundLayer {QImage picture;QRect seat;};                  // any size, native place
 class GroundSource final:public QObject {
     Q_OBJECT
     Q_PROPERTY(bool ready READ ready NOTIFY changed)        // the colours of a desktop are known
@@ -26,6 +30,12 @@ public:
     void use(const QImage &desktop,const QRectF &area);
     void clear();
     static QImage frost(const QImage &desktop,QSizeF area);
+    // Puts the live wallpaper on the picture of the desktop, each display by itself.
+    // Answers with the displays for which no layer has anything but black.
+    static QList<int> lay(QImage &desktop,const QRectF &area,const QList<GroundDisplay> &displays,const QList<GroundLayer> &layers);
+    // Between displays there may be room that none of them shows. It takes the colours
+    // of the nearest one, so that no black runs into their edges with the blur.
+    static void spread(QImage &desktop,const QRectF &area,const QList<GroundDisplay> &displays);
 signals:
     void changed();
 private:

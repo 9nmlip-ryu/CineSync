@@ -814,6 +814,40 @@ struct VoiceChecks {
             source.use(wall,QRectF(0,0,1920,1080));CHECK(source.ready()&&told==1);
             source.use(wall,QRectF(0,0,1920,1080));CHECK(told==1);
             source.clear();source.clear();CHECK(!source.ready()&&told==2);
+            // Two displays at 150 %: between their logical places there is room nobody shows.
+            const QList<GroundDisplay> pair{{QRectF(0,0,2560,1440),QPoint(0,0),QSize(3840,2160)},{QRectF(3840,0,2560,1440),QPoint(3840,0),QSize(3840,2160)}};
+            const QRectF area(0,0,6400,1440);
+            const auto scene=[](QSize size,QColor left,QColor right){
+                QImage image(size,QImage::Format_RGB32);
+                for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x){
+                    const auto c=x*2<size.width()?left:right;
+                    image.setPixel(x,y,c==QColor(Qt::black)?c.rgb():c.lighter(y%8<4?100:106).rgb());
+                }
+                return image;
+            };
+            const auto fresh=[]{QImage image(800,180,QImage::Format_RGB32);image.fill(Qt::black);return image;};
+            const QColor field("#a08040"),sea("#205080");
+            const QRect all(0,0,7680,2160),second(3840,0,3840,2160);
+            const auto like=[](QRgb a,QColor b){return qAbs(qRed(a)-b.red())<14&&qAbs(qGreen(a)-b.green())<14&&qAbs(qBlue(a)-b.blue())<14;};
+            // One window for both displays, a piece of it for each.
+            auto picture=fresh();
+            CHECK(GroundSource::lay(picture,area,pair,{{scene({960,270},field,sea),all}}).isEmpty());
+            CHECK(like(picture.pixel(160,90),field)&&like(picture.pixel(640,90),sea));
+            // A window for the second display alone leaves the first one open, and so does black.
+            picture=fresh();
+            CHECK(GroundSource::lay(picture,area,pair,{{scene({480,270},sea,sea),second}})==QList<int>{0});
+            CHECK(like(picture.pixel(640,90),sea));
+            picture=fresh();
+            CHECK(GroundSource::lay(picture,area,pair,{{scene({960,270},Qt::black,sea),all}})==QList<int>{0});
+            CHECK(GroundSource::lay(picture,area,pair,{{scene({960,270},Qt::black,sea),all},{scene({480,270},field,field),QRect(0,0,3840,2160)}}).isEmpty());
+            CHECK(like(picture.pixel(160,90),field)&&like(picture.pixel(640,90),sea));
+            CHECK(GroundSource::lay(picture,area,pair,{})==(QList<int>{0,1}));
+            // The room between them gets their colours, so their edges stay bright under the blur.
+            CHECK(picture.pixel(400,90)==qRgb(0,0,0));
+            GroundSource::spread(picture,area,pair);
+            CHECK(like(picture.pixel(330,90),field)&&like(picture.pixel(470,90),sea));
+            const auto wide=GroundSource::frost(picture,area.size());
+            CHECK(qRed(wide.pixel(wide.width()*2/5-2,wide.height()/2))>120);
         }
         Desktop desk(path);
         auto &v=desk.voice;auto &r=desk.room;

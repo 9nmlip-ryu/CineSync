@@ -6,10 +6,12 @@
 #include <QPainter>
 #include <QQuickWindow>
 #include <QRandomGenerator>
+#include <QRegion>
 #include <QSGImageNode>
 #include <QScreen>
 #include <QTimer>
 #include <QtConcurrentRun>
+#include <QtMath>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -24,10 +26,22 @@ namespace {
 constexpr double cell=20.75;            // one pixel of the blurred picture, in units of the window
 constexpr int grainSide=256;
 
-struct Display {QRectF seat;QPoint corner;QSize pixels;};   // logical place, native place
+using Display=GroundDisplay;
 struct Desk {QImage picture;QRectF area;};
 
 double weight(const float *c){return .3*c[0]+.59*c[1]+.11*c[2];}
+QRectF spot(const QImage &desktop,const QRectF &area,const QRectF &r){
+    const double x=desktop.width()/area.width(),y=desktop.height()/area.height();
+    return {(r.x()-area.x())*x,(r.y()-area.y())*y,r.width()*x,r.height()*y};
+}
+bool blank(const QImage &image,QRect part){
+    int low=255,high=0;
+    part&=image.rect();
+    for(int y=part.top();y<=part.bottom();y+=2)for(int x=part.left();x<=part.right();x+=2){
+        const int v=qGray(image.pixel(x,y));low=std::min(low,v);high=std::max(high,v);
+    }
+    return high<10||high-low<2;
+}
 
 #ifdef Q_OS_WIN
 void cover(QPainter &p,const QRectF &seat,const QImage &image,int fit){
@@ -49,23 +63,30 @@ QImage shrunk(const QString &file){
     if(size.isValid())reader.setScaledSize(size.scaled(512,512,Qt::KeepAspectRatioByExpanding));
     return reader.read();
 }
-// A live wallpaper draws in a window of its own behind the icons. One picture of it.
-HWND liveWallpaper(QSize least){
-    struct Search {HWND found=nullptr;QSize least;} search{nullptr,least};
-    const auto look=[](HWND host,Search *s){
-        for(HWND w=GetWindow(host,GW_CHILD);w&&!s->found;w=GetWindow(w,GW_HWNDNEXT)){
+// A live wallpaper draws in windows of its own behind the icons, often one for each
+// display. Their common parent gives all of them in one picture, also those that stay
+// black when they are asked alone. Where the parent holds the icons too, it is left out.
+QList<HWND> liveWallpaper(const QList<Display> &displays){
+    QList<HWND> found;
+    const auto look=[&](HWND host){
+        QList<HWND> own;bool icons=false;
+        for(HWND w=GetWindow(host,GW_CHILD);w;w=GetWindow(w,GW_HWNDNEXT)){
             wchar_t name[64]={};GetClassNameW(w,name,63);
             RECT r;
-            if(!wcscmp(name,L"SHELLDLL_DefView")||!wcscmp(name,L"WorkerW")||!IsWindowVisible(w)||!GetWindowRect(w,&r))continue;
-            if(r.right-r.left>=s->least.width()&&r.bottom-r.top>=s->least.height()&&!IsHungAppWindow(w))s->found=w;
+            if(!wcscmp(name,L"SHELLDLL_DefView")){icons=true;continue;}
+            if(!wcscmp(name,L"WorkerW")||!IsWindowVisible(w)||!GetWindowRect(w,&r)||IsHungAppWindow(w))continue;
+            const QSize size(r.right-r.left,r.bottom-r.top);
+            if(std::any_of(displays.begin(),displays.end(),[&](const Display &d){return size.width()*2>=d.pixels.width()&&size.height()*2>=d.pixels.height();}))own<<w;
         }
+        if(!own.isEmpty()&&!icons&&!IsHungAppWindow(host))found<<host;
+        found<<own;
     };
     if(HWND shell=FindWindowW(L"Progman",nullptr)){
-        look(shell,&search);
-        for(HWND w=nullptr;!search.found&&(w=FindWindowExW(shell,w,L"WorkerW",nullptr));)look(w,&search);
+        look(shell);
+        for(HWND w=nullptr;(w=FindWindowExW(shell,w,L"WorkerW",nullptr));)look(w);
     }
-    for(HWND w=nullptr;!search.found&&(w=FindWindowExW(nullptr,w,L"WorkerW",nullptr));)look(w,&search);
-    return search.found;
+    for(HWND w=nullptr;(w=FindWindowExW(nullptr,w,L"WorkerW",nullptr));)look(w);
+    return found;
 }
 QImage pictureOf(HWND window,RECT &seat){
     if(!GetWindowRect(window,&seat))return {};
@@ -96,33 +117,12 @@ QImage pictureOf(HWND window,RECT &seat){
     ReleaseDC(nullptr,screen);
     return result;
 }
-bool blank(const QImage &image){
-    int low=255,high=0;
-    for(int y=0;y<image.height();y+=2)for(int x=0;x<image.width();x+=2){
-        const int v=qGray(image.pixel(x,y));low=std::min(low,v);high=std::max(high,v);
-    }
-    return high<10||high-low<2;
-}
-Desk readDesktop(const QList<Display> &displays){
-    Desk desk;
-    for(const auto &d:displays)desk.area|=d.seat;
-    if(desk.area.isEmpty())return {};
-    const double k=1/8.;
-    desk.picture=QImage((desk.area.size()*k).toSize().expandedTo(QSize(1,1)),QImage::Format_RGB32);
-    const auto spot=[&](QRectF r){return QRectF((r.topLeft()-desk.area.topLeft())*k,r.size()*k);};
-    const DWORD plain=GetSysColor(COLOR_DESKTOP);
-    desk.picture.fill(QColor(GetRValue(plain),GetGValue(plain),GetBValue(plain)));
+// The wallpaper Windows itself shows on the displays that are still open.
+void readStill(Desk &desk,const QList<Display> &displays,const QList<int> &open){
     QPainter p(&desk.picture);p.setRenderHint(QPainter::SmoothPixmapTransform);
-    RECT live{};
-    const HWND moving=liveWallpaper(displays.first().pixels*.5);
-    const QImage scene=moving?pictureOf(moving,live):QImage();
-    if(!scene.isNull()&&!blank(scene)){
-        for(const auto &d:displays){
-            const QRectF native(QPointF(d.corner.x()-live.left,d.corner.y()-live.top)/8.,QSizeF(d.pixels)/8.);
-            p.drawImage(spot(d.seat),scene,native);
-        }
-        return desk;
-    }
+    const auto place=[&](const Display &d){return spot(desk.picture,desk.area,d.seat);};
+    QRegion clip;for(int i:open)clip+=place(displays[i]).toAlignedRect();
+    if(open.size()<displays.size())p.setClipRegion(clip);
     const bool own=SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     int drawn=0;
     IDesktopWallpaper *wall=nullptr;
@@ -138,8 +138,8 @@ Desk readDesktop(const QList<Display> &displays){
                 const auto image=shrunk(QString::fromWCharArray(file));
                 if(fit==DWPOS_SPAN&&!image.isNull()){
                     cover(p,desk.picture.rect(),image,DWPOS_FILL);drawn=int(count);
-                }else for(const auto &d:displays)if(d.corner==QPoint(r.left,r.top)&&!image.isNull()){
-                    cover(p,spot(d.seat),image,fit);++drawn;
+                }else for(int k:open)if(displays[k].corner==QPoint(r.left,r.top)&&!image.isNull()){
+                    cover(p,place(displays[k]),image,fit);++drawn;
                 }
             }
             CoTaskMemFree(file);CoTaskMemFree(id);
@@ -151,8 +151,30 @@ Desk readDesktop(const QList<Display> &displays){
     if(!drawn){
         // The copy Windows keeps of the picture in use, whatever its own format is.
         const auto image=shrunk(qEnvironmentVariable("APPDATA")+"/Microsoft/Windows/Themes/TranscodedWallpaper");
-        if(!image.isNull())for(const auto &d:displays)cover(p,spot(d.seat),image,DWPOS_FILL);
+        if(!image.isNull())for(int k:open)cover(p,place(displays[k]),image,DWPOS_FILL);
     }
+}
+Desk readDesktop(const QList<Display> &displays){
+    Desk desk;
+    for(const auto &d:displays)desk.area|=d.seat;
+    if(desk.area.isEmpty())return {};
+    const double k=1/8.;
+    desk.picture=QImage((desk.area.size()*k).toSize().expandedTo(QSize(1,1)),QImage::Format_RGB32);
+    const DWORD plain=GetSysColor(COLOR_DESKTOP);
+    desk.picture.fill(QColor(GetRValue(plain),GetGValue(plain),GetBValue(plain)));
+    // One window after the other, and no more of them than it takes.
+    QList<int> open;for(int i=0;i<displays.size();++i)open<<i;
+    for(HWND window:liveWallpaper(displays)){
+        QList<Display> rest;for(int i:std::as_const(open))rest<<displays[i];
+        RECT r{};
+        const auto scene=pictureOf(window,r);
+        const auto left=GroundSource::lay(desk.picture,desk.area,rest,{{scene,QRect(r.left,r.top,r.right-r.left,r.bottom-r.top)}});
+        QList<int> next;for(int i:left)next<<open[i];
+        open=next;
+        if(open.isEmpty())break;
+    }
+    if(!open.isEmpty())readStill(desk,displays,open);
+    GroundSource::spread(desk.picture,desk.area,displays);
     return desk;
 }
 class DesktopWatch final:public QObject,public QAbstractNativeEventFilter {
@@ -220,6 +242,44 @@ QImage GroundSource::frost(const QImage &desktop,QSizeF area){
         for(int x=0;x<w;++x){const float *c=&now[size_t(y*w+x)*3];line[x]=qRgb(qRound(c[0]),qRound(c[1]),qRound(c[2]));}
     }
     return result;
+}
+QList<int> GroundSource::lay(QImage &desktop,const QRectF &area,const QList<GroundDisplay> &displays,const QList<GroundLayer> &layers){
+    QList<int> open;
+    QPainter p(&desktop);p.setRenderHint(QPainter::SmoothPixmapTransform);
+    for(int i=0;i<displays.size();++i){
+        const auto &d=displays[i];
+        const QRect whole(d.corner,d.pixels);
+        const bool drawn=std::any_of(layers.begin(),layers.end(),[&](const GroundLayer &layer){
+            const QRect shared=whole&layer.seat;
+            if(layer.picture.isNull()||whole.isEmpty()||double(shared.width())*shared.height()<.9*whole.width()*whole.height())return false;
+            const double x=double(layer.picture.width())/layer.seat.width(),y=double(layer.picture.height())/layer.seat.height();
+            const QRectF part((whole.x()-layer.seat.x())*x,(whole.y()-layer.seat.y())*y,whole.width()*x,whole.height()*y);
+            // A window can answer with black for one display and with its picture for another.
+            if(blank(layer.picture,part.toRect()))return false;
+            p.drawImage(spot(desktop,area,d.seat),layer.picture,part);return true;
+        });
+        if(!drawn)open<<i;
+    }
+    return open;
+}
+void GroundSource::spread(QImage &desktop,const QRectF &area,const QList<GroundDisplay> &displays){
+    QList<QRect> seats;QRegion bare(desktop.rect());
+    for(const auto &d:displays){
+        const auto r=spot(desktop,area,d.seat);
+        // Only what a display covers entirely.
+        const QRect seat=QRect(QPoint(qCeil(r.left()-.01),qCeil(r.top()-.01)),QPoint(qFloor(r.right()+.01)-1,qFloor(r.bottom()+.01)-1))&desktop.rect();
+        if(!seat.isEmpty()){seats<<seat;bare-=seat;}
+    }
+    if(seats.isEmpty())return;
+    for(const auto &gap:bare)for(int y=gap.top();y<=gap.bottom();++y)for(int x=gap.left();x<=gap.right();++x){
+        QPoint best;int least=-1;
+        for(const auto &r:std::as_const(seats)){
+            const QPoint edge(std::clamp(x,r.left(),r.right()),std::clamp(y,r.top(),r.bottom()));
+            const int way=(edge-QPoint(x,y)).manhattanLength();
+            if(least<0||way<least){least=way;best=edge;}
+        }
+        desktop.setPixel(x,y,desktop.pixel(best));
+    }
 }
 void GroundSource::use(const QImage &desktop,const QRectF &area){
     const auto next=frost(desktop,area.size());
