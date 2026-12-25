@@ -100,13 +100,13 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
     host=config.value("server").toString();port=config.value("port",64738).toInt();nick=config.value("name","观众").toString();
     connect(&sound,&VoiceAudio::routeChanged,this,[this]{
         if(!online()||dataOnly||previewing)return;
-        setMic(false);stopMonitor();restoreMic=false;
+        switchMic(false);stopMonitor();restoreMic=false;
         QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);
         refreshVolumes();updateNetwork();
         notice="系统音频设备已变化，已刷新设备并闭麦";emit changed();
     },Qt::QueuedConnection);
     connect(&sound,&VoiceAudio::warning,this,[this](const QString &s){
-        if(online()){setMic(false);notice=s;emit changed();}
+        if(online()){switchMic(false);notice=s;emit changed();}
     },Qt::QueuedConnection);
     connect(&clock,&QTimer::timeout,this,[this]{
         auto now=elapsed.elapsed();
@@ -495,7 +495,7 @@ void Voice::setAudioEnabled(bool enabled){
         notice="已加入语音，当前闭麦";
     }else{
         rememberVoiceChannel();
-        setMic(false);stopMonitor();readAloud({});resetFocus();restoreMic=false;deaf=true;dataOnly=true;
+        switchMic(false);stopMonitor();readAloud({});resetFocus();restoreMic=false;deaf=true;dataOnly=true;
         channelActivity.clear();emit feedChanged();
         ++ticket;link.setGate(VoiceLink::closed);
         link.reset(true);tunnelPing={};tunnelCount=upGood=upLost=0;
@@ -510,7 +510,14 @@ void Voice::selfUpdate(){
     if(online())send(9,num(1,session)+num(9,!mic)+num(10,deaf));
     emit changed();
 }
+// What somebody asks for themselves is remembered for the next time. What the program does
+// on its own, a change of channel or of the device, is not.
 void Voice::setMic(bool on){
+    const bool before=mic;
+    switchMic(on);
+    if(mic!=before&&!previewing)config.setValue("lastMic",mic);
+}
+void Voice::switchMic(bool on){
     if(dataOnly||!online()||mic==on||(on&&(guard||blocked()||pendingChannel>=0)))return;
     const bool previousMic=mic;
     if(previewing){mic=on;localActivity(previousMic,deaf);emit changed();return;}
@@ -540,7 +547,7 @@ void Voice::setMic(bool on){
     if(!on){level=0;emit meter();link.post({},true,voiceTarget);}
     mic=on&&ok;
     localActivity(previousMic,deaf);
-    if(!mic)link.setGate(VoiceLink::closed);config.setValue("lastMic",mic);notice=ok?QString():"所选麦克风不可用，已保持闭麦";selfUpdate();
+    if(!mic)link.setGate(VoiceLink::closed);notice=ok?QString():"所选麦克风不可用，已保持闭麦";selfUpdate();
 }
 void Voice::setDeaf(bool on){
     if(!online()||dataOnly)return;
@@ -568,7 +575,7 @@ void Voice::changeChannelWithToken(int id,QString token){
     pendingToken.clear();
     if(!guard)restoreMic=mic&&voiceTarget==0;
     ++ticket;
-    setMic(false);resetFocus();target=id;pendingChannel=id;targetName=channels.value(id);pendingPath=channelPath(id);guard=true;
+    switchMic(false);resetFocus();target=id;pendingChannel=id;targetName=channels.value(id);pendingPath=channelPath(id);guard=true;
     pluginBus.unconfirmedMove=true;
     send(9,num(1,session)+num(5,id)+(token.isEmpty()?QByteArray():str(20,token)));
     notice="正在切换频道，已闭麦";emit changed();
@@ -788,7 +795,7 @@ void Voice::dispatch(int type,const QByteArray &data){
             // Seconds, only to sort the saved servers by their last use.
             config.setValue("profiles/"+endpoint+(dataOnly?"/syncUsedAt":"/usedAt"),QDateTime::currentSecsSinceEpoch());emit profilesChanged();
             if(!fromRetry&&!dataOnly){
-                auto policy=settings.value("startup",0).toInt();
+                auto policy=settings.value("startup",2).toInt();
                 restoreMic=policy==1||(policy==2&&config.value("lastMic",false).toBool());
             }
             const bool verifyAgain=fromRetry&&(retryGuard||target!=current()||(!targetName.isEmpty()&&channels.value(current())!=targetName));
@@ -828,14 +835,14 @@ void Voice::dispatch(int type,const QByteArray &data){
             for(auto &u:users){u.listening.remove(id);u.factors.remove(id);}
             for(auto &c:metadata)c.links.remove(id);
             stoppedListening.remove(id);
-            if(whisperChannel==id){setMic(false);resetFocus();}
+            if(whisperChannel==id){switchMic(false);resetFocus();}
             if(online()){cacheTimer.start();refreshVolumes();}
             if(online()&&(id==target||id==current())){
                 ++ticket;++channelEpoch;pendingChannel=-1;pendingToken.clear();guard=true;restoreMic=false;
-                setMic(false);notice="原频道已删除，请确认当前频道";
+                switchMic(false);notice="原频道已删除，请确认当前频道";
             }break;
         case 7:channelUpdate(id,p);break;
-        case 8:if(whisperPeer==id){setMic(false);resetFocus();notice="密语对象已离开，已闭麦";}
+        case 8:if(whisperPeer==id){switchMic(false);resetFocus();notice="密语对象已离开，已闭麦";}
             if(id==session){stop("已离开服务器 "+p.text(3));return;}
             if(users.contains(id))addActivity(users.value(id).channel,id,"leave","离开频道");
             users.remove(id);utterance.remove(id);activity.remove(id);unread.remove(id);
@@ -855,7 +862,7 @@ void Voice::dispatch(int type,const QByteArray &data){
                     // Invalidate delayed unmute, draft and permission callbacks even
                     // when the microphone was already off or the user is moved back.
                     ++ticket;++channelEpoch;guard=true;pluginBus.unconfirmedMove=true;
-                    setMic(false);resetFocus();unread.remove(-1);
+                    switchMic(false);resetFocus();unread.remove(-1);
                     addActivity(u.channel,session,"leave","离开频道");
                     chat.removeIf([](auto v){return v.toMap()["peer"].toInt()==-1;});restoredChats.remove(-1);
                 }
@@ -878,7 +885,7 @@ void Voice::dispatch(int type,const QByteArray &data){
             }
             u.mute=p.n.value(6,u.mute);u.deaf=p.n.value(7,u.deaf);u.suppressed=p.n.value(8,u.suppressed);
             u.selfMute=p.n.value(9,u.selfMute);u.selfDeaf=p.n.value(10,u.selfDeaf);
-            if(id==session&&blocked()){restoreMic=false;setMic(false);}
+            if(id==session&&blocked()){restoreMic=false;switchMic(false);}
             memberActivity(id,before,existed);
             break;
         }

@@ -48,6 +48,9 @@ signals:
     void audible(int id,quint64 serial,int strength);
     void quality(int rate,int frame,int buffer,int repaired,int lost,int discarded,int jitterMs);
     void level(int value);
+    // What the gate measured, what it takes to open, and whether the frame is sent.
+    // Nothing is measured for it unless somebody listens.
+    void gate(int loudness,int trigger,bool sent);
     void encoded(const QByteArray &frame,quint64 ticket);
     void warning(const QString &message);
 private:
@@ -121,6 +124,10 @@ public:
     QVariantList profiles();
     void preview();
     Q_PROPERTY(int inputLevel READ inputLevel NOTIFY meter)
+    // True while a meter is on the screen.
+    Q_PROPERTY(bool metering READ metering WRITE setMetering NOTIFY meteringChanged)
+    bool metering()const{return watched;}
+    void setMetering(bool on);
     int inputLevel()const{return level;}
     Q_INVOKABLE bool canDenoise()const{return VoiceAudio::noiseAvailable();}
     Q_INVOKABLE bool canLocate()const{return Spatializer::available();}
@@ -179,6 +186,7 @@ public:
     Q_INVOKABLE void trust(const QString &fingerprint);
     Q_INVOKABLE void leave();
     Q_INVOKABLE void setMic(bool on);
+    void switchMic(bool on);
     Q_INVOKABLE void setDeaf(bool on);
     Q_INVOKABLE void changeChannel(int id);
     Q_INVOKABLE void say(const QString &text);
@@ -199,6 +207,8 @@ signals:
     void syncServerRequested(QString profile,QString address,int port,QString nick,QVariantMap channel,QObject *owner);
     void event(QString message);
     void meter();
+    void gated(int loudness,int trigger,bool sent);
+    void meteringChanged();
     void speakerLevel(int session,int strength);
     void mutedActivity(int session);
 private:
@@ -305,6 +315,7 @@ private:
     bool retryGuard=false;
     QString confirmedChannel,confirmedPath;
     int confirmedId=-1;
+    bool watched=false;
     bool guard=false,restoreMic=false,html=false,fromRetry=false;
     bool passwordNeeded=false,identityRejected=false;
     void changeIdentity(QString id,QString user,bool rollback);

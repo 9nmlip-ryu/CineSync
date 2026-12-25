@@ -206,6 +206,13 @@ struct VoiceAudio::Data {
     double gain=1,volume=1,envelope=0,farLevel=0;
 
     bool keyBlocked=false;
+    double loudness=0;
+    static double rms(const Frame &x){
+        double energy=0;
+        for(auto v:x)energy+=double(v)*v;
+        return std::sqrt(energy/samples);
+    }
+    int seen=0,loudest=0;   // two frames are one step of the meter
     bool filter(Frame &x){
         const bool processed=apm.active()&&apm.capture(x);
 #ifdef Q_OS_WIN
@@ -214,11 +221,9 @@ struct VoiceAudio::Data {
         bool pressed=held(pttKey);
 #endif
         keyBlocked=ptt?!pressed:(temporaryMute&&pressed);
-        if(keyBlocked){lead.clear();returnAudio.clear();detector.hold=0;noise.clear();return false;}
+        if(keyBlocked){loudness=rms(x)*gain;lead.clear();returnAudio.clear();detector.hold=0;noise.clear();return false;}
         const auto probability=denoise?noise.filter(x):-1.f;
-        double energy=0;
-        for(auto v:x)energy+=double(v)*v;
-        double level=std::sqrt(energy/samples);
+        const double level=rms(x);
         envelope=.87*envelope+.13*level;
         farLevel*=.87;
         // Fallback if the optional processing library failed to load.
@@ -226,6 +231,7 @@ struct VoiceAudio::Data {
         if(!processed&&echo&&farLevel>200&&level<farLevel*.32)g*=.15;
         if(!processed&&agc&&envelope>100)g*=std::clamp(2900./envelope,.35,3.);
         for(auto &v:x)v=short(std::clamp(v*g,-32768.,32767.));
+        loudness=level*g;
         return !gate||ptt||detector.open(level*g,adaptive?probability:-1,gateLevel,adaptive,release);
     }
 #ifdef Q_OS_WIN
@@ -558,8 +564,19 @@ void VoiceAudio::renderSystem(QByteArray pcm){
 void VoiceAudio::poll(){
     auto &d=*data;
     auto capture=[&](Frame &frame){
-        if(!d.encoder||!isSignalConnected(QMetaMethod::fromSignal(&VoiceAudio::encoded)))return;
-        if(!d.filter(frame)){
+        static const auto packets=QMetaMethod::fromSignal(&VoiceAudio::encoded),meter=QMetaMethod::fromSignal(&VoiceAudio::gate);
+        const bool wanted=isSignalConnected(packets),watched=isSignalConnected(meter);
+        if(!d.encoder||(!wanted&&!watched))return;
+        const bool open=d.filter(frame);
+        if(watched){
+            d.loudest=qMax(d.loudest,qRound(d.loudness));
+            if(++d.seen>1){
+                emit gate(d.loudest,d.gate&&!d.ptt?qRound(d.detector.trigger):0,open);
+                d.seen=d.loudest=0;
+            }
+        }
+        if(!wanted)return;
+        if(!open){
             if(d.transmitting)emit encoded({},d.ticket);
             d.transmitting=false;
             if(!d.ptt&&!d.keyBlocked&&d.gate){

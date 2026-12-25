@@ -996,7 +996,7 @@ Item {
                     }
                     Group {
                         title:"说话与试麦"
-                        SoundChoice {label:"连接语音时";key:"startup";choices:["闭麦","开麦","记住上次状态"]}
+                        SoundChoice {label:"连接语音时";key:"startup";fallback:2;choices:["闭麦","开麦","记住上次状态"]}
                         Line {
                             label:"说话方式"
                             Combo {implicitWidth:235;model:["常开麦克风","语音激活","按键说话"]
@@ -1009,24 +1009,34 @@ Item {
                                 property var codes:[112,113,114,115,116,117,118,119,120,121,122,123,5,6,163]
                                 currentIndex:codes.indexOf(prefs.audio("pttKey",119));onActivated:voice.option("pttKey",codes[currentIndex])}
                         }
-                        RowLayout {
-                            Layout.fillWidth:true;spacing:2
-                            Repeater {
-                                model:46
-                                Rectangle {required property int index;Layout.fillWidth:true;implicitHeight:12;radius:1
-                                    color:voice.inputLevel>0&&(20*Math.log10(voice.inputLevel/100)+80)*46/80>index?(index<34?"#72b3b6":Theme.green):Theme.edge}
-                            }
-                        }
                         SoundFlag {visible:!prefs.audio("ptt",false);label:"按住快捷键暂时闭麦";key:"holdMute"}
                         SoundFlag {label:"语音概率和环境噪声自适应";key:"adaptive";fallback:true}
                         Level {label:"停说后保持";key:"release";minimum:100;maximum:1000;fallback:400;suffix:" ms"}
                         SoundFlag {visible:!voice.info.connected;enabled:!voice.info.trial;label:"试麦时本地回听（请佩戴耳机）";key:"monitor"}
                         Level {visible:!voice.info.connected&&prefs.audio("monitor",false);enabled:!voice.info.trial;label:"模拟延迟";key:"testDelay";maximum:500;fallback:0;suffix:" ms"}
                         Level {visible:!voice.info.connected&&prefs.audio("monitor",false);enabled:!voice.info.trial;label:"模拟丢包";key:"testLoss";maximum:40;fallback:0}
-                        Level {label:"说话阈值";key:"gateDb";fallback:-45;minimum:-80;maximum:-10;suffix:" dB"}
+                        ColumnLayout {
+                            Layout.fillWidth:true;spacing:0
+                            Line {
+                                label:"麦克风音量"
+                                MicMeter {
+                                    id:micMeter;objectName:"micMeter";Layout.preferredWidth:Math.min(248,prefs.width*.34)
+                                    running:!!voice.info.trial||!!voice.info.online&&!!voice.info.mic
+                                }
+                                Txt {Layout.preferredWidth:55;text:micMeter.running&&micMeter.loudness>0?Math.max(-80,Math.round(micMeter.level))+" dB":"";color:Theme.dim;horizontalAlignment:Text.AlignRight}
+                            }
+                            Txt {
+                                readonly property bool raised:micMeter.trigger>0&&micMeter.needed>prefs.audio("gateDb",-45)+1.5
+                                objectName:"micWord";Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:Theme.textSmall
+                                color:micMeter.running?micMeter.tone:Theme.dim
+                                text:!micMeter.running?voice.info.online?"麦克风已关闭":"开始试麦后，这里会显示别人能不能听到你":
+                                    micMeter.word+(!micMeter.sent&&raised?"。周围较吵，现在要高于 "+Math.round(micMeter.needed)+" dB":"")
+                            }
+                        }
+                        Level {enabled:!prefs.audio("ptt",false)&&prefs.audio("gate",true);label:"说话阈值";key:"gateDb";fallback:-45;minimum:-80;maximum:-10;suffix:" dB"}
                         Link {
                             visible:!voice.info.online&&!voice.info.busy
-                            label:"本机麦克风电平";caption:voice.info.trial?"停止试麦":"开始试麦"
+                            label:"试麦";caption:voice.info.trial?"停止试麦":"开始试麦"
                             onRun:if(voice.info.trial)voice.testInput(false);else if(!voice.testInput(true))prefs.say("麦克风无法打开")
                         }
                         Link {label:"左右声道";caption:"试听";onRun:prefs.action("stereo")}
