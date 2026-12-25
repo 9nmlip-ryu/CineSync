@@ -18,6 +18,7 @@ struct BackdropLook {
     int kind;
     float blur;             // extra blur in pixels on top of the one of Windows, 0: none (kind 1)
     int whole;              // 0: only the side bar and the title bar (kind 1)
+    int trial;              // for the check: 1 the older permission, 2 the brush of the own window, 4 the frame drawn in
     int side,top;           // their size in pixels
 };
 struct BackdropLoad {double gpuAll,gpuDwm,gpuSelf,cpuDwm,cpuSelf;};     // per cent, negative: not known

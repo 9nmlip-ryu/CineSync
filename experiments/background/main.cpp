@@ -30,10 +30,10 @@ public:
         ground.refresh();
     }
     QObject *groundSource(){return &ground;}
-    Q_INVOKABLE void apply(QQuickWindow *window,int kind,double blur,bool whole,double side,double top){
+    Q_INVOKABLE void apply(QQuickWindow *window,int kind,double blur,bool whole,double side,double top,int trial=0){
         if(!show||!window)return;
         const double ratio=window->effectiveDevicePixelRatio();
-        const BackdropLook look{kind,float(blur*ratio),whole,qRound(side*ratio),qRound(top*ratio)};
+        const BackdropLook look{kind,float(blur*ratio),whole,trial,qRound(side*ratio),qRound(top*ratio)};
         const long made=show(reinterpret_cast<HWND>(window->winId()),&look);
         failure=made<0?QString("这种背景在这台电脑上用不了（0x%1）").arg(quint32(made),8,16,QChar('0')):QString();
         emit failed();
