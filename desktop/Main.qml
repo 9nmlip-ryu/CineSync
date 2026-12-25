@@ -548,10 +548,9 @@ ApplicationWindow {
             message:"影厅在放「"+(desk.filmQuestion?.room||"")+"」，你嵌入的是「"+(desk.filmQuestion?.own||"")+"」。"
             confirmText:"弹出 PotPlayer";otherText:"关闭 PotPlayer"
             closePolicy:Popup.CloseOnEscape
-            property bool shut:false
-            onOpened:shut=false
-            onOther:{shut=true;desk.answerFilm(true)}
-            onClosed:if(!shut&&win.filmAsked){screeningView.item?.popOut();desk.answerFilm(false)}
+            onOther:desk.answerFilm(true)
+            // Without motion it is closed before the key's own answer arrives.
+            onClosed:Qt.callLater(()=>{if(win.filmAsked&&!visible){screeningView.item?.popOut();desk.answerFilm(false)}})
         }
     }
     Component.onCompleted:{
