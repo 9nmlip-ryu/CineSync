@@ -6,6 +6,8 @@ import "Pace.js" as Pace
 Rectangle {
     id:bar
     required property var shell
+    // At the start the sign lands here and becomes the picture: Opening.qml.
+    readonly property alias avatar:picture
     readonly property string membership:shell.entryPages.join(",")
     readonly property var pages:membership?membership.split(",").map(Number):[]
     readonly property var people:shell.talk.online?shell.talk.all.filter(u=>u.channel===shell.talk.channel):[]
@@ -432,7 +434,9 @@ Rectangle {
             }
         }
         Btn {
-            objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
+            id:picture;objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
+            property real arrival:1
+            transform:Scale {origin.x:18;origin.y:18;xScale:picture.arrival;yScale:xScale}
             width:36;height:36;rounding:18;kind:"normal";anchors.horizontalCenter:parent.horizontalCenter
             text:Theme.avatarText(bar.self||{name:bar.shell.talk.nick||bar.shell.nickname||"我"},bar.shell.talk)
             pixels:text.length>1?11:14

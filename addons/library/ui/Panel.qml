@@ -14,6 +14,7 @@ Library {
     rows:provider.movies
     filterName:provider.filter
     status:provider.status
+    working:!!provider.working
     onAction:(key,ident)=>{if(key==="downloads")switchPage(2);else provider.action(key,ident)}
     onRequest:(op,value,index)=>provider.request(op,value,index)
     Connections {

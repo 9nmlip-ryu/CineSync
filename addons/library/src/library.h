@@ -79,6 +79,8 @@ class Library final : public QObject {
     Q_PROPERTY(QVariantMap transferStatus READ transferStatus NOTIFY downloadsChanged)
     Q_PROPERTY(QVariantMap railActivity READ railActivity NOTIFY railActivityChanged)
     Q_PROPERTY(QString status READ status NOTIFY updated)
+    // Something is being read, recognised or looked for, and `status` says what.
+    Q_PROPERTY(bool working READ working NOTIFY updated)
     Q_PROPERTY(QString filter READ filter NOTIFY updated)
     Q_PROPERTY(bool enabled READ enabled NOTIFY updated)
     Q_PROPERTY(QString runMode READ runMode NOTIFY policyChanged)
@@ -137,6 +139,7 @@ public:
     Q_INVOKABLE bool matchesTitle(const QString &text,const QString &query,const QStringList &titles) const;
     QVariantList jobs() const;
     QString status() const { return note; }
+    bool working() const { return (watcher.isRunning()&&!quietScan)||verifier.isRunning()||filingActive||pictureHunt; }
     QString filter() const { return category; }
     bool enabled() const { return installed("download"); }
     QVariantList searchSites()const;
@@ -224,6 +227,8 @@ private:
     mutable QHash<QString,QVariantMap> abouts;
     QHash<QString,QString> sourceIds;
     QSet<QString> askingAbout;
+    QHash<QString,qint64> aboutTried;
+    void chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString text,bool complete)> done);
     QString aboutFile(const QString &key)const;
     QStringList knownIds(const QString &key)const;
     mutable QVariantMap states;
@@ -256,7 +261,7 @@ private:
     void queueArtwork(QString key,QString title,QString year,bool animation,bool series,QString providerId={});
     void nextArtwork();
     int recognitionGeneration=0;
-    bool recognizing=false;
+    bool recognizing=false,quietScan=false,pictureHunt=false;
     void recognize(QString mode,QString single={});
     void localArtwork(QString key,QVariantMap query,std::shared_ptr<int> batch={});
     void fetchLocalImage(QString key,QString stamp,QString kind,QStringList urls,QStringList sources,int attempt=0,std::shared_ptr<int> batch={});

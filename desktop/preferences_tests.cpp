@@ -126,7 +126,7 @@ struct VoiceChecks {
         };
         const bool snapshots=qApp->arguments().contains("--snapshot");
         auto connectForm=[&]{
-            CHECK(get("roomMethod")&&get("roomMethod")->property("currentIndex")==5);
+            CHECK(get("roomMethod")&&get("roomMethod")->property("currentIndex")==4);
             CHECK(get("createRoomNow")&&get("createRoomNow")->property("text")=="连接并进入");
             if(!v.profiles().isEmpty()){
                 CHECK(get("syncServers")->property("profile")==id&&!get("syncHost")&&!get("syncPassword"));
@@ -160,7 +160,7 @@ struct VoiceChecks {
             return true;
         };
         CHECK(open());
-        get("roomMethod")->setProperty("currentIndex",5);
+        get("roomMethod")->setProperty("currentIndex",4);
         QTest::qWait(80);
         CHECK(get("syncHost")&&get("syncPort")&&get("syncNick")&&get("syncPassword"));
         get("syncHost")->setProperty("text",host);get("syncPort")->setProperty("text",port);
@@ -419,7 +419,7 @@ struct VoiceChecks {
         CHECK(!v.config.contains("profiles/"+profile["id"].toString()+"/server"));
         CHECK(v.syncPreference({})["id"]==id);QTest::qWait(60);
         CHECK(get("syncServers")->property("profile")==id);
-        for(int mode=0;mode<5;++mode){
+        for(int mode=0;mode<4;++mode){
             get("roomMethod")->setProperty("currentIndex",mode);QTest::qWait(70);
             CHECK(!get("syncServers")&&get("roomInvitation")&&get("roomAdvanced")&&get("createRoomNow")&&both("way"));
         }
@@ -1785,7 +1785,7 @@ Item {
         CHECK(press("movieTab")&&get("roomLobby")&&press("roomAdvanced"));
         CHECK(get("roomMethod")&&get("roomStart"));
         get("roomStart")->setProperty("addresses",QStringList{"127.0.0.1"});
-        get("roomMethod")->setProperty("currentIndex",3);
+        get("roomMethod")->setProperty("currentIndex",2);
         QTest::qWait(100);
         CHECK(get("roomInterface")&&get("roomInterface")->property("currentText")=="127.0.0.1");
         QTcpServer reserve;

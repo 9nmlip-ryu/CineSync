@@ -47,10 +47,12 @@ FocusScope {
     }
     function show(v,d){picked="";if(d)at=iso(d).slice(0,7)===today.slice(0,7)&&v==="month"?now:d;if(v===span)return;span=v;scroll.contentY=0;if(!B.Theme.still)rise.restart()}
     function showLog(){show("month",now);picked=today}
+    // One day at a time: an opened one is put away first, whatever is picked then.
     function pick(s){
-        picked=picked===s?"":s
+        picked=picked?"":s
         if(picked)Qt.callLater(reach)
     }
+    onPickedChanged:if(picked)library?.peek?.off()
     // Moves the page so far that the whole opened day is in sight.
     function reach(){
         const box=body.item?.opened
@@ -193,10 +195,17 @@ FocusScope {
             B.Btn {objectName:"undoWatch";height:30;kind:"primary";pixels:13;text:"撤销";onClicked:cal.service.undoWatch(cal.ticket)}
         }
     }
+    // A click anywhere outside the opened day only puts it away.
+    component Away:MouseArea {
+        visible:!!cal.picked;anchors.fill:parent;z:9;acceptedButtons:Qt.LeftButton|Qt.RightButton
+        onPressed:e=>{const box=body.item?.opened,p=box?mapToItem(box,e.x,e.y):null;e.accepted=!p||p.x<0||p.y<0||p.x>=box.width||p.y>=box.full}
+        onClicked:cal.picked=""
+    }
     // ---- the head
     Item {
         id:head;x:22;width:parent.width-44;height:40;z:2
         readonly property bool brief:width<470
+        Away {objectName:"awayHead"}
         Row {
             spacing:4;anchors.verticalCenter:parent.verticalCenter
             B.Btn {objectName:"calendarBack";symbol:"left";size:16;width:32;height:32;tip:"往前";onClicked:cal.move(-1)}
@@ -225,6 +234,7 @@ FocusScope {
         onContentYChanged:if(moving||glide.running)cal.library?.peek?.off()
         NumberAnimation {id:glide;target:scroll;property:"contentY";duration:280;easing.type:Easing.OutCubic}
         onMovementStarted:glide.stop()
+        Away {objectName:"awayPage"}
         Column {
             id:sheet;width:scroll.width-14;spacing:14
             transform:Translate {id:shove}

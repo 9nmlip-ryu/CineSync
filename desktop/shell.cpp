@@ -176,7 +176,9 @@ public:
     bool bind(int code,QKeySequence seq){
         if(seq.isEmpty())return true;
         auto window=qApp->focusWindow();
-        if(!window)for(auto w:qApp->topLevelWindows())if(w->inherits("QQuickWindow")){window=w;break;}
+        // Never the window of the start, which is gone in a moment.
+        if(window&&window->type()==Qt::Tool)window=nullptr;
+        if(!window)for(auto w:qApp->topLevelWindows())if(w->inherits("QQuickWindow")&&w->type()!=Qt::Tool){window=w;break;}
         if(!window)return false;
         auto key=new QShortcut(seq,window);
         key->setContext(Qt::ApplicationShortcut);key->setAutoRepeat(false);
@@ -208,7 +210,7 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="hall/screen"&&value==-1)prefs.remove(key);
     else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
-    else if(key=="ui/ground"||key=="ui/railNames")prefs.setValue(key,qBound(0,value,1));
+    else if(key=="ui/ground"||key=="ui/railNames"||key=="ui/opening")prefs.setValue(key,qBound(0,value,1));
     else if(key=="ui/groundShow")prefs.setValue(key,qBound(10,value,50));
     else if(key=="cards/cardPart"||key=="cards/miniCardPart")prefs.setValue(key,qBound(100,value,900));
     else if(key=="hall/dusk")prefs.setValue(key,qBound(10,value,90));
@@ -217,6 +219,38 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,3));
     else return;
     emit updated();
+}
+Desktop::StartPlace Desktop::startPlace(QScreen *fallback)const{
+    const bool narrow=prefs.value("layout/view-00",0).toInt()==1;
+    int full=qBound(790,prefs.value("layout/full",1240).toInt(),8192);
+    int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
+    auto saved=prefs.value("layout/normal").toRect();
+    // Another interface scale keeps the window as large as it was on the
+    // screen; its content gets more or less room instead.
+    const int scale=qMax(100,qApp->property("uiScale").toInt());
+    const double resized=double(qMax(100,prefs.value("layout/scale",100).toInt()))/scale;
+    if(resized!=1){
+        full=qBound(790,qRound(full*resized),8192);side=qBound(260,qRound(side*resized),1920);
+        if(saved.isValid())saved=QRect((QPointF(saved.topLeft())*resized).toPoint(),(QSizeF(saved.size())*resized).toSize());
+    }
+    const bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
+    if(expand)full=1240;
+    auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):fallback;
+    if(!screen)screen=QGuiApplication::primaryScreen();
+    const auto area=screen->availableGeometry();
+    QRect rect(QPoint{},QSize(qMin(area.width(),narrow?side:full),
+        qBound(520,saved.isValid()&&!expand?saved.height():810,qMax(520,area.height()))));
+    rect.moveCenter(area.center());
+    if(saved.isValid()){
+        int x=saved.left(),y=saved.top();
+        if(expand){
+            if(saved.width()==1080)x-=(rect.width()-saved.width())/2;
+            y-=(rect.height()-saved.height())/2;
+        }
+        rect.moveTopLeft({qBound(area.left(),x,qMax(area.left(),area.right()-rect.width()+1)),
+            qBound(area.top(),y,qMax(area.top(),area.bottom()-rect.height()+1))});
+    }
+    return {rect,full,side,narrow,!narrow&&prefs.value("layout/maximized").toBool(),!saved.isValid()};
 }
 void Desktop::shell(QWindow *window){
     qApp->setStyle(new DialogStyle);
@@ -281,43 +315,15 @@ void Desktop::shell(QWindow *window){
     }
 #endif
     if(qApp->platformName()!="offscreen"&&!qApp->arguments().contains("--demo")){
-        bool narrow=prefs.value("layout/view-00",0).toInt()==1;
-        int full=qBound(790,prefs.value("layout/full",1240).toInt(),8192);
-        int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
-        auto saved=prefs.value("layout/normal").toRect();
-        // Another interface scale keeps the window as large as it was on the
-        // screen; its content gets more or less room instead.
-        const int scale=qMax(100,qApp->property("uiScale").toInt());
-        const double resized=double(qMax(100,prefs.value("layout/scale",100).toInt()))/scale;
-        if(resized!=1){
-            full=qBound(790,qRound(full*resized),8192);side=qBound(260,qRound(side*resized),1920);
-            if(saved.isValid())saved=QRect((QPointF(saved.topLeft())*resized).toPoint(),(QSizeF(saved.size())*resized).toSize());
-        }
-        bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
-        if(expand)full=1240;
-        auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):window->screen();
-        if(!screen)screen=QGuiApplication::primaryScreen();
-        auto area=screen->availableGeometry();
-        window->setProperty("fullWidth",full);window->setProperty("sideWidth",side);
-        window->setProperty("compact",narrow);
-        QRect rect(QPoint{},QSize(qMin(area.width(),narrow?side:full),
-            qBound(520,saved.isValid()&&!expand?saved.height():810,qMax(520,area.height()))));
-        rect.moveCenter(area.center());
-        if(saved.isValid()){
-            int x=saved.left(),y=saved.top();
-            if(expand){
-                if(saved.width()==1080)x-=(rect.width()-saved.width())/2;
-                y-=(rect.height()-saved.height())/2;
-            }
-            int left=qBound(area.left(),x,qMax(area.left(),area.right()-rect.width()+1));
-            int top=qBound(area.top(),y,qMax(area.top(),area.bottom()-rect.height()+1));
-            rect.moveTopLeft(QPoint(left,top));
-        }
-        window->setGeometry(rect);
+        const auto place=startPlace(window->screen());
+        window->setProperty("fullWidth",place.full);window->setProperty("sideWidth",place.side);
+        window->setProperty("compact",place.compact);
+        window->setGeometry(place.rect);
         // First run on a smaller display: keep the rail if both panes fit.
-        if(!saved.isValid()&&!narrow&&!prefs.contains("layout/channels")&&rect.width()>=1050&&rect.width()<1200)
+        if(place.first&&!place.compact&&!prefs.contains("layout/channels")&&place.rect.width()>=1050&&place.rect.width()<1200)
             window->setProperty("narrowChoice",0);
-        window->setProperty("startMaximized",!narrow&&prefs.value("layout/maximized").toBool());
+        window->setProperty("startMaximized",place.maximised);
+        const int scale=qMax(100,qApp->property("uiScale").toInt());
         auto save=[this,scale]{
             if(primary&&!primary->property("compact").toBool()&&!primary->property("viewChanging").toBool()){
                 if(primary->visibility()==QWindow::Maximized)prefs.setValue("layout/maximized",true);

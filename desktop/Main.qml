@@ -33,6 +33,14 @@ ApplicationWindow {
     readonly property bool hasVoice:desk.installed("voice")
     readonly property bool hasSync:desk.installed("sync")
     readonly property bool hasLibrary:!!desk.workspace
+    // Installed, but only loaded once something needs it (resting.h).
+    readonly property bool libraryRests:!!desk.workspace?.resting
+    // What to do with the page of the library as soon as it is there.
+    property var whenLibrary:null
+    function withLibrary(run){
+        if(!libraryRests&&lib.item)run(lib.item)
+        else whenLibrary=run
+    }
     readonly property var signedAddons:typeof addonManager==="undefined"?null:addonManager
     readonly property var legacyPlugin:typeof localAddon==="undefined"?null:localAddon
     readonly property var providers:signedAddons?signedAddons.providers:
@@ -213,7 +221,7 @@ ApplicationWindow {
     // A work picked in the list, or "" for the wall.
     function openWork(id){
         openPage(0)
-        if(typeof lib.item?.openWork==="function")lib.item.openWork(id)
+        withLibrary(page=>{if(typeof page.openWork==="function")page.openWork(id)})
         shutOver()
     }
     // The downloads can be seen already: in the side bar or on the page.
@@ -439,6 +447,7 @@ ApplicationWindow {
         shownMode=mode
         if(initialized&&pageKey(mode))desk.navigation("lastPage",pageKey(mode))
         if(mode===0&&hasLibrary)libraryOpen=true
+        if(mode!==0)whenLibrary=null
         if(mode!==4)recents=[mode].concat(recents.filter(n=>n!==mode))
     }
     function syncWorkspace(){
@@ -496,7 +505,7 @@ ApplicationWindow {
         if(n===undefined){
             const slot=providers.find(p=>p.id===id)
             if(slot&&(slot.plugin?.panel||(slot.dormant&&!slot.disabled)))openPage(slot.page)
-        } else if((n===0&&hasLibrary)||(n===2&&hasSync)||(n===3&&hasVoice))openPage(n)
+        } else if((n===0&&hasLibrary&&!libraryRests)||(n===2&&hasSync)||(n===3&&hasVoice))openPage(n)
     }
     property bool hadVoiceSession:false
     property bool hadMovieSession:false
@@ -649,11 +658,11 @@ ApplicationWindow {
         if(n===3)voiceOpen=true
         if(n>=5&&!addonPages.includes(n))addonPages=addonPages.concat(n)
         mode=n
-        if(downloads&&lib.item)lib.item.switchPage(2)
+        if(downloads)withLibrary(page=>page.switchPage(2))
     }
     function homeLibrary(section){
         openPage(0)
-        Qt.callLater(function(){if(lib.item&&typeof lib.item.openFromHome==="function")lib.item.openFromHome(section)})
+        Qt.callLater(()=>win.withLibrary(page=>{if(typeof page.openFromHome==="function")page.openFromHome(section)}))
     }
     property bool homeVoiceStarted:false
     property bool homeRoomStarted:false
@@ -784,7 +793,7 @@ ApplicationWindow {
             side.focusSearch()
         }else if(hasLibrary){
             openPage(0)
-            Qt.callLater(()=>{if(typeof lib.item?.focusSearch==="function")lib.item.focusSearch()})
+            Qt.callLater(()=>win.withLibrary(page=>{if(typeof page.focusSearch==="function")page.focusSearch()}))
         }
     }
     // Only one shortcut per window. A visible composer owns chat search.
@@ -916,18 +925,38 @@ ApplicationWindow {
     Binding {target:B.Theme;property:"calm";value:win.calm}
     Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass?glassGround.extreme:softGround.extreme}
     component Ground:WindowGround {
-        anchors.fill:parent;z:-2
+        anchors.fill:parent
         source:desk.ground;base:B.Theme.bg;day:B.Theme.day
     }
-    Ground {
-        id:glassGround;objectName:"glassGround"
-        glass:true;show:B.Theme.glassShow/100;place:Qt.point(win.x,win.y)
-        visible:B.Theme.glass&&win.calm<1
+    // Not part of the content: it stands from the first moment on, before the interface opens.
+    background:Item {
+        Ground {
+            id:glassGround;objectName:"glassGround"
+            glass:true;show:B.Theme.glassShow/100;place:Qt.point(win.x,win.y)
+            visible:B.Theme.glass&&win.calm<1
+        }
+        Ground {
+            id:softGround;objectName:"softGround"
+            visible:!B.Theme.glass||win.calm>0;opacity:B.Theme.glass?win.calm:1
+        }
     }
-    Ground {
-        id:softGround;objectName:"softGround"
-        visible:!B.Theme.glass||win.calm>0;opacity:B.Theme.glass?win.calm:1
+    // ---- the start: opening.cpp shows the sign while everything loads. This window takes
+    // over from the same picture and opens the interface.
+    property real unfold:1
+    readonly property bool starting:opening.active
+    // Rail, side bar and page come one after another.
+    function arrives(n){return 1-Math.max(0,Math.min(1,(unfold-n*.12)/.76))}
+    Loader {
+        id:opening;parent:win.contentItem.parent;anchors.fill:parent;z:2;active:false
+        property var look:({})
+        sourceComponent:B.Opening {
+            shell:win;stage:win.contentItem;goal:nav.avatar
+            first:!!opening.look.first;still:!!opening.look.still;paint:opening.look
+            onDone:Qt.callLater(()=>opening.active=false)
+        }
     }
+    function greet(look){opening.look=look;opening.active=true;unfold=look.still?1:0;calmMove.stop();calm=1}
+    function welcome(){if(!opening.item)return;opening.item.play();if(!filmPlays)calmTo(0,700)}
     Rectangle {
         id:header
         // The full toolbar only fits after the panel has opened far enough.
@@ -1026,6 +1055,7 @@ ApplicationWindow {
         shell:win;x:viewTransition.railEdge-width;y:win.headSize;height:parent.height-y
         width:win.viewChanging?78:win.navSize;visible:viewTransition.railEdge>0
         B.Dusk {}
+        transform:Translate {x:-18*win.arrives(0)}
     }
     B.MessageNote {
         id:railNote;objectName:"railNote";z:12;news:win.news;keys:["voice","room","private"];motion:!win.motionReduced
@@ -1045,6 +1075,7 @@ ApplicationWindow {
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
+            transform:Translate {x:-26*win.arrives(1)}
             ground:pages.pressing?homeView.docking:1
             B.Dusk {news:homeView.saying}
         }
@@ -1163,6 +1194,7 @@ ApplicationWindow {
         NumberAnimation {id:slideIn;target:pages;property:"glide";from:0;to:1;duration:250;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,0,.1,1,1,1]}
         clip:!pressing;visible:!win.compact||win.viewChanging;enabled:!win.compact
         x:viewTransition.pageEdge;y:win.headSize
+        transform:Translate {y:18*win.arrives(2)}
         width:viewTransition.resizing?viewTransition.pageWidth:Math.max(0,parent.width-x)
         height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         // Everything but the home page, which has a way of its own to come and go.
@@ -1183,6 +1215,9 @@ ApplicationWindow {
                     cached=true
                     if(snapshot&&typeof item.restoreView==="function")item.restoreView(snapshot)
                     snapshot=null
+                    const run=win.whenLibrary
+                    win.whenLibrary=null
+                    if(run)run(item)
                 }
                 function releaseView(){
                     if(keep||selected||!item||!evictable||item.canReleaseView===false)return
@@ -1195,12 +1230,26 @@ ApplicationWindow {
                     onTriggered:lib.releaseView()
                 }
             }
+            // The library is being loaded. The sign is drawn on the render thread and goes on
+            // moving meanwhile; the first picture of the page comes before the work.
+            Loader {
+                id:waking;objectName:"libraryWaking";anchors.fill:parent
+                active:win.libraryRests&&win.mode===0&&!win.settingsShown
+                sourceComponent:Item {
+                    Column {
+                        anchors.centerIn:parent;spacing:12
+                        SteadySign {width:64;height:64;ink:B.Theme.day?"#14181f":"#f4f6fa";still:B.Theme.still;anchors.horizontalCenter:parent.horizontalCenter}
+                        B.Txt {text:"正在打开影视库";color:B.Theme.bareDim;anchors.horizontalCenter:parent.horizontalCenter}
+                    }
+                    Timer {interval:Math.max(60,B.Theme.still?0:280);running:true;onTriggered:desk.workspace.wake()}
+                }
+            }
             Page {
                 id:screeningView;page:2;source:desk.modulePage("sync")
                 onLoaded:item.shell=win
                 Connections {
                     target:screeningView.item;ignoreUnknownSignals:true
-                    function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
+                    function onBrowse(){if(win.hasLibrary){win.openPage(0);win.withLibrary(page=>page.switchPage(1))}else desk.action("manual",0)}
                     function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
                 }
             }

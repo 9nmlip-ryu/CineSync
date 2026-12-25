@@ -340,10 +340,15 @@ Item {
                 readonly property bool asked:!line.job&&!!result.sent[line.r?.raw.index]
                 enabled:!!line.r?.raw.available&&!asked;quiet:asked
                 kind:line.prime&&!line.job&&!line.here?"primary":"normal";symbol:line.job||line.here||asked?"":"importFile"
-                text:asked?"正在添加":busy?hovered?"取消":line.job.state==="pause"?"已暂停":line.job.state==="queue"?"等待":Math.floor(100*line.job.fraction)+"%"
+                text:asked?"":busy?hovered?"取消":line.job.state==="pause"?"已暂停":line.job.state==="queue"?"等待":Math.floor(100*line.job.fraction)+"%"
                     :line.job?.state==="done"&&!hovered?"已下载":line.job?.state==="fail"?"重试":line.here&&!hovered?"已有":"下载"
-                tip:busy?"取消下载":line.here?"再下载一份":""
+                tip:asked?"":busy?"取消下载":line.here?"再下载一份":""
                 onClicked:if(busy)result.provider.downloads.cancel(line.job.id);else if(line.job?.state==="fail")result.provider.downloads.again(line.job.id);else result.get(line.r)
+                Row {
+                    visible:getKey.asked;anchors.centerIn:parent;spacing:4
+                    B.LoadingMark {running:getKey.asked;side:18;anchors.verticalCenter:parent.verticalCenter}
+                    B.Txt {text:"正在添加";font.pixelSize:12;color:result.soft;anchors.verticalCenter:parent.verticalCenter}
+                }
                 Rectangle {visible:getKey.busy;x:8;y:parent.height-6;width:parent.width-16;height:3;radius:1.5;color:B.Theme.line;Rectangle {height:3;radius:1.5;width:parent.width*(line.job?.fraction||0);color:B.Theme.brand}}
             }
         }

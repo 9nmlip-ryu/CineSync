@@ -113,6 +113,10 @@ public:
     Q_INVOKABLE void networkClock();
     QString migrateBeta(const QString &source,bool identities,bool trust=false);
     void shell(QWindow *window);
+    // Where the main window opens. Known before the window itself exists.
+    struct StartPlace {QRect rect;int full,side;bool compact,maximised,first;};
+    StartPlace startPlace(QScreen *fallback=nullptr)const;
+    struct OpeningLook openingLook()const;      // opening.h
     Q_INVOKABLE bool hideInTray();
     Q_INVOKABLE void shellOptions(QString op);
     Q_INVOKABLE void launchDemo(int guests);
@@ -122,6 +126,8 @@ public:
     Q_INVOKABLE QStringList syncServers() const;
     Q_INVOKABLE void manageServer(QString address,bool remove);
     Q_INVOKABLE bool switchRoom(QString nick,QString invite,QString address,int port,bool withVoice,QString method="auto");
+    // The way a new room is opened: the last one, else what this computer has.
+    Q_INVOKABLE QString usualMethod()const;
     Q_INVOKABLE void uiValue(const QString &key,int value);
     Q_INVOKABLE void navigation(QString key,QString value){
         if(key=="memberView" && QStringList{"auto","cards","compact"}.contains(value))

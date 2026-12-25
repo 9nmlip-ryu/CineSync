@@ -1,5 +1,6 @@
 #include "platform_paths.h"
 #include "desktop.h"
+#include "brand.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDateTimeEdit>
@@ -106,7 +107,7 @@ void soloSchedule(Desktop &app){
     auto pos=new QSpinBox;pos->setRange(0,9999999);pos->setSuffix(" 秒");
     auto input=new QLineEdit;input->setMaxLength(40);input->setPlaceholderText("粘贴 T- 开头的约定码");
     auto fill=new QPushButton("填入约定码");auto copy=new QPushButton("复制约定码");
-    auto sync=new QPushButton("网络校时");auto info=new QLabel("使用本机时间，不修改系统时钟");
+    auto sync=new QPushButton("网络校时");auto info=new WaitingLine({});info->setText("使用本机时间，不修改系统时钟");
     auto run=new QPushButton("暂停到起点并等待播放");run->setEnabled(!players.isEmpty());
     auto stop=new QPushButton("关闭");
     auto msg=new QLabel("双方使用同一约定码，保留这个窗口至开播。");msg->setWordWrap(true);
@@ -117,7 +118,7 @@ void soloSchedule(Desktop &app){
     QTimer timer;timer.setTimerType(Qt::PreciseTimer);
     auto epoch=std::make_shared<std::atomic_uint64_t>(1);
     QObject::connect(sync,&QPushButton::clicked,&d,[&]{
-        sync->setEnabled(false);run->setEnabled(false);info->setText("正在查询网络时间…");
+        sync->setEnabled(false);run->setEnabled(false);info->setText("正在查询网络时间…",true);
         probe->setFuture(QtConcurrent::run(measure));
     });
     QObject::connect(probe,&QFutureWatcher<Correction>::finished,&d,[&]{

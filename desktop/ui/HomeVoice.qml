@@ -420,6 +420,7 @@ Popup {
                 }
             }
             Item {Layout.fillWidth:true}
+            LoadingMark {side:22;running:panel.moving}
             Btn {visible:panel.authenticating;text:"取消";onClicked:panel.cancel()}
             Btn {
                 objectName:"homeVoiceSubmit"

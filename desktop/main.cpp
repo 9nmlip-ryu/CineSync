@@ -77,7 +77,8 @@ Desktop::Desktop(const QString &base):
         if(room.online()&&!wasOnline&&!active&&!room.info()["demo"].toBool()){
             const auto meta=room.info();
             const auto method=meta["cloud"].toBool()?QString("web"):room.property("requestMethod").toString();
-            navigation("roomMethod",method.isEmpty()?"auto":method);
+            // A room joined by its invitation says nothing about the way to open one.
+            if(!method.isEmpty()&&method!="auto")navigation("roomMethod",method);
             if(method=="interface")navigation("roomAddress",room.property("requestAddress").toString());
         }
         wasOnline=room.online();
@@ -281,7 +282,7 @@ void Desktop::preference(const QString &key,bool value) {
         configureInteraction(key.mid(12),value);
         return;
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","hallDusk","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","hallDusk","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","ui/opened","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
                    "miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardJoined","miniCardsReady",
                    "cardTalkOffVoice","cardTalkOffRoom","cardTalkOffJoint","cardJointVoice",
                    "miniCardTalkOffVoice","miniCardTalkOffRoom","miniCardTalkOffJoint","miniCardJointVoice"}.contains(key)) prefs.setValue(key,value);
@@ -421,7 +422,8 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic){
 }
 
 bool Desktop::bindWorkspace(QObject *service){
-    if(service&&provider)return false;
+    // The stand-in of a library that is not loaded yet gives way to it.
+    if(service&&provider&&!provider->property("resting").toBool())return false;
     if(provider)disconnect(provider,nullptr,this,nullptr);
     provider=service;
     if(service){

@@ -92,8 +92,9 @@ Item {
                                 visible:!about.text;spacing:12;height:40
                                 onVisibleChanged:text.contentHeight=Qt.binding(()=>visible?40:about.implicitHeight)
                                 Component.onCompleted:text.contentHeight=Qt.binding(()=>visible?40:about.implicitHeight)
-                                B.Txt {text:"没有找到资料";color:detail.soft;height:30}
-                                B.Btn {visible:!detail.web&&detail.page.selectedId>0;text:"手动匹配";kind:"normal";height:30;pixels:13;onClicked:detail.page.manageFile(detail.page.selectedId)}
+                                Searching {objectName:"detailWaiting";running:!!detail.said.waiting;side:22;anchors.verticalCenter:parent.verticalCenter}
+                                B.Txt {text:detail.said.waiting?"正在获取资料…":"没有找到资料";color:detail.soft;height:30}
+                                B.Btn {visible:!detail.said.waiting&&!detail.web&&detail.page.selectedId>0;text:"手动匹配";kind:"normal";height:30;pixels:13;onClicked:detail.page.manageFile(detail.page.selectedId)}
                             }
                         }
                         B.Txt {id:by;visible:!!detail.said.by;width:parent.width;text:detail.said.by||"";font.pixelSize:13;color:detail.soft}

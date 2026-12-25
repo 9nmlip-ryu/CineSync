@@ -56,9 +56,9 @@ Item {
             }
             objectName:inside?"calendarDay"+date.getDate():""
             x:month.side+(index%7)*(month.cellW+6);y:26+Math.floor(index/7)*(month.cellH+6);width:month.cellW;height:month.cellH;radius:9
-            color:hit.containsMouse?"#336e82a0":"#1f6e82a0"
+            color:hit.containsMouse&&!month.cal.picked?"#336e82a0":"#1f6e82a0"
             border.width:now||activeFocus?1.5:0;border.color:B.Theme.accent
-            opacity:month.cal.picked&&!chosen?hit.containsMouse?.85:.34:inside?1:.5
+            opacity:month.cal.picked&&!chosen?.34:inside?1:.5
             Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:230}}
             Behavior on color {ColorAnimation {duration:B.Theme.fast}}
             activeFocusOnTab:true
@@ -111,12 +111,6 @@ Item {
         }
         id:days
     }
-    MouseArea {anchors.fill:parent;visible:!!month.cal.picked;z:3;onClicked:e=>{
-        // Another day may be picked right away, anything else puts the opened one away.
-        const d=days
-        for(let i=0;i<d.count;++i){const c=d.itemAt(i);if(c&&e.x>=c.x&&e.x<c.x+c.width&&e.y>=c.y&&e.y<c.y+c.height){month.cal.pick(c.key);return}}
-        month.cal.picked=""
-    }}
     Loader {
         id:day;z:4
         readonly property int index:{if(!month.cal.picked)return -1;return Math.round((month.cal.parse(month.cal.picked)-month.cal.first)/864e5)}

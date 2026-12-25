@@ -34,6 +34,11 @@ class AddonManager final : public QObject {
     void (*attachService)(QObject *,QWindow *,QSystemTrayIcon *)=nullptr;
     bool park();
     bool activate(const QString &id,const QString &hash);
+    void launch(const QString &id);
+    void rest(const QString &id,const QJsonObject &doc);
+    QObject *wakeWorkspace(const QString &id);
+    QString restFile()const{return profile+"/library-rest.json";}
+    QPointer<QObject> standIn;
     QString profile,base,notice;
     QSettings settings;
     QQmlApplicationEngine &engine;
@@ -74,6 +79,8 @@ public:
     Q_INVOKABLE bool manage(QString id,QString op);
     bool stage(const QString &file){return isolated&&importFile(file);}
     void bootstrap(QObject *,QString);
+    // Whether a workspace module is loaded together with the program.
+    Q_INVOKABLE void followStart(QString id,bool on);
     void attach(QWindow *,QSystemTrayIcon *);
     int check(QApplication &,const QString &path);
     static void releaseTestImage();

@@ -33,7 +33,7 @@ Popup {
     property string problem:""
     property bool ownLink:false
     property int remaining:0
-    property string draft:"auto"
+    property string draft:method
     property var candidate:null
     property var interfaces:[]
     property bool choosing:false
@@ -161,7 +161,7 @@ Popup {
                 columns:3;rowSpacing:6;columnSpacing:6
                 visible:!dialog.working;Layout.fillWidth:true
                 Repeater {
-                    model:["mumble","auto","lan","tailscale","interface","web"]
+                    model:["mumble","lan","tailscale","interface","web"]
                     Btn {
                         required property string modelData
                         objectName:"homeMethod_"+modelData
@@ -199,6 +199,7 @@ Popup {
             ColumnLayout {
                 visible:dialog.working;Layout.fillWidth:true
                 Txt {text:[dialog.attempt?.title,dialog.attempt?.channel.name].filter(Boolean).join(" / ");elide:Text.ElideRight;Layout.fillWidth:true;font.bold:true}
+                LoadingMark {side:26;running:dialog.working&&!dialog.info.pending&&!dialog.info.passwordNeeded}
                 Txt {Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;color:Theme.dim;text:dialog.info.pending?"请核对服务器证书 SHA-256\n"+dialog.info.pending:dialog.info.notice||"正在连接…"}
                 Field {id:secret;Layout.fillWidth:true;visible:dialog.info.passwordNeeded&&!dialog.info.busy;echoMode:TextInput.Password;placeholderText:"服务器密码";onAccepted:dialog.dial()}
                 CheckBox {id:remember;visible:secret.visible;text:"在此设备记住密码";palette.windowText:Theme.ink}

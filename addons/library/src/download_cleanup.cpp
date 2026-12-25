@@ -8,7 +8,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QHeaderView>
-#include <QProgressDialog>
+#include "pending.h"
 #include <QPlainTextEdit>
 #include <QTreeWidget>
 #include <QDialogButtonBox>
@@ -472,11 +472,10 @@ void Library::cacheCleanup(){
     auto busyNow=[&]{return quitting||filingActive||watcher.isRunning()||!waiting.isEmpty();};
     if(busyNow()){emit toast("正在整理或扫描，请完成后再清理缓存",false);return;}
     const auto start=snapshot();
-    QProgressDialog busy("正在核对下载记录与入库文件…","取消",0,0);
-    busy.setWindowTitle("扫描残留缓存");busy.setMinimumDuration(0);
+    Pending busy("扫描残留缓存","正在核对下载记录与入库文件…");
     QFutureWatcher<QList<CacheEntry>> pending;
     connect(&pending,&QFutureWatcherBase::finished,&busy,&QDialog::accept);
-    connect(&busy,&QProgressDialog::canceled,&busy,[&]{start.cancel->store(true);busy.reject();});
+    connect(&busy,&QDialog::rejected,&busy,[&]{start.cancel->store(true);});
     pending.setFuture(QtConcurrent::run([start]{return start.run();}));
     if(!busy.exec()||start.cancel->load()||quitting){start.cancel->store(true);return;}
     const auto plan=pending.result();

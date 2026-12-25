@@ -14,7 +14,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QProgressDialog>
+#include "pending.h"
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QStorageInfo>
@@ -220,11 +220,10 @@ void Library::migrationWizard(){
     });
     if(!setup.exec()||quitting)return;
     auto abort=std::make_shared<std::atomic_bool>(false);
-    QProgressDialog busy("正在读取影片、季集和文件信息…","取消",0,0);
-    busy.setWindowTitle("扫描外部目录");busy.setMinimumDuration(0);
+    Pending busy("扫描外部目录","正在读取影片、季集和文件信息…");
     QFutureWatcher<ScanResult> pending;
     connect(&pending,&QFutureWatcher<ScanResult>::finished,&busy,&QDialog::accept);
-    connect(&busy,&QProgressDialog::canceled,&busy,[&]{abort->store(true);busy.reject();});
+    connect(&busy,&QDialog::rejected,&busy,[&]{abort->store(true);});
     pending.setFuture(QtConcurrent::run(scanForImport,source,recursive->isChecked(),abort));
     if(!busy.exec()||abort->load()||quitting){abort->store(true);return;}
     auto scanResult=pending.result();

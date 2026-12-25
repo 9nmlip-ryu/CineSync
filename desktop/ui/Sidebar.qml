@@ -538,6 +538,7 @@ Rectangle {
                 anchors.top:voiceHeading.bottom;anchors.topMargin:Math.max(8,(voices.height-voiceHeading.height-height)/2-24)
                 width:parent.width;spacing:12
                 Icon {name:"talk";size:28;tint:Theme.dim;anchors.horizontalCenter:parent.horizontalCenter;visible:!rail.talk.busy}
+                LoadingMark {objectName:"sideVoiceWaiting";side:34;running:rail.talk.busy;anchors.horizontalCenter:parent.horizontalCenter}
                 Btn {
                     anchors.horizontalCenter:parent.horizontalCenter
                     kind:rail.talk.busy?"flat":"primary";symbol:rail.talk.busy?"":"plus";size:16;pixels:Theme.textSmall
@@ -568,9 +569,10 @@ Rectangle {
                 Accessible.name:title
                 onClicked:if(live)rail.shell.openPage(2);else rail.shell.connection()
                 TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(rail.room.online)desk.roomMenu("tools");else desk.roomMenu("server")}
-                Txt {
-                    visible:!roomCard.live;anchors.centerIn:parent
-                    text:roomCard.title;font.pixelSize:Theme.textBody;color:Theme.dim
+                Row {
+                    visible:!roomCard.live;anchors.centerIn:parent;spacing:8*reaching.strength
+                    LoadingMark {id:reaching;objectName:"sideRoomWaiting";side:22;running:!!rail.room.connecting&&!roomCard.live;anchors.verticalCenter:parent.verticalCenter}
+                    Txt {text:roomCard.title;font.pixelSize:Theme.textBody;color:Theme.dim;anchors.verticalCenter:parent.verticalCenter}
                 }
                 RowLayout {
                     visible:roomCard.live;anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:12;spacing:10

@@ -16,7 +16,14 @@ void name(QPainter &p,QPointF topLeft,double letters,const Colors &c);
 void writing(QPainter &p,QPointF centre,double letters,const QColor &ink,double seconds);
 // First the & alone, then icon, M and C appear around it. From `introTime` on, or below 0, it rests.
 inline constexpr double introTime=2.25;
-void intro(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds);
+enum Side {Round=1,Sign=2,All=3};       // icon, M and C around the &; the & itself
+void intro(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds,int sides=All);
+// The coloured & in the middle of `area`, written like writing().
+void sign(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds);
+// How far the & stands from the middle of the whole logo, and how long its rounds are.
+inline constexpr double signShift=1.02,firstRound=1.1,laterRound=1.65;
+// The first end of a round at or after `seconds`.
+double roundEnd(double seconds);
 
 // When the & of a wait may be seen. Short waits show nothing, and whatever has
 // appeared stays long enough to be recognised.
@@ -37,11 +44,12 @@ private:
 
 class LogoItem:public QQuickPaintedItem {
     Q_OBJECT
-    Q_PROPERTY(QString part MEMBER part NOTIFY changed)         // icon, both, intro
+    Q_PROPERTY(QString part MEMBER part NOTIFY changed)         // icon, both, intro, sign, round
     Q_PROPERTY(double letters MEMBER letters NOTIFY lettersChanged) // height of the letters
     Q_PROPERTY(double icon MEMBER icon NOTIFY changed)          // side of the icon
     Q_PROPERTY(double gap MEMBER gap NOTIFY changed)
     Q_PROPERTY(double seconds MEMBER seconds NOTIFY changed)
+    Q_PROPERTY(bool mipmap READ mipmap WRITE setMipmap)         // for a picture that is moved smaller
     Q_PROPERTY(QColor green MEMBER green NOTIFY changed)
     Q_PROPERTY(QColor blue MEMBER blue NOTIFY changed)
     Q_PROPERTY(QColor blend MEMBER blend NOTIFY changed)
@@ -93,10 +101,12 @@ public:
 class WaitingLine final:public QWidget {
     Q_OBJECT
 public:
-    explicit WaitingLine(const QString &text,QWidget *parent=nullptr);
-    void setText(const QString &text,bool waiting=false);
+    // Modules make one through its meta object, see addons/library/src/pending.h.
+    Q_INVOKABLE explicit WaitingLine(const QString &text,QWidget *parent=nullptr);
+    Q_INVOKABLE void setText(const QString &text,bool waiting=false);
     // After ten seconds this line is added to the text.
     void setPatience(const QString &text){patience=text;}
+    QLabel *words()const{return label;}
 signals:
     void slow();
 private:

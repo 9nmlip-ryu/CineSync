@@ -57,10 +57,11 @@ Item {
     HoverHandler {
         id:hover;acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad
         cursorShape:Qt.PointingHandCursor
-        onHoveredChanged:{tile.over(hovered);if(tile.peek)hovered?tile.peek.ask(tile,point.position.x<tile.width/2?-1:1):tile.peek.leave(tile)}
+        readonly property bool found:hovered&&!tile.peek?.held
+        onFoundChanged:{tile.over(found);if(tile.peek)found?tile.peek.ask(tile,point.position.x<tile.width/2?-1:1):tile.peek.leave(tile)}
         onPointChanged:if(tile.taken)tile.peek.point(point.position.x/tile.width*2-1,Math.min(1,point.position.y/tile.posterH*2-1))
     }
-    Connections {target:tile.peek;ignoreUnknownSignals:true;function onRested(){if(hover.hovered)tile.peek.ask(tile,1)}}
+    Connections {target:tile.peek;ignoreUnknownSignals:true;function onRested(){if(hover.found)tile.peek.ask(tile,1)}}
     MouseArea {
         anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
         onClicked:m=>{if(m.button===Qt.RightButton){tile.peek?.off();tile.menu()}else tile.picked()}

@@ -1074,7 +1074,7 @@ Item {
                     Group {
                         title:"自动识别"
                         Flag {visible:Qt.platform.os!=="osx";label:"入房后自动发现 PotPlayer 和外部换片";key:"sync/discover";fallback:true}
-                        Line {visible:prefs.shell.hasLibrary;label:"唯一指纹匹配时自动打开本机影片";SwitchBar {checked:desk.workspace?.autoMatch()||false;onClicked:desk.workspace.preference("autoMatch",checked)}}
+                        Line {visible:prefs.shell.hasLibrary&&!prefs.shell.libraryRests;label:"唯一指纹匹配时自动打开本机影片";SwitchBar {checked:desk.workspace?.autoMatch()||false;onClicked:desk.workspace.preference("autoMatch",checked)}}
                         Flag {label:"自动分析当前文件的音轨";key:"sync/autoFile";fallback:true}
                         Flag {visible:Qt.platform.os!=="osx";label:"播放时允许系统声音回环（含其他应用，仅在内存中处理）";key:"sync/loopback";fallback:false}
                     }
@@ -1177,7 +1177,11 @@ Item {
                     }
                     Group {
                         title:"校时与日志"
-                        Txt {visible:!!desk.clockReport;text:desk.clockReport;color:Theme.dim;Layout.fillWidth:true}
+                        RowLayout {
+                            visible:!!desk.clockReport;spacing:8;Layout.fillWidth:true
+                            LoadingMark {objectName:"clockWaiting";side:20;running:desk.clockReport==="正在校时…"}
+                            Txt {text:desk.clockReport;color:Theme.dim;Layout.fillWidth:true}
+                        }
                         Line {
                             label:"连接记录"
                             Btn {kind:"normal";text:"网络校时";enabled:desk.clockReport!=="正在校时…";onClicked:desk.networkClock()}
@@ -1269,9 +1273,13 @@ Item {
                                 }
                             }
                         }
-                        Txt {
-                            Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:Theme.dim;font.pixelSize:Theme.textSmall
-                            text:moduleGroup.manager?.status||"语音聊天和同步观影可独立停用。影视库包含资源搜索与下载。更改在重启后生效。"
+                        RowLayout {
+                            spacing:8;Layout.fillWidth:true
+                            LoadingMark {objectName:"moduleWaiting";side:20;running:!!moduleGroup.manager?.busy}
+                            Txt {
+                                Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;color:Theme.dim;font.pixelSize:Theme.textSmall
+                                text:moduleGroup.manager?.status||"语音聊天和同步观影可独立停用。影视库包含资源搜索与下载。更改在重启后生效。"
+                            }
                         }
                         Repeater {
                             model:desk.modules
@@ -1316,6 +1324,23 @@ Item {
                                     textFormat:Text.PlainText;color:Theme.dim
                                     text:[pkg.warning,pkg.notes].filter(Boolean).join("\n");visible:pkg.present&&!!text
                                 }
+                                RowLayout {
+                                    visible:pkg.present&&pkg.enabled;spacing:10
+                                    ColumnLayout {
+                                        Layout.fillWidth:true;spacing:2
+                                        Txt {text:"跟随启动加载";font.pixelSize:Theme.textBody}
+                                        Txt {
+                                            Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.dim;font.pixelSize:Theme.textSmall
+                                            text:pkg.follows?"打开 M&C 时一起加载，自动查新集、整理和网页收藏随时可用。":
+                                                "打开影视库、从首页播放、进入影厅或收到链接时才加载。加载之前不会自动查新集、整理，也收不到网页收藏。没下完的任务仍会让它在启动时加载。"
+                                        }
+                                    }
+                                    SwitchBar {objectName:"followStart-"+pkg.id;checked:pkg.follows;Accessible.name:"影视库跟随启动加载";onClicked:moduleGroup.manager.followStart(pkg.id,checked)}
+                                }
+                                Txt {
+                                    visible:pkg.present&&pkg.enabled&&pkg.follows===pkg.resting;Layout.fillWidth:true
+                                    color:Theme.dim;font.pixelSize:Theme.textCaption;text:"下次启动生效"
+                                }
                                 RunPolicy {
                                     visible:pkg.present&&pkg.enabled&&extended
                                     moduleId:pkg.id;service:desk.workspace
@@ -1343,6 +1368,20 @@ Item {
                 Layout.fillWidth:true;visible:prefs.page===12&&prefs.shell.hasLibrary
                 active:prefs.shell.hasLibrary&&(prefs.page===12||!!find.text.trim())
                 source:desk.workspace?.settingsPage||""
+            }
+            Loader {
+                // The settings of the library belong to the library: loaded when they are opened.
+                Layout.fillWidth:true;visible:active
+                active:prefs.visible&&prefs.page===12&&!!prefs.shell.libraryRests
+                sourceComponent:Item {
+                    implicitHeight:260
+                    Column {
+                        anchors.centerIn:parent;spacing:12
+                        SteadySign {width:64;height:64;ink:Theme.day?"#14181f":"#f4f6fa";still:Theme.still;anchors.horizontalCenter:parent.horizontalCenter}
+                        Txt {text:"正在打开影视库";color:Theme.bareDim;anchors.horizontalCenter:parent.horizontalCenter}
+                    }
+                    Timer {interval:Theme.still?60:280;running:true;onTriggered:desk.workspace.wake()}
+                }
             }
         }
     }

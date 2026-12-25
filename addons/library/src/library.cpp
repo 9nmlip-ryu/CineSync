@@ -451,6 +451,7 @@ void Library::scanFolders(QStringList dirs,bool periodic) {
         render();
         return;
     }
+    quietScan=poll;
     if(!poll)notify("正在后台更新影视库…");
     auto progress=std::make_shared<std::atomic_int>(0);
     progressTick.disconnect(this);

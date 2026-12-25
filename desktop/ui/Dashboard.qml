@@ -942,7 +942,8 @@ Item {
                 }
                 Row {
                     id:voiceState;x:v.width-v.pad-width;y:14;height:24;spacing:5
-                    Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:stateText.color}
+                    LoadingMark {id:dialing;objectName:"homeVoiceWaiting";anchors.verticalCenter:parent.verticalCenter;side:18;running:stateText.text==="连接中"}
+                    Rectangle {visible:!dialing.active;anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:stateText.color}
                     Txt {id:stateText;anchors.verticalCenter:parent.verticalCenter;color:v.guard?Theme.dangerInk:root.online?Theme.green:Theme.dim;font.pixelSize:13
                         text:v.guard?"待确认":root.online?(root.simple&&root.talk.members?.some(p=>p.talking)?"发言中":"已连接"):root.talk.retrying?"重新连接中":v.waiting?"连接中":"未连接"}
                 }
@@ -1155,10 +1156,10 @@ Item {
         readonly property string subject:hasInvite?(directLink||webLink?"受邀影厅":"待验证"):throughVoice?connection.displayChannel:"我的影厅"
         readonly property string detail:hasInvite?(offered.invited?"附语音邀请":"入厅后核实"):throughVoice?connection.displayServer:
             method==="interface"?(connection.selectedAddress||"选择网卡"):method==="lan"?"同一局域网":connection.aliasName||root.shell.nickname||"我"
-        readonly property var methodNames:({"auto":"自动选择","mumble":"Mumble 频道","tailscale":"Tailscale","lan":"局域网","interface":"指定网卡","web":"网页影厅"})
+        readonly property var methodNames:({"mumble":"Mumble 频道","tailscale":"Tailscale","lan":"局域网","interface":"指定网卡","web":"网页影厅"})
         property string previous:desk.preferenceText("layout/roomMethod")
         property string chosen:""
-        readonly property string method:chosen||(methodNames[previous]?previous:"auto")
+        readonly property string method:{root.talk.connected;return chosen||(methodNames[previous]?previous:desk.usualMethod())}
         readonly property bool hasInvite:!!invite.text.trim()
         readonly property bool invalid:hasInvite&&!desk.validInvitation(invite.text)
         readonly property bool allowed:!sending&&(pending?waitingForResult:!invalid)
@@ -1511,8 +1512,10 @@ Item {
                 readonly property int titleSize:deck.side||root.simple?20:24
                 Sign {film:true;x:m.pad;y:15;live:false}
                 PageLink {objectName:"homeScreenPage";x:m.pad+28;y:14;pixels:deck.side?13:14;text:(lobby.copy<110?"观影":"同步观影");tip:"打开同步观影";onClicked:root.shell.openPage(2)}
+                LoadingMark {id:joining;objectName:"homeRoomWaiting";x:lobby.centred(b20,roomTitle.text);y:roomTitle.y+(roomTitle.height-height)/2;side:lobby.titleSize+4;running:m.pending;opacity:lobby.clear}
                 Marquee {
-                    x:lobby.centred(b20,text);y:lobby.lies(m.titleY,lobby.foot);opacity:lobby.clear;height:lobby.titleH;width:Math.min(m.width-m.pad-x,lobby.space(y+height));font.bold:true;font.pixelSize:lobby.titleSize
+                    id:roomTitle
+                    x:lobby.centred(b20,text)+joining.width+8*joining.strength;y:lobby.lies(m.titleY,lobby.foot);opacity:lobby.clear;height:lobby.titleH;width:Math.min(m.width-m.pad-x,lobby.space(y+height));font.bold:true;font.pixelSize:lobby.titleSize
                     text:m.pending?(m.hasInvite?"正在联系影厅":"正在创建影厅"):"尚未加入影厅"
                 }
                 Txt {

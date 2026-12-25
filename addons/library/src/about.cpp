@@ -122,6 +122,67 @@ QUrl address(const QString &id,bool series,QByteArray *body){
                                     {"variables",QJsonObject{{"id",ref.toInt()}}}}).toJson(QJsonDocument::Compact);
     return QUrl("https://graphql.anilist.co");
 }
+bool chinese(const QString &text){
+    int han=0,kana=0;
+    for(const QChar c:text){
+        if(c.script()==QChar::Script_Han)++han;
+        else if(c.script()==QChar::Script_Hiragana||c.script()==QChar::Script_Katakana)++kana;
+    }
+    // A Chinese text may quote a Japanese name.
+    return han>=6&&kana*8<han;
+}
+QUrl entry(const QString &id,bool series){
+    const auto provider=id.section(':',0,0);
+    const auto property=provider=="imdb"?"P345":provider=="tmdb"?(series?"P4983":"P4947"):provider=="anilist"?"P8729":provider=="bangumi"?"P5732":"";
+    if(!*property)return {};
+    return QUrl::fromEncoded("https://www.wikidata.org/w/api.php?format=json&action=query&list=search&srnamespace=0&srlimit=3&srsearch="+
+        QUrl::toPercentEncoding(QString("haswbstatement:%1=%2").arg(property,id.section(':',1))));
+}
+QUrl article(const QStringList &entries){
+    return QUrl("https://www.wikidata.org/w/api.php?format=json&action=wbgetentities&props=sitelinks&sitefilter=zhwiki&ids="+entries.join('|'));
+}
+QUrl words(const QString &title){
+    return QUrl::fromEncoded("https://zh.wikipedia.org/w/api.php?format=json&action=query&prop=extracts&explaintext=1&exsectionformat=wiki&exlimit=1&redirects=1&variant=zh-cn&uselang=zh-cn&titles="+
+        QUrl::toPercentEncoding(title));
+}
+QStringList entries(const QByteArray &json){
+    static const QRegularExpression valid("^Q[1-9][0-9]{0,11}$");
+    QStringList out;
+    for(const auto &v:QJsonDocument::fromJson(json).object()["query"].toObject()["search"].toArray())
+        if(const auto id=v.toObject()["title"].toString();valid.match(id).hasMatch()&&out.size()<3)out<<id;
+    return out;
+}
+QString title(const QByteArray &json){
+    QStringList found;
+    const auto all=QJsonDocument::fromJson(json).object()["entities"].toObject();
+    for(const auto &e:all)
+        if(const auto name=e.toObject()["sitelinks"].toObject()["zhwiki"].toObject()["title"].toString();!name.isEmpty())found<<name;
+    // Two articles with one number: nobody can say which one is meant.
+    return found.size()==1?found.first():QString();
+}
+QString plot(const QByteArray &json){
+    QString text;
+    const auto pages=QJsonDocument::fromJson(json).object()["query"].toObject()["pages"].toObject();
+    for(const auto &p:pages)text=Titles::simplified(p.toObject()["extract"].toString());
+    static const QRegularExpression head("^(=+)\\s*(.+?)\\s*=+\\s*$"),story("剧情|故事|情节|内容简介|作品简介|简介|大纲"),gap("\\s*\\n\\s*");
+    QString lead,told;
+    int part=0;                      // 0 before the first heading, 1 the story, 2 anything else
+    for(const auto &raw:text.split('\n')){
+        const auto line=raw.simplified();
+        if(const auto m=head.match(line);m.hasMatch()){part=m.captured(2).contains(story)&&told.isEmpty()?1:2;continue;}
+        if(line.isEmpty())continue;
+        // Its first paragraph says how it begins. The rest would give the end away.
+        if(part==0&&lead.isEmpty())lead=line;
+        else if(part==1&&told.size()<60)told+=line;
+    }
+    auto out=told.size()>=30?told:lead;
+    constexpr int most=260;
+    if(out.size()>most){
+        const int stop=std::max({out.lastIndexOf(u'。',most),out.lastIndexOf(u'！',most),out.lastIndexOf(u'？',most)});
+        out=stop>60?out.left(stop+1):out.left(most)+"…";
+    }
+    return chinese(out)?out:QString();
+}
 }
 
 QString Library::aboutFile(const QString &key)const{return home+"/art/"+pathKey(key)+"/about.json";}
@@ -133,7 +194,9 @@ QVariantMap Library::aboutOf(const QString &key)const{
         if(file.open(QFile::ReadOnly)&&file.size()<64*1024)saved=QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
         it=abouts.insert(key,saved);
     }
-    return *it;
+    if(!askingAbout.contains(key))return *it;
+    auto shown=*it;shown["waiting"]=true;
+    return shown;
 }
 QStringList Library::knownIds(const QString &key)const{
     QStringList ids;
@@ -154,26 +217,70 @@ QStringList Library::knownIds(const QString &key)const{
 void Library::needAbout(const QString &key,bool force){
     if(key.isEmpty()||quitting||draining||!autoArtwork()||askingAbout.contains(key))return;
     const auto have=aboutOf(key);
-    const auto age=QDateTime::currentSecsSinceEpoch()-have["at"].toLongLong();
-    if(!force&&!have.isEmpty()&&age<(have.contains("text")||have.contains("kinds")?fresh:again))return;
-    const auto id=About::choose(knownIds(key),!apiToken.isEmpty());
+    const auto now=QDateTime::currentSecsSinceEpoch();
+    const auto age=now-have["at"].toLongLong();
+    // Texts kept from before Chinese ones were looked for everywhere are asked for once more.
+    const bool foreign=have.contains("text")&&!have.contains("searched")&&!About::chinese(have["text"].toString());
+    if(!force&&!have.isEmpty()&&!foreign&&age<(have.contains("text")||have.contains("kinds")?fresh:again))return;
+    // Nobody answered a moment ago.
+    if(!force&&now-aboutTried.value(key)<300)return;
+    const auto ids=knownIds(key);
+    const auto id=About::choose(ids,!apiToken.isEmpty());
     if(id.isEmpty())return;
+    aboutTried[key]=now;
     const auto provider=id.section(':',0,0);
     QByteArray body;
-    const auto url=About::address(id,key.startsWith("series/")||key.endsWith("/s"),&body);
+    const bool series=key.startsWith("series/")||key.endsWith("/s");
+    const auto url=About::address(id,series,&body);
     askingAbout.insert(key);
     fetch(url,4*1024*1024,[=,this](QByteArray data,QString error){
-        askingAbout.remove(key);
-        if(!error.isEmpty()||quitting)return;
-        auto found=About::read(provider,data);
-        found["at"]=QDateTime::currentSecsSinceEpoch();
-        abouts[key]=found;
-        if(QDir().mkpath(QFileInfo(aboutFile(key)).absolutePath())){
-            QSaveFile file(aboutFile(key));
-            if(file.open(QFile::WriteOnly)){file.write(QJsonDocument(QJsonObject::fromVariantMap(found)).toJson(QJsonDocument::Compact));file.commit();}
-        }
-        emit aboutChanged(key);
+        if(!error.isEmpty()||quitting){askingAbout.remove(key);if(!quitting)emit aboutChanged(key);return;}
+        const auto found=About::read(provider,data);
+        chineseWords(ids,series,found["text"].toString(),[=,this](QString text,bool complete){
+            askingAbout.remove(key);
+            if(quitting)return;
+            auto kept=found;
+            if(!text.isEmpty())kept["text"]=text;
+            if(complete)kept["searched"]=true;
+            kept["at"]=QDateTime::currentSecsSinceEpoch();
+            abouts[key]=kept;
+            if(QDir().mkpath(QFileInfo(aboutFile(key)).absolutePath())){
+                QSaveFile file(aboutFile(key));
+                if(file.open(QFile::WriteOnly)){file.write(QJsonDocument(QJsonObject::fromVariantMap(kept)).toJson(QJsonDocument::Compact));file.commit();}
+            }
+            emit aboutChanged(key);
+        });
     },body);
+}
+// Gives a Chinese description of the work with one of these numbers: the one that is there
+// already, else that of TMDB, else what the Chinese Wikipedia says. Nothing found: empty, and
+// `complete` tells whether everybody has answered.
+void Library::chineseWords(const QStringList &ids,bool series,const QString &have,std::function<void(QString,bool)> done){
+    if(About::chinese(have)){done(have,true);return;}
+    const auto wiki=[=,this]{
+        // Wikidata is asked with a number only, and not at all once it was switched off.
+        QString id;
+        for(const auto &provider:{"imdb:","tmdb:","anilist:","bangumi:"})for(const auto &v:ids)if(id.isEmpty()&&v.startsWith(provider))id=v;
+        const auto url=About::entry(id,series);
+        if(url.isEmpty()||quitting||!prefs.value("search/translate",true).toBool()){done({},true);return;}
+        fetch(url,256*1024,[=,this](QByteArray data,QString error){
+            const auto found=About::entries(data);
+            if(!error.isEmpty()||found.isEmpty()||quitting){done({},error.isEmpty());return;}
+            fetch(About::article(found),1024*1024,[=,this](QByteArray links,QString failure){
+                const auto title=About::title(links);
+                if(!failure.isEmpty()||title.isEmpty()||quitting){done({},failure.isEmpty());return;}
+                fetch(About::words(title),2*1024*1024,[done](QByteArray page,QString fault){done(fault.isEmpty()?About::plot(page):QString(),fault.isEmpty());});
+            });
+        });
+    };
+    QString film;
+    if(!apiToken.isEmpty())for(const auto &v:ids)if(v.startsWith("tmdb:"))film=v;
+    if(film.isEmpty()){wiki();return;}
+    QByteArray body;
+    fetch(About::address(film,series,&body),4*1024*1024,[=](QByteArray data,QString error){
+        const auto text=error.isEmpty()?About::read("tmdb",data)["text"].toString():QString();
+        if(About::chinese(text))done(text,true);else wiki();
+    });
 }
 
 // ---- what the owner says about a work: following, seen, put down ------------------------------------

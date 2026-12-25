@@ -129,6 +129,53 @@ bool AddonManager::activate(const QString &id,const QString &hash){
     service=plugin.release();mounted=hash;liveId=id;pins.swap(held);
     return true;
 }
+void AddonManager::launch(const QString &id){
+    const auto key=packageKey(id);
+    const auto hash=settings.value(key+"current").toString(),old=settings.value(key+"previous").toString();
+    bool interrupted=settings.value(key+"loading").toString()==hash;
+    settings.setValue(key+"loading",hash);settings.sync();
+    if(settings.status()!=QSettings::NoError){notice="无法保存模组状态";return;}
+    if(interrupted||!activate(id,hash)){
+        if(old!=hash&&hashId(old)&&activate(id,old)){
+            settings.setValue(key+"index",headerAt(base+"/"+old));
+            settings.setValue(key+"current",old);settings.remove(key+"previous");
+            settings.setValue(key+"skipped",hash);
+            settings.setValue(key+"warning","新版启动失败，已恢复上一个签名版本。");
+            notice=id+" 已恢复上一个签名版本";
+        }else{
+            settings.setValue(key+"fault",true);
+            notice=id+" 启动失败，已隔离。请重新加载签名包。";
+        }
+    }
+    if(service){
+        settings.remove(key+"fault");
+        // Keep crash marker through creation of the host's QML window.
+        QTimer::singleShot(0,this,[this,key]{settings.remove(key+"loading");settings.sync();if(key==packageKey("library"))prunePrevious(settings,base,mounted);});
+    }
+}
+void AddonManager::rest(const QString &id,const QJsonObject &doc){
+    auto place=new RestingLibrary(doc["label"].toString(),restFile(),[this,id]{return wakeWorkspace(id);});
+    standIn=place;
+    QQmlEngine::setObjectOwnership(place,QQmlEngine::CppOwnership);
+    QMetaObject::invokeMethod(host,"bindWorkspace",Qt::DirectConnection,Q_ARG(QObject*,place));
+}
+QObject *AddonManager::wakeWorkspace(const QString &id){
+    const auto key=packageKey(id);
+    if(service)return service;
+    if(settings.value(key+"removed").toBool()||settings.value(key+"disabled").toBool())return nullptr;
+    launch(id);settings.sync();
+    if(service&&attachService)attachService(service,window,tray);
+    // Nothing took the place: do not offer again what cannot be loaded.
+    if(!service)QMetaObject::invokeMethod(host,"bindWorkspace",Qt::DirectConnection,Q_ARG(QObject*,nullptr));
+    // The caller may still be a function of the stand-in.
+    if(standIn)standIn->deleteLater();
+    emit changed();
+    return service;
+}
+void AddonManager::followStart(QString id,bool on){
+    if(workspaceKey(id).isEmpty())return;
+    settings.setValue(packageKey(id)+"lazy",!on);settings.sync();emit changed();
+}
 void AddonManager::bootstrap(QObject *owner,QString root){
     host=owner;
     QSettings prior(profile+"/native.ini",QSettings::IniFormat);
@@ -188,27 +235,14 @@ void AddonManager::bootstrap(QObject *owner,QString root){
             continue;
         }
         if(settings.value(key+"disabled").toBool()||settings.value(key+"fault").toBool())continue;
-        const auto hash=settings.value(key+"current").toString(),old=settings.value(key+"previous").toString();
-        bool interrupted=settings.value(key+"loading").toString()==hash;
-        settings.setValue(key+"loading",hash);settings.sync();
-        if(settings.status()!=QSettings::NoError){notice="无法保存模组状态";continue;}
-        if(interrupted||!activate(id,hash)){
-            if(old!=hash&&hashId(old)&&activate(id,old)){
-                settings.setValue(key+"index",headerAt(base+"/"+old));
-                settings.setValue(key+"current",old);settings.remove(key+"previous");
-                settings.setValue(key+"skipped",hash);
-                settings.setValue(key+"warning","新版启动失败，已恢复上一个签名版本。");
-                notice=id+" 已恢复上一个签名版本";
-            }else{
-                settings.setValue(key+"fault",true);
-                notice=id+" 启动失败，已隔离。请重新加载签名包。";
-            }
+        const auto current=settings.value(key+"current").toString();
+        // Not loaded with the program: the first use loads it. A start that was cut short
+        // and downloads that still run go the usual way.
+        if(settings.value(key+"lazy").toBool()&&settings.value(key+"loading").toString()!=current&&!RestingLibrary::unfinished(restFile())){
+            const auto raw=headerAt(base+"/"+current);const auto doc=authenticate(raw);
+            if(sha(raw)==current&&doc["id"]==id){rest(id,doc);continue;}
         }
-        if(service){
-            settings.remove(key+"fault");
-            // Keep crash marker through creation of the host's QML window.
-            QTimer::singleShot(0,this,[this,key]{settings.remove(key+"loading");settings.sync();if(key==packageKey("library"))prunePrevious(settings,base,mounted);});
-        }
+        launch(id);
     }
     settings.sync();
 }
@@ -229,6 +263,7 @@ QVariantList AddonManager::managed()const{
             {"ready",ready},{"warning",settings.value(key+"warning").toString()},
             {"status",state},{"present",present},{"enabled",enabled},{"subscribed",sources.contains(id)},
             {"defaultFeed",bundles.contains(id)&&!workspaceFeed(id).isEmpty()},
+            {"follows",!settings.value(key+"lazy").toBool()},{"resting",present&&enabled&&id!=liveId&&standIn},
             {"rollback",present&&hashId(settings.value(key+"previous").toString())}};
     }
     return out;

@@ -18,6 +18,7 @@ Rectangle {
     property var aliases:[]
     property string filterName:"全部影片"
     property string status
+    property bool working:false      // `status` tells about something that still goes on
     property var provider:null
     readonly property var captions:provider&&provider.captions?provider.captions:null
     readonly property int captionVersion:captions?captions.revision:0
@@ -322,13 +323,16 @@ Rectangle {
     onSelectedEpisodeChanged:if(picked)reveal()
     onSearchEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     onDownloadEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
+    // Words that come in while the larger poster is out already.
+    Connections {target:page.provider;ignoreUnknownSignals:true;function onAboutChanged(){peek.renew()}}
+    Connections {target:page.provider?.covers??null;ignoreUnknownSignals:true;function onTold(){peek.renew()}}
     // What the larger poster says about a work, and its one key.
     function cardOf(w){
         if(w?.found)return resourceSearch.cardOf(w)
         if(w?.plain)return newCard(w)
         if(!w?.files)return null
         const said=shelf.about(w,true),n=shelf.fresh[w.id]
-        return {title:w.title,tags:shelf.tagsOf(w,said),text:said.text||"",symbol:"play",
+        return {title:w.title,tags:shelf.tagsOf(w,said),text:said.text||"",waiting:!!said.waiting,symbol:"play",
             act:shelf.playWord(w,true),run:()=>shelf.play(w)}
     }
     // A work that is not on this computer: a new show of the season, or a followed one.

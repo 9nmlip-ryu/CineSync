@@ -18,10 +18,19 @@ Item {
     property rect from
     property bool flat:false
     signal rested()
+    // While something is dragged nothing is looked for under the pointer.
+    property bool held:false
+    onHeldChanged:if(held)off();else rest.restart()
+    PointHandler {
+        parent:peek.page
+        readonly property bool dragging:active&&Math.abs(point.position.x-point.pressPosition.x)+Math.abs(point.position.y-point.pressPosition.y)>Application.styleHints.startDragDistance
+        onDraggingChanged:if(dragging)peek.held=true
+        onActiveChanged:if(!active)peek.held=false
+    }
     anchors.fill:parent;z:60;visible:!!tile
     readonly property bool turned:!!tile
     function ask(t,way){
-        if(tile===t||next===t||!enabled_||!card)return
+        if(tile===t||next===t||held||!enabled_||!card)return
         side=way;next=t;delay.restart()
     }
     function leave(t){if(next===t){next=null;delay.stop()}if(tile===t)Qt.callLater(settle)}
@@ -49,6 +58,7 @@ Item {
         pw=w1;keyY=by;from=a;flat=t.flat;told=info;tile=t;tiltX=0;tiltY=0
         if(!B.Theme.still)swing.restart();else{swing.stop();move=1;open=1;sweep=1}
     }
+    function renew(){if(tile)told=card(tile.subject)||told}
     // The poster leans a little towards the pointer.
     property real tiltX:0
     property real tiltY:0
@@ -103,7 +113,7 @@ Item {
                 B.Txt {objectName:"peekTitle";width:parent.width;text:peek.told?.title||"";font.pixelSize:19;font.bold:true}
                 Tags {id:tags;width:parent.width;rows:2;tags:peek.told?.tags||[];pixels:12}
                 B.Txt {
-                    width:parent.width;visible:maximumLineCount>0;text:peek.told?.text||"没有找到资料"
+                    width:parent.width;visible:maximumLineCount>0;text:peek.told?.text||(peek.told?.waiting?"正在获取资料…":"没有找到资料")
                     font.pixelSize:13;lineHeight:22;lineHeightMode:Text.FixedHeight;wrapMode:Text.Wrap;verticalAlignment:Text.AlignTop
                     color:B.Theme.mix(B.Theme.card,B.Theme.ink,.84)
                     maximumLineCount:Math.max(0,Math.min(5,Math.floor((cardBox.height-28-28-9-tags.height-9)/22)))

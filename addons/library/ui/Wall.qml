@@ -100,7 +100,8 @@ FocusScope {
                 B.Txt {objectName:"wallTitle";text:!wall.shelf||wall.shelf.kind==="全部"?wall.page.filterName==="全部影片"?"全部作品":wall.page.filterName:wall.shelf.kind;font.pixelSize:15;font.bold:true;height:30}
                 B.Txt {text:String(wall.items.length);color:B.Theme.dim;height:30}
                 B.Btn {visible:wall.page.filterName!=="全部影片";text:"清除筛选";pixels:12;height:29;ink:B.Theme.dim;onClicked:wall.page.action("clearFilter",0)}
-                B.Txt {objectName:"libraryStatus";text:wall.page.status;color:B.Theme.dim;font.pixelSize:12;height:30;width:Math.min(implicitWidth,Math.max(0,grid.width-260))}
+                Searching {objectName:"libraryWaiting";running:wall.page.working&&wall.items.length>0;side:22;y:4}
+                B.Txt {objectName:"libraryStatus";text:wall.items.length||!wall.page.working?wall.page.status:"";color:B.Theme.dim;font.pixelSize:12;height:30;width:Math.min(implicitWidth,Math.max(0,grid.width-260))}
             }
         }
         delegate:Item {
@@ -126,9 +127,12 @@ FocusScope {
         Column {
             anchors.horizontalCenter:parent.horizontalCenter;y:Math.max(120,grid.height*.36);visible:!wall.items.length;spacing:14
             readonly property bool narrowed:!!wall.page.committedQuery||wall.page.filterName!=="全部影片"||wall.shelf?.kind!=="全部"
-            B.Txt {anchors.horizontalCenter:parent.horizontalCenter;text:parent.narrowed?"没有匹配的作品":"还没有作品";font.pixelSize:18;font.bold:true}
+            // The first directory is being read: nothing to show yet, but it is coming.
+            readonly property bool reading:!narrowed&&wall.page.working
+            Searching {objectName:"libraryReading";running:parent.reading;side:52;anchors.horizontalCenter:parent.horizontalCenter}
+            B.Txt {anchors.horizontalCenter:parent.horizontalCenter;text:parent.narrowed?"没有匹配的作品":parent.reading?wall.page.status:"还没有作品";font.pixelSize:parent.reading?15:18;font.bold:!parent.reading}
             B.Btn {
-                objectName:"emptyLibraryKey";anchors.horizontalCenter:parent.horizontalCenter;kind:parent.narrowed?"normal":"primary";text:parent.narrowed?"显示全部作品":"添加目录"
+                objectName:"emptyLibraryKey";visible:!parent.reading;anchors.horizontalCenter:parent.horizontalCenter;kind:parent.narrowed?"normal":"primary";text:parent.narrowed?"显示全部作品":"添加目录"
                 onClicked:if(!parent.narrowed)wall.page.action("add",0);else{wall.shelf.query="";wall.shelf.kind="全部";if(wall.page.filterName!=="全部影片")wall.page.action("clearFilter",0)}
             }
         }

@@ -91,6 +91,7 @@ Item {
                     readonly property var word:Asks.rate(root.totals.speed||0)
                     Row {
                         id:number;spacing:6
+                        Searching {running:board.busy&&!board.moving;side:26;y:3}
                         B.Txt {id:figure;objectName:"wholeSpeed";font.bold:true;font.pixelSize:board.moving?(root.narrow?38:46):root.narrow?18:22;height:board.moving?(root.narrow?44:52):32
                             text:board.moving?speed.word[0]:board.busy?"正在连接":root.totals.paused&&root.totals.open?"已全部暂停":root.of("queue").length?"等待继续":"没有正在下载的资源"}
                         B.Txt {visible:board.moving;text:speed.word[1];font.pixelSize:17;color:B.Theme.dim;anchors.baseline:figure.baseline}

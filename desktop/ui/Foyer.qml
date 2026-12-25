@@ -17,7 +17,7 @@ Item {
     property bool hasInvite: false
     property real offer: 1             // 0: the page beside has the key, the ticket has no stub
     // Display strings only. Never print the invitation or its credentials.
-    property string ticketKind: hasInvite ? "邀请" : "自动选择"
+    property string ticketKind: hasInvite ? "邀请" : ""
     property string ticketName: hasInvite ? "受邀影厅" : "我的影厅"
     property string ticketDetail: ""
     property real baseWidth: width
