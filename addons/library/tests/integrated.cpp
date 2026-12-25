@@ -880,12 +880,14 @@ int main(int argc,char **argv){
         win->resize(before);QTest::qWait(180);
     }
     {
-        for(int i:{0,1,2,3,5,6,7,4,12,13,11,8,9,10}){
+        for(int i:{0,14,0,15,1,2,16,2,17,2,18,3,19,3,5,6,20,7,21,7,4,12,13,11,22,8,23,8,9,10}){
 #ifdef Q_OS_MACOS
             if(i==5)continue;
 #endif
-            bool subpage=i==4||i==5||i==9;
-            auto tab=item((subpage?"settingsTab":"preference")+QString::number(i));
+            const bool second=QList<int>{14,15,16,17,18,19,5,20,21,4,22,23,9}.contains(i);
+            if(!second&&options->property("page").toInt()!=i&&item("preference"+QString::number(i))->property("checked").toBool())click(item("settingsBack"));
+            if(options->property("page").toInt()==i)continue;
+            auto tab=item((second?"settingsDoor":"preference")+QString::number(i));
             ENSURE(tab->isVisible()&&tab->isEnabled());
             click(tab);
             ENSURE(options->property("page").toInt()==i);

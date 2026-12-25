@@ -80,6 +80,8 @@ class Library final : public QObject {
     Q_PROPERTY(QString undoKey READ undoKey NOTIFY undoChanged)
     Q_PROPERTY(QObject *diary READ diary CONSTANT)
     Q_PROPERTY(bool hasDirectories READ hasDirectories NOTIFY updated)
+    Q_PROPERTY(int directoryCount READ directoryCount NOTIFY updated)
+    int directoryCount()const{return prefs.value("roots").toStringList().size();}
     bool hasDirectories()const{return !prefs.value("roots").toStringList().isEmpty();}
     Q_PROPERTY(QVariantList homeRows READ homeRows NOTIFY homeRowsChanged)
     QVariantList homeRows()const{return homeCatalogue;}

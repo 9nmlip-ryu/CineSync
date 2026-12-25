@@ -1143,7 +1143,7 @@ QtObject {
         // ---- the look: light or dark on the first level, everything else one level deeper
         auto settings=[&](int n){return QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(n)))&&settled();};
         CHECK(settings(0)&&get("colorMode")&&!get("groundStyle")&&!get("railNames")&&!get("uiScale")&&!get("lookPreview"));
-        CHECK(click("openLook")&&settled()&&!get("colorMode"));
+        CHECK(click("settingsDoor14")&&settled()&&!get("colorMode"));
         for(const char *name:{"interfacePalette","logoColours","groundStyle","groundSoft","groundShow","railNames","uiScale","useOpening","lookPreview"})CHECK(get(name));
         CHECK(!get("groundReason"));                                    // it can be shown here
         {
@@ -3053,18 +3053,19 @@ static bool checkSettings(QString path,bool voice,bool sync,bool installed,bool 
     auto last=get("preference10"),finish=get("finishOptions");
     CHECK(last&&finish&&last->mapToScene({0,last->height()}).y()<finish->y());
     CHECK(go(1,sessions)&&has("shortcut0")==sync&&has("shortcut4")==voice&&has("设置说话按键")==voice);
-    CHECK(go(2,sessions)&&has("语音频道")==voice&&has("影厅聊天气泡")==sync);
+    CHECK(go(2,sessions)&&has("语音频道")==voice&&has("聊天气泡")==sync&&has("settingsDoor17")==sync&&has("settingsDoor18")==sessions);
     CHECK(go(3,voice));
 #ifdef Q_OS_MACOS
     CHECK(go(5,false));
 #else
     CHECK(go(5,voice)&&has("保存为观影预设")==(voice&&sync));
 #endif
-    CHECK(go(6,sync)&&has("唯一指纹匹配时自动打开本机影片")==(sync&&library));
-    CHECK(go(7,sync)&&has("settingsTab4")==(voice&&sync));
+    CHECK(go(6,sync)&&has("自动打开本机的同一部影片")==(sync&&library));
+    CHECK(go(7,sync)&&has("settingsDoor4")==(voice&&sync));
     CHECK(go(4,voice&&sync));
-    CHECK(go(8)&&has("同步服务器")==sync&&has("语音连接")==voice&&!has("extensionManager"));
-    CHECK(go(9)&&has("开始自检")&&!has("启动演示"));
+    CHECK(go(8)&&has("settingsDoor23")==sync&&has("语音掉线自动重连")==voice&&!has("extensionManager"));
+    CHECK(go(23,sync)&&has("同步服务器")==sync);
+    CHECK(go(9)&&has("开始自检")&&has("网络诊断")==voice&&!has("启动演示"));
     CHECK(go(13,sync||library)&&has("extensionManager")==(sync||library)&&has("网页播放")==sync);
     if(snapshot&&sync&&library&&!voice){
         QTest::qWait(240);CHECK(prefs->grabWindow().save("settings-no-voice.png"));
@@ -3673,7 +3674,7 @@ public:
         const auto cold=found();
         CHECK(!cold.isEmpty()&&built().size()>8);
         field->setProperty("text","");
-        for(int n:{1,2,3,6,7,8,9,10,11})CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(n))));
+        for(int n:{1,2,3,6,7,8,9,10,11,15,16,17,18,19,20,21,22,23})CHECK(QMetaObject::invokeMethod(page,"go",Q_ARG(QVariant,QVariant(n))));
         field->setProperty("text",QStringLiteral("聊天记录"));
         CHECK(found()==cold);
         // The result opens the page and shows the row.
@@ -3681,6 +3682,56 @@ public:
         CHECK(field->property("text").toString().isEmpty()&&page->property("page").toString()==cold.first().section(' ',0,0));
         CHECK(QMetaObject::invokeMethod(win,"closePreferences"));QTest::qWait(80);
 
+        {
+            // Two levels: a row for every page below, with a way back. Nothing is lost.
+            Stage two(path+"/two");CHECK(two.ready());
+            CHECK(QMetaObject::invokeMethod(two.win,"preferences",Q_ARG(QVariant,QVariant(0))));
+            auto pane=findVisible(two.win->contentItem(),"optionsPage");CHECK(pane);
+            auto page=[&]{return pane->property("page").toInt();};
+            auto to=[&](int n){return QMetaObject::invokeMethod(pane,"go",Q_ARG(QVariant,QVariant(n)))&&page()==n;};
+            auto press=[&](const QString &name){
+                auto b=findVisible(two.win->contentItem(),name);if(!b)return false;
+                auto view=findVisible(pane,"settingsContent");
+                const double y=b->mapToItem(view->property("contentItem").value<QQuickItem*>(),{0,0}).y();
+                if(name.startsWith("settingsDoor")&&y+b->height()>view->height()){view->setProperty("contentY",y+b->height()-view->height()+4);QTest::qWait(20);}
+                QTest::mouseClick(two.win,Qt::LeftButton,Qt::NoModifier,b->mapToScene(b->boundingRect().center()).toPoint());
+                return true;
+            };
+            QVariantList entries=pane->property("navigation").toList();
+            if(entries.isEmpty())entries=qvariant_cast<QJSValue>(pane->property("navigation")).toVariant().toList();
+            int doors=0;
+            for(const auto &e:entries)for(const auto &d:e.toMap()["deeper"].toList()){
+                const int up=e.toMap()["page"].toInt(),down=d.toMap()["page"].toInt();
+                CHECK(to(up));QTest::qWait(350);
+                CHECK(!findVisible(pane,"settingsBack")&&press("settingsDoor"+QString::number(down))&&page()==down);
+                QTest::qWait(350);CHECK(press("settingsBack")&&page()==up);++doors;
+            }
+            CHECK(doors>=11);
+            auto search=findVisible(pane,"settingsSearch");search->setProperty("text","a");QTest::qWait(60);
+            QHash<int,QStringList> has;
+            const std::function<void(QQuickItem*,int)> collect=[&](QQuickItem *item,int n){
+                if(const auto text=item->property("label").toString();!text.isEmpty())has[n]<<text;
+                for(auto child:item->childItems())collect(child,n);
+            };
+            for(auto section:sections(pane))if(auto content=section->property("item").value<QQuickItem*>())collect(content,section->property("number").toInt());
+            search->setProperty("text","");
+            const QList<QPair<int,QStringList>> wanted{
+                {0,{"深浅色","名称","关闭窗口时","迷你悬浮窗"}},{14,{"样式","柔和度","透出多少","左栏图标名称","界面缩放（重启后生效）","打开软件时播放"}},
+                {15,{"首页卡片","快速开始","卡片宽度、顺序和侧边栏"}},{2,{"语音频道","影厅","右下角弹窗","提示音量","发言人悬浮窗","弹幕","互动表情","聊天气泡"}},
+                {16,{"加入提示音","退出提示音","闭麦时朗读频道里的文字"}},{17,{"把手位置","呼出快捷键","最短停留","最长停留"}},
+                {18,{"保存聊天记录到本机","保留期限","保存在本机的记录","记录目录","导出已保存的记录","清空本机记录","隐藏服务器欢迎消息"}},
+                {3,{"麦克风","耳机 / 扬声器","麦克风音量","耳机音量","连接语音时","说话方式","说话 / 临时闭麦键","说话阈值","试麦","Mumble 配置与身份"}},
+                {19,{"通话音质","目标码率","开始播放前缓冲","更短的数据包（10 ms）","丢包时自动纠错","网络不稳时补全声音","让每个人一样响","回声消除","降噪","自动增益","给别人的声音降噪",
+                    "按住快捷键暂时闭麦","按周围噪声自动调整阈值","说完后再保持","试麦时听到自己（请戴耳机）","模拟延迟","模拟丢包","左右声道"}},
+                {5,{"自动压低其他应用","别人说话时触发","自己说话时触发","音量保留","淡出","保持","恢复","应用范围","按是否进入影厅自动套用预设"}},
+                {6,{"来源","记住播放进度和偏移","自动校正播放进度","等待成员缓冲和广告结束","进影厅后自动发现 PotPlayer","自动打开本机的同一部影片"}},
+                {20,{"本地播放器","本机续播记录","单机定时播放","自动分析当前文件的音轨","听系统声音来认影片","自动校正阈值"}},
+                {7,{"自动关灯","周围亮度","用影片横幅作背景","模糊程度","显示银幕","显示座位昵称","影厅卡片与侧栏"}},{21,{"座椅颜色","银幕颜色","圆角半径","银幕弧度","播放时光晕"}},
+                {4,{"根据座位启用空间音效","耳机立体定位","影厅混响","混响强度","左右声道"}},{13,{"网页播放器"}},{8,{"语音掉线自动重连"}},
+                {9,{"连接记录","延迟、抖动和丢包","优先用 UDP（重连后生效）","检查本机运行环境与组件"}},{10,{"每天自动检查，只提示","上次成功检查","检查更新"}}};
+            for(const auto &[n,labels]:wanted)for(const auto &label:labels)if(!has[n].contains(label)){qWarning()<<"missing"<<n<<label<<has[n];CHECK(false);}
+            CHECK(two.quiet());
+        }
         // Pages that only a search needed are gone after settings closed, opened
         // pages stay with their state.
         Stage second(path+"/second");CHECK(second.ready());
