@@ -27,8 +27,24 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTcpServer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #define CHECK(c) do{if(!(c)){qCritical()<<"Failed"<<__LINE__<<#c;return false;}}while(false)
+
+// Stands for the window of a player. Windows asks whether such a window exists.
+struct PlayerWindow {
+#ifdef Q_OS_WIN
+    const quintptr id=reinterpret_cast<quintptr>(CreateWindowExW(0,L"STATIC",L"",0,0,0,1,1,HWND_MESSAGE,nullptr,nullptr,nullptr));
+    ~PlayerWindow(){DestroyWindow(reinterpret_cast<HWND>(id));}
+#else
+    static inline quintptr made=76;
+    const quintptr id=++made;
+#endif
+    Q_DISABLE_COPY(PlayerWindow)
+    PlayerWindow()=default;
+};
 
 // Use the visual children, including controls created by Repeaters.
 static QQuickItem *findVisible(QQuickItem *parent,const QString &name){
@@ -717,11 +733,12 @@ Item {
         // A player that a room had found goes on in the page after leaving it.
         r.demo(3);CHECK(wait([&]{return r.online();}));
         CHECK(!win->property("hosting").toBool()&&desk.wasSeated);
-        desk.roomFilm={77,"/films/a.mkv"};desk.snap.window=77;
-        r.leave();CHECK(!desk.wasSeated&&desk.watching.window==77&&desk.watching.path=="/films/a.mkv"&&desk.filmOpen());
+        const PlayerWindow first,second,third;
+        desk.roomFilm={first.id,"/films/a.mkv"};desk.snap.window=first.id;
+        r.leave();CHECK(!desk.wasSeated&&desk.watching.window==first.id&&desk.watching.path=="/films/a.mkv"&&desk.filmOpen());
         desk.watching={};desk.snap.window=0;desk.remember.stop();
         r.demo(3);CHECK(wait([&]{return r.online();})&&!desk.roomFilm.window);
-        desk.roomFilm={78,"/films/b.mkv"};
+        desk.roomFilm={second.id,"/films/b.mkv"};
         r.leave();CHECK(!desk.watching.window);          // in its own window: left alone
         r.demo(3);CHECK(wait([&]{return r.online();}));
         // Somebody else shows a film: is it the one in the page? A real room over the loopback.
@@ -734,12 +751,12 @@ Item {
             host.host("主控","127.0.0.1",0);
             if(!wait([&]{return host.online();}))return false;
             if(playing)show(other);
-            desk.watching={91,path};desk.snap.window=91;
+            desk.watching={third.id,path};desk.snap.window=third.id;
             r.join("小九",host.invitation());
             return wait([&]{return r.online()&&!r.leading();})&&(!playing||wait([&]{return !r.hint.isEmpty();}));
         };
         CHECK(enter("/films/午夜列车.mkv",true));
-        CHECK(r.onHold()&&wait([&]{return open("filmAsk");})&&desk.embedTarget().window==91);
+        CHECK(r.onHold()&&wait([&]{return open("filmAsk");})&&desk.embedTarget().window==third.id);
         CHECK(desk.filmQuestion()["own"]=="午夜列车"&&desk.filmQuestion()["room"]=="银河铁道之夜");
         CHECK(QMetaObject::invokeMethod(box("filmAsk"),"close"));
         CHECK(wait([&]{return !open("filmAsk")&&!r.onHold();})&&desk.filmQuestion().isEmpty());
