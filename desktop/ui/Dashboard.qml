@@ -213,6 +213,12 @@ Item {
         else foldJoint=shut
         desk.preference(habit+"Fold"+which,shut)
     }
+    // A folded card that shows a message opens with that conversation.
+    function unfold(which){
+        const said=barWords[which.toLowerCase()]
+        if(shell.compact&&said&&news?.of(said.key).count)shell.openTalk(said.key,said.peer??-1)
+        else foldCard(which,false)
+    }
     function joinOrPart(){
         if(!mergeable)return
         joinCards=!joinCards
@@ -285,11 +291,49 @@ Item {
         if(spoken?!chatV:!chatR)turnTalk(which)
         return true
     }
+    // A private chat in the one card. It ends with the cross or when they leave.
+    property bool jointPrivate:false
+    readonly property bool jointWhispers:jointPrivate&&online&&(talk.peer??-1)>=0
+    readonly property string whisperName:online&&(talk.peer??-1)>=0?talk.all?.find(p=>p.id===talk.peer)?.name||"":""
+    function leaveWhisper(){jointPrivate=false;voice.privateChat(-1)}
+    // The small window answers where the message stands: the other card folds, this
+    // one opens with its chat, and the cursor is in the field.
+    function replyHere(key,peer){
+        const spoken=key!=="room"
+        if(key==="private")voice.privateChat(peer)
+        else if(spoken)voice.privateChat(-1)
+        const which=merged?"Joint":spoken?"Voice":"Room"
+        if(merged){
+            jointPrivate=key==="private"
+            if(jointVoice!==spoken)turnAim()
+            talkOffJoint=false
+        }else {
+            if(foldable&&showVoice&&showRoom)foldCard(spoken?"Room":"Voice",true)
+            lastTalk=which
+            if(spoken)talkOffVoice=false;else talkOffRoom=false
+        }
+        desk.preference(habit+"TalkOff"+which,false)
+        foldCard(which,false)
+        barWords={}
+        typeSoon.tries=0;typeSoon.restart()
+    }
+    // The field is there once the card is open.
+    Timer {
+        id:typeSoon;interval:60;repeat:true
+        property int tries:0
+        onTriggered:{
+            const box=root.merged?root.aimVoice?channelBox.item:hallBox.item:root.lastTalk==="Voice"?voiceTalkBox.item:hallBox.item
+            if(box&&(root.merged?root.chatJ:root.lastTalk==="Voice"?root.chatV:root.chatR)){box.type();stop()}
+            else if(++tries>25)stop()
+        }
+    }
     // ---- a message in a conversation that is not in sight. The home page keeps it on
     // the card. In the column it slides over the head of its card, a folded card says
     // it in its second line.
     readonly property var news:shell.news??null
-    readonly property bool notes:!!news&&!shell.compact&&!simple
+    readonly property bool notes:!!news&&!simple
+    // A chat beside the film says itself what is new in private.
+    readonly property bool hallSays:pageChat==="room"
     property var barWords:({})
     function barNote(key){
         const one=barWords[key]
@@ -300,7 +344,8 @@ Item {
         target:root.news
         function onArrived(key){
             if(!root.notes||!root.docked||!deck.visible)return
-            const spoken=key==="voice"
+            const spoken=key!=="room"
+            if(key==="private"&&root.hallSays)return
             if(root.merged?root.foldJoint:spoken?root.foldVoice:root.foldRoom){
                 const next=Object.assign({},root.barWords)
                 next[root.merged?"joint":spoken?"voice":"room"]=root.news.of(key).last
@@ -312,8 +357,8 @@ Item {
     readonly property bool talkSeen:deck.visible&&!settingsCover
     readonly property bool settingsCover:!!shell.settingsShown&&!shell.compact&&!docked
     readonly property bool showsRoomChat:talkSeen&&(merged?chatJ&&!aimVoice:chatR)
-    readonly property bool showsChannelChat:talkSeen&&merged&&chatJ&&aimVoice
-    readonly property bool showsVoiceChat:talkSeen&&!merged&&chatV
+    readonly property bool showsChannelChat:talkSeen&&merged&&chatJ&&aimVoice&&!jointWhispers
+    readonly property bool showsVoiceChat:talkSeen&&(merged?chatJ&&aimVoice&&jointWhispers:chatV)
     component Unroll:NumberAnimation {property bool opening;duration:opening?280:180;easing.type:Easing.InOutCubic}
     readonly property bool unrolls:cardMotion&&!switching&&deck.t===1
     property real tv:chatV?1:0
@@ -893,7 +938,7 @@ Item {
                     sourceComponent:CardChat {
                         sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null
                         ground:Theme.mix(Theme.card,Theme.green,.04)
-                        hint:(root.talk.peer??-1)<0?"发到语音频道":"发给 "+(root.talk.recipient||"")
+                        hint:root.whisperName?"发私信":"发到语音频道";whisper:root.whisperName;onWhisperEnded:root.leaveWhisper()
                     }
                 }
             }
@@ -952,7 +997,7 @@ Item {
                     glyph:"chat";title:(root.talk.peer??-1)<0?"聊天":root.talk.recipient||"聊天"
                     Loader {
                         active:root.besideVoice||root.mateV>0;y:34+10*(1-sheetSwap.late);width:parent.width;height:parent.height-34;opacity:sheetSwap.late
-                        sourceComponent:CardChat {sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null;hint:(root.talk.peer??-1)<0?"发到语音频道":"发给 "+(root.talk.recipient||"")}
+                        sourceComponent:CardChat {sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null;hint:root.whisperName?"发私信":"发到语音频道";whisper:root.whisperName;onWhisperEnded:root.leaveWhisper()}
                     }
                 }
             }
@@ -966,15 +1011,15 @@ Item {
             objectName:"voiceCardBar";shell:root.shell;anchors.fill:parent;bare:root.melting;visible:deck.side&&folded>0;folded:root.fv
             talk:root.talk;room:root.room;time:root.time;speaker:deck.speaker;tone:deck.tone
             note:root.barNote("voice")||(root.besideVoice&&root.shell.voiceShowsMembers!==false?root.lastWords:"");noteInk:root.barNote("voice")?Theme.accent:Theme.dim
-            onUnfold:root.foldCard("Voice",false)
+            onUnfold:root.unfold("Voice")
         }
         MessageNote {
-            id:voiceNote;objectName:"voiceNote";z:5;news:root.news;keys:["voice"];sticky:!deck.side;motion:root.cardMotion
-            allowed:root.notes&&root.online&&!root.merged&&!v.guard&&!(root.docked&&root.foldVoice);opacity:deck.turned*root.shade;named:false
+            id:voiceNote;objectName:"voiceNote";z:5;news:root.news;keys:root.hallSays?["voice"]:["voice","private"];sticky:!deck.side;motion:root.cardMotion
+            allowed:root.notes&&root.online&&!root.merged&&!v.guard&&!(root.docked&&root.foldVoice);opacity:deck.turned*root.shade
             pill:!deck.side&&deck.notePill
             x:deck.side?8:v.wide?v.width-v.pad-v.facesW-24-width:v.width-v.pad-width;y:deck.side?8:deck.noteY
             width:deck.side?v.width-16:v.noteW
-            onOpened:key=>{stop();root.shell.openTalk(key)}
+            onOpened:(key,peer)=>{stop();root.shell.openTalk(key,peer)}
         }
         Grip {objectName:"homeDivider";pair:-1}
     }
@@ -1726,8 +1771,9 @@ Item {
             Loader {
                 id:channelBox;width:parent.width;height:parent.height;x:12*(1-hallTalk.way);active:hallTalk.visible&&m.joined;visible:hallTalk.way>0||hallTalk.aimed;opacity:hallTalk.way;enabled:hallTalk.aimed
                 sourceComponent:CardChat {
-                    sheet:m;talk:root.talk;entries:voice.channelMessages;channelOnly:true;drafts:root.shell.voiceDrafts??null;hint:"发到语音频道"
-                    twoWay:true;news:(root.shell.roomTalk?.unread||0)>0;onTurned:keep=>hallTalk.turn(keep)
+                    sheet:m;talk:root.talk;entries:root.jointWhispers?voice.messages:voice.channelMessages;channelOnly:!root.jointWhispers;drafts:root.shell.voiceDrafts??null
+                    hint:root.jointWhispers?"发私信":"发到语音频道";whisper:root.jointWhispers?root.whisperName:"";onWhisperEnded:root.leaveWhisper()
+                    twoWay:!root.jointWhispers;news:(root.shell.roomTalk?.unread||0)>0;onTurned:keep=>hallTalk.turn(keep)
                 }
             }
         }
@@ -1838,11 +1884,11 @@ Item {
             symbol:"down";rotation:180;tip:"折叠卡片";onClicked:root.foldCard(root.merged?"Joint":"Room",true)
         }
         MessageNote {
-            id:filmNote;objectName:"filmNote";z:5;news:root.news;keys:root.merged?["voice","room"]:["room"];sticky:!deck.side;motion:root.cardMotion
+            id:filmNote;objectName:"filmNote";z:5;news:root.news;keys:!root.merged?["room"]:root.hallSays?["voice","room"]:["voice","room","private"];sticky:!deck.side;motion:root.cardMotion
             allowed:root.notes&&!!root.room.online&&!root.fusing&&!(root.docked&&(root.merged?root.foldJoint:root.foldRoom));opacity:deck.turned*root.shade
             pill:!deck.side&&m.notePill
             x:deck.side?8:m.plan.spread?m.plan.facesX-24-width:m.pad+m.copyWidth-width;y:deck.side?8:m.noteY;width:deck.side?m.width-16:m.noteW
-            onOpened:key=>{stop();root.shell.openTalk(key)}
+            onOpened:(key,peer)=>{stop();root.shell.openTalk(key,peer)}
         }
         TalkKey {
             objectName:"roomTalkKey";visible:deck.side&&(m.joined?root.canTalkJ:root.canTalkR)&&!m.covered;shade:root.shade;awake:m.awake
@@ -1856,7 +1902,7 @@ Item {
             readonly property string words:root.barNote(m.joined?"joint":"room")
             note:words?words:!root.besideRoom||m.joined?"":root.lagging.length?root.lagging[0].name+" "+root.lagging[0].text+(root.lagging.length>1?"，另有 "+(root.lagging.length-1)+" 人":""):m.members.length+" 人已对齐"
             noteInk:words?Theme.accent:root.lagging.length?syncState.amber:Theme.green
-            onUnfold:root.foldCard(root.merged?"Joint":"Room",false)
+            onUnfold:root.unfold(root.merged?"Joint":"Room")
         }
         Grip {pair:-1;start:true}
     }

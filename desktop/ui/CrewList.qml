@@ -103,6 +103,11 @@ Item {
                 x:-6;y:-3;width:parent.width+12;height:34;radius:10;visible:crew.meters&&face.glow>.01
                 color:Qt.alpha(face.ring,.1);opacity:face.glow*crew.late
             }
+            TapHandler {
+                acceptedButtons:Qt.RightButton;gesturePolicy:TapHandler.ReleaseWithinBounds
+                enabled:!!crew.talk.online&&seat.who.id!==undefined&&seat.who.id!==crew.talk.session&&typeof crew.Window.window?.memberMenu==="function"
+                onTapped:crew.Window.window.memberMenu(seat.who.id)
+            }
             Portrait {id:face;member:seat.who;talk:crew.talk;order:seat.index;motion:crew.motion;shown:crew.shown;marks:!crew.meters;markShade:crew.late}
             Marquee {
                 id:title

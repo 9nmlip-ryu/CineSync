@@ -90,7 +90,8 @@ Item {
     readonly property bool chatOpen:chatMode&&inRoom
     readonly property var chatNow:embedded?panelChat:mainChat
     property var panelChat:null
-    // Shows the chat with the room or the voice channel. The panel may still have to open.
+    // Shows the chat with the room (false), the voice channel (true) or, beside the film,
+    // the open private one ("private"). The panel may still have to open.
     property var turnTo:null
     function showTalk(spoken){
         if(!inRoom)return false
@@ -102,12 +103,17 @@ Item {
     }
     function turnChat(){
         if(turnTo===null||!chatOpen||!chatNow)return
-        chatNow.voiceSide=turnTo;turnTo=null
+        chatNow.privateSide=turnTo==="private"
+        if(turnTo!=="private")chatNow.voiceSide=turnTo
+        else Qt.callLater(()=>chatNow?.field.input.forceActiveFocus())
+        turnTo=null
     }
     onChatNowChanged:turnChat()
-    readonly property bool voiceSide:chatOpen&&!!chatNow?.aimed
+    readonly property bool whispers:chatOpen&&!!chatNow?.whispers
+    readonly property bool voiceSide:chatOpen&&!whispers&&!!chatNow?.aimed
+    readonly property bool readingPrivate:readingChat&&whispers
     readonly property bool readingVoice:readingChat&&voiceSide
-    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}
+    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide&&!roomPage.whispers;when:roomPage.line===ownLine}
     property var bubbles:({})
     readonly property string newestBubble:"@"+((screening.messages[screening.messages.length-1]||{}).sender||"")
     Connections {
@@ -659,7 +665,7 @@ Item {
                     }
                     B.HallChat {
                         id:mainChat;y:48;width:parent.width;height:parent.height-48;side:18;headY:-40
-                        line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null
+                        line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null;news:roomPage.shell?.news??null
                         targetKey:roomPage.info.online&&!roomPage.embedded?roomPage.chatKey:""
                     }
                 }
@@ -1094,7 +1100,7 @@ Item {
         Item {
             readonly property bool typing:hallChat.typing
             B.HallChat {
-                id:hallChat;anchors.fill:parent;line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null
+                id:hallChat;anchors.fill:parent;line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null;news:roomPage.shell?.news??null
                 // The chat of the panel, not the one of its preview.
                 onVisibleChanged:if(visible&&enabled)roomPage.panelChat=hallChat
                 Component.onCompleted:if(enabled)roomPage.panelChat=hallChat

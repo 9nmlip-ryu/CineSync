@@ -176,6 +176,8 @@ signals:
     void viewChanged();
     void administrativeReply(int type,QByteArray data);
     void textChanged();
+    // A private message that nobody has seen yet.
+    void privateArrived(int peer,QVariantMap row);
     void feedChanged();
     void audioChanged();
     void profilesChanged();

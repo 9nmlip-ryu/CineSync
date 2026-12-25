@@ -132,10 +132,16 @@ private:
     Desktop &desk;QSet<int> ids;
 };
 // The task bar has its own light or dark setting, apart from that of the programs.
+// Of the two rings the one that is connected is lit: green the voice, blue the film.
 class TaskbarColours final:public QObject,public QAbstractNativeEventFilter{
 public:
     explicit TaskbarColours(QSystemTrayIcon *tray):QObject(tray),tray(tray){
         qApp->installNativeEventFilter(this);follow();
+    }
+    void lit(bool voice,bool film){
+        const int next=(voice?1:0)|(film?2:0);
+        if(next==state)return;
+        state=next;show();
     }
     ~TaskbarColours()override{if(qApp)qApp->removeNativeEventFilter(this);}
     bool nativeEventFilter(const QByteArray &,void *raw,qintptr *)override{
@@ -151,9 +157,13 @@ private:
             L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
         if(int(light!=0)==shown)return;
         shown=light!=0;
-        tray->setIcon(QIcon(shown?":/brand/tray-light.ico":":/brand/tray-dark.ico"));
+        show();
     }
-    QSystemTrayIcon *tray;int shown=-1;
+    void show(){
+        static const char *const parts[]{"-idle","-voice","-film",""};
+        tray->setIcon(QIcon(QString(":/brand/tray-%1%2.ico").arg(QString(shown==1?"light":"dark")).arg(QString(parts[state]))));
+    }
+    QSystemTrayIcon *tray;int shown=-1,state=0;
 };
 #else
 class Keys final:public QObject{
@@ -335,7 +345,9 @@ void Desktop::shell(QWindow *window){
     connect(window,&QWindow::visibleChanged,ground,[this](bool shown){if(shown)ground->refresh();});
 #ifdef Q_OS_WIN
     // Without the tile, in the colours that show on the task bar.
-    auto tray=new QSystemTrayIcon(this);new TaskbarColours(tray);
+    auto tray=new QSystemTrayIcon(this);auto lamps=new TaskbarColours(tray);
+    const auto lamp=[this,lamps]{lamps->lit(voice.online()&&!voice.syncOnly(),room.online());};
+    connect(&voice,&Voice::changed,lamps,lamp);connect(&room,&Room::changed,lamps,lamp);lamp();
 #else
     auto tray=new QSystemTrayIcon(QApplication::windowIcon(),this);
 #endif

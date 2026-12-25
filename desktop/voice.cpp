@@ -631,6 +631,7 @@ void Voice::post(const QString &name,const QString &text,int peer,QString image,
     if(!mine&&(!chatVisible||peer!=peerId)&&!(peer==-1&&channelVisible)){
         unread[peer]=qMin(999,unread.value(peer)+1);
         emit changed();
+        if(peer>=0)emit privateArrived(peer,row);
     }
     emit textChanged();
 }

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "Links.js" as Links
 
 // The last messages of the current conversation and a field to answer in,
 // sized for a card.
@@ -16,6 +17,21 @@ Item {
     property color ground:Theme.card
     property Item sheet:chat         // the card, for the pickers
     signal turned(bool keep)
+    property string whisper:""       // whom it writes to, in a private chat
+    signal whisperEnded()
+    function writer(name){
+        if(!talk.online||talk.syncOnly)return -1
+        const all=(talk.all||[]).filter(u=>u.name===name)
+        return all.length===1&&all[0].id!==talk.session?all[0].id:-1
+    }
+    readonly property var host:Window.window
+    component Person:Item {
+        property int who:-1
+        anchors.fill:parent;visible:who>=0
+        HoverHandler {cursorShape:Qt.PointingHandCursor}
+        TapHandler {gesturePolicy:TapHandler.ReleaseWithinBounds;onTapped:if(typeof chat.host?.openTalk==="function")chat.host.openTalk("private",parent.who)}
+        TapHandler {acceptedButtons:Qt.RightButton;gesturePolicy:TapHandler.ReleaseWithinBounds;onTapped:if(typeof chat.host?.memberMenu==="function")chat.host.memberMenu(parent.who)}
+    }
     readonly property bool composing:entry.input.inputMethodComposing
     readonly property bool typing:entry.input.activeFocus||entry.popping
     function type(){entry.input.forceActiveFocus()}
@@ -50,6 +66,7 @@ Item {
             readonly property bool joined:!!above&&!above.system&&above.name===words.name&&!!above.mine===mine&&above.stamp===words.stamp
             readonly property var person:chat.talk.all?.find(u=>u.name===words.name)||words
             readonly property int head:joined?4:29
+            readonly property int writer:mine||words.system?-1:chat.writer(words.name)
             width:ListView.view.width
             // The older ones step back towards the top.
             readonly property real low:y+height-feed.contentY
@@ -66,16 +83,24 @@ Item {
                     Txt {
                         visible:!line.joined;y:8;x:line.mine?parent.width-width:32;font.pixelSize:11;color:Theme.dim
                         width:Math.min(implicitWidth,parent.width-32);text:line.mine?line.words.stamp||"":(line.words.name||"")+"  "+(line.words.stamp||"")
+                        Person {who:line.writer}
                     }
                     Rectangle {
                         visible:!line.joined&&!line.mine;y:10;width:24;height:24;radius:12;color:Theme.avatarColor(line.person,chat.talk)
                         Txt {anchors.centerIn:parent;color:"#fff";text:Theme.avatarText(line.person,chat.talk);font.pixelSize:text.length>1?9:12}
+                        Person {who:line.writer}
                     }
                     Rectangle {
                         id:bubble;y:line.head;radius:10;color:line.mine?Theme.selected:Theme.bubble
                         width:Math.min(parent.width-32,(picture.visible?88:Math.ceil(content.implicitWidth))+22);height:(picture.visible?picture.height:content.height)+11
                         x:line.mine?parent.width-width:32
-                        Txt {id:content;visible:!picture.visible;x:11;y:5;width:bubble.width-22;wrapMode:Text.WrapAnywhere;elide:Text.ElideNone;lineHeight:1;font.pixelSize:13;text:line.words.text||line.words.body||""}
+                        Txt {id:content;visible:!picture.visible;x:11;y:5;width:bubble.width-22;wrapMode:Text.WrapAnywhere;elide:Text.ElideNone;lineHeight:1;font.pixelSize:13
+                            readonly property string said:line.words.text||line.words.body||""
+                            readonly property bool linked:Links.has(said)
+                            text:linked?Links.rich(said,Theme.accent):said;textFormat:linked?Text.RichText:Text.PlainText
+                            onLinkActivated:url=>{if(Links.allowed(url))Qt.openUrlExternally(url)}
+                            HoverHandler {enabled:content.linked&&!!content.hoveredLink;cursorShape:Qt.PointingHandCursor}
+                        }
                         Image {id:picture;visible:!!line.words.image;x:11;y:5;width:88;height:visible?60:0;fillMode:Image.PreserveAspectFit;sourceSize.width:176
                             source:line.words.image?"data:image/jpeg;base64,"+line.words.image:""
                             MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:desk.viewPicture(line.words.image)}}
@@ -100,6 +125,7 @@ Item {
         twoWay:chat.twoWay;voiceSide:!chat.line;news:chat.news;placeholder:chat.hint;store:chat.line?null:chat.drafts
         targetKey:chat.line?(chat.line.inRoom?chat.line.chatKey:""):!chat.talk.online?"":
             chat.channelOnly||(chat.talk.peer??-1)<0?chat.talk.channelTarget||"":chat.talk.destination||""
+        whisper:chat.whisper;onWhisperEnded:chat.whisperEnded()
         onTurned:keep=>chat.turned(keep)
     }
 }

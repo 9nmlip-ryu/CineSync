@@ -109,7 +109,7 @@ Rectangle {
                     required property string modelData
                     readonly property bool now:rail.leaf===index
                     // Something new stands on the page that is turned away.
-                    readonly property bool news:!index&&!now&&(rail.shell.news?.voiceCount>0||rail.shell.news?.roomNews.count>0)
+                    readonly property bool news:!index&&!now&&(rail.talk.unread>0||rail.shell.news?.roomNews.count>0)
                     objectName:"sidePage"+index;width:11;height:20;hoverEnabled:true
                     Accessible.name:modelData;Accessible.checked:now
                     ToolTip.visible:hovered;ToolTip.delay:650;ToolTip.text:modelData
@@ -148,26 +148,10 @@ Rectangle {
     property var hiddenChannels:({})
     property bool revealFiltered:false
     property string profile:""
-    property int selectedPeer:-1
     property int selectedChannel:-1
-    property var memberStamp
-    readonly property var person:talk.all.find(u=>u.id===selectedPeer&&u.serial===memberStamp)||({})
     readonly property var channelInfo:talk.channels.find(c=>c.id===selectedChannel)||({})
-    function peerAction(op){
-        if(person.id!==undefined)voice.action(op,person.id)
-    }
     function roomAction(op){
         if(channelInfo.id!==undefined)voice.action(op,channelInfo.id)
-    }
-    ActionMenu {
-        id:memberMenu;objectName:"voiceMemberMenu"
-        MenuItem {objectName:"voiceOpenPrivateChat";text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
-        MenuItem {text:"成员音量与座位";onTriggered:if(rail.person.id!==undefined)voice.memberVolume(rail.selectedPeer)}
-        MenuItem {text:rail.person.muted?"恢复成员音量":"本地静音";onTriggered:rail.peerAction("mute")}
-        MenuItem {text:rail.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:rail.peerAction("ignore")}
-        MenuItem {text:"切换到密语";enabled:!rail.talk.guard;onTriggered:{rail.peerAction("whisper");rail.shell.openPage(3)}}
-        MenuItem {text:"跟随加入频道";enabled:rail.person.channel!==rail.talk.channel;onTriggered:rail.peerAction("follow")}
-        MenuItem {text:"成员详情与管理…";onTriggered:rail.peerAction("person")}
     }
     ActionMenu {
         id:channelMenu;objectName:"voiceChannelMenu"
@@ -459,7 +443,7 @@ Rectangle {
                         onClicked:m=>{
                             if(m.button===Qt.RightButton){
                                 if(row.person&&row.id===rail.talk.session)rail.shell.preferences(3)
-                                else if(row.person){rail.selectedPeer=row.id;rail.memberStamp=(rail.talk.all.find(u=>u.id===row.id)||{}).serial;memberMenu.popup()}
+                                else if(row.person)rail.shell.memberMenu(row.id)
                                 else if(row.channel){rail.selectedChannel=row.id;voice.action("permissions",row.id);channelMenu.popup()}
                                 else if(row.profile){rail.profile=row.profile;serverMenu.popup()}
                                 else voice.options("servers")

@@ -225,7 +225,7 @@ ApplicationWindow {
     readonly property var voiceDrafts:({})
     B.RoomTalk {
         id:roomLine
-        showing:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide||win.active&&homeView.showsRoomChat
+        showing:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide&&!screeningView.item?.whispers||win.active&&homeView.showsRoomChat
     }
     // Something new in a conversation that nobody is looking at.
     readonly property alias news:newsDesk
@@ -233,22 +233,37 @@ ApplicationWindow {
         id:newsDesk;line:roomLine;talk:win.talk
         // On the home page and in the column the cards say it. With the column folded
         // it comes from the rail, but never over the picture of the watch page.
-        onArrived:key=>{if(!win.compact&&!win.theaterOnly&&!win.homeActive&&(!win.channelsShown||win.cardsUnseen)&&(win.mode!==2||win.settingsShown)){railNote.spoken=key==="voice";railNote.start()}}
+        onArrived:key=>{
+            if(win.theaterOnly||win.homeActive||!win.cardsAway||win.mode===2&&!win.settingsShown&&!win.compact)return
+            railNote.spoken=key!=="room";railNote.start()
+        }
     }
+    // The cards of the column are folded away, behind the list of channels or on the
+    // page of the side bar that is turned away.
+    readonly property bool cardsAway:!channelsShown||side.directory||side.leaf>0
+    function memberMenu(id){return peopleMenu.show(id)}
+    B.MemberMenu {id:peopleMenu;objectName:"voiceMemberMenu";shell:win}
     // Opens a conversation where that costs least: on the watch page beside the film,
     // in a card of the column, and only then on the page it belongs to.
-    function openTalk(key){
-        const spoken=key==="voice"
-        if(mode===2&&!settingsShown&&!compact&&room.online&&screeningView.item?.showTalk(spoken))return
-        if(!homeActive&&channelsShown&&!cardsUnseen&&homeView.showTalk(key))return
-        if(settingsShown)closePreferences()
-        if(spoken){voice.privateChat(-1);openPage(3);Qt.callLater(()=>voiceView.item?.showChat())}
+    // A private one opens beside the film, in a card of the small window or on the voice page.
+    function openTalk(key,peer){
+        const own=key==="private",spoken=key!=="room"
+        if(own&&(!talk.online||peer===talk.session||!talk.all.some(u=>u.id===peer)))return
+        if(compact){
+            side.directory=false;side.turnTo(0,true)
+            homeView.replyHere(key,peer)
+            return
+        }
+        if(own)voice.privateChat(peer)
+        if(mode===2&&!settingsShown&&room.online&&screeningView.item?.showTalk(own?"private":spoken))return
+        if(!own&&!homeActive&&channelsShown&&!cardsUnseen&&homeView.showTalk(key)){side.turnTo(0);return}
+        if(spoken){if(!own)voice.privateChat(-1);openPage(3);Qt.callLater(()=>voiceView.item?.showChat())}
         else {openPage(2);Qt.callLater(()=>screeningView.item?.showTalk(false))}
     }
     readonly property bool readsChannel:!!screeningView.item?.readingVoice||win.active&&homeView.showsChannelChat
     // Later, not at once: it changes what the cards are bound to.
     onReadsChannelChanged:Qt.callLater(()=>voice.readingChannel(win.readsChannel))
-    readonly property bool readsVoice:win.active&&homeView.showsVoiceChat||!!voiceView.item?.readingNow
+    readonly property bool readsVoice:win.active&&homeView.showsVoiceChat||!!voiceView.item?.readingNow||!!screeningView.item?.readingPrivate
     onReadsVoiceChanged:Qt.callLater(()=>voice.reading(win.readsVoice))
     // Which conversation the page itself shows. The cards leave that one out.
     readonly property string pageChat:compact||settingsShown?"":
@@ -913,11 +928,11 @@ ApplicationWindow {
         B.Dusk {}
     }
     B.MessageNote {
-        id:railNote;objectName:"railNote";z:12;news:win.news;keys:["voice","room"];motion:!win.motionReduced
+        id:railNote;objectName:"railNote";z:12;news:win.news;keys:["voice","room","private"];motion:!win.motionReduced
         property bool spoken:true
-        allowed:!win.compact&&!win.homeActive&&!win.theaterOnly&&(win.mode!==2||win.settingsShown)
-        x:nav.x+nav.width+8;y:nav.y+nav.placeOf(spoken?3:2);width:280
-        onOpened:key=>{stop();win.openTalk(key)}
+        allowed:win.cardsAway&&!win.homeActive&&!win.theaterOnly&&(win.compact||win.mode!==2||win.settingsShown)
+        x:win.compact?8:nav.x+nav.width+8;y:win.compact?win.headSize+8:nav.y+nav.placeOf(spoken?3:2);width:win.compact?win.width-16:280
+        onOpened:(key,peer)=>{stop();win.openTalk(key,peer)}
     }
     // Clip a full-width column behind the rail. The workspace shares this
     // moving edge at every frame, including when a gesture reverses.

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
+import "Links.js" as Links
 ListView {
     id:feed
     clip:true;spacing:6
@@ -60,6 +61,24 @@ ListView {
         if(room)room.reply(selectedRow,text)
         else composer.reply(selectedRow,text)
         menu.close();hideActions();composer.input.forceActiveFocus()
+    }
+    // Whoever wrote it, if exactly one person in the voice has this name.
+    function writer(name){
+        if(!voice.info.online||voice.info.syncOnly)return -1
+        const all=(voice.info.all||[]).filter(u=>u.name===name)
+        return all.length===1&&all[0].id!==voice.info.session?all[0].id:-1
+    }
+    readonly property var host:Window.window
+    function whisper(id){if(id>=0&&typeof host?.openTalk==="function")host.openTalk("private",id)}
+    function memberMenu(id){if(id>=0&&typeof host?.memberMenu==="function")host.memberMenu(id)}
+    // One press opens the private chat, the right key the menu of that person.
+    component Person:Item {
+        property int who:-1
+        readonly property alias hovered:near.hovered
+        anchors.fill:parent;visible:who>=0
+        HoverHandler {id:near;cursorShape:Qt.PointingHandCursor}
+        TapHandler {gesturePolicy:TapHandler.ReleaseWithinBounds;onTapped:feed.whisper(parent.who)}
+        TapHandler {acceptedButtons:Qt.RightButton;gesturePolicy:TapHandler.ReleaseWithinBounds;onTapped:feed.memberMenu(parent.who)}
     }
     function copy(){
         if(!target)return
@@ -246,6 +265,7 @@ ListView {
         readonly property var person:voice.info.all?.find(u=>u.name===modelData.name)||modelData
         readonly property var before:index>0?feed.rows[index-1]:null
         readonly property bool joined:!!before&&!before.system&&before.name===modelData.name&&!!before.mine===mine&&before.stamp===modelData.stamp&&before.date===modelData.date&&before.actor===modelData.actor&&(!modelData.date||!!modelData.actor)&&!!before.historic===!!modelData.historic&&before.movie===modelData.movie
+        readonly property int writer:mine||modelData.system||modelData.historic?-1:feed.writer(modelData.name)
         width:feed.width-10
         sourceComponent:modelData.system?statusRow:messageRow
         Component {id:statusRow;ChannelNotice {entry:msg.modelData;view:feed}}
@@ -266,6 +286,8 @@ ListView {
                         visible:!msg.joined
                         x:msg.mine?parent.width-32:2;width:32;height:32;radius:Theme.cornerCard;color:msg.mine?Theme.deep:Theme.avatarColor(msg.person,voice.info)
                         Txt {anchors.centerIn:parent;color:"white";font.pixelSize:text.length>1?12:14;text:Theme.avatarText(msg.person,voice.info)}
+                        Rectangle {anchors.fill:parent;anchors.margins:-2;radius:parent.radius+2;color:"transparent";border.width:2;border.color:Theme.whisper;visible:face.hovered}
+                        Person {id:face;objectName:"writerFace";who:msg.writer}
                     }
                     Column {
                         id:body;x:msg.mine?6:42;width:Math.max(0,parent.width-48);spacing:4
@@ -276,6 +298,7 @@ ListView {
                                 text:(msg.modelData.name||"影厅")+"  "+(msg.modelData.stamp||"")
                                 color:Theme.dim;font.pixelSize:Theme.textCaption;height:18
                                 width:Math.min(implicitWidth,Math.max(0,body.width-(msg.modelData.movie?84:0)))
+                                Person {who:msg.writer}
                             }
                             Rectangle {
                                 visible:!!msg.modelData.movie&&!!msg.modelData.overlay;width:15;height:15;radius:4;color:Theme.selected
@@ -308,8 +331,14 @@ ListView {
                                     TapHandler {enabled:!!quoteText.text&&feed.rows.some(r=>r.lineId===msg.modelData.reference);onTapped:feed.locate(msg.modelData.reference)}
                                 }
                                 TextEdit {
-                                    id:words;visible:!!text;readOnly:true;selectByMouse:true;persistentSelection:true;text:msg.modelData.text||msg.modelData.body||""
-                                    textFormat:TextEdit.PlainText;wrapMode:TextEdit.WrapAnywhere;color:Theme.ink;font.pixelSize:Theme.textBody;width:parent.width
+                                    id:words;visible:!!text;readOnly:true;selectByMouse:true;persistentSelection:true
+                                    readonly property string said:msg.modelData.text||msg.modelData.body||""
+                                    readonly property bool linked:Links.has(said)
+                                    text:linked?Links.rich(said,Theme.accent):said
+                                    textFormat:linked?TextEdit.RichText:TextEdit.PlainText
+                                    onLinkActivated:url=>{if(Links.allowed(url))Qt.openUrlExternally(url)}
+                                    HoverHandler {enabled:words.linked;cursorShape:words.hoveredLink?Qt.PointingHandCursor:Qt.IBeamCursor}
+                                    wrapMode:TextEdit.WrapAnywhere;color:Theme.ink;font.pixelSize:Theme.textBody;width:parent.width
                                     onSelectedTextChanged:if(selectedText)feed.showActions(bubble,true);else if(feed.target===bubble&&feed.selection)feed.hideActions()
                                 }
                                 Image {

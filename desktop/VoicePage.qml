@@ -18,7 +18,7 @@ Item {
     Component.onCompleted:Qt.callLater(report)
     // Conversations shown as tabs: the channel, read-only offline messages,
     // then private chats with people here or with unread messages.
-    readonly property var audience:[{name:stateInfo.room||"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
+    readonly property var audience:[{name:"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
         stateInfo.offlineDM?[{name:"离线私信",id:-2,badge:stateInfo.offlineBadge||0,icon:"bell"}]:[],
         stateInfo.all.filter(u=>u.id!==stateInfo.session&&(u.channel===stateInfo.channel||u.badge||u.id===stateInfo.peer))
                      .map(u=>({name:u.name,id:u.id,badge:u.badge||0,icon:"chat"})))
@@ -464,7 +464,7 @@ Item {
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 store:page.shell?.voiceDrafts??null
                 targetKey:page.stateInfo.online?(page.stateInfo.peer??-1)<0?page.stateInfo.channelTarget:page.stateInfo.destination:""
-                placeholder:"发送到"+page.stateInfo.recipient
+                placeholder:page.stateInfo.peer>=0?"发私信给 "+(page.stateInfo.all.find(u=>u.id===page.stateInfo.peer)?.name||""):"发到语音频道"
                 onSubmitted:msgs.positionViewAtEnd()
             }
         }
