@@ -315,12 +315,11 @@ Item {
     }
     function turnAim(){jointVoice=!jointVoice;desk.preference(habit+"JointVoice",jointVoice)}
     // The key opens the chat of the card. While it carries a number it leads to what is
-    // new, and that opens in the floating chat like the popups do.
+    // new, and that opens like the popups do.
     function talkKey(which,open){
         if(!open&&!shell.compact&&news){
-            const keys=which==="Voice"?["voice","private"]:which==="Room"?["room"]:["room","voice","private"]
-            const fresh=keys.map(k=>news.of(k)).filter(n=>n.count>0&&n.last).sort((a,b)=>b.last.order-a.last.order)[0]
-            if(fresh){shell.openTalk(fresh.last.key,fresh.last.peer??-1);return}
+            const last=news.newest(which==="Voice"?["voice","private"]:which==="Room"?["room"]:["room","voice","private"])
+            if(last){shell.openTalk(last.key,last.peer??-1);return}
         }
         turnTalk(which)
     }
@@ -350,13 +349,35 @@ Item {
         barWords={}
         typeSoon.tries=0;typeSoon.restart()
     }
+    // A field of the cards is in sight: it turns to the conversation. Of two cards the
+    // one the conversation belongs to takes the chat over, if it is tall enough.
+    function showTalk(key,peer,typing){
+        if(!column||!deck.visible)return false
+        const spoken=key!=="room"
+        if(merged){
+            if(!chatJ||spoken&&pageChat==="voice")return false
+            if(aimVoice!==spoken)turnAim()
+            jointPrivate=key==="private"
+        }else if(sheetTalk?!spoken:spoken?!chatV&&!(chatR&&canTalkV):!chatR&&!(chatV&&canTalkR))return false
+        else if(!sheetTalk){
+            const which=spoken?"Voice":"Room"
+            lastTalk=which
+            if(spoken)talkOffVoice=false;else talkOffRoom=false
+            desk.preference(habit+"TalkOff"+which,false)
+        }
+        voice.openBeside(-1)
+        if(spoken)voice.privateChat(peer)
+        if(typing){typeSoon.tries=0;typeSoon.restart()}
+        return true
+    }
     // The field is there once the card is open.
     Timer {
         id:typeSoon;interval:60;repeat:true
         property int tries:0
         onTriggered:{
-            const box=root.merged?root.aimVoice?channelBox.item:hallBox.item:root.lastTalk==="Voice"?voiceTalkBox.item:hallBox.item
-            if(box&&(root.merged?root.chatJ:root.lastTalk==="Voice"?root.chatV:root.chatR)){box.type();stop()}
+            const sheet=!root.merged&&root.sheetTalk
+            const box=sheet?sheetBox.item:root.merged?root.aimVoice?channelBox.item:hallBox.item:root.lastTalk==="Voice"?voiceTalkBox.item:hallBox.item
+            if(box&&(sheet||(root.merged?root.chatJ:root.lastTalk==="Voice"?root.chatV:root.chatR))){box.type();stop()}
             else if(++tries>25)stop()
         }
     }
@@ -1041,7 +1062,7 @@ Item {
                 Side {
                     glyph:"chat";title:(root.talk.peer??-1)<0?"聊天":root.talk.recipient||"聊天"
                     Loader {
-                        active:root.besideVoice||root.mateV>0;y:34+10*(1-sheetSwap.late);width:parent.width;height:parent.height-34;opacity:sheetSwap.late
+                        id:sheetBox;active:root.besideVoice||root.mateV>0;y:34+10*(1-sheetSwap.late);width:parent.width;height:parent.height-34;opacity:sheetSwap.late
                         sourceComponent:CardChat {sheet:v;talk:root.talk;entries:voice.conversationFeed??voice.messages;drafts:root.shell.voiceDrafts??null;hint:root.whisperName?"写私信":"发到语音频道";whisper:root.whisperName;onWhisperEnded:root.leaveWhisper()}
                     }
                 }

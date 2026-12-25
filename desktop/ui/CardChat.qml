@@ -21,6 +21,7 @@ Item {
     signal turned(bool keep)
     property string whisper:""       // whom it writes to, in a private chat
     signal whisperEnded()
+    signal submitted()
     function writer(name){
         if(!talk.online||talk.syncOnly)return -1
         const all=(talk.all||[]).filter(u=>u.name===name)
@@ -36,6 +37,7 @@ Item {
     }
     readonly property bool composing:entry.input.inputMethodComposing
     readonly property bool typing:entry.input.activeFocus||entry.popping
+    readonly property bool holds:entry.hasText
     function type(){entry.input.forceActiveFocus()}
     // What the field expects of the list it belongs to.
     property var composer:null
@@ -128,6 +130,7 @@ Item {
         targetKey:chat.line?(chat.line.inRoom?chat.line.chatKey:""):!chat.talk.online?"":chat.beside?chat.talk.besideTarget||"":
             chat.channelOnly||(chat.talk.peer??-1)<0?chat.talk.channelTarget||"":chat.talk.destination||""
         whisper:chat.whisper;onWhisperEnded:chat.whisperEnded()
+        onSubmitted:chat.submitted()
         onTurned:keep=>chat.turned(keep)
     }
 }

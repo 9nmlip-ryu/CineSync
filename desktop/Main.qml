@@ -227,7 +227,7 @@ ApplicationWindow {
     readonly property var voiceDrafts:({})
     B.RoomTalk {
         id:roomLine
-        showing:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide||win.active&&homeView.showsRoomChat||floatChat.active&&floatChat.key==="room"
+        showing:!!screeningView.item?.readingChat&&!screeningView.item.voiceSide&&!screeningView.item.whispers||overKey==="room"||win.active&&homeView.showsRoomChat||floatChat.active&&floatChat.key==="room"
     }
     // Something new in a conversation that nobody is looking at.
     readonly property alias news:newsDesk
@@ -245,41 +245,74 @@ ApplicationWindow {
     readonly property bool cardsAway:!channelsShown||side.directory||side.leaf>0
     function memberMenu(id){return peopleMenu.show(id)}
     B.MemberMenu {id:peopleMenu;objectName:"voiceMemberMenu";shell:win}
-    // Opens a conversation without leaving the page: in the floating chat, or in the field
-    // of the page when it shows that conversation already. The small window answers in
-    // its cards.
-    function openTalk(key,peer){
+    // Opens a conversation where a field is in sight already: on the page, then in the
+    // cards. Without one the watch page opens its chat, or, with the film in this window,
+    // the panel over the picture, which keeps its size. The voice page turns to its chat.
+    // Everywhere else a small chat floats over the page.
+    function openTalk(key,peer){talkSoon.stop();turnTalk(key,peer,false)}
+    function turnTalk(key,peer,last){
         if(key==="private"&&(!talk.online||peer===talk.session||!talk.all.some(u=>u.id===peer)))return
         if(key==="voice"&&!talk.online||key==="room"&&!room.online)return
+        const id=key==="private"?peer:-1,watch=screeningView.item
+        if(watch?.filmFull&&watch.talkOver(key,id)){floatChat.close(true);return}
         if(compact){
             side.directory=false;side.turnTo(0,true)
             homeView.replyHere(key,peer)
             return
         }
-        if(chatFixed(key,peer)){(mode===2?screeningView:voiceView).item.typeHere();return}
-        floatChat.show(key,key==="private"?peer:-1)
+        if(pageTakes(key,id,true)||!cardsAway&&homeView.showTalk(key,id,true)){floatChat.close(true);return}
+        if(!settingsShown&&!last){
+            if(mode===2&&room.online&&!watch?.chatOpen){
+                if(watch?.embedded||theaterOnly){if(watch?.talkOver(key,id)){floatChat.close(true);return}}
+                else if(watch){watch.setChat(true);talkSoon.wait(key,peer);return}
+            }else if(mode===3&&talk.online){
+                if(key==="room"){openPage(2);talkSoon.wait(key,peer);return}
+                voiceView.item?.showChat()
+                if(pageTakes(key,id,true)){floatChat.close(true);return}
+            }
+        }
+        floatChat.show(key,id)
+    }
+    // The page is still on its way, or its picture.
+    Timer {
+        id:talkSoon;interval:90;repeat:true
+        property string key:""
+        property int peer:-1
+        property int tries:0
+        function wait(which,id){key=which;peer=id;tries=0;restart()}
+        onTriggered:{
+            const watch=screeningView.item
+            if(win.mode!==2||win.settingsShown||win.compact||!win.room.online){stop();return}
+            if(watch?.chatOpen||++tries>16){stop();win.turnTalk(key,peer,true)}
+            else if(watch?.embedded&&!win.viewChanging&&!pages.moving&&watch.talkOver(key,key==="private"?peer:-1)){stop();floatChat.close(true)}
+        }
+    }
+    // The chat that stands on the page turns to the conversation.
+    function pageTakes(key,id,typing){
+        if(compact||settingsShown)return false
+        if(mode===2)return !!screeningView.item?.showTalk(key,id,typing)
+        if(mode!==3||!talk.online||voiceShowsMembers||key==="room"||!voiceView.item)return false
+        voice.openBeside(-1);voice.privateChat(id)
+        if(typing)voiceView.item.typeHere()
+        return true
     }
     readonly property bool roomOnline:room.online
-    readonly property bool floatShown:floatChat.shown
-    // Does the page itself show this conversation?
-    function chatFixed(key,peer){
-        if(compact||settingsShown)return false
-        if(mode===2)return !!screeningView.item?.chatOpen&&key===(screeningView.item.voiceSide?"voice":"room")
-        return mode===3&&talk.online&&!voiceShowsMembers&&(key==="voice"?talk.peer===-1:key==="private"&&talk.peer===peer)
+    // On a page with a chat of its own the small one hands its conversation over. Beside
+    // the film it goes; what is written in it stays.
+    function handOver(){
+        if(!floatChat.open)return
+        const typing=floatChat.typing
+        if(pageTakes(floatChat.key,floatChat.peer,typing))floatChat.close(true)
+        else if(mode===2&&!settingsShown&&room.online&&!!screeningView.item?.embedded)floatChat.close()
     }
-    // The place of the floating chat: over the upper half of the chat beside the film, so
-    // that its newest messages and its field stay in use; else the lower right corner.
-    function floatSpan(){const beside=mode===2?screeningView.item?.chatSheet:null;return beside?beside.width-16:300}
-    function floatSpot(w,h){
-        const beside=mode===2?screeningView.item?.chatSheet:null
-        if(beside){const p=beside.mapToItem(contentItem,0,0);return Qt.point(p.x+beside.width-8-w,p.y+4)}
-        if(mode===2&&room.online&&!settingsShown){
-            const p=screeningView.item?.toolStrip?.mapToItem(contentItem,0,0)
-            if(p)return Qt.point(p.x-w-14,headSize+19)
-        }
-        return Qt.point(width-w-24,mode===3&&talk.online&&!voiceShowsMembers?headSize+67:height-h-24)
-    }
-    readonly property bool readsChannel:!!screeningView.item?.readingVoice||win.active&&homeView.showsChannelChat||floatChat.active&&floatChat.key==="voice"
+    readonly property string talkPlace:mode+(settingsShown?"s":"")+pageChat
+    onTalkPlaceChanged:Qt.callLater(handOver)
+    readonly property string overKey:screeningView.item?.overKey??""
+    // The private conversation outside cards and voice page: who reads it, if anybody.
+    readonly property string readsBeside:floatChat.active&&floatChat.secret||overKey==="private"||!!screeningView.item?.readingPrivate?String(talk.beside):""
+    // Later, not at once: it changes what this is bound to.
+    onReadsBesideChanged:Qt.callLater(()=>voice.readingBeside(win.readsBeside!==""))
+    readonly property bool readsChannel:!!screeningView.item?.readingVoice||win.active&&homeView.showsChannelChat||overKey==="voice"||floatChat.active&&floatChat.key==="voice"
     // Later, not at once: it changes what the cards are bound to.
     onReadsChannelChanged:Qt.callLater(()=>voice.readingChannel(win.readsChannel))
     readonly property bool readsVoice:win.active&&homeView.showsVoiceChat||!!voiceView.item?.readingNow

@@ -72,6 +72,7 @@ Item {
         else{plainTab=key;desk.navigation("hallTab",key);desk.preference("hallMembersFold",false)}
     }
     readonly property string chatLabel:"影厅聊天"
+    readonly property string chatTitle:whispers?"私信":voiceSide?"语音频道聊天":chatLabel
     // Draft, quote and unread count belong to the window. Alone, the page has its own.
     B.RoomTalk {id:ownLine}
     readonly property var line:shell?.roomTalk??ownLine
@@ -82,7 +83,7 @@ Item {
     readonly property bool interactive:localMovie&&(options.danmaku||options.emoji)
     Loader {
         id:interactionLayer
-        active:roomPage.interactive
+        active:roomPage.interactive||roomPage.talksOver||roomPage.localMovie&&roomPage.unseen>0
         sourceComponent:Component {B.VideoChat {page:roomPage}}
     }
     readonly property bool readingChat:visible&&enabled&&Window.active&&info.online&&!shell?.settingsShown&&!shell?.compact&&chatMode
@@ -90,13 +91,31 @@ Item {
     readonly property bool chatOpen:chatMode&&inRoom
     readonly property var chatNow:embedded?panelChat:mainChat
     property var panelChat:null
-    // The cursor in the field of the chat that stands on the page.
-    readonly property Item chatSheet:chatOpen?chatNow:null
-    readonly property Item toolStrip:strip
-    function typeHere(){chatNow?.field.input.forceActiveFocus()}
-    readonly property bool voiceSide:chatOpen&&!!chatNow?.aimed
+    // Turns the chat that stands on the page to a conversation.
+    function showTalk(key,peer,typing){return chatOpen&&!filmFull&&!!chatNow?.show(key,peer,typing)}
+    // The panel over the film shows a conversation. The picture keeps its size.
+    property bool talksOver:false
+    readonly property var overlay:interactionLayer.item
+    readonly property string overKey:overlay?.talkKey??""
+    readonly property bool filmFull:!!overlay?.full
+    function talkOver(key,peer){
+        if(!inRoom)return false
+        talksOver=true
+        if(overlay?.talkTo(key,peer))return true
+        talksOver=overKey!==""
+        return false
+    }
+    function talkGone(){Qt.callLater(()=>{if(roomPage.overKey==="")roomPage.talksOver=false})}
+    // What is new while neither the cards nor the page can say it: the handle over the
+    // film carries the number.
+    readonly property int unseen:shell?.news?shell.news.total:0
+    readonly property int waiting:filmFull||visible&&embedded&&!chatOpen&&!!shell?.cardsAway?unseen:0
+    function answer(){const last=shell?.news?.newest(["voice","private","room"]);if(last)shell.openTalk(last.key,last.peer??-1)}
+    readonly property bool whispers:chatOpen&&!!chatNow?.whispers
+    readonly property bool voiceSide:chatOpen&&!whispers&&!!chatNow?.aimed
+    readonly property bool readingPrivate:readingChat&&whispers
     readonly property bool readingVoice:readingChat&&voiceSide
-    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}
+    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide&&!roomPage.whispers;when:roomPage.line===ownLine}
     property var bubbles:({})
     readonly property string newestBubble:"@"+((screening.messages[screening.messages.length-1]||{}).sender||"")
     Connections {
@@ -643,7 +662,7 @@ Item {
                     visible:body.shows("chat")&&curtain.opacity<1;enabled:roomPage.inRoom&&!roomPage.embedded
                     opacity:body.share("chat");transform:Translate {x:body.shift("chat")}
                     B.Txt {
-                        x:18;y:8;height:34;objectName:"roomChatTab";text:roomPage.chatLabel;font.pixelSize:B.Theme.textTitle
+                        x:18;y:8;height:34;objectName:"roomChatTab";text:roomPage.chatTitle;font.pixelSize:B.Theme.textTitle
                         MouseArea {anchors.fill:parent;onClicked:roomPage.setChat(true)}
                     }
                     B.HallChat {
@@ -760,7 +779,7 @@ Item {
                             anchors.fill:parent;visible:holder.key!==""&&holder.key!=="form"
                             B.Txt {
                                 x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle
-                                text:({connect:"影厅连接",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[holder.key]||""
+                                text:({connect:"影厅连接",hall:"影厅",chat:roomPage.chatTitle,timer:"定时与对齐"})[holder.key]||""
                             }
                             Loader {
                                 y:48;width:parent.width;height:parent.height-y

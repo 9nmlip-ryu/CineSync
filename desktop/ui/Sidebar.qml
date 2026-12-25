@@ -20,7 +20,7 @@ Rectangle {
     readonly property int way:directory?1:-1
     function slideX(leaving){return leaving?-way*12*Math.min(1,age/95):way*18*(1-comeShare)}
     // Two pages of cards: voice and film, then the modules of the home page. The wheel
-    // turns them, or the two dots in the left margin.
+    // turns them, or the two dots that come up in the left margin.
     readonly property int modules:useCards?(shell.homeEntries||[]).filter(e=>e.card&&shell.homeShows(e.key)).length:0
     readonly property bool paged:modules>0
     readonly property real leafHeight:height-(foot.tools?foot.height:0)
@@ -66,10 +66,12 @@ Rectangle {
         opacity:rail.directory?rail.partShare:rail.comeShare
         transform:Translate {x:rail.slideX(rail.directory)}
         readonly property int edge:rail.width<260?7:11
+        // Alike at both sides. The dots stand in the left one.
+        readonly property int margin:rail.width<260?12:15
         Flickable {
             id:stack;objectName:"channelCards"
-            x:rail.paged?18:leaves.edge;y:leaves.edge-rail.turn*rail.leafHeight
-            width:leaves.width-x-leaves.edge;height:leaves.height-2*leaves.edge+(foot.tools?6:0)
+            x:leaves.margin;y:leaves.edge-rail.turn*rail.leafHeight
+            width:leaves.width-2*x+(x>12?1:0);height:leaves.height-2*leaves.edge+(foot.tools?6:0)
             visible:rail.turn<1;enabled:rail.leaf===0;boundsBehavior:Flickable.StopAtBounds
             contentHeight:Math.max(height,slot.childrenRect.height);clip:contentHeight>height
             ScrollBar.vertical:Scroll {}
@@ -98,11 +100,21 @@ Rectangle {
         }
         Column {
             id:dots;objectName:"sidePages";x:Math.round((stack.x-width)/2);anchors.verticalCenter:parent.verticalCenter
-            visible:rail.paged&&!rail.directory;opacity:rail.shell.pageMoving?0:1
-            Behavior on opacity {enabled:!Theme.still;NumberAnimation {duration:160}}
+            visible:rail.paged&&!rail.directory
+            // Only when they are of use. The cards never move for them.
+            readonly property bool wanted:nearDots.hovered||turning.running||rail.leaf>0||pageDots.count>0&&(pageDots.itemAt(0).visualFocus||pageDots.itemAt(1).visualFocus)
+            opacity:wanted&&!rail.shell.pageMoving?1:0
+            // They stay a moment longer than the pointer.
+            Behavior on opacity {
+                enabled:!Theme.still
+                SequentialAnimation {
+                    PauseAnimation {duration:dots.wanted||rail.shell.pageMoving?0:500}
+                    NumberAnimation {duration:200}
+                }
+            }
             HoverHandler {id:nearDots;target:null;parent:leaves}
             Repeater {
-                model:["语音和观影","模组"]
+                id:pageDots;model:["语音和观影","模组"]
                 AbstractButton {
                     id:dot
                     required property int index

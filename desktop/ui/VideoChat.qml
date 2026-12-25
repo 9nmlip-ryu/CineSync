@@ -8,7 +8,18 @@ Item {
     readonly property var cfg:desk.interaction
     property var area:({})
     readonly property bool full:!!area.full
-    readonly property bool usable:!!area.w&&page.interactive
+    readonly property bool usable:!!area.w&&(page.interactive||page.talksOver===true||unseen>0)
+    // Messages that nothing else on the screen can show.
+    readonly property int unseen:page.waiting??0
+    readonly property alias talkKey:tool.topic
+    readonly property alias talkPeer:tool.peer
+    // Shows a conversation in the panel, ready to write.
+    function talkTo(key,peer){
+        if(!area.w)refresh()
+        if(!usable||pos.dragging)return false
+        keyboard=false;opened=true;tool.talk(key,peer);syncKeys()
+        return true
+    }
     property bool opened:false
     property bool keyboard:false
     property bool blockHover:false
@@ -23,8 +34,8 @@ Item {
     property bool overButton:false
     property bool down:false
     property point previous:Qt.point(-1,-1)
-    readonly property bool button:opened||pressed||pos.dragging||snapBack.running||(!cool.running&&nearEdge&&!delay.running&&(awake.running||overButton))
-    readonly property bool trace:usable&&!button&&awake.running
+    readonly property bool button:opened||pressed||pos.dragging||snapBack.running||(!cool.running&&(unseen>0||page.interactive&&nearEdge)&&!delay.running&&(awake.running||overButton))
+    readonly property bool trace:usable&&page.interactive&&!button&&awake.running
     property var lanes:[]
     property int count:0
     function clear(which){
@@ -50,7 +61,7 @@ Item {
     Timer {id:arm;interval:200}
     Timer {
         interval:220
-        running:hud.button&&hud.overButton&&!hud.blockHover&&!arm.running&&!hud.pressed&&!hud.opened&&!snapBack.running
+        running:hud.button&&hud.overButton&&!hud.unseen&&!hud.blockHover&&!arm.running&&!hud.pressed&&!hud.opened&&!snapBack.running
         onTriggered:hud.openPanel(false)
     }
     onButtonChanged:if(button)arm.restart()
@@ -332,6 +343,11 @@ Item {
             Behavior on color {ColorAnimation{duration:Theme.motion}}
             Icon {anchors.centerIn:parent;name:"chatSmile";size:20;tint:parent.active?Theme.accent:Theme.ink;opacity:Math.max(0,(parent.width-14)/26)}
         }
+        Rectangle {
+            objectName:"movieUnread";visible:hud.unseen>0&&!hud.opened&&!pos.dragging
+            anchors.right:parent.right;width:Math.max(16,unread.implicitWidth+8);height:16;radius:8;color:Theme.brand
+            Txt {id:unread;anchors.centerIn:parent;text:hud.unseen>9?"9+":hud.unseen;font.pixelSize:10;font.bold:true;color:"#081421"}
+        }
         MouseArea {
             anchors.fill:parent;hoverEnabled:true;cursorShape:pos.dragging?Qt.ClosedHandCursor:Qt.PointingHandCursor
             ToolTip.text:"按住可以拖动位置";ToolTip.visible:containsMouse&&!pressed&&!hud.opened;ToolTip.delay:650
@@ -341,7 +357,7 @@ Item {
             onReleased:{
                 if(!hud.pressed||pos.release(false))return
                 hud.pressed=false
-                if(hud.opened)hud.closePanel(false);else hud.openPanel(false)
+                if(hud.opened)hud.closePanel(false);else if(hud.unseen)hud.page.answer();else hud.openPanel(false)
             }
         }
     }

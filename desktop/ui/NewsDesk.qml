@@ -21,7 +21,14 @@ Item {
         if(!last||!badge(last.peer))return {count:0,last:null}
         return {count:talk.all.reduce((n,p)=>n+(p.badge||0),0),last}
     }
+    readonly property int total:voiceCount+line.unread+privateNews.count
     signal arrived(string key)
+    // The last message of these conversations that nobody has seen.
+    function newest(keys){
+        let best=null
+        for(const k of keys){const n=of(k);if(n.count>0&&n.last&&(!best||n.last.order>best.order))best=n.last}
+        return best
+    }
     function of(key){return key==="voice"?voiceNews:key==="private"?privateNews:roomNews}
     function note(key,row){
         const said=String(row.text||row.body||"").replace(/\s+/g," ").trim()

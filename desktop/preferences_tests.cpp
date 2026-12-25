@@ -909,7 +909,16 @@ QtObject {
         const QString cell="homeCell-addon:netch";
         CHECK(get(cell)&&inside(get(cell),"homeView")&&!inside(get(cell),"moduleCards"));
         CHECK(page(3)&&settled());QTest::qWait(500);
-        CHECK(get("sidePages")&&get("channelCards")&&!get("moduleCards"));
+        CHECK(get("channelCards")&&!get("moduleCards"));
+        // The same margin at both sides. The dots come with the pointer.
+        {
+            auto bar=get("channelSidebar"),cards=get("channelCards");const auto at=cards->mapRectToItem(bar,cards->boundingRect());
+            CHECK(qAbs(at.left()-15)<.6&&qAbs(bar->width()-at.right()-14)<.6);
+            QTest::mouseMove(win,QPoint(win->width()-40,win->height()/2));
+            CHECK(get("sidePages")&&QTest::qWaitFor([&]{return get("sidePages")->opacity()<.01;},2000));
+            QTest::mouseMove(win,bar->mapToScene({bar->width()/2,60}).toPoint());
+            CHECK(QTest::qWaitFor([&]{return get("sidePages")->opacity()>.99;},2000));
+        }
         auto wheel=[&](int delta){
             auto side=get("channelSidebar");const auto spot=side->mapToScene(QPointF(side->width()/2,side->height()/2));
             QWheelEvent turn(spot,win->mapToGlobal(spot),{},QPoint(0,delta),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
@@ -949,12 +958,29 @@ QtObject {
         auto write=[&](const QString &text){auto o=win->activeFocusItem();if(o)o->setProperty("text",text);QTest::qWait(30);return bool(o);};
         auto mine=[&](int peer){QStringList out;for(auto &m:v.chat)if(m.toMap()["mine"].toBool()&&m.toMap()["peer"].toInt()==peer)out<<m.toMap()["body"].toString();return out;};
         auto title=[&]{auto t=get("floatTitle");return t?t->property("text").toString():QString("-");};
+        auto field=[&]{auto o=win->activeFocusItem();return o?o->objectName():QString();};
+        // The chat of the page turns to it, nothing opens on top.
         CHECK(!desk.setting("voiceCards")&&talk("private",2)&&settled());QTest::qWait(400);
-        CHECK(get("floatChat")&&title()=="Yuki"&&v.beside()==2&&v.info()["peer"].toInt()==-1&&mode()==3);
+        CHECK(!get("floatChat")&&v.beside()==-1&&v.info()["peer"].toInt()==2&&mode()==3&&field()=="voiceMessage");
+        CHECK(talk("voice",-1));QTest::qWait(100);CHECK(!get("floatChat")&&v.info()["peer"].toInt()==-1);
+        // Beside the members a card with a field takes it, else the page turns to its chat.
+        CHECK(click("成员"));QTest::qWait(1500);
+        CHECK(win->property("voiceShowsMembers").toBool()&&get("voiceCardSheet"));
+        CHECK(talk("private",2));QTest::qWait(300);
+        CHECK(!get("floatChat")&&win->property("voiceShowsMembers").toBool()&&v.info()["peer"].toInt()==2&&field()=="voiceMessage");
+        win->setProperty("foldedByUser",true);QTest::qWait(500);
+        CHECK(talk("voice",-1));QTest::qWait(300);
+        CHECK(!get("floatChat")&&!win->property("voiceShowsMembers").toBool()&&v.info()["peer"].toInt()==-1&&field()=="voiceMessage");
+        win->setProperty("foldedByUser",false);QTest::qWait(500);
+        // Where no field is in sight it floats.
+        CHECK(page(4)&&settled());QTest::qWait(400);
+        CHECK(talk("private",2));QTest::qWait(400);
+        CHECK(get("floatChat")&&title()=="Yuki"&&v.beside()==2&&v.info()["peer"].toInt()==-1&&mode()==4);
         CHECK(talk("private",999)&&talk("private",1)&&title()=="Yuki");      // someone who is gone, and oneself
         // It keeps its own draft and never writes into the chat of the page.
-        CHECK(write("只给 Yuki")&&page(4)&&settled());QTest::qWait(500);
+        CHECK(write("只给 Yuki")&&QMetaObject::invokeMethod(win,"preferences",Q_ARG(QVariant,QVariant(0)))&&settled());QTest::qWait(500);
         CHECK(get("floatChat")&&title()=="Yuki");                          // stays when the page changes
+        CHECK(QMetaObject::invokeMethod(win,"closePreferences")&&settled());QTest::qWait(400);
         CHECK(talk("private",2));QTest::qWait(100);CHECK(typed()=="只给 Yuki");
         QTest::keyClick(win,Qt::Key_Return);QTest::qWait(60);
         CHECK(mine(2)==QStringList{"只给 Yuki"}&&mine(-1).isEmpty());
@@ -978,13 +1004,13 @@ QtObject {
             CHECK(QRectF(0,0,win->width(),win->height()).contains(box->mapRectToScene(box->boundingRect())));
         }
         QTest::keyClick(win,Qt::Key_Escape);CHECK(gone()&&v.beside()==-1);
-        // What the page shows already gets the cursor instead, and opening it there closes this one.
-        CHECK(page(3)&&settled()&&talk("voice",-1));QTest::qWait(200);
-        CHECK(!get("floatChat")&&win->activeFocusItem()&&win->activeFocusItem()->objectName()=="voiceMessage");
-        CHECK(talk("private",2));QTest::qWait(200);CHECK(get("floatChat"));
-        v.privateChat(2);CHECK(gone());v.privateChat(-1);
+        // On a page with a chat of its own the conversation goes on there, with its draft.
+        CHECK(talk("private",2));QTest::qWait(200);CHECK(get("floatChat")&&write("还没写完"));
+        CHECK(page(3)&&settled()&&gone());QTest::qWait(300);
+        CHECK(v.info()["peer"].toInt()==2&&v.beside()==-1&&field()=="voiceMessage"&&typed()=="还没写完");
+        CHECK(write({}));v.privateChat(-1);
         // The small window answers in its cards.
-        CHECK(talk("private",2));QTest::qWait(300);
+        CHECK(page(4)&&settled()&&talk("private",2));QTest::qWait(300);CHECK(get("floatChat"));
         CHECK(QMetaObject::invokeMethod(win,"resizePanel")&&gone());QTest::qWait(500);
         CHECK(QMetaObject::invokeMethod(win,"resizePanel"));QTest::qWait(700);win->resize(1360,810);CHECK(settled());
         v.privateChat(-1);
@@ -1018,6 +1044,18 @@ QtObject {
         CHECK(QTest::qWaitFor([&]{return get("roomCardSheet")&&get("cardFilmSign")&&get("sheetProgress")&&get("cardPlay");},6000));
         QTest::qWait(500);
         CHECK(!get("sheetCrew")&&get("sheetInvite"));
+        // A line for the room leads from the voice page to the chat of the watch page. That
+        // turns to the channel and to a private one as well, and the cross leads back.
+        CHECK(!win->property("voiceShowsMembers").toBool()&&talk("room",-1));
+        CHECK(QTest::qWaitFor([&]{return mode()==2&&field()=="movieMessage";},4000)&&!get("floatChat"));CHECK(settled());QTest::qWait(300);
+        CHECK(talk("private",2));QTest::qWait(300);
+        CHECK(!get("floatChat")&&get("hallWhisper")&&v.beside()==2&&field()=="voiceMessage"&&get("leaveWhisper"));
+        CHECK(write("看着片说"));QTest::keyClick(win,Qt::Key_Return);QTest::qWait(60);
+        CHECK(mine(2).last()=="看着片说"&&mine(-1).filter("看着片说").isEmpty());
+        v.post("Yuki","好",2);QTest::qWait(100);CHECK(!v.unread.value(2));
+        CHECK(click("leaveWhisper"));QTest::qWait(100);CHECK(!get("hallWhisper")&&v.beside()==-1&&get("movieMessage"));
+        CHECK(talk("voice",-1));QTest::qWait(400);CHECK(field()=="voiceMessage"&&!get("movieMessage")&&!get("floatChat"));
+        CHECK(talk("private",2));QTest::qWait(100);CHECK(click("leaveWhisper"));QTest::qWait(300);CHECK(!get("movieMessage")&&get("voiceMessage"));
         CHECK(page(2)&&settled()&&QTest::qWaitFor([&]{return get("roomCardSheet")&&!get("sheetProgress")&&!get("cardPlay");},3000));
         CHECK(win->property("filmShowsMembers").toBool()?!get("sheetInvite"):bool(get("sheetInvite")));
         CHECK(page(3)&&settled()&&QTest::qWaitFor([&]{return get("sheetProgress")&&get("cardPlay");},3000));QTest::qWait(500);
@@ -1050,6 +1088,94 @@ QtObject {
         if(!warnings.isEmpty())qWarning()<<warnings;
         CHECK(warnings.isEmpty());
         qInfo()<<"PASS links, history, ground, two side pages, floating chat, side bar, watch card and seam";
+        return true;
+    }
+    // A conversation in the panel over the film: what is new stands on the handle, a press
+    // opens the last messages with the cursor in the field, sending puts it away again.
+    static bool filmTalk(const QString &path){
+        Desktop desk(path);
+        auto &v=desk.voice;v.preview();v.users[2].name="Yuki";v.users[3].name="阿夏";emit v.changed();
+        desk.room.demo(3);
+        QStringList warnings;
+        QQmlEngine engine;
+        QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+        auto ctx=engine.rootContext();
+        ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&v);
+        ctx->setContextProperty("screening",&desk.room);ctx->setContextProperty("webPlayer",&desk.web);
+        QQmlComponent fixture(&engine);
+        fixture.setData(R"QML(
+import QtQuick
+import "qrc:/ui" as B
+Item {
+    id:page
+    property bool interactive:false
+    property bool inRoom:true
+    property bool talksOver:true
+    property int waiting:0
+    property int answered:0
+    property int gone:0
+    property var info:({mediaPath:""})
+    property alias shell:desk_
+    function answer(){answered++}
+    function talkGone(){gone++}
+    function exclusiveNotice(){}
+    QtObject {id:desk_;readonly property var talk:voice.info;property var voiceDrafts:({});property alias roomTalk:room_}
+    B.RoomTalk {id:room_}
+    B.VideoChat {objectName:"hud";page:page}
+})QML",QUrl("qrc:/filmtalk.qml"));
+        if(fixture.isError())qWarning()<<fixture.errors();
+        std::unique_ptr<QObject> page(fixture.create());CHECK(page);
+        auto hud=page->findChild<QObject*>("hud");CHECK(hud);
+        hud->findChild<QObject*>("overlayPoll")->setProperty("running",false);
+        auto panel=hud->findChild<QQuickWindow*>("moviePanel"),handle=hud->findChild<QQuickWindow*>("movieHandle");CHECK(panel&&handle);
+        // On Windows the player's panel takes the keyboard through its native window.
+        panel->setFlag(Qt::WindowDoesNotAcceptFocus,false);
+        auto talk=[&](const char *key,int peer){QVariant ok;QMetaObject::invokeMethod(hud,"talkTo",Q_RETURN_ARG(QVariant,ok),Q_ARG(QVariant,QVariant(key)),Q_ARG(QVariant,QVariant(peer)));if(ok.toBool()){QTest::qWait(60);panel->requestActivate();QTest::qWait(60);for(bool on:{false,true})QMetaObject::invokeMethod(panel,"focusText",Q_ARG(QVariant,on));}return ok.toBool();};
+        CHECK(!talk("voice",-1)&&!panel->isVisible());                           // no film, no panel
+        const QVariantMap film{{"x",0},{"y",0},{"w",1280},{"h",720},{"top",0},{"bottom",0},{"full",false},{"embedded",true}};
+        hud->setProperty("area",film);
+        auto look=[&](const char *name){return findVisible(panel->contentItem(),name);};
+        auto poke=[&](double x,double y,bool down){QMetaObject::invokeMethod(hud,"sample",Q_ARG(QVariant,x),Q_ARG(QVariant,y),Q_ARG(QVariant,down));};
+        // The handle shows up anywhere over the film as soon as something is new.
+        poke(900,300,false);poke(905,300,false);QTest::qWait(150);CHECK(!handle->isVisible());
+        page->setProperty("waiting",3);poke(910,300,false);QTest::qWait(150);
+        CHECK(handle->isVisible()&&findVisible(handle->contentItem(),"movieUnread"));
+        QTest::mouseClick(handle,Qt::LeftButton,{},QPoint(handle->width()/2,handle->height()/2));
+        CHECK(page->property("answered")==1&&!panel->isVisible());
+        // The panel keeps to the edge of the film and never covers its lower part.
+        CHECK(talk("private",2));QTest::qWait(500);
+        CHECK(panel->isVisible()&&look("panelTalk")&&!look("panelInput")&&v.beside()==2&&v.info()["peer"].toInt()==-1);
+        CHECK(look("panelTitle")&&look("panelTitle")->property("text")=="Yuki"&&look("panelFeed"));
+        CHECK(panel->x()==72&&panel->width()==384&&panel->height()<=318&&panel->y()+panel->height()<=720*.84+1);
+        CHECK(panel->activeFocusItem()&&panel->activeFocusItem()->objectName()=="voiceMessage");
+        CHECK(hud->property("talkKey")=="private");
+        // Outside it stays, a press on the film puts it away. What was written waits.
+        panel->activeFocusItem()->setProperty("text","写到一半");
+        poke(900,400,false);QTest::qWait(700);CHECK(panel->isVisible());
+        poke(900,400,true);CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
+        CHECK(hud->property("talkKey").toString().isEmpty()&&v.beside()==-1&&page->property("gone").toInt()>0);
+        CHECK(talk("private",2));QTest::qWait(300);
+        CHECK(panel->activeFocusItem()->property("text")=="写到一半");
+        // From one conversation to the next in the same panel, then sent and gone.
+        CHECK(talk("voice",-1));QTest::qWait(200);
+        CHECK(v.beside()==-1&&panel->activeFocusItem()->property("text").toString().isEmpty()&&look("panelTitle")->property("text")!="Yuki");
+        CHECK(talk("private",2));QTest::qWait(200);
+        const int before=v.chat.size();
+        QTest::keyClick(panel,Qt::Key_Return);QTest::qWait(30);
+        CHECK(v.chat.size()==before+1&&v.chat.last().toMap()["peer"]==2&&v.chat.last().toMap()["body"]=="写到一半");
+        CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
+        // Still writing: it stays.
+        CHECK(talk("private",2));QTest::qWait(300);
+        panel->activeFocusItem()->setProperty("text","第一句");QTest::keyClick(panel,Qt::Key_Return);QTest::qWait(30);
+        panel->activeFocusItem()->setProperty("text","第二句");QTest::qWait(700);CHECK(panel->isVisible());
+        QTest::keyClick(panel,Qt::Key_Escape);CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
+        // The room's chat. Whoever leaves takes their conversation along.
+        CHECK(talk("room",-1));QTest::qWait(300);CHECK(panel->activeFocusItem()->objectName()=="movieMessage");
+        CHECK(talk("private",3));QTest::qWait(200);
+        v.users.remove(3);emit v.changed();CHECK(QTest::qWaitFor([&]{return !panel->isVisible();},1500));
+        if(!warnings.isEmpty())qWarning()<<warnings;
+        CHECK(warnings.isEmpty());
+        qInfo()<<"PASS chat over the film: number, place, drafts, sending, leaving";
         return true;
     }
     static bool voiceLayers(const QString &path,bool snapshots){
@@ -1306,8 +1432,8 @@ QtObject {
         QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(180);
         other->forceActiveFocus();
         QTest::keyClick(win,Qt::Key_Return);
-        // The members stay on the page, the private chat floats over them.
-        CHECK(QTest::qWaitFor([&]{return get("floatChat")&&v.beside()==2;},1500)&&v.info()["peer"].toInt()==-1&&desk.setting("voiceCards"));
+        // No card with a field is in sight, so the page turns to its chat.
+        CHECK(QTest::qWaitFor([&]{return v.info()["peer"].toInt()==2&&!desk.setting("voiceCards");},1500)&&v.beside()==-1&&!get("floatChat"));
         CHECK(warnings.isEmpty());
         return true;
     }
@@ -3183,7 +3309,9 @@ int main(int argc,char **argv){
         if(!profile.isValid()||!checkEffects()||!checkEffectLayer(profile.path(),snapshot))return 1;
         if(snapshot)return 0;
         QTemporaryDir other;
-        return other.isValid()&&checkEffectLayer(other.path(),false,true)?0:1;
+        if(!other.isValid()||!checkEffectLayer(other.path(),false,true))return 1;
+        QTemporaryDir third;
+        return third.isValid()&&VoiceChecks::filmTalk(third.path())?0:1;
     }
     if(app.arguments().contains("--brand")){
         QTemporaryDir dark,light;
