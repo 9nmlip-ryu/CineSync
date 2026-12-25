@@ -94,7 +94,9 @@ private:
     int serial=0,running=0;
     qint64 lastBump=0;
     bool online=false;
-    QList<QVariantMap> subjects()const;
+    // What is followed. With `watched` also what was only watched lately: its episode lengths
+    // are looked up, but it is never shown as followed.
+    QList<QVariantMap> subjects(bool watched=false)const;
     QStringList companions()const;
     QVariantMap subject(const QString &key)const;
     static QString hash(const QString &key);

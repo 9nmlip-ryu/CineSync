@@ -524,14 +524,18 @@ int main(int argc,char **argv){
         ENSURE(item("calendarPage")->property("picked")==today);
         auto entry=[&]{return item("watchRow")->property("entry").toMap();};
         ENSURE(entry()["title"]=="Fixture"&&entry()["mark"]=="half"&&entry()["label"]=="第 3 集");
-        // The keys lie over the picture and show under the pointer or the focus.
-        auto hoverWatch=[&]{QTest::mouseMove(win,item("watchRow")->mapToScene({16,80}).toPoint(),20);QTest::qWait(200);};
+        // The three dots and the right button open the same menu.
+        auto choose=[&](const QString &what,bool right=false){
+            if(right)QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,item("watchRow")->mapToScene({16,40}).toPoint());
+            else click(item("watchMore"));
+            QTest::qWait(260);click(item(what));QTest::qWait(260);
+        };
         if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-partial.png");
-        hoverWatch();click(item("watchDone"));QTest::qWait(60);
+        choose("watchDone");
         ENSURE(entry()["mark"]=="done"&&first()["pos"].toInt()==600);
-        hoverWatch();click(item("watchDone"));QTest::qWait(60);
+        choose("watchOpen",true);
         ENSURE(entry()["mark"]=="half");
-        hoverWatch();click(item("deleteWatch"));QTest::qWait(60);
+        choose("deleteWatch",true);
         ENSURE(!find("watchRow")&&item("undoWatch")->isVisible());
         click(item("undoWatch"));QTest::qWait(60);
         ENSURE(item("watchRow")->isVisible()&&first()["pos"].toInt()==600);
@@ -553,7 +557,7 @@ int main(int argc,char **argv){
         // Leaving the work comes back to the calendar.
         QMetaObject::invokeMethod(lib,"leaveWork");QTest::qWait(120);
         ENSURE(item("calendarPage")->isVisible());
-        hoverWatch();click(item("deleteWatch"));QTest::qWait(60);
+        choose("deleteWatch");
         ENSURE(item("undoWatch")->isVisible());
         ENSURE(QTest::qWaitFor([&]{return testSources.value(path).toList().isEmpty();},7200));
         testSources.remove(path);

@@ -250,7 +250,7 @@ QHash<QString,QVariantMap> Diary::episodeIndex()const{
     return cachedIndex;
 }
 
-QList<QVariantMap> Diary::subjects()const{
+QList<QVariantMap> Diary::subjects(bool watched)const{
     const auto hidden=lib->prefs.value("diary/hidden").toStringList();
     QMap<QString,QVariantMap> out;
     lib->prefs.beginGroup("tracking/rules");
@@ -280,7 +280,7 @@ QList<QVariantMap> Diary::subjects()const{
     }
     // Series watched in the last 60 days.
     const auto today=QDate::currentDate(),since=today.addDays(-60);
-    for(auto m=QDate(since.year(),since.month(),1);m<=today;m=m.addMonths(1)){
+    if(watched)for(auto m=QDate(since.year(),since.month(),1);m<=today;m=m.addMonths(1)){
         for(const auto &v:lib->prefs.value(logPrefix+m.toString("yyyy-MM")).toList()){
             const auto e=v.toMap();
             if(QDate(m.year(),m.month(),e["day"].toInt())<since)continue;
@@ -292,10 +292,10 @@ QList<QVariantMap> Diary::subjects()const{
                       {"names",e["names"]},{"anime",e["anime"]}};
         }
     }
-    // What the owner said about a work comes before what the log suggests.
+    // What the owner said about a work.
     const auto states=lib->watchStates();
     for(auto it=states.cbegin();it!=states.cend();++it){
-        if(it.value()!="following"&&it.value()!="watching")continue;
+        if(it.value()!="following")continue;
         if(std::any_of(out.keyBegin(),out.keyEnd(),[&](const QString &key){return key.section('#',0,-2)==it.key();}))continue;
         QVariantMap newest;
         for(const auto &entry:episodeIndex())
@@ -336,13 +336,15 @@ QList<QVariantMap> Diary::subjects()const{
     return list;
 }
 QVariantMap Diary::subject(const QString &key)const{
-    for(const auto &s:subjects())if(s["key"]==key)return s;
+    for(const auto &s:subjects(true))if(s["key"]==key)return s;
     return {};
 }
 
 QVariantMap Diary::status()const{
     QVariantList missing;
-    for(const auto &key:failed)if(!lib->prefs.contains(planPrefix+hash(key))&&air(key)["eps"].toList().isEmpty())missing<<key;
+    QSet<QString> followed;
+    if(!failed.isEmpty())for(const auto &s:subjects())followed<<s["key"].toString();
+    for(const auto &key:failed)if(followed.contains(key)&&!lib->prefs.contains(planPrefix+hash(key))&&air(key)["eps"].toList().isEmpty())missing<<key;
     return {{"loading",running>0||!queue.isEmpty()},{"failed",!missing.isEmpty()},{"unmatched",int(unmatched.size())}};
 }
 
@@ -882,7 +884,7 @@ QVariantList Diary::recent(int count)const{
 void Diary::refresh(bool force){
     if(!online||!networkAllowed())return;
     const auto now=QDateTime::currentSecsSinceEpoch();
-    for(const auto &s:subjects()){
+    for(const auto &s:subjects(true)){
         const auto key=s["key"].toString();
         if(queue.contains(key))continue;
         if(!force&&now-air(key)["fetched"].toLongLong()<freshFor)continue;

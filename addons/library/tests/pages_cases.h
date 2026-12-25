@@ -79,6 +79,14 @@ static int calendarStepsTest(Library &desk,QQuickWindow *win,QQmlEngine *engine)
     CHECK(press("calendarDay27")&&picked().isEmpty());
     CHECK(press("calendarDay27")&&picked()==month+"27");
     CHECK(press("closeDay")||press("calendarDay10"));QTest::qWait(60);CHECK(picked().isEmpty());
+    // 正在追 stands at the same place in the week and in the month.
+    const auto foot=[&](const char *span){
+        QMetaObject::invokeMethod(page,"show",Q_ARG(QVariant,span),Q_ARG(QVariant,QVariant()));QTest::qWait(260);
+        auto item=itemNamed(page,"calendarFollows");
+        return item&&item->isVisible()?item->mapRectToScene(QRectF(0,0,item->width(),item->height())):QRectF();
+    };
+    const auto inMonth=foot("month"),inWeek=foot("week");
+    CHECK(!inMonth.isEmpty()&&inMonth==inWeek&&inMonth.bottom()<=win->height()&&inMonth.top()>win->height()/2);
     // Every month stands in the year, also one without anything.
     CHECK(QMetaObject::invokeMethod(page,"show",Q_ARG(QVariant,"year"),Q_ARG(QVariant,QVariant())));QTest::qWait(200);
     for(int m=1;m<=12;++m){auto row=itemNamed(page,QString("yearMonth%1").arg(m));CHECK(row&&row->isVisible()&&row->height()>=40);}
