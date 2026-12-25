@@ -26,6 +26,7 @@ Item {
     readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
     // 成员 shows member cards with per-member volume; 聊天 the text chat. Remembered.
     property bool cards:desk.setting("voiceCards")
+    function typeHere(){compose.input.forceActiveFocus()}
     function showChat(){cards=false;desk.preference("voiceCards",false)}
     property string memberView:desk.preferenceText("layout/memberView")||"auto"
     readonly property var here:{
@@ -426,7 +427,10 @@ Item {
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
                             info:page.stateInfo;shell:page.shell;compact:voiceCards.compact
                             width:Math.floor((cardFlow.width+cardFlow.spacing)/voiceCards.countAcross)-cardFlow.spacing
-                            onChatRequested:{page.cards=false;desk.preference("voiceCards",false)}
+                            onChatRequested:{
+                                if(page.shell)page.shell.openTalk("private",person.id)
+                                else {voice.privateChat(person.id);page.showChat()}
+                            }
                         }
                     }
                 }

@@ -9,6 +9,8 @@ Item {
     required property var talk
     property var entries:[]
     property var line:null           // RoomTalk, when it is the room's chat
+    property bool beside:false       // the private conversation of the floating window
+    property bool shy:true
     property bool channelOnly:false  // the voice channel, whatever conversation is open
     property var drafts:null
     property bool twoWay:false
@@ -120,10 +122,10 @@ Item {
     }
     Composer {
         id:entry;objectName:"cardMessage";sheet:chat.sheet;anchors.bottom:parent.bottom;width:parent.width
-        least:36;shy:true;searchable:false;feed:chat;room:chat.line;channel:!chat.line;channelOnly:chat.channelOnly
-        enabled:!!chat.line||chat.channelOnly||chat.talk.peer!==-2
+        least:chat.shy?36:40;shy:chat.shy;searchable:false;feed:chat;room:chat.line;channel:!chat.line;channelOnly:chat.channelOnly;beside:chat.beside
+        enabled:!!chat.line||chat.channelOnly||chat.beside||chat.talk.peer!==-2
         twoWay:chat.twoWay;voiceSide:!chat.line;news:chat.news;placeholder:chat.hint;store:chat.line?null:chat.drafts
-        targetKey:chat.line?(chat.line.inRoom?chat.line.chatKey:""):!chat.talk.online?"":
+        targetKey:chat.line?(chat.line.inRoom?chat.line.chatKey:""):!chat.talk.online?"":chat.beside?chat.talk.besideTarget||"":
             chat.channelOnly||(chat.talk.peer??-1)<0?chat.talk.channelTarget||"":chat.talk.destination||""
         whisper:chat.whisper;onWhisperEnded:chat.whisperEnded()
         onTurned:keep=>chat.turned(keep)

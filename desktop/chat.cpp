@@ -36,9 +36,11 @@ bool validName(QString n){return !n.isEmpty()&&n.size()<=180&&n==safeFileName(n)
 }
 QImage decodedImage(QByteArray bytes);
 bool pictureDialog(QImage image,QString dest);
-bool Desktop::picture(bool channel,bool paste,bool channelOnly){
+bool Desktop::picture(bool channel,bool paste,bool channelOnly,bool beside){
     QImage img;
-    auto guard=channelOnly?voice.channelTarget():channel?voice.destination():room.invitation();
+    const auto place=[&]{return beside?voice.besideTarget():channelOnly?voice.channelTarget():channel?voice.destination():room.invitation();};
+    const auto guard=place();
+    const int peer=voice.beside();
     if(paste){img=QGuiApplication::clipboard()->image();if(img.isNull())return false;}
     else{
         auto file=QFileDialog::getOpenFileName(nullptr,"选择图片",{},"图片 (*.png *.jpg *.jpeg *.bmp *.gif *.webp)");
@@ -58,9 +60,9 @@ bool Desktop::picture(bool channel,bool paste,bool channelOnly){
         }
     }
     if(jpeg.isEmpty()){QMessageBox::warning(nullptr,"无法发送","图片过大或服务器未允许图片消息");return true;}
-    auto destination=channelOnly?QString("频道 · ")+voice.info()["room"].toString():channel?voice.info()["recipient"].toString():QString("影厅");
-    if(pictureDialog(decodedImage(QByteArray::fromBase64(jpeg.toLatin1())),destination)&&guard==(channelOnly?voice.channelTarget():channel?voice.destination():room.invitation())){
-        if(channel)voice.sendImage(jpeg,channelOnly);else room.sendPicture(jpeg);
+    auto destination=beside?"私信 · "+voice.nameOf(peer):channelOnly?QString("频道 · ")+voice.info()["room"].toString():channel?voice.info()["recipient"].toString():QString("影厅");
+    if(pictureDialog(decodedImage(QByteArray::fromBase64(jpeg.toLatin1())),destination)&&guard==place()){
+        if(beside)voice.sendImageTo(peer,jpeg);else if(channel)voice.sendImage(jpeg,channelOnly);else room.sendPicture(jpeg);
     }
     return true;
 }

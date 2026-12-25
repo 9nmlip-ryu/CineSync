@@ -225,7 +225,7 @@ ApplicationWindow {
     readonly property var voiceDrafts:({})
     B.RoomTalk {
         id:roomLine
-        showing:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide&&!screeningView.item?.whispers||win.active&&homeView.showsRoomChat
+        showing:!!screeningView.item?.readingChat&&!screeningView.item?.voiceSide||win.active&&homeView.showsRoomChat||floatChat.active&&floatChat.key==="room"
     }
     // Something new in a conversation that nobody is looking at.
     readonly property alias news:newsDesk
@@ -243,27 +243,44 @@ ApplicationWindow {
     readonly property bool cardsAway:!channelsShown||side.directory||side.leaf>0
     function memberMenu(id){return peopleMenu.show(id)}
     B.MemberMenu {id:peopleMenu;objectName:"voiceMemberMenu";shell:win}
-    // Opens a conversation where that costs least: on the watch page beside the film,
-    // in a card of the column, and only then on the page it belongs to.
-    // A private one opens beside the film, in a card of the small window or on the voice page.
+    // Opens a conversation without leaving the page: in the floating chat, or in the field
+    // of the page when it shows that conversation already. The small window answers in
+    // its cards.
     function openTalk(key,peer){
-        const own=key==="private",spoken=key!=="room"
-        if(own&&(!talk.online||peer===talk.session||!talk.all.some(u=>u.id===peer)))return
+        if(key==="private"&&(!talk.online||peer===talk.session||!talk.all.some(u=>u.id===peer)))return
+        if(key==="voice"&&!talk.online||key==="room"&&!room.online)return
         if(compact){
             side.directory=false;side.turnTo(0,true)
             homeView.replyHere(key,peer)
             return
         }
-        if(own)voice.privateChat(peer)
-        if(mode===2&&!settingsShown&&room.online&&screeningView.item?.showTalk(own?"private":spoken))return
-        if(!own&&!homeActive&&channelsShown&&!cardsUnseen&&homeView.showTalk(key)){side.turnTo(0);return}
-        if(spoken){if(!own)voice.privateChat(-1);openPage(3);Qt.callLater(()=>voiceView.item?.showChat())}
-        else {openPage(2);Qt.callLater(()=>screeningView.item?.showTalk(false))}
+        if(chatFixed(key,peer)){(mode===2?screeningView:voiceView).item.typeHere();return}
+        floatChat.show(key,key==="private"?peer:-1)
     }
-    readonly property bool readsChannel:!!screeningView.item?.readingVoice||win.active&&homeView.showsChannelChat
+    readonly property bool roomOnline:room.online
+    readonly property bool floatShown:floatChat.shown
+    // Does the page itself show this conversation?
+    function chatFixed(key,peer){
+        if(compact||settingsShown)return false
+        if(mode===2)return !!screeningView.item?.chatOpen&&key===(screeningView.item.voiceSide?"voice":"room")
+        return mode===3&&talk.online&&!voiceShowsMembers&&(key==="voice"?talk.peer===-1:key==="private"&&talk.peer===peer)
+    }
+    // The place of the floating chat: over the upper half of the chat beside the film, so
+    // that its newest messages and its field stay in use; else the lower right corner.
+    function floatSpan(){const beside=mode===2?screeningView.item?.chatSheet:null;return beside?beside.width-16:300}
+    function floatSpot(w,h){
+        const beside=mode===2?screeningView.item?.chatSheet:null
+        if(beside){const p=beside.mapToItem(contentItem,0,0);return Qt.point(p.x+beside.width-8-w,p.y+4)}
+        if(mode===2&&room.online&&!settingsShown){
+            const p=screeningView.item?.toolStrip?.mapToItem(contentItem,0,0)
+            if(p)return Qt.point(p.x-w-14,headSize+19)
+        }
+        return Qt.point(width-w-24,mode===3&&talk.online&&!voiceShowsMembers?headSize+67:height-h-24)
+    }
+    readonly property bool readsChannel:!!screeningView.item?.readingVoice||win.active&&homeView.showsChannelChat||floatChat.active&&floatChat.key==="voice"
     // Later, not at once: it changes what the cards are bound to.
     onReadsChannelChanged:Qt.callLater(()=>voice.readingChannel(win.readsChannel))
-    readonly property bool readsVoice:win.active&&homeView.showsVoiceChat||!!voiceView.item?.readingNow||!!screeningView.item?.readingPrivate
+    readonly property bool readsVoice:win.active&&homeView.showsVoiceChat||!!voiceView.item?.readingNow
     onReadsVoiceChanged:Qt.callLater(()=>voice.reading(win.readsVoice))
     // Which conversation the page itself shows. The cards leave that one out.
     readonly property string pageChat:compact||settingsShown?"":
@@ -734,9 +751,9 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+Shift+Tab";onActivated:win.cycle(-1)}
     Shortcut {sequence:"Ctrl+,";onActivated:win.preferences(0)}
     readonly property bool canCancelJoin:sessionCardsVisible&&!settingsShown&&!compact&&!theaterOnly&&homeView.cancelable
-    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&win.canCancelJoin;onActivated:homeView.cancelJoin()}
-    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&!win.settingsShown&&!win.homeActive&&!win.canCancelJoin&&win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
-    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&!win.settingsShown&&win.theaterOnly;onActivated:win.setView(0)}
+    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&!floatChat.typing&&win.canCancelJoin;onActivated:homeView.cancelJoin()}
+    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&!floatChat.typing&&!win.settingsShown&&!win.homeActive&&!win.canCancelJoin&&win.narrowWindow&&!win.compact&&!win.theaterOnly&&!win.channelsFolded;onActivated:win.toggleChannels()}
+    Shortcut {sequence:"Escape";enabled:!win.chatSearching&&!floatChat.typing&&!win.settingsShown&&win.theaterOnly;onActivated:win.setView(0)}
     Shortcut {sequence:"Ctrl+B";enabled:!win.homeActive&&!win.compact&&!win.theaterOnly;onActivated:win.toggleChannels()}
     // Mouse back button anywhere in the window.
     TapHandler {acceptedButtons:Qt.ForwardButton;gesturePolicy:TapHandler.WithinBounds;onTapped:if(win.canGoForward&&!win.compact)win.goForward()}
@@ -942,6 +959,7 @@ ApplicationWindow {
         x:win.compact?8:nav.x+nav.width+8;y:win.compact?win.headSize+8:nav.y+nav.placeOf(spoken?3:2);width:win.compact?win.width-16:280
         onOpened:(key,peer)=>{stop();win.openTalk(key,peer)}
     }
+    B.FloatChat {id:floatChat;objectName:"floatLayer";shell:win;z:14}
     // Clip a full-width column behind the rail. The workspace shares this
     // moving edge at every frame, including when a gesture reverses.
     Item {

@@ -101,7 +101,7 @@ public:
     Q_INVOKABLE void screeningConnect(QString nick,QString invite,QString address,int port,bool withVoice);
     Q_INVOKABLE bool validInvitation(QString text) const;
     Q_INVOKABLE void roomMenu(QString op);
-    Q_INVOKABLE bool picture(bool channel,bool paste,bool channelOnly=false);
+    Q_INVOKABLE bool picture(bool channel,bool paste,bool channelOnly=false,bool beside=false);
     Q_INVOKABLE void viewPicture(QString image);
     Q_INVOKABLE void action(const QString &key,int id=0);
     Q_INVOKABLE void preference(const QString &key,bool value);

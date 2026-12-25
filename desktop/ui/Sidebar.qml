@@ -458,7 +458,8 @@ Rectangle {
                             if(m.button!==Qt.LeftButton)return
                             if(row.active)rail.shell.openPage(3)
                             else if(row.profile)voice.server("join",row.profile)
-                            else if(row.person){voice.privateChat(row.id===rail.talk.session?-1:row.id);rail.shell.openPage(3)}
+                            else if(row.person&&row.id!==rail.talk.session)rail.shell.openTalk("private",row.id)
+                            else if(row.person)rail.shell.openPage(3)
                             else if(row.channel&&(!rail.talk.canListen||m.x<=width-35)){voice.changeChannel(row.id);voice.privateChat(-1);rail.shell.openPage(3)}
                         }
                     }

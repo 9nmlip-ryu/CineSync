@@ -315,20 +315,15 @@ Item {
         desk.preference(habit+"TalkOff"+which,!open)
     }
     function turnAim(){jointVoice=!jointVoice;desk.preference(habit+"JointVoice",jointVoice)}
-    // Opens the chat of a card, if there is one that can show this conversation.
-    function showTalk(key){
-        const spoken=key==="voice"
-        if(merged){
-            if(!canTalkJ||spoken&&pageChat==="voice")return false
-            if(jointVoice!==spoken)turnAim()
-            if(!chatJ)turnTalk("Joint")
-            return true
+    // The key opens the chat of the card. While it carries a number it leads to what is
+    // new, and that opens in the floating chat like the popups do.
+    function talkKey(which,open){
+        if(!open&&!shell.compact&&news){
+            const keys=which==="Voice"?["voice","private"]:which==="Room"?["room"]:["room","voice","private"]
+            const fresh=keys.map(k=>news.of(k)).filter(n=>n.count>0&&n.last).sort((a,b)=>b.last.order-a.last.order)[0]
+            if(fresh){shell.openTalk(fresh.last.key,fresh.last.peer??-1);return}
         }
-        const which=spoken?"Voice":"Room"
-        if(spoken?!canTalkV:!canTalkR)return false
-        if(spoken)voice.privateChat(-1)
-        if(spoken?!chatV:!chatR)turnTalk(which)
-        return true
+        turnTalk(which)
     }
     // A private chat in the one card. It ends with the cross or when they leave.
     property bool jointPrivate:false
@@ -1050,7 +1045,7 @@ Item {
             objectName:"foldVoiceCard";visible:deck.side&&root.foldable&&!v.covered;x:v.keysX;quiet:v.quiet;awake:v.awake
             symbol:"down";rotation:180;tip:"折叠卡片";onClicked:root.foldCard("Voice",true)
         }
-        TalkKey {objectName:"voiceTalkKey";visible:deck.side&&root.canTalkV&&!v.covered;x:v.keysX-26;quiet:v.quiet;awake:v.awake;open:root.chatV;count:root.talk.unread||0;onClicked:root.turnTalk("Voice")}
+        TalkKey {objectName:"voiceTalkKey";visible:deck.side&&root.canTalkV&&!v.covered;x:v.keysX-26;quiet:v.quiet;awake:v.awake;open:root.chatV;count:root.talk.unread||0;onClicked:root.talkKey("Voice",open)}
         CardBar {
             objectName:"voiceCardBar";shell:root.shell;anchors.fill:parent;bare:root.melting;visible:deck.side&&folded>0;folded:root.fv
             talk:root.talk;room:root.room;time:root.time;speaker:deck.speaker;tone:deck.tone
@@ -1969,7 +1964,7 @@ Item {
         TalkKey {
             objectName:"roomTalkKey";visible:deck.side&&(m.joined?root.canTalkJ:root.canTalkR)&&!m.covered;shade:root.shade;awake:m.awake
             x:m.keysX-26;open:m.joined?root.chatJ:root.chatR
-            count:(root.shell.roomTalk?.unread||0)+(m.joined?root.talk.channelBadge||0:0);onClicked:root.turnTalk(m.joined?"Joint":"Room")
+            count:(root.shell.roomTalk?.unread||0)+(m.joined?root.talk.channelBadge||0:0);onClicked:root.talkKey(m.joined?"Joint":"Room",open)
         }
         CardBar {
             objectName:"roomCardBar";shell:root.shell;anchors.fill:parent;visible:deck.side&&folded>0;folded:m.joined?root.fj:root.fr;bare:root.melting;shade:root.shade

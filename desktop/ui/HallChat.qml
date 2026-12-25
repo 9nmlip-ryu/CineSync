@@ -13,16 +13,12 @@ Item {
     // Never into a private conversation: only the channel itself is offered.
     readonly property bool twoWay:line.inRoom&&!!talk.online&&!talk.guard&&!talk.syncOnly
     property bool voiceSide:false
-    // A private chat beside the film. The cross behind the name leads back.
-    property bool privateSide:false
     property var news:null           // NewsDesk
-    readonly property bool whispers:privateSide&&!!talk.online&&(talk.peer??-1)>=0
-    function leaveWhisper(){privateSide=false;voice.privateChat(-1)}
     // Opened again, it starts with the room.
-    onVisibleChanged:if(!visible){voiceSide=false;privateSide=false}
+    onVisibleChanged:if(!visible)voiceSide=false
     readonly property bool aimed:voiceSide&&twoWay
-    readonly property var field:whispers?secret:aimed?below:composer
-    readonly property bool typing:composer.input.activeFocus||below.input.activeFocus||secret.input.activeFocus
+    readonly property var field:aimed?below:composer
+    readonly property bool typing:composer.input.activeFocus||below.input.activeFocus
     function turn(keep){
         voiceSide=!aimed
         if(keep)field.input.forceActiveFocus()
@@ -32,11 +28,11 @@ Item {
     Btn {
         x:parent.width-width-14;y:hall.headY;symbol:"chatFind";tip:"查找聊天记录"
         // The search of the voice chat follows the open conversation of its page.
-        visible:hall.whispers||!hall.aimed||(hall.talk.peer??-1)<0
+        visible:!hall.aimed||(hall.talk.peer??-1)<0
         onClicked:hall.field.showHistory()
     }
     Item {
-        anchors.fill:parent;visible:!hall.whispers&&(hall.way<1||!hall.aimed);opacity:1-hall.way;enabled:!hall.aimed
+        anchors.fill:parent;visible:(hall.way<1||!hall.aimed);opacity:1-hall.way;enabled:!hall.aimed
         Messages {
             id:roomFeed;x:hall.side-1-12*hall.way;y:0;width:parent.width-2*hall.side+2;height:Math.max(0,composer.y-8)
             entries:screening.messages;conversation:hall.line.chatKey;room:hall.line
@@ -50,7 +46,7 @@ Item {
         }
     }
     Item {
-        anchors.fill:parent;visible:!hall.whispers&&(hall.way>0||hall.aimed);opacity:hall.way;enabled:hall.aimed
+        anchors.fill:parent;visible:(hall.way>0||hall.aimed);opacity:hall.way;enabled:hall.aimed
         Messages {
             id:voiceFeed;x:hall.side-1+12*(1-hall.way);y:0;width:parent.width-2*hall.side+2;height:Math.max(0,below.y-8)
             entries:hall.talk.online?voice.channelMessages:[];conversation:hall.talk.channelTarget||""
@@ -65,24 +61,10 @@ Item {
             onTurned:keep=>hall.turn(keep)
         }
     }
-    Item {
-        anchors.fill:parent;visible:hall.whispers
-        Messages {
-            id:secretFeed;objectName:"hallWhisper";x:hall.side-1;y:0;width:parent.width-2*hall.side+2;height:Math.max(0,secret.y-8)
-            entries:hall.whispers?voice.messages:[];conversation:hall.whispers?hall.talk.destination||"":""
-        }
-        Composer {
-            id:secret;feed:secretFeed;channel:true
-            x:hall.side;y:parent.height-height-12;width:parent.width-2*hall.side
-            whisper:hall.whispers?hall.talk.all?.find(p=>p.id===hall.talk.peer)?.name||"私信":"";onWhisperEnded:hall.leaveWhisper()
-            placeholder:"发私信";store:hall.drafts;targetKey:hall.whispers?hall.talk.destination||"":""
-            onSubmitted:secretFeed.positionViewAtEnd()
-        }
-    }
     // Beside the film only private messages pop up: the channel has its card.
     MessageNote {
         id:secretNote;objectName:"hallNote";z:20;news:hall.news;keys:["private"];motion:!Theme.still
-        x:hall.side;y:4;width:Math.min(320,parent.width-2*hall.side);allowed:hall.visible&&!hall.whispers
+        x:hall.side;y:4;width:Math.min(320,parent.width-2*hall.side);allowed:hall.visible&&!hall.Window.window?.floatShown
         onOpened:(key,peer)=>{stop();hall.Window.window?.openTalk(key,peer)}
         Connections {target:hall.news;function onArrived(key){if(key==="private"&&hall.visible&&hall.enabled)secretNote.start()}}
     }

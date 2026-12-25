@@ -12,6 +12,7 @@ Rectangle {
     readonly property bool danmaku:local&&desk.interaction.danmaku
     readonly property bool emoji:local&&desk.interaction.emoji
     property bool channelOnly:false
+    property bool beside:false       // the private conversation of the floating window
     // A field that serves two conversations has a key for the other one.
     property bool twoWay:false
     property bool voiceSide:false
@@ -70,7 +71,7 @@ Rectangle {
     property int least:40
     signal submitted()
     implicitHeight:Math.max(least,Math.min(88,entry.contentHeight)+14)+quoteBar.height
-    radius:10;color:Theme.field;border.color:entry.activeFocus?whisper?Theme.whisper:Theme.edge:Theme.stroke
+    radius:10;color:Theme.field;border.color:entry.activeFocus?whisper||beside?Theme.whisper:Theme.edge:Theme.stroke
     opacity:disconnected?.65:1
     function reply(row,text){refId=row.lineId;quote=(row.name+" · "+text).replace(/\s+/g," ").slice(0,140)}
     function cancelQuote(){
@@ -80,7 +81,7 @@ Rectangle {
     function send(){
         if(!hasText||tooLong||disconnected||entry.inputMethodComposing)return
         if(room)room.chatDraft=entry.text
-        const ok=channel?(refId?voice.replyTo(entry.text,refId,quote,channelOnly):voice.submit(entry.text,channelOnly)):
+        const ok=beside?voice.submitBeside(entry.text,refId,quote):channel?(refId?voice.replyTo(entry.text,refId,quote,channelOnly):voice.submit(entry.text,channelOnly)):
             room?room.submitLine():screening.sendLine(entry.text)
         if(!ok){
             if(feed)feed.failed={body:entry.text}
@@ -146,7 +147,7 @@ Rectangle {
         Column {
             width:parent.width
             Btn {objectName:"addEmoji";width:parent.width;height:36;alignLeft:true;symbol:"chatSmile";size:17;text:"表情";onClicked:{adding.close();box.lift(ordinary,plus.x+plus.width/2)}}
-            Btn {objectName:"addPicture";visible:box.images;width:parent.width;height:36;alignLeft:true;symbol:"image";size:17;text:"图片";onClicked:{adding.close();desk.picture(box.channel,false,box.channelOnly)}}
+            Btn {objectName:"addPicture";visible:box.images;width:parent.width;height:36;alignLeft:true;symbol:"image";size:17;text:"图片";onClicked:{adding.close();desk.picture(box.channel,false,box.channelOnly,box.beside)}}
         }
     }
     ChatPopup {
@@ -170,7 +171,7 @@ Rectangle {
                 Btn {width:parent.width;text:"撤销";enabled:entry.canUndo;onClicked:{entry.undo();editMenu.close()}}
                 Btn {width:parent.width;text:"剪切";enabled:!!entry.selectedText;onClicked:{entry.cut();editMenu.close()}}
                 Btn {width:parent.width;text:"复制";enabled:!!entry.selectedText;onClicked:{entry.copy();editMenu.close()}}
-                Btn {width:parent.width;text:"粘贴";onClicked:{if(!box.images||!desk.picture(box.channel,true,box.channelOnly))entry.paste();editMenu.close()}}
+                Btn {width:parent.width;text:"粘贴";onClicked:{if(!box.images||!desk.picture(box.channel,true,box.channelOnly,box.beside))entry.paste();editMenu.close()}}
                 Btn {width:parent.width;text:"全选";onClicked:{entry.selectAll();editMenu.close()}}
             }
         }
@@ -231,7 +232,7 @@ Rectangle {
                 }
                 Keys.onPressed:e=>{
                     if(inputMethodComposing)return
-                    if(box.images&&e.matches(StandardKey.Paste)&&desk.picture(box.channel,true,box.channelOnly))e.accepted=true
+                    if(box.images&&e.matches(StandardKey.Paste)&&desk.picture(box.channel,true,box.channelOnly,box.beside))e.accepted=true
                     else if(e.key===Qt.Key_Return||e.key===Qt.Key_Enter){
                         if(e.modifiers&Qt.ShiftModifier){
                             if(selectedText)remove(selectionStart,selectionEnd)

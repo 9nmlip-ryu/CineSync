@@ -88,6 +88,7 @@ HallChat 1.0 HallChat.qml
 CardBar 1.0 CardBar.qml
 CardChat 1.0 CardChat.qml
 FilmSign 1.0 FilmSign.qml
+FloatChat 1.0 FloatChat.qml
 HostKey 1.0 HostKey.qml
 GainSheet 1.0 GainSheet.qml
 SoundKey 1.0 SoundKey.qml

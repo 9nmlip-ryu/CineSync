@@ -90,30 +90,13 @@ Item {
     readonly property bool chatOpen:chatMode&&inRoom
     readonly property var chatNow:embedded?panelChat:mainChat
     property var panelChat:null
-    // Shows the chat with the room (false), the voice channel (true) or, beside the film,
-    // the open private one ("private"). The panel may still have to open.
-    property var turnTo:null
-    function showTalk(spoken){
-        if(!inRoom)return false
-        turnTo=spoken
-        if(managing)managing=false
-        if(!chatMode)pick("chat")
-        Qt.callLater(turnChat)
-        return true
-    }
-    function turnChat(){
-        if(turnTo===null||!chatOpen||!chatNow)return
-        chatNow.privateSide=turnTo==="private"
-        if(turnTo!=="private")chatNow.voiceSide=turnTo
-        else Qt.callLater(()=>chatNow?.field.input.forceActiveFocus())
-        turnTo=null
-    }
-    onChatNowChanged:turnChat()
-    readonly property bool whispers:chatOpen&&!!chatNow?.whispers
-    readonly property bool voiceSide:chatOpen&&!whispers&&!!chatNow?.aimed
-    readonly property bool readingPrivate:readingChat&&whispers
+    // The cursor in the field of the chat that stands on the page.
+    readonly property Item chatSheet:chatOpen?chatNow:null
+    readonly property Item toolStrip:strip
+    function typeHere(){chatNow?.field.input.forceActiveFocus()}
+    readonly property bool voiceSide:chatOpen&&!!chatNow?.aimed
     readonly property bool readingVoice:readingChat&&voiceSide
-    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide&&!roomPage.whispers;when:roomPage.line===ownLine}
+    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}
     property var bubbles:({})
     readonly property string newestBubble:"@"+((screening.messages[screening.messages.length-1]||{}).sender||"")
     Connections {

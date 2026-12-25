@@ -52,7 +52,6 @@ Flickable {
     readonly property bool saying:cards.saying
     readonly property bool holdsSound:cards.holdsSound
     readonly property bool showsRoomChat:cards.showsRoomChat
-    function showTalk(key){return cards.showTalk(key)}
     function replyHere(key,peer){cards.replyHere(key,peer)}
     readonly property bool showsChannelChat:cards.showsChannelChat
     readonly property bool showsVoiceChat:cards.showsVoiceChat
