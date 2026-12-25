@@ -1158,7 +1158,7 @@ Item {
         readonly property string heading:hasInvite?linkKind:throughVoice?"MUMBLE":methodNames[method]
         readonly property string subject:hasInvite?(directLink||webLink?"受邀影厅":"待验证"):throughVoice?connection.displayChannel:"我的影厅"
         readonly property string detail:hasInvite?(offered.invited?"附语音邀请":"入厅后核实"):throughVoice?connection.displayServer:
-            method==="interface"?(connection.selectedAddress||"选择网卡"):method==="lan"?"同一局域网":connection.aliasName||root.shell.nickname||"我"
+            method==="interface"?(connection.selectedAddress||"选择网卡"):method==="lan"?"同一局域网":connection.aliasName||root.shell.nickname||"昵称未设置"
         readonly property var methodNames:({"mumble":"Mumble 频道","tailscale":"Tailscale","lan":"局域网","interface":"指定网卡","web":"网页影厅"})
         property string previous:desk.preferenceText("layout/roomMethod")
         property string chosen:""
@@ -1191,6 +1191,7 @@ Item {
                 requestError="已取消加入"
                 return
             }
+            if(!throughVoice&&!connection.aliasName&&!root.shell.nickname&&typeof root.shell.named==="function"){root.shell.named(()=>submit());return}
             connection.lastAddress=desk.preferenceText("layout/roomAddress")
             requestError=""
             if(throughVoice){

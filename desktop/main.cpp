@@ -6,6 +6,7 @@
 #include "voiceline.h"
 #include "fx/layer.h"
 #include "vault.h"
+#include <QSystemTrayIcon>
 #include <QApplication>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
@@ -31,6 +32,9 @@
 QObject *Desktop::backdropObject()const{return backdrop;}
 Desktop::Desktop(const QString &base):
     voice(base+"/voice.ini"),home(base), prefs(base+"/native.ini",QSettings::IniFormat) {
+    trayReady=[]{return QSystemTrayIcon::isSystemTrayAvailable();};
+    // This was the name of everybody who had not chosen one.
+    if(prefs.value("nickname").toString()=="我")prefs.remove("nickname");
     backdrop=new Backdrop(this);
     backdrop->companion=[this]{return snap.window;};
     room.setChatRoot(base);
@@ -98,7 +102,8 @@ Desktop::Desktop(const QString &base):
     web.enterRoom=[this](QString name,QString link,bool create)->QString{
         if(!installed("sync")||room.connected())return "请先退出当前影厅";
         if(name.isEmpty())name=prefs.value("nickname").toString().simplified();
-        if(name.isEmpty())name="朋友";
+        const bool unnamed=name.isEmpty();
+        if(unnamed)name="朋友";
         static const QRegularExpression phone(R"(^\+?(?:[\s().-]*\d){10,15}[\s().-]*$)");
         if(phone.match(name.normalized(QString::NormalizationForm_KC)).hasMatch())
             return "影厅昵称疑似手机号，请改用其他昵称";
@@ -113,7 +118,8 @@ Desktop::Desktop(const QString &base):
             room.cloud(name,url,link,code);
         }
         if(!room.connected())return room.info()["status"].toString();
-        saveName(name);emit showRoom();return {};
+        if(!unnamed)saveName(name);
+        emit showRoom();return {};
     };
     room.setThreshold(prefs.value("sync/threshold",.30).toDouble());
     connect(&room,&Room::changed,this,[this]{voice.seats(room.info()["members"].toList(),room.myId(),room.overMumble());});

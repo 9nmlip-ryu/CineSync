@@ -165,7 +165,11 @@ Popup {
             host.forceActiveFocus();return null
         }
         if(!port.acceptableInput){problem="请输入有效端口";port.forceActiveFocus();return null}
-        if(!nick.text.trim()){problem="请填写昵称";nick.forceActiveFocus();return null}
+        if(!nick.text.trim()){
+            if(shell.nickname||typeof shell.named!=="function"){problem="请填写昵称";nick.forceActiveFocus()}
+            else shell.named(n=>{nick.text=n;submit()})
+            return null
+        }
         return {id:"",title:h,address:h,port:Number(port.text),nick:nick.text.trim()}
     }
     function liveProfile(){

@@ -641,7 +641,7 @@ Rectangle {
             // and settings stay here.
             RowLayout {
                 visible:foot.tools;width:parent.width;height:46;spacing:4
-                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname}
+                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname||"还没有名字"}
                 Btn {objectName:"panelDirectory";symbol:rail.directory?"layout":"users";tip:rail.directory?"返回频道卡片":"频道列表与成员管理";onClicked:rail.directory=!rail.directory}
                 // Away while a card has these keys. They work as long as they can be seen.
                 Item {

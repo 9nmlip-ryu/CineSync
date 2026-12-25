@@ -97,7 +97,7 @@ Voice::Voice(const QString &path,bool simulation):sound(simulation),config(path,
         if(!online()||guard||previewing||receivers.isEmpty())return;
         send(mumble::pluginDataType,mumble::pluginData(receivers,MumbleBus::dataId(),data));
     });
-    host=config.value("server").toString();port=config.value("port",64738).toInt();nick=config.value("name","观众").toString();
+    host=config.value("server").toString();port=config.value("port",64738).toInt();nick=config.value("name").toString();
     connect(&sound,&VoiceAudio::routeChanged,this,[this]{
         if(!online()||dataOnly||previewing)return;
         switchMic(false);stopMonitor();restoreMic=false;

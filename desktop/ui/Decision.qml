@@ -9,6 +9,9 @@ Popup {
     property bool acceptable:true
     property alias fields:rows.data
     signal accepted()
+    // A second way out, in the ordinary colour beside the main one.
+    property string otherText
+    signal other()
     anchors.centerIn:parent
     width:Math.min(360,parent.width-22)
     modal:true;padding:20;focus:true
@@ -30,7 +33,8 @@ Popup {
             Layout.fillWidth:true;spacing:8
             Item {Layout.fillWidth:true}
             Btn {kind:"normal";text:"取消";onClicked:prompt.close()}
-            Btn {kind:"primary";text:prompt.confirmText;enabled:prompt.acceptable;onClicked:{prompt.close();prompt.accepted()}}
+            Btn {objectName:"decisionOther";visible:!!text;kind:"normal";text:prompt.otherText;onClicked:{prompt.close();prompt.other()}}
+            Btn {objectName:"decisionMain";kind:"primary";text:prompt.confirmText;enabled:prompt.acceptable;onClicked:{prompt.close();prompt.accepted()}}
         }
     }
 }

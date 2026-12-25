@@ -216,7 +216,7 @@ bool MumbleImport::undo(){
 }
 void MumbleImport::refresh(){
     v.host=v.config.value("server").toString();v.port=v.config.value("port",64738).toInt();
-    v.nick=v.config.value("name","观众").toString();
+    v.nick=v.config.value("name").toString();
     v.identityRejected=v.passwordNeeded=false;v.protectedPass.clear();v.notice.clear();
     v.settings.clear();v.loadSettings();
     emit v.profilesChanged();emit v.audioChanged();emit v.changed();

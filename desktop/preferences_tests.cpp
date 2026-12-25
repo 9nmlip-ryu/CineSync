@@ -586,6 +586,76 @@ struct VoiceChecks {
         qInfo()<<"PASS full, compact, right edge, reversal, theatre and Escape";
         return true;
     }
+    // Closing the window and going somewhere without a name.
+    static bool leaving(const QString &path){
+        {QSettings old(path+"/native.ini",QSettings::IniFormat);old.setValue("nickname","我");}
+        Desktop desk(path);
+        auto &v=desk.voice;auto &r=desk.room;r.discoverPlayers=false;
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine,&QQmlEngine::warnings,[&](const QList<QQmlError> &errors){for(const auto &e:errors)warnings<<e.toString();});
+        auto ctx=engine.rootContext();
+        ctx->setContextProperty("desk",&desk);ctx->setContextProperty("voice",&v);
+        ctx->setContextProperty("screening",&r);ctx->setContextProperty("webPlayer",&desk.web);
+        engine.load(QUrl("qrc:/Main.qml"));
+        CHECK(!engine.rootObjects().isEmpty());
+        auto win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());CHECK(win);
+        win->resize(1360,810);win->show();win->requestActivate();
+        desk.primary=win;
+        auto box=[&](const char *name){return win->findChild<QObject*>(name);};
+        auto open=[&](const char *name){auto o=box(name);return o&&o->property("visible").toBool();};
+        auto find=[&](const char *name){return findVisible(win->contentItem(),name);};
+        auto press=[&](const char *name){auto o=find(name);return o&&QMetaObject::invokeMethod(o,"clicked");};
+        auto wait=[&](auto f){return QTest::qWaitFor(f,2000);};
+        // ---- the name
+        CHECK(win->property("nickname").toString().isEmpty()&&!desk.prefs.contains("nickname"));
+        CHECK(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(2))));
+        CHECK(wait([&]{return bool(find("roomStart"));}));
+        auto start=find("roomStart");
+        start->setProperty("addresses",QStringList{"127.0.0.1"});
+        auto go=[&]{return QMetaObject::invokeMethod(start,"start",Q_ARG(QVariant,false));};
+        auto cancel=[&](const char *name){return QMetaObject::invokeMethod(box(name),"close")&&wait([&]{return !open(name);});};
+        // Not named: asked first. Turned down: nobody connects and no name is made up.
+        CHECK(QMetaObject::invokeMethod(start,"openRoom",Q_ARG(QVariant,false),Q_ARG(QVariant,"lan")));
+        CHECK(go()&&wait([&]{return open("nameAsk");})&&!r.connected());
+        CHECK(!find("decisionMain")->isEnabled()&&cancel("nameAsk"));
+        CHECK(!r.connected()&&win->property("nickname").toString().isEmpty());
+        CHECK(go()&&wait([&]{return open("nameAsk");}));
+        find("nameField")->setProperty("text"," 小九 ");
+        CHECK(find("decisionMain")->isEnabled()&&press("decisionMain"));
+        CHECK(win->property("nickname")=="小九"&&desk.prefs.value("nickname")=="小九"&&find("roomNickname")&&find("roomNickname")->property("text")=="小九");
+        CHECK(wait([&]{return !open("nameAsk");}));
+        r.leave();QTest::qWait(200);
+        // With a name nobody is asked again.
+        CHECK(go());QTest::qWait(250);CHECK(!open("nameAsk"));r.leave();QTest::qWait(200);
+        // ---- closing
+        bool ready=true;desk.trayReady=[&]{return ready;};
+        CHECK(desk.closingWay()=="ask");
+        auto shut=[&]{const bool gone=win->close();QTest::qWait(60);return gone;};
+        CHECK(!shut()&&wait([&]{return open("quitAsk");})&&win->isVisible());
+        CHECK(find("decisionOther")&&find("quitKeep")&&cancel("quitAsk")&&win->isVisible());
+        // Only this time: the next one asks again, the window comes back with its sign.
+        CHECK(!shut()&&wait([&]{return open("quitAsk");})&&press("decisionOther"));
+        CHECK(!win->isVisible()&&win->property("inTray").toBool()&&desk.closingWay()=="ask");
+        win->show();QTest::qWait(200);
+        // Kept: no question any more.
+        CHECK(!shut()&&wait([&]{return open("quitAsk");}));
+        find("quitKeep")->setProperty("checked",true);CHECK(press("decisionOther"));
+        CHECK(!win->isVisible()&&desk.closingWay()=="tray"&&desk.prefs.value("tray").toBool());
+        win->show();QTest::qWait(200);
+        CHECK(!shut()&&!win->isVisible()&&!open("quitAsk"));
+        win->show();QTest::qWait(200);
+        // Gone for good, but not with a room that others are in.
+        desk.setClosing("quit");CHECK(desk.closingWay()=="quit"&&!desk.prefs.value("tray").toBool());
+        r.demo(3);CHECK(wait([&]{return r.online();}));
+        CHECK(!win->property("hosting").toBool());
+        v.preview();v.previewing=false;
+        r.leave();QTest::qWait(100);
+        CHECK(shut()&&!win->isVisible());
+        CHECK(warnings.isEmpty());
+        qInfo()<<"PASS the name is asked for once, closing asks, remembers and comes back";
+        return true;
+    }
     // The chats of the cards and of the watch page, in the real window. All data is
     // made up and nothing is connected: what would be sent is only written down.
     static bool cardTalk(const QString &path){
@@ -3730,6 +3800,9 @@ int main(int argc,char **argv){
     if(app.arguments().contains("--interface")){
         QTemporaryDir profile;
         return profile.isValid()&&VoiceChecks::newWindow(profile.path())?0:1;
+    }
+    if(app.arguments().contains("--leaving")){
+        QTemporaryDir profile;return profile.isValid()&&VoiceChecks::leaving(profile.path())?0:1;
     }
     if(app.arguments().contains("--first-use")){
         QTemporaryDir profile;

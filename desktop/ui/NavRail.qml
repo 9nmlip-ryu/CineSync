@@ -443,7 +443,9 @@ Rectangle {
             property real arrival:1
             transform:Scale {origin.x:18;origin.y:18;xScale:picture.arrival;yScale:xScale}
             width:36;height:36;rounding:18;kind:"normal";anchors.horizontalCenter:parent.horizontalCenter
-            text:Theme.avatarText(bar.self||{name:bar.shell.talk.nick||bar.shell.nickname||"我"},bar.shell.talk)
+            readonly property bool unnamed:!bar.self&&!(bar.shell.talk.nick||bar.shell.nickname)
+            text:unnamed?"":Theme.avatarText(bar.self||{name:bar.shell.talk.nick||bar.shell.nickname},bar.shell.talk)
+            symbol:unnamed?"person":"";size:19
             pixels:text.length>1?11:14
             Image {anchors.fill:parent;visible:status===Image.Ready;source:bar.self?.avatar?"data:image/jpeg;base64,"+bar.self.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:72;sourceSize.height:72}
             tip:"语音与身份";Accessible.name:tip

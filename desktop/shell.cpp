@@ -367,12 +367,15 @@ void Desktop::shell(QWindow *window){
     menu->addAction("切换闭麦",this,[this]{voice.setMic(!voice.info()["mic"].toBool());});
     menu->addAction("退出",this,[this]{
         if((room.online()||voice.online())&&QMessageBox::question(nullptr,"退出","断开当前语音和观影连接并退出？")!=QMessageBox::Yes)return;
-        qApp->quit();
+        endNow();
     });
     connect(tray,&QSystemTrayIcon::activated,this,[show](auto r){if(r==QSystemTrayIcon::Trigger||r==QSystemTrayIcon::DoubleClick)show();});
     tray->setContextMenu(menu);
-    auto apply=[this,tray]{tray->setVisible((prefs.value("tray",false).toBool()||tray->property("moduleTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable());};
+    auto apply=[this,tray]{tray->setVisible((prefs.value("tray",false).toBool()||primary->property("inTray").toBool()||tray->property("moduleTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable());};
     apply();connect(this,&Desktop::updated,tray,apply);
+    connect(window,&QWindow::visibleChanged,this,[this](bool shown){
+        if(shown&&primary->property("inTray").toBool()){primary->setProperty("inTray",false);emit updated();}
+    });
     connect(&voice,&Voice::changed,this,[this]{alerts(true,voice.info());});
     connect(&room,&Room::changed,this,[this]{alerts(false,room.info());});
 }
@@ -457,14 +460,29 @@ void Desktop::applyKeys(){
     for(int i=0;i<commands.size();i++)
         if(shortcutAvailable(i)&&!k->bind(i,QKeySequence(prefs.value("keys/"+QString::number(i)).toString())))emit toast(commands[i]+" 快捷键不可用",false);
 }
-bool Desktop::hideInTray(){
-    if(primary&&(prefs.value("tray").toBool()||primary->property("moduleCloseToTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable()){primary->hide();return true;}
-    return false;
+QString Desktop::closingWay()const{
+    if(!trayReady())return "quit";
+    if(prefs.value("tray").toBool()||(primary&&primary->property("moduleCloseToTray").toBool()))return "tray";
+    return prefs.value("layout/closing")=="quit"?"quit":"ask";
+}
+void Desktop::setClosing(QString way){
+    if(way!="ask"&&way!="tray"&&way!="quit")return;
+    prefs.setValue("tray",way=="tray");prefs.setValue("layout/closing",way);emit updated();
+}
+bool Desktop::toTray(){
+    if(!primary||!trayReady())return false;
+    // The sign has to be there before the window goes, or nothing brings it back.
+    primary->setProperty("inTray",true);emit updated();
+    primary->hide();return true;
+}
+void Desktop::endNow(){
+    if(primary)primary->setProperty("closingConfirmed",true);
+    qApp->quit();
 }
 void Desktop::shellOptions(QString op){
     if(op=="addServer"){
         dialog.open(this,[this]{
-            if(installed("voice"))voice.connectionDialog("",64738,-1,prefs.value("nickname","我").toString());
+            if(installed("voice"))voice.connectionDialog("",64738,-1,prefs.value("nickname").toString());
         });
         return;
     }

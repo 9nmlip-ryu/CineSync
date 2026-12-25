@@ -475,7 +475,33 @@ ApplicationWindow {
     property bool voiceFold:desk.setting("voiceFold")
     property bool roomFold:desk.setting("roomFold")
     property bool initialized:false
-    property string nickname:desk.preferenceText("nickname")||"我"
+    property string nickname:desk.preferenceText("nickname")
+    // Whoever has no name yet is asked for it when they first go somewhere, and then goes on.
+    function named(then){
+        const have=nickname.trim()
+        if(have)then(have);else nameAsk.need().ask(then)
+    }
+    B.Later {
+        id:nameAsk;owner:win
+        B.Decision {
+            id:nameBox;objectName:"nameAsk"
+            property var next:null
+            function ask(then){next=then;nameField.clear();open();Qt.callLater(()=>nameField.forceActiveFocus())}
+            title:"你想叫什么名字？";confirmText:"继续"
+            message:"频道和影厅里的人会看到它，以后可以在设置里改。"
+            acceptable:!!nameField.text.trim()
+            fields:B.Field {
+                id:nameField;objectName:"nameField";Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
+                onAccepted:if(nameBox.acceptable){nameBox.close();nameBox.accepted()}
+            }
+            onAccepted:{
+                const name=nameField.text.trim(),then=next
+                next=null;win.nickname=name;desk.saveName(name)
+                if(then)then(name)
+            }
+            onClosed:Qt.callLater(()=>{if(!nameBox.visible)nameBox.next=null})
+        }
+    }
     readonly property bool maxed:visibility===Window.Maximized
     property bool voiceSession:false
     property bool movieSession:false
@@ -484,17 +510,27 @@ ApplicationWindow {
     onClosing:close=>{
         viewTransition.finish()
         if(closingConfirmed)return
-        if(desk.hideInTray()){close.accepted=false;return}
-        if((room.host&&room.members.length>1&&!room.demo)||(talk.online&&!talk.demo)){
-            close.accepted=false;quitConfirm.need().open()
+        const way=desk.closingWay()
+        if(way==="tray"&&desk.toTray()){close.accepted=false;return}
+        const speaking=talk.online&&!talk.demo
+        // Who decided to leave for good is only stopped where others would lose their room.
+        if(way==="ask"||hosting||speaking&&desk.preferenceText("layout/closing")!=="quit"){
+            close.accepted=false;quitConfirm.need().ask(way==="ask")
         }
     }
+    readonly property bool hosting:!!room.host&&room.members.length>1&&!room.demo
     B.Later {
         id:quitConfirm;owner:win
         B.Decision {
-            title:"退出 M&C";confirmText:"退出"
-            message:win.room.host&&win.room.members.length>1?"你是直连房主，退出会结束所有成员的同步。确定退出？":"断开语音并退出 M&C？"
-            onAccepted:{win.closingConfirmed=true;win.close()}
+            id:quitBox;objectName:"quitAsk"
+            property bool choice:false
+            function ask(both){choice=both;keep.checked=false;open()}
+            title:choice?"关闭 M&C":"退出 M&C"
+            confirmText:"退出";otherText:choice?"最小化到托盘":""
+            message:win.hosting?"影厅开在你的电脑上，退出后所有人的同步都会结束。":win.talk.online&&!win.talk.demo?"退出会断开语音。":choice?"":"确定退出？"
+            fields:CheckBox {id:keep;objectName:"quitKeep";visible:quitBox.choice;text:"记住我的选择";palette.windowText:B.Theme.ink;leftPadding:0}
+            onAccepted:{if(choice&&keep.checked)desk.setClosing("quit");win.closingConfirmed=true;win.close()}
+            onOther:{if(keep.checked)desk.setClosing("tray");desk.toTray()}
         }
     }
     Component.onCompleted:{

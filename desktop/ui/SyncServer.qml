@@ -87,6 +87,9 @@ GridLayout {
     function submit(){
         if(pending){voice.trust(info.pending);return}
         if(linked||form.busy||info.busy)return
+        if(!verify&&temporary&&!nick.text.trim()&&!form.shell.nickname&&typeof form.shell.named==="function"){
+            form.shell.named(n=>{nick.text=n;submit()});return
+        }
         const password=secret.text,keep=remember.checked
         secret.clear()
         if(verify){
@@ -216,7 +219,7 @@ GridLayout {
     Line {
         visible:pick.temporary;enabled:!pick.locked
         Label {text:"昵称"}
-        Field {id:nick;objectName:"syncNick";implicitHeight:pick.form.fieldH;Layout.fillWidth:true;Layout.minimumWidth:0;text:pick.info.nick;placeholderText:"昵称";onTextEdited:pick.forget()}
+        Field {id:nick;objectName:"syncNick";implicitHeight:pick.form.fieldH;Layout.fillWidth:true;Layout.minimumWidth:0;text:pick.info.nick||pick.form.shell.nickname||"";placeholderText:"昵称";onTextEdited:pick.forget()}
     }
     Line {
         visible:pick.secretAsked

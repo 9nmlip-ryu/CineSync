@@ -621,8 +621,8 @@ Item {
                             }
                             Btn {objectName:"openLook";text:"更多外观";kind:"normal";symbol:"palette";size:17;implicitWidth:116;onClicked:prefs.go(prefs.lookPage)}
                         }
-                        Line {label:"昵称";Field {implicitWidth:240;maximumLength:20;text:prefs.shell.nickname
-                            onEditingFinished:{prefs.shell.nickname=text.trim()||"我";desk.saveName(prefs.shell.nickname)}}}
+                        Line {label:"昵称";Field {implicitWidth:240;maximumLength:20;text:prefs.shell.nickname;placeholderText:"还没有设置"
+                            onEditingFinished:{prefs.shell.nickname=text.trim();desk.saveName(prefs.shell.nickname)}}}
                     }
                     Group {
                         title:"首页偏好"
@@ -693,7 +693,14 @@ Item {
                     Group {
                         title:"窗口与布局"
                         Flag {label:"显示迷你悬浮窗";key:"miniFloat"}
-                        Flag {label:"关闭主窗口时最小化到托盘";key:"tray"}
+                        Line {
+                            label:"关闭窗口时"
+                            Combo {
+                                objectName:"closingWay";implicitWidth:235;model:["每次询问","最小化到托盘","退出"]
+                                currentIndex:{prefs.serial;return Math.max(0,["ask","tray","quit"].indexOf(desk.closingWay()))}
+                                onActivated:{desk.setClosing(["ask","tray","quit"][currentIndex]);prefs.serial++}
+                            }
+                        }
                         Link {label:"布局";caption:"恢复全部布局";onRun:layoutConfirm.need().open()}
                     }
                 }

@@ -292,7 +292,7 @@ Item {
                     text:live?"加入本频道同步 · "+nearby.count+" 人":"在当前频道同步"
                     tip:live?nearby.host+(nearby.film?"  ·  "+nearby.film:""):""
                     onClicked:{
-                        if(live)desk.screeningConnect(page.shell.nickname||voice.info.nick||"我","","Mumble 频道",0,false)
+                        if(live)desk.screeningConnect(page.shell.nickname||voice.info.nick,"","Mumble 频道",0,false)
                         else page.shell.connection(true)
                     }
                     Rectangle {
@@ -373,7 +373,7 @@ Item {
                 }
             }
             B.VoiceStart {
-                id:serverCards
+                id:serverCards;shell:page.shell
                 visible:!page.stateInfo.online
                 Layout.fillWidth:true;Layout.fillHeight:true
             }

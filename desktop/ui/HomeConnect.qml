@@ -54,7 +54,7 @@ Popup {
         restoring=false
         interfaces=screening.addresses
         net.currentIndex=interfaces.indexOf(selectedAddress)
-        nickname.text=aliasName||shell.nickname||"我"
+        nickname.text=aliasName||shell.nickname
         port.text=String(portNumber)
         problem=""
         open()
@@ -73,7 +73,6 @@ Popup {
     }
     function applyDraft(){
         if(draft==="interface"&&net.currentIndex<0){problem="请选择可用网卡";return}
-        if(draft!=="mumble"&&!nickname.text.trim()){problem="请填写昵称";return}
         if(draft!=="mumble"&&draft!=="web"&&!port.acceptableInput){problem="端口范围为 1 至 65535";return}
         if(draft==="interface")network=net.currentText
         if(draft!=="mumble")aliasName=nickname.text.trim()

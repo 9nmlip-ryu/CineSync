@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "../sdk/deferred_dialog.h"
 #include "version.h"
 #include <QColor>
@@ -117,7 +118,13 @@ public:
     struct StartPlace {QRect rect;int full,side;bool compact,maximised,first;};
     StartPlace startPlace()const;
     struct OpeningLook openingLook()const;      // opening.h
-    Q_INVOKABLE bool hideInTray();
+    // What closing the window does: "ask", "tray" or "quit".
+    Q_INVOKABLE QString closingWay()const;
+    Q_INVOKABLE void setClosing(QString way);
+    Q_INVOKABLE bool toTray();
+    std::function<bool()> trayReady;
+    // Out of the program without another question.
+    void endNow();
     Q_INVOKABLE void shellOptions(QString op);
     Q_INVOKABLE void launchDemo(int guests);
     Q_INVOKABLE bool shortcutAvailable(int index) const;
@@ -199,6 +206,7 @@ signals:
     void interactionKey(int key);
     void foundChat(int request,QVariantMap result);
 private:
+    friend struct VoiceChecks;
     friend struct SoloChecks;
     DeferredDialog dialog;
     void openRoomMenu(QString op);

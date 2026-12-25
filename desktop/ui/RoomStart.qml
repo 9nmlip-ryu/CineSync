@@ -231,7 +231,11 @@ ColumnLayout {
             voice.action("confirm",-1,voice.info.channelTarget)
         }
         const name=viaMumble?voice.info.nick:nickname.text.trim()
-        if(!name){notice="请填写昵称";return}
+        if(!name){
+            if(shell.nickname||typeof shell.named!=="function")notice="请填写昵称"
+            else shell.named(n=>{nickname.text=n;dialog.start(joining)})
+            return
+        }
         const invite=join?invitation.text.trim():""
         if(join&&!invite){notice="请粘贴邀请链接";return}
         const addr=way==="interface"?net.currentText:way==="web"?"网页影厅":viaMumble?"Mumble 频道":screening.hostingAddress(way==="tailscale"?1:2)
