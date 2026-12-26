@@ -38,7 +38,7 @@ constexpr auto releasePublicKey="ftvtbaH2+s9FDgW6MxkFccmyHV5R2hgeAwp9uKQZKPY=";
 constexpr qint64 maxBytes=400ll*1024*1024;
 QString packageRoot(QString dir){
     QDir folder(dir);
-    if(folder.dirName()=="app"&&folder.cdUp()&&folder.exists("CineSync.exe"))return folder.absolutePath();
+    if(folder.dirName()=="app"&&folder.cdUp()&&folder.exists("MnC.exe"))return folder.absolutePath();
     return dir;
 }
 QString digest(const QByteArray &b){return QString::fromLatin1(QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex());}
@@ -138,7 +138,10 @@ QJsonObject validate(QByteArray data,QByteArray signature,QString channel,QByteA
         }
         require(digest(hashes.join('\n').toUtf8())==part["digest"].toString(),"组件摘要不一致");
     }
-    const bool compact=names.contains("cinesync.exe")&&names.contains("app/cinesync.exe")&&names.contains("app/qt6core.dll");
+    // Releases up to 1.5.1 carry the former name. Their manifest must still be readable, or
+    // the check for updates would fail as long as one of them is the newest.
+    const QString client=names.contains("mnc.exe")?"MnC.exe":"CineSync.exe";
+    const bool compact=names.contains(client.toLower())&&names.contains("app/"+client.toLower())&&names.contains("app/qt6core.dll");
     require(compact||(names.contains("cinesyncnative.exe")&&names.contains("qt6core.dll")),"此更新不适用于 Qt 原生客户端");
     if(compact&&parts.contains("launcher")){
         // Older updaters require these two aliases at the root. Modern clients
@@ -147,7 +150,7 @@ QJsonObject validate(QByteArray data,QByteArray signature,QString channel,QByteA
         const auto app=parts["app"].toObject()["files"].toObject();
         const auto runtime=parts["runtime"].toObject()["files"].toObject();
         require(aliases.size()==2&&aliases.contains("CineSyncNative.exe")&&aliases.contains("Qt6Core.dll")&&
-                aliases["CineSyncNative.exe"]==app["CineSync.exe"]&&aliases["Qt6Core.dll"]==runtime["app/Qt6Core.dll"],
+                aliases["CineSyncNative.exe"]==app[client]&&aliases["Qt6Core.dll"]==runtime["app/Qt6Core.dll"],
                 "旧版兼容入口与主程序不一致");
         parts.remove("launcher");
         manifest["components"]=parts;
@@ -216,8 +219,8 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app,
             require(out.open(QIODevice::NewOnly|QIODevice::WriteOnly)&&out.write(raw)==raw.size()&&out.flush(),"更新写入失败");
         }
     }
-    const bool compact=QFileInfo::exists(stage.filePath("app/CineSync.exe"));
-    auto exe=stage.filePath(compact?"CineSync.exe":"CineSyncNative.exe");
+    const bool compact=QFileInfo::exists(stage.filePath("app/MnC.exe"));
+    auto exe=stage.filePath(compact?"MnC.exe":"CineSyncNative.exe");
     QProcess probe;auto env=QProcessEnvironment::systemEnvironment();
     env.insert("QT_QPA_PLATFORM","offscreen");env.insert("QT_QUICK_BACKEND","software");probe.setProcessEnvironment(env);
     QStringList args{"--smoke"};
@@ -231,7 +234,7 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app,
     }
     require(finished&&probe.error()!=QProcess::FailedToStart&&probe.exitStatus()==QProcess::NormalExit&&probe.exitCode()==0,"新版自检失败，继续使用当前版本");
     if(!base.isLocalFile()){
-        require(compact&&QFileInfo::exists(stage.filePath("app/CineSync.Update.exe")),"此版本需要通过安装程序升级");
+        require(compact&&QFileInfo::exists(stage.filePath("app/MnC.Update.exe")),"此版本需要通过安装程序升级");
         QFile marker(stage.filePath(".cinesync-install"));
         require(marker.open(QFile::NewOnly|QFile::WriteOnly)&&marker.write(index)==index.size()&&marker.flush(),"更新记录写入失败");
         marker.close();
@@ -239,7 +242,7 @@ QString install(const QUrl &base,const QJsonObject &manifest,const QString &app,
     require(!watch||!watch->stop,cancelled);
     stage.setAutoRemove(false);
     // Watch the actual client process for startup acknowledgement and rollback.
-    return compact?stage.filePath("app/CineSync.exe"):exe;
+    return compact?stage.filePath("app/MnC.exe"):exe;
 }
 // Keep each channel's payload and signature in a single response. A cache
 // refresh between two GETs must not mix signatures from different releases.
@@ -277,7 +280,7 @@ bool releaseTest(QUrl base,QString old){
         require(temp.isValid(),"无法创建测试目录");
         auto previous=temp.filePath("previous");
         if(old!="-"){
-            QDir src(old);require(src.exists("CineSyncNative.exe")||src.exists("app/CineSync.exe"),"未找到旧客户端");
+            QDir src(old);require(src.exists("CineSyncNative.exe")||src.exists("app/MnC.exe")||src.exists("app/CineSync.exe"),"未找到旧客户端");
             auto components=stable["components"].toObject();
             for(auto key:components.keys())for(auto path:components[key].toObject()["files"].toObject().keys()){
                 if(!src.exists(path))continue;
@@ -404,16 +407,16 @@ void offerRestart(Desktop *desk,UpdateWindow *window,const QString &path,const Q
     };
     window->abandon=[=]{discardStage(stage,expected);};
     window->state(QString("新版 %1 已通过校验和自检").arg(m["version"].toString()),online()
-        ?"你正在语音或房间中。选择退出后安装，会在你正常退出 CineSync 时替换程序文件并重启。"
-        :"现在会关闭 CineSync，替换程序文件后自动重启。新版启动异常时恢复当前版本。",1000);
+        ?"你正在语音或影厅中。选择退出后安装，会在你正常退出 M&C 时替换程序文件并重启。"
+        :"现在会关闭 M&C，替换程序文件后自动重启。新版启动异常时恢复当前版本。",1000);
     window->actions(online()?"退出后安装":"立即更新并重启",[=]{
         window->abandon={};window->hide();window->deleteLater();if(current==window)current=nullptr;
         qApp->setProperty("upgradeIndex",digest(canonical));
-        qApp->setProperty("upgradeHelper",expected["app/CineSync.Update.exe"]);
+        qApp->setProperty("upgradeHelper",expected["app/MnC.Update.exe"]);
         qApp->setProperty("stagedUpgrade",path);
         // Joining a call after the window opened must not end it.
         if(online())emit desk->toast("更新将在正常退出后安装并重启",true);
-        else qApp->quit();
+        else desk->endNow();
     },"这次不装",drop,drop);
     window->bringForward();
 }
@@ -525,7 +528,7 @@ void updates(Desktop *desk,QSettings &prefs,bool automatic){
         desk->setProperty("updateDialog",true);
         const auto finished=qScopeGuard([desk]{desk->setProperty("updateDialog",false);});
         QDialog d;d.setWindowTitle("关于与更新");d.setMinimumWidth(460);QFormLayout l(&d);
-        l.addRow(new QLabel(QString("CineSync  %1   ·   %2   ·   Qt %3").arg(version,desk->betaBuild()?"测试版":"正式版",qVersion())));
+        l.addRow(new QLabel(QString("M&C  %1   ·   %2   ·   Qt %3").arg(version,desk->betaBuild()?"测试版":"正式版",qVersion())));
         auto folder=new QPushButton("打开当前版本目录");
         QObject::connect(folder,&QPushButton::clicked,&d,[]{
             QDesktopServices::openUrl(QUrl::fromLocalFile(packageRoot(QCoreApplication::applicationDirPath())));

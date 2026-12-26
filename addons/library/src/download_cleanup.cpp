@@ -8,7 +8,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QHeaderView>
-#include <QProgressDialog>
+#include "pending.h"
 #include <QPlainTextEdit>
 #include <QTreeWidget>
 #include <QDialogButtonBox>
@@ -289,6 +289,14 @@ void Library::removeJob(int id,bool clean){
     if(workers.contains(id))stopWorker(id);
     else finishRemoval(id);
 }
+void Library::dismiss(int id,bool clean){
+    if(quitting||!tasks.contains(id)||removals.contains(id))return;
+    quiet.insert(id);
+    removals[id]=clean;
+    if(transferOrder.removeOne(id))saveTransferOrder();
+    if(workers.contains(id))stopWorker(id);
+    else finishRemoval(id);
+}
 void Library::finishRemoval(int id){
     if(!removals.contains(id)||workers.contains(id)||cleaning.contains(id)||!tasks.contains(id))return;
     if(!removals.value(id)){retired(id,{});return;}
@@ -308,7 +316,7 @@ void Library::finishRemoval(int id){
     emit downloadsChanged();
 }
 void Library::retired(int id,QString error){
-    const bool clean=removals.take(id);
+    const bool clean=removals.take(id),silent=quiet.remove(id);
     const auto path=tasks.value(id)["path"].toString(),cfg=configPath(home,id);
     if(error.isEmpty()){
         if(!physicalDir(cfg)||!QFile::rename(cfg+"/job.json",cfg+"/removed.json"))
@@ -336,7 +344,7 @@ void Library::retired(int id,QString error){
     if(!quitting){
         if(clean||removed["complete"].toBool()||removed["pendingRecheck"].toBool())scan();
         emit downloadsChanged();
-        emit toast(clean?"已移除任务并清理下载目录":"已移除任务，文件已保留",true);
+        if(!silent)emit toast(clean?"已移除任务并清理下载目录":"已移除任务，文件已保留",true);
     }
 }
 
@@ -464,17 +472,16 @@ void Library::cacheCleanup(){
     auto busyNow=[&]{return quitting||filingActive||watcher.isRunning()||!waiting.isEmpty();};
     if(busyNow()){emit toast("正在整理或扫描，请完成后再清理缓存",false);return;}
     const auto start=snapshot();
-    QProgressDialog busy("正在核对下载记录与入库文件…","取消",0,0);
-    busy.setWindowTitle("扫描残留缓存");busy.setMinimumDuration(0);
+    Pending busy("扫描残留缓存","正在核对下载记录与入库文件…");
     QFutureWatcher<QList<CacheEntry>> pending;
     connect(&pending,&QFutureWatcherBase::finished,&busy,&QDialog::accept);
-    connect(&busy,&QProgressDialog::canceled,&busy,[&]{start.cancel->store(true);busy.reject();});
+    connect(&busy,&QDialog::rejected,&busy,[&]{start.cancel->store(true);});
     pending.setFuture(QtConcurrent::run([start]{return start.run();}));
     if(!busy.exec()||start.cancel->load()||quitting){start.cancel->store(true);return;}
     const auto plan=pending.result();
     QDialog d;d.setWindowTitle("残留缓存清理计划");d.resize(870,500);
     QVBoxLayout layout(&d);
-    auto intro=new QLabel("只扫描 CineSync 下载缓存。入库文件也可能被移走，勾选前请核对路径。清理会保留下载历史。");
+    auto intro=new QLabel("只扫描 M&C 下载缓存。入库文件也可能被移走，勾选前请核对路径。清理会保留下载历史。");
     intro->setWordWrap(true);layout.addWidget(intro);
     auto tree=new QTreeWidget;tree->setRootIsDecorated(false);
     tree->setHeaderLabels({"文件或目录","状态","大小"});tree->setTextElideMode(Qt::ElideMiddle);
@@ -500,7 +507,7 @@ void Library::cacheCleanup(){
             (e.directory?"\n只清理任务标记，随后尝试移除空目录。":""));
     });
     if(!plan.isEmpty())tree->setCurrentItem(tree->topLevelItem(0));
-    else detail->setPlainText("未发现 CineSync 下载缓存。");
+    else detail->setPlainText("未发现 M&C 下载缓存。");
     auto label=new QLabel;label->setWordWrap(true);layout.addWidget(label);
     auto buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);layout.addWidget(buttons);
     auto trash=buttons->addButton("移至回收站…",QDialogButtonBox::ActionRole);

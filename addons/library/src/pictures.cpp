@@ -1,8 +1,9 @@
 #include "library.h"
+#include "archive.h"
 #include "titles.h"
 #include "art_selection.h"
 #include <QFileDialog>
-#include <QProgressDialog>
+#include "pending.h"
 #include <QPointer>
 #include <QInputDialog>
 #include <QMenu>
@@ -103,6 +104,7 @@ void Library::refreshPictures(){
         auto item=it.value();
         queueArtwork(key,item["title"].toString(),{},item["category"]=="动画",item["category"]=="动画"||item["category"]=="电视剧");
     }
+    past->addPictures();
     QMap<QString,QVariantMap> representatives;
     QMap<QString,QVariantMap> local;
     for(auto &v:library){
@@ -205,11 +207,13 @@ void Library::refreshPictures(){
 void Library::artMenu(const QString &key,int id){
     QString title=links.value(id)["title"].toString();
     for(auto &v:library)if(v.toMap()["ident"].toInt()==id)title=decorate(v.toMap())["work"].toString();
+    const bool present=!title.isEmpty();
+    if(!present)title=past->title(key);
     if(title.isEmpty())return;
     QMenu menu;
     auto rename=menu.addAction("修正影片显示名称…");
     auto retry=menu.addAction("重新识别");
-    retry->setVisible(id>0&&installed("art"));retry->setEnabled(!recognizing);
+    retry->setVisible(id>0&&present&&installed("art"));retry->setEnabled(!recognizing);
     menu.addAction("选择封面…")->setData("poster");
     menu.addAction("选择横幅…")->setData("banner");
     menu.addAction("选择透明标题 Logo…")->setData("logo");
@@ -312,8 +316,9 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
             if(interactive||(autoArtwork()&&pictures.contains(key)&&!pictures[key].toMap().contains(part)))storeImage(key,part,data,interactive);
         });
     };
-    if(interactive)notify("正在查找 "+title);
+    if(interactive){pictureHunt=true;notify("正在查找 "+title);}
     fetch(url,4*1024*1024,[=,this](QByteArray data,QString error){
+        if(interactive){pictureHunt=false;emit updated();}
         if(!interactive&&(!autoArtwork()||!pictures.contains(key)))return;
         const auto response=QJsonDocument::fromJson(data).object();
         if(exact&&(QString::number(response["id"].toInteger())!=ref.section(':',1)||!error.isEmpty()))return;
@@ -346,6 +351,7 @@ void Library::onlinePictures(QString key,QString title,bool interactive,bool bgm
             const auto source=(bgm?"bangumi:":"tmdb:")+QString::number(result["id"].toInt());
             const auto imdb="imdb:"+result["external_ids"].toObject()["imdb_id"].toString();
             QStringList ids{source};if(!bgm&&Titles::validId(imdb))ids<<imdb;
+            sourceIds[key]=source;
             rememberTitle({{"providerId",source},{"providerIds",ids},
                            {"names",QStringList{a,b}},{"original",b},{"series",kind=="tv"},{"year",year}});
         }
@@ -416,12 +422,10 @@ void Library::recognize(QString mode,QString single){
     recognizing=true;
     const int generation=++recognitionGeneration;
     state->total=state->jobs.size();
-    auto progress=new QProgressDialog("正在重新识别…","取消",0,state->total);
-    progress->setWindowTitle("重新识别");progress->setMinimumDuration(0);
-    progress->setAutoReset(false);progress->setAutoClose(false);
+    auto progress=new Pending("重新识别","正在重新识别…");
     auto timer=new QTimer(progress);
     connect(this,&QObject::destroyed,progress,&QObject::deleteLater);
-    connect(progress,&QProgressDialog::canceled,this,[this,generation,progress,state]{
+    connect(progress,&QDialog::rejected,this,[this,generation,progress,state]{
         if(generation==recognitionGeneration){
             ++recognitionGeneration;recognizing=false;
             notify(QString("已取消 · 已补全 %1 部").arg(state->updated));
@@ -442,19 +446,18 @@ void Library::recognize(QString mode,QString single){
         // Keep this explicit request in control of the fields for this owner.
         lookedUp.insert("online/"+key);
         lookedUp.insert("explicit/"+query.value("owner").toString());
-        progress->setLabelText("正在重新识别 · "+query.value("name").toString().left(48));
+        progress->say(QString("正在重新识别  %1 / %2\n%3").arg(state->total-state->jobs.size()).arg(state->total).arg(query.value("name").toString().left(48)));
         const auto before=pictures.value(key);
         const auto nameKey="work/"+pathKey(key)+"/zh";
         const auto prior=prefs.value(nameKey);
-        const auto guard=QPointer<QProgressDialog>(progress);
+        const auto guard=QPointer<Pending>(progress);
         auto done=std::shared_ptr<int>(new int(generation),[=,self=QPointer<Library>(this)](int *token){
             delete token;
             if(!self||!guard||self->recognitionGeneration!=generation)return;
             if(before!=self->pictures.value(key)||prior!=self->prefs.value(nameKey))++state->updated;
             state->busy=false;
-            guard->setValue(state->total-state->jobs.size());
         });
         localArtwork(key,query,done);
     });
-    progress->setValue(0);timer->start(1050);
+    progress->show();timer->start(1050);
 }

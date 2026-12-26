@@ -88,7 +88,7 @@ void Room::useMumble(MumbleBus *source){
 }
 QString Room::unsupportedOverMumble(const QJsonObject &o)const{
     const auto t=o["t"].toString();
-    if(t=="resource")return "Mumble 同步不支持发送资源，请改用直连或网页房间";
+    if(t=="resource")return "Mumble 同步不支持发送资源，请改用直连或网页影厅";
     if(t=="chat"&&!o["img"].toString().isEmpty())return "Mumble 同步不支持聊天图片，可用 Mumble 文字聊天发送";
     return {};
 }
@@ -107,7 +107,7 @@ void Room::mumble(const QString &name){
     welcomed=false;authority=-1;term=0;localSeq=0;lastSeq=-1;electedAt=-1;
     knocking.clear();chatKnocks.clear();lastRoom={};outbox.clear();limiter.reset();
     joinedAt=clock.elapsed();
-    notice="正在 Mumble 频道中寻找房间…";
+    notice="正在 Mumble 频道中寻找影厅…";
     sayHello();
     emit event("已通过 Mumble 频道发起同步");
     emit changed();
@@ -259,7 +259,7 @@ void Room::becomeAuthority(const QJsonObject &snapshot,qint64 nextTerm,int depar
         relay->announce();
         if(browser&&!page.isEmpty())authorityInput(me,{{"t","page"},{"page",page}});
     }
-    emit event(QString("本机成为 Mumble 同步房间的主控（第 %1 轮）").arg(nextTerm));
+    emit event(QString("本机成为 Mumble 同步影厅的主控（第 %1 轮）").arg(nextTerm));
 }
 void Room::elect(int departed){
     if(!bus||!bus->online())return;
@@ -405,7 +405,7 @@ void Room::mumbleRoster(){
             return;
         }
         const auto name=nickname;
-        stop("Mumble 频道已变化，正在重新寻找房间");
+        stop("Mumble 频道已变化，正在重新寻找影厅");
         mumble(name);
         return;
     }

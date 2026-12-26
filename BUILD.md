@@ -52,7 +52,7 @@ Qt 6.8.3 的 TLS 插件使用 OpenSSL 3。升级旧构建环境时也要重新�
 
 默认只构建宿主，执行宿主 CTest 并隔离开发环境进行启动测试。要预装模组，传入 -Bundle 参数指定已签名的 library.csaddon，打包时会验证专用公钥及所有文件哈希。最后一行输出部署目录。只构建桌面程序并运行测试时省去 `-Deploy`。SDK 不在源码旁的 Dev 目录时（例如 CI），传入 `-DevDir <目录>`；直接调用 CMake 时对应 `-DCINESYNC_DEV_ROOT=<目录>`。
 
-安装目录的 `CineSync.exe` 使用 Windows 原生启动器，客户端和运行库位于 `app`。图标资源已经随源码提供。修改 `assets/CineSync.svg` 后，在已配置 Qt 和 MinGW 的环境中执行 `cmake --build ../Dev/desktop-v1 --target refresh-icons` 重新生成 Windows、Qt 与扩展图标，然后重新构建。
+安装目录的 `MnC.exe` 使用 Windows 原生启动器，客户端和运行库位于 `app`。图标资源已经随源码提供。`assets/icon.ico` 带底板，用于程序文件、桌面和任务栏；`assets/brand/tray-*.ico` 没有底板，用于系统托盘；软件里的图标、名字和动画由 `desktop/brand.cpp` 按 `desktop/brand_shapes.h` 的轮廓绘制。更换图标时直接替换这些文件，然后重新构建。
 
 ```powershell
 $deployment = Get-ChildItem ../dist -Directory -Filter 'CineSync-Stable-*' |

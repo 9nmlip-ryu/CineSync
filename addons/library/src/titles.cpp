@@ -13,8 +13,7 @@
 #endif
 
 namespace Titles {
-QString convert(const QString &text,bool traditional){
-    auto s=text.normalized(QString::NormalizationForm_KC);
+static QString script(QString s,bool traditional){
     static const QRegularExpression han(R"(\p{Han})");
     if(!han.match(s).hasMatch())return s;
 #ifdef Q_OS_WIN
@@ -32,6 +31,8 @@ QString convert(const QString &text,bool traditional){
 #endif
     return s;
 }
+QString convert(const QString &text,bool traditional){return script(text.normalized(QString::NormalizationForm_KC),traditional);}
+QString simplified(QString text){return script(std::move(text),false);}
 
 QString key(const QString &text){
     static const QRegularExpression noise(R"([^\p{L}\p{N}]+)");

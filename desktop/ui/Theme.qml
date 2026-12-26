@@ -58,7 +58,7 @@ QtObject {
     readonly property color seat:rgb("seat",0x87909e)
     function mix(a,b,n) {
         let u=Qt.color(a),v=Qt.color(b)
-        return Qt.rgba(u.r+(v.r-u.r)*n,u.g+(v.g-u.g)*n,u.b+(v.b-u.b)*n,1)
+        return Qt.rgba(u.r+(v.r-u.r)*n,u.g+(v.g-u.g)*n,u.b+(v.b-u.b)*n,u.a+(v.a-u.a)*n)
     }
     function luminance(c) {
         c=Qt.color(c)
@@ -92,9 +92,9 @@ QtObject {
     readonly property color deep:colors.deep
     readonly property bool day: colors.day??desk.light
     readonly property color brand: colors.brand
-    readonly property color bg: personal?colors.bg:(day ? "#f3f5f8" : "#0e1014")
-    readonly property color side: personal?colors.side:(day ? "#eceff3" : "#121419")
-    readonly property color card: personal?colors.card:(day ? "#ffffff" : "#161920")
+    readonly property color bg: personal?colors.bg:(day ? "#f3f5f8" : "#0c1016")
+    readonly property color side: personal?colors.side:(day ? "#eceff3" : "#10141b")
+    readonly property color card: personal?colors.card:(day ? "#ffffff" : "#151a24")
     readonly property color stroke: personal?colors.stroke:(day ? "#d3dae3" : "#2a2f3a")
     readonly property color field: personal?colors.field:(day ? "#f1f4f7" : "#0b0d11")
     readonly property color line: personal?colors.line:(day ? "#d8dee6" : "#232833")
@@ -112,6 +112,58 @@ QtObject {
     readonly property color dangerInk: personal?colors.red:(day ? "#ac2734" : "#ff8a8a")
     readonly property color red: personal?colors.red:(day ? "#b5323e" : "#ff9386")
     readonly property color outline: colors.outline
+    // The logo: green for voice, blue for watching, in the set that shows better
+    // on the surface it stands on. The person may choose one colour instead.
+    readonly property int logoTint:{let rev=revision;return Number(desk.preferenceText("ui/logoTint"))}
+    readonly property string logoMono:{let rev=revision;return desk.preferenceText("ui/logoMono")}
+    function logoPair(surface){
+        const dark=["#3fcf8e","#4f9cff","#48b7c4"],light=["#18a866","#2f7ae5","#2391a6"]
+        const least=set=>Math.min(contrast(set[0],surface),contrast(set[1],surface))
+        return least(dark)>=least(light)?dark:light
+    }
+    function logoColors(surface){
+        const ink=contrast("#f4f6fa",surface)>=contrast("#14181f",surface)?"#f4f6fa":"#14181f",set=logoPair(surface)
+        if(!logoTint)return {green:set[0],blue:set[1],blend:set[2],ink:ink}
+        const one=logoMono||ink
+        if(logoTint===1)return {green:one,blue:one,blend:one,ink:ink}
+        const pale=set[0]==="#3fcf8e",a=mix(one,"white",pale?.5:.18),b=mix(one,"black",pale?0:.38)
+        return {green:a,blue:b,blend:mix(a,b,.5),ink:ink}
+    }
+    // The voice line and the two rings between the cards always keep the two colours.
+    // Sign.qml: green ring with three bars, blue ring with a play key.
+    readonly property color logoGreen:logoPair(card)[0]
+    readonly property color logoBlue:logoPair(card)[1]
+    // The ground of the main window: what stands behind it shines through (backdrop.h),
+    // or soft light (ground.h). The main window reports the spot that is hardest to read
+    // on, `cover`, how far the soft light covers the rest, and `calm`, how far the lights
+    // are out for a film.
+    readonly property bool wantsGlass:{let rev=revision;return Number(desk.preferenceText("ui/ground"))!==1}
+    readonly property int glassShow:{let rev=revision;return Number(desk.preferenceText("ui/groundShow"))||30}
+    readonly property int glassSoft:{let rev=revision;const text=desk.preferenceText("ui/groundSoft");return text===""?1:Number(text)}
+    readonly property bool glass:wantsGlass&&!!desk.backdrop?.able
+    // The banner of the film that is on as the ground. Until somebody chooses, it goes with
+    // the see-through ground and is as soft as that.
+    readonly property bool banner:{let rev=revision;const text=desk.preferenceText("hall/banner");return text===""?wantsGlass:Number(text)===1}
+    readonly property int bannerSoft:{let rev=revision;const text=desk.preferenceText("hall/bannerSoft");return text===""?glassSoft:Number(text)}
+    property color groundExtreme:bg
+    property real cover:1
+    property real calm:0
+    // Lights out while a film plays in the window: a setting of its own, off at first,
+    // and how bright the surroundings stay.
+    readonly property bool dusk:{let rev=revision;return desk.setting("hallDusk")}
+    readonly property real duskLight:{let rev=revision;return (Number(desk.preferenceText("hall/dusk"))||30)/100}
+    readonly property real clear:1-cover
+    function over(c,strength){c=Qt.color(c);return Qt.rgba(c.r,c.g,c.b,1-(1-strength)*clear)}
+    // Cards that stand on the ground, and the bars around them.
+    readonly property color sheet:over(personal||day?card:mix("#11151e",card,cover),day?.74:.66)
+    readonly property color veil:day?Qt.rgba(0,0,0,.028):mix(Qt.rgba(8/255,10/255,15/255,.22),Qt.rgba(110/255,125/255,160/255,.045),cover)
+    // Grey text and signs that stand on the ground itself.
+    readonly property color bareDim:legible(dim,groundExtreme,4.5)
+    readonly property color bareOff:legible(day?"#7b8594":"#7d8696",groundExtreme,3+1.5*clear)
+    readonly property color off:legible(day?"#7b8594":"#7d8696",card,3)
+    readonly property bool railNames:{let rev=revision;return Number(desk.preferenceText("ui/railNames"))===1}
+    readonly property color exitRed:"#c42b1c"
+    readonly property color exitRedDown:"#b2281a"
     readonly property color bubble: personal?colors.button:(day ? "#e9edf2" : "#1f232c")
     readonly property color segment: personal?colors.field:(day ? "#e6eaf0" : "#0b0d11")
     readonly property color checked: personal?colors.checked:(day ? "#ffffff" : "#262b35")
@@ -140,6 +192,8 @@ QtObject {
     function bundledGlyph(key) {
         return key && typeof paths[key] === "string" ? key : ""
     }
+    // What the reaction menus offer before anyone has reacted.
+    readonly property var usualMarks: ["👍","❤️","😂","😮","👏","🍿"]
     readonly property var paths: ({
     "up":"M6 15L12 9L18 15",
     "undo":"M4 5v6h6 M4 11a8.5 8.5 0 1 1 1.5 6",
@@ -159,6 +213,7 @@ QtObject {
     "keyboard": "M3 5h18v14H3z M7 9h.3 M10 9h.3 M13 9h.3 M16 9h.3 M7 12h.3 M10 12h.3 M13 12h.3 M16 12h.3 M9 15h6",
     "browser": "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2 M3 9h18 M6 6.5h.1 M9 6.5h.1",
     "network": "M3 9q9-9 18 0 M6 12.5q6-6 12 0 M9 16q3-3 6 0 M12 19h.1",
+    "voice": "M5.6 8.7v6.2 M12 4.2v15.6 M18.4 7.4v9.2",
     "test": "M9 3h6 M10 3v6l-6 10q-1 2 2 2h12q3 0 2-2L14 9V3 M8 14h8",
     "info": "M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0 M12 11v5 M12 8h.1",
     "bell": "M5 12V9a7 7 0 0 1 14 0v3l2 5H3z M10 20q2 3 4 0",
@@ -168,9 +223,14 @@ QtObject {
     "maximize": "M5 5h14v14H5z",
     "theater": "M2 5h20v12H2z M7 20h10",
     "fullscreen": "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
-    "sidebar": "M3 5h18v14H3z M10 5v14",
+    "sidebar": "M6 4.5h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3z M8 8.5v7",
+    "goBack": "M14.5 6l-6 6 6 6",
+    "goForward": "M9.5 6l6 6-6 6",
+    "shrink": "M5 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M21 12h-6 M18 9l-3 3 3 3",
+    "widen": "M5 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M15 12h6 M18 9l3 3-3 3",
     "chat": "M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-6 4v-4a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2 M7 8h10 M7 12h6",
     "talk": "M2 11v2 M6 8v8 M10 4v16 M14 7v10 M18 9v6 M22 11v2",
+    "person": "M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4.5 20.5a7.5 6.5 0 0 1 15 0",
     "users": "M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M19 8v8 M15 12h8",
     "layout": "M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1 M3 9h18 M14 9v12",
     "settings": "M9 3l1-1h4l1 3 2 1 3-.5 2 4-2 2v2l2 2-2 4-3-.5-2 1-1 3h-4l-1-3-2-1-3 .5-2-4 2-2v-2l-2-2 2-4 3 .5 2-1z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
@@ -186,6 +246,7 @@ QtObject {
     "chatReply": "M10 5L3 12l7 7v-5q9 0 11 5-1-11-11-10Z",
     "send": "M2 10l20-8-8 20-4-8z M10 14L22 2",
     "calendar":"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4 M8 14h.1 M12 14h.1 M16 14h.1 M8 17h.1 M12 17h.1 M16 17h.1",
+    "archive": "M3 4h18v5H3z M5 9v11h14V9 M9.5 13h5",
     "clock": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2",
     "align": "M3 10v4 M7 6v12 M12 2v20 M17 7v10 M21 10v4",
     "back": "M6 2L2 6l4 4 M2 6h11a8 8 0 1 1-8 10",

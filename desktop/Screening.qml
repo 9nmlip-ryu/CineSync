@@ -39,13 +39,12 @@ Item {
         return ["talk","hall","timer"].includes(last)?last:""
     }
     property bool details:false
-    readonly property string current:!inRoom?(embedded&&panel==="talk"?"connect":""):
+    readonly property string current:cinema?"":!inRoom?(embedded&&panel==="talk"?"connect":""):
         managing?"connect":embedded?(panel==="talk"?"chat":panel):
         saved("hallMembersFold")?"":plainTab
-    onInRoomChanged:{
-        managing=false
-        if(!inRoom)carried=saved("embedIdle")
-    }
+    onInRoomChanged:managing=false
+    // A dropped connection keeps the seat, and with it the picture, while it is restored.
+    readonly property bool seated:!!info.online||!!info.rejoining
     function setPanel(key){panel=key;desk.navigation("embedPanel",key)}
     function canPick(key){return inRoom||key==="connect"}
     function showConnection(){
@@ -55,8 +54,9 @@ Item {
         if(embedded)setPanel("talk")
         roomLobby.contentY=0
     }
-    function pick(key){
+    function pick(key,entry){
         if(!canPick(key)||(!inRoom&&!embedded))return
+        if(cinema){preview.turn(entry);return}
         preview.dismiss()
         if(key==="connect"&&inRoom){managing=!managing;return}
         if(managing){
@@ -71,7 +71,8 @@ Item {
         else if(current===key)desk.preference("hallMembersFold",true)
         else{plainTab=key;desk.navigation("hallTab",key);desk.preference("hallMembersFold",false)}
     }
-    readonly property string chatLabel:"房间聊天"
+    readonly property string chatLabel:"影厅聊天"
+    readonly property string chatTitle:whispers?"":voiceSide?"语音频道聊天":chatLabel
     // Draft, quote and unread count belong to the window. Alone, the page has its own.
     B.RoomTalk {id:ownLine}
     readonly property var line:shell?.roomTalk??ownLine
@@ -82,7 +83,7 @@ Item {
     readonly property bool interactive:localMovie&&(options.danmaku||options.emoji)
     Loader {
         id:interactionLayer
-        active:roomPage.interactive
+        active:roomPage.interactive||roomPage.talksOver||roomPage.localMovie&&roomPage.unseen>0
         sourceComponent:Component {B.VideoChat {page:roomPage}}
     }
     readonly property bool readingChat:visible&&enabled&&Window.active&&info.online&&!shell?.settingsShown&&!shell?.compact&&chatMode
@@ -90,24 +91,31 @@ Item {
     readonly property bool chatOpen:chatMode&&inRoom
     readonly property var chatNow:embedded?panelChat:mainChat
     property var panelChat:null
-    // Shows the chat with the room or the voice channel. The panel may still have to open.
-    property var turnTo:null
-    function showTalk(spoken){
+    // Turns the chat that stands on the page to a conversation.
+    function showTalk(key,peer,typing){return chatOpen&&!filmFull&&!!chatNow?.show(key,peer,typing)}
+    // The panel over the film shows a conversation. The picture keeps its size.
+    property bool talksOver:false
+    readonly property var overlay:interactionLayer.item
+    readonly property string overKey:overlay?.talkKey??""
+    readonly property bool filmFull:!!overlay?.full
+    function talkOver(key,peer){
         if(!inRoom)return false
-        turnTo=spoken
-        if(managing)managing=false
-        if(!chatMode)pick("chat")
-        Qt.callLater(turnChat)
-        return true
+        talksOver=true
+        if(overlay?.talkTo(key,peer))return true
+        talksOver=overKey!==""
+        return false
     }
-    function turnChat(){
-        if(turnTo===null||!chatOpen||!chatNow)return
-        chatNow.voiceSide=turnTo;turnTo=null
-    }
-    onChatNowChanged:turnChat()
-    readonly property bool voiceSide:chatOpen&&!!chatNow?.aimed
+    function talkGone(){Qt.callLater(()=>{if(roomPage.overKey==="")roomPage.talksOver=false})}
+    // What is new while neither the cards nor the page can say it: the handle over the
+    // film carries the number.
+    readonly property int unseen:shell?.news?shell.news.total:0
+    readonly property int waiting:filmFull||visible&&embedded&&!chatOpen&&!!shell?.cardsAway?unseen:0
+    function answer(){const last=shell?.news?.newest(["voice","private","room"]);if(last)shell.openTalk(last.key,last.peer??-1)}
+    readonly property bool whispers:chatOpen&&!!chatNow?.whispers
+    readonly property bool voiceSide:chatOpen&&!whispers&&!!chatNow?.aimed
+    readonly property bool readingPrivate:readingChat&&whispers
     readonly property bool readingVoice:readingChat&&voiceSide
-    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide;when:roomPage.line===ownLine}
+    Binding {target:ownLine;property:"showing";value:roomPage.readingChat&&!roomPage.voiceSide&&!roomPage.whispers;when:roomPage.line===ownLine}
     property var bubbles:({})
     readonly property string newestBubble:"@"+((screening.messages[screening.messages.length-1]||{}).sender||"")
     Connections {
@@ -133,7 +141,15 @@ Item {
     property int revision:0
     readonly property real tick:shell?shell.roomTime:Date.now()/1000
     readonly property string remaining:!info.utc?"--:--:--":info.utc<=tick?"已开播":stamp(Math.ceil(info.utc-tick))
-    readonly property bool folded:saved("hallPlayerFold")
+    // Cinema mode: the picture has the page. The rail comes back at the edge, what the panel
+    // showed comes as a preview beside it, the player is one line. Nothing of it is saved.
+    readonly property bool cinema:shell?.theaterOnly===true
+    property bool barOpen:false
+    onCinemaChanged:{barOpen=false;preview.dismiss()}
+    readonly property bool folded:cinema?!barOpen:saved("hallPlayerFold")
+    // How much of the film the rails cover, for its handle.
+    readonly property real leftOver:shell?.railOver??0
+    readonly property real rightOver:stripEdge.share*62
     readonly property bool flipped:saved("hallFlip")
     readonly property bool small:width<665
     readonly property bool still:desk.reduceMotion()
@@ -144,18 +160,20 @@ Item {
     onVisibleChanged:if(!visible)seen=false
     Timer {interval:180;running:roomPage.visible&&!roomPage.seen;onTriggered:roomPage.seen=true}
     readonly property bool canEmbed:Qt.platform.os==="windows"&&!webPlayer.selected
-    // Embedding without a room is its own habit. Joining keeps that picture
-    // for this session, without changing the choice made for rooms.
-    property bool carried:desk.setting("embedIdle")
+    B.EmbedChoice {
+        id:stand
+        seated:roomPage.seated;inRoom:roomPage.saved("embedPlayer");alone:roomPage.saved("embedIdle")
+        mini:!!roomPage.shell?.compact;film:()=>desk.filmOpen()
+        onChosen:(seated,on)=>desk.preference(seated?"embedPlayer":"embedIdle",on)
+    }
     // The form for joining and creating is in sight.
     readonly property bool showsForm:!inRoom&&(embedded?current==="connect":stage.mainWidth>0)
-    readonly property bool embedded:canEmbed&&(inRoom?saved("embedPlayer")||carried:saved("embedIdle"))
-    function toggleEmbed(){
-        const on=!embedded
-        if(!inRoom){carried=on;desk.preference("embedIdle",on);return}
-        desk.preference("embedPlayer",on)
-        carried=false
-    }
+    readonly property bool embedded:canEmbed&&stand.on
+    // What the page wants, also while the window is too small for it.
+    readonly property bool embeds:canEmbed&&stand.wanted
+    function toggleEmbed(){stand.toggle()}
+    // Into its own window for now. The habit stays.
+    function popOut(){stand.wanted=false}
     readonly property var embedState:desk.embedding
     function exclusiveNotice(){exclusiveTip.help=false;exclusiveExpire.restart()}
     Timer {id:exclusiveExpire;interval:8500}
@@ -202,7 +220,7 @@ Item {
         plainTab="hall";desk.navigation("hallTab","");setPanel("")
         stage.desired=360;desk.layoutValue("hall-v4-width",360)
     }
-    function layoutMenu(){layoutPopup.popup(roomPage,Math.max(0,width-246),3)}
+    function layoutMenu(){layoutPopup.need().popup(roomPage,Math.max(0,width-246),3)}
     function seatTalking(m){
         const person=B.Theme.roomIdentity(m,info,voice.info)
         return !!(person&&person.id!==undefined&&person.talking&&!person.mute&&!person.deaf)
@@ -210,44 +228,53 @@ Item {
     function takeSeat(who){
         if(!who.uid)screening.chooseSeat(who.seat)
         else if(info.leading&&who.uid!==info.me){
-            handover.targetName=who.name;handover.targetUid=who.uid;handover.open()
+            const ask=handover.need()
+            ask.targetName=who.name;ask.targetUid=who.uid;ask.open()
         }
     }
-    B.ActionMenu {
-        id:leadMenu;objectName:"leadMenu"
-        MenuItem {
-            objectName:"roomControl";text:"全员可控";checkable:true;enabled:roomPage.info.leading
-            checked:!roomPage.info.locked
-            onTriggered:{screening.setLocked(!roomPage.info.locked);checked=Qt.binding(()=>!roomPage.info.locked)}
+    B.Later {
+        id:leadMenu;owner:roomPage
+        B.ActionMenu {
+            objectName:"leadMenu"
+            MenuItem {
+                objectName:"roomControl";text:"全员可控";checkable:true;enabled:roomPage.info.leading
+                checked:!roomPage.info.locked
+                onTriggered:{screening.setLocked(!roomPage.info.locked);checked=Qt.binding(()=>!roomPage.info.locked)}
+            }
+            MenuItem {text:roomPage.request?"取消申请主控":"申请主控";visible:!roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:screening.requestLead(!roomPage.request)}
+            MenuItem {text:"把所有人同步到我这里";enabled:roomPage.allow;onTriggered:screening.resync(true)}
+            MenuItem {text:"移交主控与影厅操作…";visible:roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("tools")}
         }
-        MenuItem {text:roomPage.request?"取消申请主控":"申请主控";visible:!roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:screening.requestLead(!roomPage.request)}
-        MenuItem {text:"把所有人同步到我这里";enabled:roomPage.allow;onTriggered:screening.resync(true)}
-        MenuItem {text:"移交主控与房间操作…";visible:roomPage.info.leading;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("tools")}
     }
-    B.ActionMenu {
-        id:playOptions
-        // Fallbacks for when automatic detection picks the wrong window or track.
-        property int windows:0
-        onAboutToShow:windows=desk.playerWindows()
-        MenuItem {text:"选择要同步的 PotPlayer 窗口…";visible:playOptions.windows>1;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("bind")}
-        MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
-        MenuSeparator{}
-        MenuItem {text:"继续上次播放   "+roomPage.stamp(desk.continueAt);visible:desk.continueAt>0;height:visible?implicitHeight:0;enabled:roomPage.allow;onTriggered:desk.roomMenu("resume")}
-        MenuItem {text:"重新同步";enabled:roomPage.time.ready;onTriggered:screening.resync(false)}
-        MenuSeparator{}
-        MenuItem {text:"房间与连接";onTriggered:roomPage.shell.connection()}
-        MenuItem {text:"查看日志";objectName:"openLogs";onTriggered:roomPage.shell.logs()}
-        MenuItem {text:"房间操作与分享…";onTriggered:desk.roomMenu("tools")}
+    B.Later {
+        id:playOptions;owner:roomPage
+        B.ActionMenu {
+            id:playMenu
+            // Fallbacks for when automatic detection picks the wrong window or track.
+            property int windows:0
+            onAboutToShow:windows=desk.playerWindows()
+            MenuItem {text:"选择要同步的 PotPlayer 窗口…";visible:playMenu.windows>1;height:visible?implicitHeight:0;onTriggered:desk.roomMenu("bind")}
+            MenuItem {text:"对齐音轨与声音来源…";onTriggered:desk.roomMenu("track")}
+            MenuSeparator{}
+            MenuItem {text:"继续上次播放   "+roomPage.stamp(desk.continueAt);visible:desk.continueAt>0;height:visible?implicitHeight:0;enabled:roomPage.allow;onTriggered:desk.roomMenu("resume")}
+            MenuItem {text:"重新同步";enabled:roomPage.time.ready;onTriggered:screening.resync(false)}
+            MenuSeparator{}
+            MenuItem {text:"影厅与连接";onTriggered:roomPage.shell.connection()}
+            MenuItem {text:"查看日志";objectName:"openLogs";onTriggered:roomPage.shell.logs()}
+            MenuItem {text:"影厅操作与分享…";onTriggered:desk.roomMenu("tools")}
+        }
     }
-    B.ActionMenu {
-        id:layoutPopup
-        MenuItem {text:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式":"影院模式"
-            onTriggered:roomPage.shell.setView(roomPage.shell.theaterOnly?0:2)}
-        MenuItem {text:"交换左右布局";onTriggered:roomPage.toggle("hallFlip")}
-        MenuSeparator{}
-        MenuItem {text:"播放控制";checkable:true;checked:!roomPage.saved("hallNoPlayer");onTriggered:roomPage.toggle("hallNoPlayer")}
-        MenuSeparator{}
-        MenuItem {text:"恢复默认布局";onTriggered:roomPage.resetLayout()}
+    B.Later {
+        id:layoutPopup;owner:roomPage
+        B.ActionMenu {
+            MenuItem {text:roomPage.shell&&roomPage.shell.theaterOnly?"退出影院模式":"影院模式"
+                onTriggered:roomPage.shell.setView(roomPage.shell.theaterOnly?0:2)}
+            MenuItem {text:"交换左右布局";onTriggered:roomPage.toggle("hallFlip")}
+            MenuSeparator{}
+            MenuItem {text:"播放控制";checkable:true;checked:!roomPage.saved("hallNoPlayer");onTriggered:roomPage.toggle("hallNoPlayer")}
+            MenuSeparator{}
+            MenuItem {text:"恢复默认布局";onTriggered:roomPage.resetLayout()}
+        }
     }
     component SeatGrid: Item {
         id:seats
@@ -425,7 +452,7 @@ Item {
         RowLayout {
             Layout.fillWidth:true
             B.Btn {kind:"normal";Layout.fillWidth:true;text:"本机偏移  "+roomPage.info.offsetValue.toFixed(2)+" 秒"
-                onClicked:{offsetValue.text=roomPage.info.offsetValue.toFixed(2);adjust.open();offsetValue.selectAll();offsetValue.forceActiveFocus()}}
+                onClicked:{const box=adjust.need(),value=box.value;value.text=roomPage.info.offsetValue.toFixed(2);box.open();value.selectAll();value.forceActiveFocus()}}
             B.SwitchBar {checked:roomPage.info.offsetEnabled;enabled:!!roomPage.info.offsetValue;onClicked:screening.enableOffset(checked)}
         }
         RowLayout {
@@ -455,6 +482,7 @@ Item {
             // change as a fold animates the controls from zero on return and
             // repeatedly forces the native video window to resize.
             readonly property bool controlsEnabled:!roomPage.saved("hallNoPlayer")
+            B.Dusk {radius:parent.radius}
             function controlHeight(w){
                 return !controlsEnabled?0:roomPage.folded?50:
                     roomPage.embedded&&roomPage.embedState.available&&w<900?187:152
@@ -497,10 +525,10 @@ Item {
                     text:(roomPage.info.leading?"●  主控":roomPage.request?"取消申请":"申请主控")
                         +(roomPage.info.leading&&!roomPage.small?(roomPage.info.locked?" · 仅主控":" · 全员可控"):"")
                     pixels:B.Theme.textSmall;menu:true;ink:roomPage.info.leading?B.Theme.green:B.Theme.accent
-                    onClicked:leadMenu.popup(leadButton,0,leadButton.height+4)
+                    onClicked:leadMenu.need().popup(leadButton,0,leadButton.height+4)
                 }
-                B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与房间操作";onClicked:playOptions.popup()}
-                B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:roomPage.toggle("hallPlayerFold")}
+                B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与影厅操作";onClicked:playOptions.need().popup()}
+                B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:if(roomPage.cinema)roomPage.barOpen=!roomPage.barOpen;else roomPage.toggle("hallPlayerFold")}
             }
             // The same scrubber moves into the title slot when the controls are folded.
             RowLayout {
@@ -614,7 +642,7 @@ Item {
             readonly property int panelWidth:panelWidthAt(width)
             readonly property bool open:roomPage.current!==""
             readonly property bool flip:roomPage.flipped
-            function videoWidth(w){return open?(w<700?0:w-stripWidth-20-panelWidthAt(w)):w-stripWidth-10}
+            function videoWidth(w){return roomPage.cinema?w:open?(w<700?0:w-stripWidth-20-panelWidthAt(w)):w-stripWidth-10}
             readonly property int mainWidth:videoWidth(width)
             B.Card {
                 id:mainCard;objectName:!roomPage.inRoom?"screenIdle":roomPage.embedded?"pictureCard":"roomChatCard"
@@ -639,7 +667,7 @@ Item {
                     visible:body.shows("form")&&curtain.opacity<1;enabled:!roomPage.inRoom&&!roomPage.embedded
                     opacity:body.share("form");transform:Translate {x:body.shift("form")}
                     readonly property int headEnd:height<300?46:48
-                    B.Txt {id:formTitle;x:18;y:8;height:34;text:"加入或创建房间";font.pixelSize:B.Theme.textTitle;width:Math.min(implicitWidth,parent.width-32)}
+                    B.Txt {id:formTitle;x:18;y:8;height:34;text:"加入或创建影厅";font.pixelSize:B.Theme.textTitle;width:Math.min(implicitWidth,parent.width-32)}
                     B.SourceChips {
                         visible:!connectionForm.sourcesBelow&&roomLobby.parent===formPlace
                         opacity:connectionForm.shown;shell:roomPage.shell;playerFound:connectionForm.installedPlayer
@@ -653,12 +681,12 @@ Item {
                     visible:body.shows("chat")&&curtain.opacity<1;enabled:roomPage.inRoom&&!roomPage.embedded
                     opacity:body.share("chat");transform:Translate {x:body.shift("chat")}
                     B.Txt {
-                        x:18;y:8;height:34;objectName:"roomChatTab";text:roomPage.chatLabel;font.pixelSize:B.Theme.textTitle
+                        x:18;y:8;height:34;objectName:"roomChatTab";text:roomPage.chatTitle;font.pixelSize:B.Theme.textTitle
                         MouseArea {anchors.fill:parent;onClicked:roomPage.setChat(true)}
                     }
                     B.HallChat {
                         id:mainChat;y:48;width:parent.width;height:parent.height-48;side:18;headY:-40
-                        line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null
+                        line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null;news:roomPage.shell?.news??null
                         targetKey:roomPage.info.online&&!roomPage.embedded?roomPage.chatKey:""
                     }
                 }
@@ -755,6 +783,7 @@ Item {
                 x:(stage.flip?stage.stripWidth+10:stage.width-stage.stripWidth-10-stage.panelWidth)
                     +(stage.flip?-1:1)*Math.round(24*(1-reveal))
                 width:stage.panelWidth;height:parent.height
+                B.Dusk {part:.55;radius:15}
                 Repeater {
                     model:2
                     delegate:Item {
@@ -769,7 +798,7 @@ Item {
                             anchors.fill:parent;visible:holder.key!==""&&holder.key!=="form"
                             B.Txt {
                                 x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle
-                                text:({connect:"房间连接",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[holder.key]||""
+                                text:({connect:"影厅连接",hall:"影厅",chat:roomPage.chatTitle,timer:"定时与对齐"})[holder.key]||""
                             }
                             Loader {
                                 y:48;width:parent.width;height:parent.height-y
@@ -817,8 +846,11 @@ Item {
             }
             B.Card {
                 id:strip;objectName:"roomStrip"
-                x:stage.flip?0:parent.width-width;width:stage.stripWidth;height:parent.height
+                parent:roomPage.cinema?stripEdge.slot:stage
+                Rectangle {z:-2;anchors.fill:parent;radius:parent.radius;visible:roomPage.cinema;color:B.Theme.side}
+                x:roomPage.cinema||stage.flip?0:parent.width-width;width:stage.stripWidth;height:parent.height
                 readonly property bool compact:height<336
+                B.Dusk {radius:parent.radius}
                 readonly property int entryHeight:Math.max(26,Math.min(58,Math.floor((height-40)/(roomPage.canEmbed?5:4))))
                 // 连接 leaves while the form has the main card, like the chat in a room.
                 readonly property var order:["connect","hall","chat","timer"].filter(key=>
@@ -854,9 +886,9 @@ Item {
                             quiet:!stage.open
                             onHoveredChanged:if(hovered)preview.hover(stripEntry);else preview.leave(stripEntry)
                             count:roomPage.inRoom&&modelData.key==="chat"?roomPage.unread:0
-                            barRight:!stage.flip
-                            MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.pick(stripEntry.modelData.key)}
-                            Accessible.onPressAction:roomPage.pick(modelData.key)
+                            barRight:roomPage.cinema||!stage.flip
+                            MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.pick(stripEntry.modelData.key,stripEntry)}
+                            Accessible.onPressAction:roomPage.pick(modelData.key,stripEntry)
                         }
                     }
                 }
@@ -869,7 +901,7 @@ Item {
                         id:embedEntry;objectName:"embedToggle"
                         width:strip.width;height:strip.entryHeight;tight:strip.compact
                         title:"嵌入画面";glyph:"film"
-                        selected:roomPage.embedded;barRight:!stage.flip
+                        selected:roomPage.embedded;barRight:roomPage.cinema||!stage.flip
                         MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.toggleEmbed()}
                         Accessible.role:Accessible.CheckBox;Accessible.checked:roomPage.embedded
                         Accessible.onPressAction:roomPage.toggleEmbed()
@@ -881,34 +913,45 @@ Item {
                 id:preview;objectName:"roomPreview"
                 property string key:""
                 property var anchorEntry:null
-                readonly property bool allowed:roomPage.visible&&roomPage.enabled&&!roomPage.shell?.compact&&roomPage.info.online&&!stage.open&&
+                readonly property bool allowed:roomPage.visible&&roomPage.enabled&&!roomPage.shell?.compact&&!stage.open&&
                     !roomPage.shell?.settingsShown&&!roomPage.embedState.fullscreen
                 onAllowedChanged:if(!allowed)dismiss()
-                function duplicate(entry){return entry?.modelData?.key==="connect"||entry?.modelData?.key==="chat"&&!roomPage.embedded&&stage.mainWidth>0}
+                // Without a room there is only the way into one.
+                function useful(k){return roomPage.info.online||k==="connect"}
+                readonly property bool orphan:visible&&!useful(key)
+                onOrphanChanged:if(orphan)dismiss()
+                function duplicate(entry){const k=entry?.modelData?.key;return !useful(k)||k==="connect"&&(roomPage.current===k||strip.mainKey===k||!roomPage.inRoom&&!roomPage.embedded)||k==="chat"&&!roomPage.embedded&&stage.mainWidth>0}
                 function dismiss(){offer.stop();linger.stop();anchorEntry=null;close()}
                 function hover(entry){
+                    // A half written address is not lost to a pointer that passes by.
+                    if(visible&&key==="connect"&&previewInput.item?.typing)return
                     if(!allowed||duplicate(entry)){dismiss();return}
                     anchorEntry=entry
                     linger.stop()
                     if(visible)present()
                     else offer.restart()
                 }
-                function present(){
-                    if(!allowed||!anchorEntry?.hovered||duplicate(anchorEntry)){dismiss();return}
+                function present(now){
+                    if(!allowed||!now&&!anchorEntry?.hovered||duplicate(anchorEntry)){dismiss();return}
                     key=anchorEntry.modelData.key
                     open()
                     linger.restart()
+                }
+                // A click does not wait.
+                function turn(entry){
+                    if(!entry||!allowed||duplicate(entry)){dismiss();return}
+                    offer.stop();anchorEntry=entry;present(true)
                 }
                 function leave(entry){
                     if(anchorEntry===entry){offer.stop();if(visible)linger.restart()}
                 }
                 Timer {id:offer;interval:380;onTriggered:preview.present()}
                 Timer {id:linger;interval:320;onTriggered:{
-                    if(overPreview.hovered||preview.anchorEntry?.hovered||preview.key==="chat"&&previewInput.item?.typing)restart()
+                    if(overPreview.hovered||preview.anchorEntry?.hovered||previewInput.item?.typing)restart()
                     else preview.dismiss()
                 }}
                 popupType:roomPage.embedState.active?Popup.Window:Popup.Item
-                x:stage.flip?stage.stripWidth+6:stage.width-stage.stripWidth-width-6
+                x:stage.flip&&!roomPage.cinema?stage.stripWidth+6:stage.width-stage.stripWidth-width-6
                 y:0;width:Math.min(stage.panelWidth,420);height:stage.height;padding:1
                 focus:false;modal:false
                 // Use a stable hover target even for a separate popup window.
@@ -918,15 +961,15 @@ Item {
                 exit:Transition {
                     NumberAnimation {property:"opacity";to:0;duration:B.Theme.fast;easing.type:Easing.InCubic}
                 }
-                background:B.Card{}
+                background:B.Card{raised:true}
                 contentItem:Item {
                     HoverHandler {id:overPreview}
-                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
+                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({connect:roomPage.inRoom?"连接":"加入或创建影厅",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
                     Loader {
                         id:previewInput
                         x:0;y:48;width:parent.width;height:parent.height-48
                         active:preview.visible
-                        sourceComponent:preview.key==="chat"?chatPanel:preview.key==="timer"?timerPanel:hallPanel
+                        sourceComponent:preview.key==="connect"?roomPage.inRoom?connectionPanel:joinPanel:preview.key==="chat"?chatPanel:preview.key==="timer"?timerPanel:hallPanel
                     }
                 }
             }
@@ -938,7 +981,7 @@ Item {
                 // A real page change must conceal immediately. During a window
                 // resize the layout can report a transient zero before polish.
                 readonly property bool selected:!!roomPage.shell&&roomPage.shell.mode===2&&
-                    !roomPage.shell.settingsShown&&!roomPage.shell.compact&&roomPage.visible
+                    !roomPage.shell.settingsShown&&!roomPage.shell.compact&&!roomPage.shell.pageMoving&&roomPage.visible
                 onSelectedChanged:{
                     if(!tracking||!roomPage.embedState.active)return
                     if(selected)picture.Window.window?.update()
@@ -1006,9 +1049,17 @@ Item {
         RowLayout {
             x:5;y:parent.height-24;width:parent.width-5;height:24;spacing:8
             B.Txt {MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.shell.preferences(8)} text:"●  "+roomPage.status+(roomPage.info.demo||!roomPage.inRoom?"":"  "+Math.max(0,roomPage.info.rtt)+" ms");color:roomPage.inRoom?B.Theme.green:B.Theme.dim;font.pixelSize:B.Theme.textSmall}
+            B.LoadingMark {objectName:"compareWaiting";side:18;running:roomPage.inRoom&&!!roomPage.info.comparing}
             B.Txt {text:roomPage.inRoom||roomPage.info.connecting?roomPage.info.status:"";Layout.fillWidth:true;color:B.Theme.dim;font.pixelSize:B.Theme.textSmall}
 
         }
+    }
+    // The rail of this page in cinema mode, always on the right: the left edge is the
+    // window's own.
+    B.EdgeRail {
+        id:stripEdge;z:20;atRight:true;x:parent.width-width;y:main.y+stage.y;height:stage.height;span:75
+        allowed:roomPage.cinema&&roomPage.visible&&!roomPage.shell.viewChanging&&!roomPage.embedState.fullscreen
+        held:preview.visible
     }
     Component {
         id:connectionPanel
@@ -1024,7 +1075,7 @@ Item {
                     B.Icon {name:"film";tint:B.Theme.green}
                     B.Txt {
                         Layout.fillWidth:true;elide:Text.ElideRight;font.bold:true
-                        text:roomPage.info.mumble&&roomPage.info.mumbleChannel===voice.info.channel?voice.info.room:"观影房间"
+                        text:roomPage.info.mumble&&roomPage.info.mumbleChannel===voice.info.channel?voice.info.room:"影厅"
                     }
                     B.Txt {text:roomPage.info.members.length+" / 8 人";color:B.Theme.dim}
                 }
@@ -1052,8 +1103,23 @@ Item {
                     text:"好友进入同一 Mumble 频道后，选择「在当前频道同步」即可加入。"
                 }
                 B.Btn {visible:!roomPage.info.mumble;Layout.fillWidth:true;kind:"outline";symbol:"copy";text:"复制邀请链接";onClicked:screening.copyInvite()}
-                B.Btn {Layout.fillWidth:true;kind:"normal";symbol:"route";text:"管理连接与切换房间";onClicked:roomPage.shell.connection()}
+                B.Btn {Layout.fillWidth:true;kind:"normal";symbol:"route";text:"管理连接与切换影厅";onClicked:roomPage.shell.connection()}
                 B.Btn {Layout.fillWidth:true;kind:"danger";symbol:"leave";text:roomPage.info.host&&roomPage.info.members.length>1?"结束影厅":"退出影厅";onClicked:desk.roomMenu("leave")}
+            }
+        }
+    }
+    Component {
+        id:joinPanel
+        Flickable {
+            id:joinView
+            // Somebody writes an address, or the connection is being made.
+            readonly property bool typing:joinForm.busy||joinForm.leadJoin||within(Window.activeFocusItem)
+            function within(o){for(;o;o=o.parent)if(o===joinForm)return true;return false}
+            contentHeight:joinForm.implicitHeight+24;clip:true;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:B.Scroll {}
+            B.RoomStart {
+                id:joinForm;objectName:"previewStart";shell:roomPage.shell;inlineView:true
+                x:14;y:2;width:joinView.width-28;goalWidth:width;viewportHeight:joinView.height-24
             }
         }
     }
@@ -1090,7 +1156,7 @@ Item {
         Item {
             readonly property bool typing:hallChat.typing
             B.HallChat {
-                id:hallChat;anchors.fill:parent;line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null
+                id:hallChat;anchors.fill:parent;line:roomPage.line;talk:voice.info;drafts:roomPage.shell?.voiceDrafts??null;news:roomPage.shell?.news??null
                 // The chat of the panel, not the one of its preview.
                 onVisibleChanged:if(visible&&enabled)roomPage.panelChat=hallChat
                 Component.onCompleted:if(enabled)roomPage.panelChat=hallChat
@@ -1112,26 +1178,32 @@ Item {
             }
         }
     }
-    B.Decision {
-        id:handover
-        property string targetUid
-        property string targetName
-        title:"确认转交主控";confirmText:"转交"
-        message:"将主控交给 "+targetName+"？"
-        onAccepted:screening.give(targetUid)
+    B.Later {
+        id:handover;owner:roomPage
+        B.Decision {
+            property string targetUid
+            property string targetName
+            title:"确认转交主控";confirmText:"转交"
+            message:"将主控交给 "+targetName+"？"
+            onAccepted:screening.give(targetUid)
+        }
     }
-    B.Decision {
-        id:adjust
-        width:310
-        title:"本机偏移（秒）"
-        acceptable:offsetValue.acceptableInput
-        fields:[
-            B.Field {
-                id:offsetValue;Layout.fillWidth:true
-                validator:DoubleValidator {bottom:-86400;top:86400;decimals:3;locale:"C";notation:DoubleValidator.StandardNotation}
-                onAccepted:if(acceptableInput){adjust.close();screening.offset(Number(text))}
-            }
-        ]
-        onAccepted:screening.offset(Number(offsetValue.text))
+    B.Later {
+        id:adjust;owner:roomPage
+        B.Decision {
+            id:offsetBox
+            readonly property alias value:offsetValue
+            width:310
+            title:"本机偏移（秒）"
+            acceptable:offsetValue.acceptableInput
+            fields:[
+                B.Field {
+                    id:offsetValue;Layout.fillWidth:true
+                    validator:DoubleValidator {bottom:-86400;top:86400;decimals:3;locale:"C";notation:DoubleValidator.StandardNotation}
+                    onAccepted:if(acceptableInput){offsetBox.close();screening.offset(Number(text))}
+                }
+            ]
+            onAccepted:screening.offset(Number(offsetValue.text))
+        }
     }
 }

@@ -113,9 +113,12 @@ static int queueTest(const QString &worker){
         CHECK(library);
         library->setProperty("downloading",true);
         QTest::qWait(250);
-        auto toggle=win->findChild<QQuickItem *>("queueToggle");
-        auto summary=win->findChild<QQuickItem *>("queueSummary");
-        CHECK(toggle&&toggle->isVisible()&&summary&&summary->property("text").toString().contains("1/1"));
+        auto toggle=win->findChild<QQuickItem *>("pauseAll");
+        CHECK(toggle&&toggle->isVisible());
+        for(auto name:{"part-run","part-queue"}){
+            auto part=itemNamed(library,name);
+            CHECK(part&&part->isVisible());
+        }
         if(!shots.isEmpty())CHECK(win->grabWindow().save(shots+"/queue.png"));
         QTest::mouseClick(win,Qt::LeftButton,{},toggle->mapToScene(toggle->boundingRect().center()).toPoint());
         CHECK(QTest::qWaitFor([&]{return status(desk)["paused"].toBool()&&status(desk)["active"]==0;},7000));

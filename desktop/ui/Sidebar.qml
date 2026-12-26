@@ -19,14 +19,170 @@ Rectangle {
     readonly property real comeShare:1-Math.pow(1-Math.max(0,Math.min(1,(age-45)/185)),3)
     readonly property int way:directory?1:-1
     function slideX(leaving){return leaving?-way*12*Math.min(1,age/95):way*18*(1-comeShare)}
-    Flickable {
-        id:stack;objectName:"channelCards";anchors.fill:parent;anchors.bottomMargin:foot.tools?60:anchors.margins;anchors.margins:rail.width<260?7:11
-        clip:true;visible:rail.useCards||rail.directory&&rail.parting;enabled:rail.useCards;boundsBehavior:Flickable.StopAtBounds
-        contentHeight:Math.max(height,slot.childrenRect.height)
+    // The first page holds voice and film. After it every module that has a card here gets a
+    // page of its own: the library with its list, then the others in the order of the rail.
+    // The wheel turns them, or the dots that come up in the left margin.
+    function hasList(e){return e?.page===0&&!!e.provider?.sideList}
+    readonly property var entries:{
+        const all=useCards?(shell.homeEntries||[]).filter(e=>hasList(e)||e.card&&shell.homeShows(e.key)):[]
+        return all.filter(hasList).concat(all.filter(e=>!hasList(e)))
+    }
+    readonly property int modules:entries.length
+    readonly property var library:hasList(entries[0])?entries[0]:null
+    readonly property bool filled:!!library&&!!shell.besideLibrary
+    // The list folds to one row, not while the page of the library is open.
+    property string opened:desk.preferenceText("layout/sideOpen")
+    function foldList(on){opened=on?"-":"addon:library";desk.navigation("sideOpen",opened)}
+    readonly property bool listSeen:!!library&&cardsVisible&&leaf===1
+    function placeOf(key){
+        const i=entries.findIndex(e=>e.key===key),H=stack.height
+        if(i<0)return {y:0,h:H,shut:false,gone:true}
+        const shut=i===0&&!!library&&!filled&&opened==="-"
+        return {y:i*leafHeight,h:shut?64:H,shut:shut,gone:false}
+    }
+    readonly property bool paged:modules>0
+    readonly property real leafHeight:height-(foot.tools?foot.height:0)
+    property int leaf:0
+    property real turn:leaf
+    Behavior on turn {id:turning;enabled:!Theme.still&&rail.visible&&rail.shell.initialized!==false&&!rail.jumping;NumberAnimation {duration:380;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,0,.1,1,1,1]}}
+    property bool jumping:false
+    onModulesChanged:if(leaf>modules)turnTo(modules,true)
+    function turnTo(n,atOnce){jumping=!!atOnce;leaf=Math.max(0,Math.min(modules,n));jumping=false}
+    // A list under the pointer scrolls first. At its end the wheel has to rest for a
+    // moment before the page turns. A step the lists did not take arrives at `last`.
+    QtObject {
+        id:wheel
+        property bool open:false        // a step has been seen and nobody refused it yet
+        property double heldUntil:0
+        property bool inList:false
+        property real sum:0
+        function came(){
+            const now=Date.now()
+            if(open){heldUntil=now+350;inList=true}
+            open=true
+        }
+        function refused(event){
+            open=false
+            const now=Date.now(),dy=event.pixelDelta.y||event.angleDelta.y
+            if(!rail.paged||rail.directory||event.modifiers&Qt.ControlModifier||!dy)return
+            if(now<heldUntil){if(inList)heldUntil=Math.max(heldUntil,now+120);return}
+            inList=false
+            sum=Math.sign(sum)===Math.sign(dy)?sum+dy:dy
+            if(Math.abs(sum)<24)return
+            const down=sum<0;sum=0
+            const next=rail.leaf+(down?1:-1)
+            if(next>=0&&next<=rail.modules){heldUntil=now+450;rail.turnTo(next)}
+        }
+    }
+    WheelHandler {acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad;enabled:rail.useCards;onWheel:event=>wheel.refused(event)}
+    Item {
+        anchors.fill:parent;z:30;visible:rail.useCards
+        WheelHandler {acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad;blocking:false;onWheel:wheel.came()}
+    }
+    Item {
+        id:leaves;width:parent.width;height:rail.leafHeight;clip:rail.turn>0
+        visible:rail.useCards||rail.directory&&rail.parting;enabled:rail.useCards
         opacity:rail.directory?rail.partShare:rail.comeShare
         transform:Translate {x:rail.slideX(rail.directory)}
-        ScrollBar.vertical:Scroll {}
-        Item {id:slot;width:stack.width;height:stack.height;readonly property real scroll:stack.contentY}
+        readonly property int edge:rail.width<260?7:11
+        // Alike at both sides. The dots stand in the left one.
+        readonly property int margin:rail.width<260?12:15
+        Flickable {
+            id:stack;objectName:"channelCards"
+            x:leaves.margin;y:leaves.edge-rail.turn*rail.leafHeight
+            width:leaves.width-2*x+(x>12?1:0);height:leaves.height-2*leaves.edge+(foot.tools?6:0)
+            visible:rail.turn<1;enabled:rail.leaf===0;boundsBehavior:Flickable.StopAtBounds
+            contentHeight:Math.max(height,slot.childrenRect.height);clip:contentHeight>height
+            ScrollBar.vertical:Scroll {}
+            Item {
+                id:slot;width:stack.width;height:stack.height
+                readonly property real scroll:stack.contentY
+                readonly property real edgeX:stack.x
+                readonly property real edgeY:leaves.edge
+                readonly property real turn:rail.turn
+                readonly property real leafHeight:rail.leafHeight
+                readonly property Item modules:rail.paged?cellSlot:null
+                function placeOf(key){return rail.placeOf(key)}
+                readonly property bool listed:!!rail.library
+                // Its page can be seen, at least a part of it while pages turn.
+                function shows(key){return Math.abs(rail.turn-1-rail.entries.findIndex(e=>e.key===key))<1&&rail.turn>0}
+                function turnTo(n){rail.turnTo(n,true)}
+            }
+        }
+        // The pages of the modules, one below the other.
+        Item {
+            id:cellSlot;objectName:"moduleCards"
+            x:stack.x;y:leaves.edge+(1-rail.turn)*rail.leafHeight;width:stack.width;height:rail.modules*rail.leafHeight
+            visible:rail.paged&&rail.turn>0;enabled:rail.leaf>0
+            Rectangle {
+                id:shelfCard;objectName:"libraryCard"
+                readonly property bool shut:!!rail.library&&rail.placeOf(rail.library.key).shut
+                visible:!!rail.library&&rail.turn<2;width:parent.width;height:shut?64:stack.height
+                color:Theme.sheet;radius:18;border.color:Theme.line;clip:true
+                // The card of the home page hands over to the list on the last part of its way.
+                opacity:Math.max(0,Math.min(1,((rail.shell.homeShare??1)-.6)/.35))
+                Behavior on height {enabled:!Theme.still&&cellSlot.visible;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
+                Loader {
+                    id:shelfList;anchors.fill:parent
+                    source:rail.library?.provider.sideList||""
+                    Binding {target:shelfList.item;property:"provider";value:rail.library?.provider??null}
+                    Binding {target:shelfList.item;property:"folded";value:shelfCard.shut}
+                    Binding {target:shelfList.item;property:"onPage";value:rail.filled}
+                    Binding {target:shelfList.item;property:"quiet";value:!!rail.shell.compact||rail.shell.mode===2&&!rail.shell.settingsShown}
+                    Binding {target:shelfList.item;property:"awake";value:rail.cardsVisible&&rail.leaf===1}
+                    Connections {
+                        target:shelfList.item;ignoreUnknownSignals:true
+                        function onOpen(id){rail.shell.openWork(id)}
+                        function onSection(){rail.shell.openPage(1);rail.shell.shutOver()}
+                        function onFold(on){rail.foldList(on)}
+                    }
+                }
+            }
+        }
+        Column {
+            id:dots;objectName:"sidePages";x:Math.round((stack.x-width)/2);anchors.verticalCenter:parent.verticalCenter
+            visible:rail.paged&&!rail.directory
+            // Only when they are of use. The cards never move for them.
+            readonly property bool wanted:nearDots.hovered||turning.running||rail.leaf>0||keyed
+            property bool keyed:false       // one of them has the keyboard
+            opacity:wanted&&!rail.shell.pageMoving?1:0
+            // They stay a moment longer than the pointer.
+            Behavior on opacity {
+                enabled:!Theme.still
+                SequentialAnimation {
+                    PauseAnimation {duration:dots.wanted||rail.shell.pageMoving?0:500}
+                    NumberAnimation {duration:200}
+                }
+            }
+            HoverHandler {id:nearDots;target:null;parent:leaves}
+            Repeater {
+                id:pageDots;model:["语音和观影"].concat(rail.entries.map(e=>e.label))
+                AbstractButton {
+                    id:dot
+                    required property int index
+                    required property string modelData
+                    readonly property bool now:rail.leaf===index
+                    // Something new stands on the page that is turned away.
+                    readonly property bool news:!index&&!now&&(rail.talk.unread>0||rail.shell.news?.roomNews.count>0)
+                    objectName:"sidePage"+index;width:11;height:20;hoverEnabled:true
+                    Accessible.name:modelData;Accessible.checked:now
+                    ToolTip.visible:hovered;ToolTip.delay:650;ToolTip.text:modelData
+                    onClicked:rail.turnTo(index)
+                    onVisualFocusChanged:dots.keyed=visualFocus
+                    HoverHandler {cursorShape:Qt.PointingHandCursor}
+                    background:Rectangle {visible:dot.visualFocus;radius:5;color:"transparent";border.color:Theme.accent}
+                    contentItem:Item {
+                        Rectangle {
+                            anchors.centerIn:parent;width:5;height:dot.now?18:5;radius:2.5
+                            color:dot.news?Theme.brand:dot.now&&nearDots.hovered?Theme.ink:dot.now||nearDots.hovered?Theme.bareDim:Theme.bareOff
+                            opacity:dot.news||nearDots.hovered?1:dot.now?.8:.75
+                            Behavior on height {enabled:!Theme.still;NumberAnimation {duration:200;easing.type:Easing.OutCubic}}
+                            Behavior on color {ColorAnimation {duration:Theme.fast}}
+                        }
+                    }
+                }
+            }
+        }
     }
     function focusSearch(){
         directory=true
@@ -47,61 +203,52 @@ Rectangle {
     property var hiddenChannels:({})
     property bool revealFiltered:false
     property string profile:""
-    property int selectedPeer:-1
     property int selectedChannel:-1
-    property var memberStamp
-    readonly property var person:talk.all.find(u=>u.id===selectedPeer&&u.serial===memberStamp)||({})
     readonly property var channelInfo:talk.channels.find(c=>c.id===selectedChannel)||({})
-    function peerAction(op){
-        if(person.id!==undefined)voice.action(op,person.id)
-    }
     function roomAction(op){
         if(channelInfo.id!==undefined)voice.action(op,channelInfo.id)
     }
-    ActionMenu {
-        id:memberMenu;objectName:"voiceMemberMenu"
-        MenuItem {objectName:"voiceOpenPrivateChat";text:"发送私信";onTriggered:{if(rail.person.id===undefined)return;voice.privateChat(rail.selectedPeer);rail.shell.openPage(3)}}
-        MenuItem {text:"成员音量与座位";onTriggered:if(rail.person.id!==undefined)voice.memberVolume(rail.selectedPeer)}
-        MenuItem {text:rail.person.muted?"恢复成员音量":"本地静音";onTriggered:rail.peerAction("mute")}
-        MenuItem {text:rail.person.ignored?"恢复接收文字":"忽略成员文字";onTriggered:rail.peerAction("ignore")}
-        MenuItem {text:"切换到密语";enabled:!rail.talk.guard;onTriggered:{rail.peerAction("whisper");rail.shell.openPage(3)}}
-        MenuItem {text:"跟随加入频道";enabled:rail.person.channel!==rail.talk.channel;onTriggered:rail.peerAction("follow")}
-        MenuItem {text:"成员详情与管理…";onTriggered:rail.peerAction("person")}
-    }
-    ActionMenu {
-        id:channelMenu;objectName:"voiceChannelMenu"
-        MenuItem {text:rail.channelInfo.listening?"停止监听":"监听频道"
-            enabled:!!rail.channelInfo.listening||(rail.talk.canListen&&rail.selectedChannel!==rail.talk.channel)
-            onTriggered:rail.roomAction("listen")}
-        MenuItem {text:"监听音量…";enabled:!!rail.channelInfo.listening;onTriggered:levelPopup.open()}
-        MenuItem {text:"频道详情与管理…";onTriggered:rail.roomAction("channel")}
-        MenuItem {text:"复制频道链接";onTriggered:rail.roomAction("link")}
-        MenuItem {text:rail.channelInfo.pinned?"取消置顶":"同级置顶";onTriggered:rail.roomAction("pin")}
-        MenuItem {
-            text:rail.channelInfo.hidden?"取消隐藏":"隐藏频道"
-            enabled:rail.selectedChannel!==rail.talk.channel&&!rail.channelInfo.listening
-            onTriggered:rail.roomAction("hide")
-        }
-        MenuItem {text:"切换到频道喊话";enabled:!rail.talk.guard;onTriggered:{rail.roomAction("shout");rail.shell.openPage(3)}}
-        MenuItem {text:"加入频道";enabled:!rail.talk.guard;onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
-    }
-    Popup {
-        id:levelPopup
-        parent:Overlay.overlay;anchors.centerIn:parent
-        modal:true;width:320;padding:18
-        background:Rectangle {color:Theme.card;radius:12;border.color:Theme.edge}
-        onOpened:listenBar.value=rail.channelInfo.factor||0
-        contentItem:ColumnLayout {
-            Txt {text:"监听音量 · "+(rail.channelInfo.name||"");Layout.fillWidth:true}
-            RowLayout {
-                RangeBar {id:listenBar;Layout.fillWidth:true;from:0;to:200;stepSize:1}
-                Txt {text:Math.round(listenBar.value)+"%"}
+    Later {
+        id:channelMenu;owner:rail
+        ActionMenu {
+            objectName:"voiceChannelMenu"
+            MenuItem {text:rail.channelInfo.listening?"停止监听":"监听频道"
+                enabled:!!rail.channelInfo.listening||(rail.talk.canListen&&rail.selectedChannel!==rail.talk.channel)
+                onTriggered:rail.roomAction("listen")}
+            MenuItem {text:"监听音量…";enabled:!!rail.channelInfo.listening;onTriggered:levelPopup.need().open()}
+            MenuItem {text:"频道详情与管理…";onTriggered:rail.roomAction("channel")}
+            MenuItem {text:"复制频道链接";onTriggered:rail.roomAction("link")}
+            MenuItem {text:rail.channelInfo.pinned?"取消置顶":"同级置顶";onTriggered:rail.roomAction("pin")}
+            MenuItem {
+                text:rail.channelInfo.hidden?"取消隐藏":"隐藏频道"
+                enabled:rail.selectedChannel!==rail.talk.channel&&!rail.channelInfo.listening
+                onTriggered:rail.roomAction("hide")
             }
-            Btn {Layout.fillWidth:true;text:"完成";kind:"primary"
-                onClicked:{voice.action("factor",rail.selectedChannel,String(Math.round(listenBar.value)));levelPopup.close()}}
+            MenuItem {text:"切换到频道喊话";enabled:!rail.talk.guard;onTriggered:{rail.roomAction("shout");rail.shell.openPage(3)}}
+            MenuItem {text:"加入频道";enabled:!rail.talk.guard;onTriggered:{voice.changeChannel(rail.selectedChannel);voice.privateChat(-1);rail.shell.openPage(3)}}
         }
     }
-    color:Theme.side
+    Later {
+        id:levelPopup;owner:rail
+        Popup {
+            id:level
+            parent:Overlay.overlay;anchors.centerIn:parent
+            modal:true;width:320;padding:18
+            background:Rectangle {color:Theme.card;radius:12;border.color:Theme.edge}
+            onOpened:listenBar.value=rail.channelInfo.factor||0
+            contentItem:ColumnLayout {
+                Txt {text:"监听音量 · "+(rail.channelInfo.name||"");Layout.fillWidth:true}
+                RowLayout {
+                    RangeBar {id:listenBar;Layout.fillWidth:true;from:0;to:200;stepSize:1}
+                    Txt {text:Math.round(listenBar.value)+"%"}
+                }
+                Btn {Layout.fillWidth:true;text:"完成";kind:"primary"
+                    onClicked:{voice.action("factor",rail.selectedChannel,String(Math.round(listenBar.value)));level.close()}}
+            }
+        }
+    }
+    property real ground:1
+    color:Qt.rgba(Theme.veil.r,Theme.veil.g,Theme.veil.b,Theme.veil.a*ground)
     function fold(chat){
         if(chat){
             shell.voiceFold=!shell.voiceFold
@@ -156,7 +303,7 @@ Rectangle {
         Btn {
             visible:!section.closed;symbol:section.chat?"plus":"network";size:17
             implicitWidth:34;implicitHeight:34;ink:Theme.dim
-            tip:section.chat?"添加语音服务器":"房间与连接"
+            tip:section.chat?"添加语音服务器":"影厅与连接"
             onClicked:{
                 if(section.chat)desk.shellOptions("addServer")
                 else rail.shell.connection()
@@ -212,19 +359,22 @@ Rectangle {
         }
         return list
     }
-    ActionMenu {
-        id:serverMenu
-        MenuItem {text:"连接";onTriggered:voice.server("join",rail.profile)}
-        MenuItem {text:"编辑服务器";onTriggered:voice.server("edit",rail.profile)}
-        MenuItem {text:"身份与证书";onTriggered:voice.server("identity",rail.profile)}
-        MenuItem {visible:Qt.platform.os==="windows";text:"从 Mumble 导入…";onTriggered:voice.importMumble()}
-        MenuItem {text:"移除";onTriggered:voice.server("remove",rail.profile)}
+    Later {
+        id:serverMenu;owner:rail
+        ActionMenu {
+            MenuItem {text:"连接";onTriggered:voice.server("join",rail.profile)}
+            MenuItem {text:"编辑服务器";onTriggered:voice.server("edit",rail.profile)}
+            MenuItem {text:"身份与证书";onTriggered:voice.server("identity",rail.profile)}
+            MenuItem {visible:Qt.platform.os==="windows";text:"从 Mumble 导入…";onTriggered:voice.importMumble()}
+            MenuItem {text:"移除";onTriggered:voice.server("remove",rail.profile)}
+        }
     }
     Item {
         id:sections;visible:!rail.useCards||rail.treeBelow||!rail.directory&&rail.parting
         readonly property bool leaving:!rail.directory&&!rail.treeBelow
         opacity:leaving?rail.partShare:rail.comeShare*(rail.treeBelow?rail.shell.foldShare:1)
-        transform:Translate {x:rail.slideX(sections.leaving)}
+        transform:Translate {x:rail.slideX(sections.leaving);y:rail.treeBelow?-rail.turn*rail.leafHeight:0}
+        enabled:!rail.treeBelow||rail.leaf===0
         anchors {top:parent.top;topMargin:rail.treeBelow?rail.shell.cardsEnd+24:10;left:parent.left;right:parent.right;margins:12;bottom:foot.top;bottomMargin:3}
         Item {
             id:voices
@@ -356,9 +506,9 @@ Rectangle {
                         onClicked:m=>{
                             if(m.button===Qt.RightButton){
                                 if(row.person&&row.id===rail.talk.session)rail.shell.preferences(3)
-                                else if(row.person){rail.selectedPeer=row.id;rail.memberStamp=(rail.talk.all.find(u=>u.id===row.id)||{}).serial;memberMenu.popup()}
-                                else if(row.channel){rail.selectedChannel=row.id;voice.action("permissions",row.id);channelMenu.popup()}
-                                else if(row.profile){rail.profile=row.profile;serverMenu.popup()}
+                                else if(row.person)rail.shell.memberMenu(row.id)
+                                else if(row.channel){rail.selectedChannel=row.id;voice.action("permissions",row.id);channelMenu.need().popup()}
+                                else if(row.profile){rail.profile=row.profile;serverMenu.need().popup()}
                                 else voice.options("servers")
                             }else if(row.channel&&row.id!==rail.talk.channel&&rail.talk.canListen&&m.x>width-35)voice.action("listen",row.id)
                             else if(row.active)rail.serverFold=!rail.serverFold
@@ -371,7 +521,8 @@ Rectangle {
                             if(m.button!==Qt.LeftButton)return
                             if(row.active)rail.shell.openPage(3)
                             else if(row.profile)voice.server("join",row.profile)
-                            else if(row.person){voice.privateChat(row.id===rail.talk.session?-1:row.id);rail.shell.openPage(3)}
+                            else if(row.person&&row.id!==rail.talk.session)rail.shell.openTalk("private",row.id)
+                            else if(row.person)rail.shell.openPage(3)
                             else if(row.channel&&(!rail.talk.canListen||m.x<=width-35)){voice.changeChannel(row.id);voice.privateChat(-1);rail.shell.openPage(3)}
                         }
                     }
@@ -383,6 +534,7 @@ Rectangle {
                 anchors.top:voiceHeading.bottom;anchors.topMargin:Math.max(8,(voices.height-voiceHeading.height-height)/2-24)
                 width:parent.width;spacing:12
                 Icon {name:"talk";size:28;tint:Theme.dim;anchors.horizontalCenter:parent.horizontalCenter;visible:!rail.talk.busy}
+                LoadingMark {objectName:"sideVoiceWaiting";side:34;running:rail.talk.busy;anchors.horizontalCenter:parent.horizontalCenter}
                 Btn {
                     anchors.horizontalCenter:parent.horizontalCenter
                     kind:rail.talk.busy?"flat":"primary";symbol:rail.talk.busy?"":"plus";size:16;pixels:Theme.textSmall
@@ -406,16 +558,17 @@ Rectangle {
                 id:roomCard;objectName:"roomCard"
                 visible:!rail.shell.roomFold;width:parent.width
                 readonly property bool live:rail.room.online
-                readonly property string title:live?(rail.room.demo?"周末放映室":"观影房间"):rail.room.connecting?"正在连接…":"创建或加入房间"
+                readonly property string title:live?(rail.room.demo?"周末放映室":"影厅"):rail.room.connecting?"正在连接…":"创建或加入影厅"
                 implicitHeight:live?52:44;rounding:12
                 kind:live?"outline":"normal";ink:live?Theme.accent:Theme.dim
                 fill:live?Theme.selected:"transparent"
                 Accessible.name:title
                 onClicked:if(live)rail.shell.openPage(2);else rail.shell.connection()
                 TapHandler {acceptedButtons:Qt.RightButton;onTapped:if(rail.room.online)desk.roomMenu("tools");else desk.roomMenu("server")}
-                Txt {
-                    visible:!roomCard.live;anchors.centerIn:parent
-                    text:roomCard.title;font.pixelSize:Theme.textBody;color:Theme.dim
+                Row {
+                    visible:!roomCard.live;anchors.centerIn:parent;spacing:8*reaching.strength
+                    LoadingMark {id:reaching;objectName:"sideRoomWaiting";side:22;running:!!rail.room.connecting&&!roomCard.live;anchors.verticalCenter:parent.verticalCenter}
+                    Txt {text:roomCard.title;font.pixelSize:Theme.textBody;color:Theme.dim;anchors.verticalCenter:parent.verticalCenter}
                 }
                 RowLayout {
                     visible:roomCard.live;anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:12;spacing:10
@@ -447,7 +600,7 @@ Rectangle {
             Layout.fillWidth:true;spacing:1
             Txt {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textSmall;font.bold:true
-                text:link.movie?"观影 · "+(rail.room.demo?"周末放映室":"观影房间"):"语音 · "+(rail.talk.room||rail.talk.title||"")
+                text:link.movie?"观影 · "+(rail.room.demo?"周末放映室":"影厅"):"语音 · "+(rail.talk.room||rail.talk.title||"")
             }
             Txt {
                 width:parent.width;elide:Text.ElideRight;font.pixelSize:Theme.textCaption;color:Theme.dim
@@ -460,7 +613,7 @@ Rectangle {
             readonly property bool ending:link.movie&&!!rail.room.host&&rail.room.members.length>1
             text:ending?"结束影厅":link.viaChannel?"关闭语音":"退出";pixels:Theme.textCaption;ink:Theme.red
             implicitHeight:28;implicitWidth:link.viaChannel||ending?72:48;rounding:8
-            tip:ending?"结束所有成员的同步":link.movie?"退出观影房间":link.viaChannel?"关闭语音，保留同步":"退出语音"
+            tip:ending?"结束所有成员的同步":link.movie?"退出影厅":link.viaChannel?"关闭语音，保留同步":"退出语音"
             onClicked:{
                 if(link.movie)desk.roomMenu("leave")
                 else if(link.viaChannel)voice.setAudioEnabled(false)
@@ -484,7 +637,7 @@ Rectangle {
             // and settings stay here.
             RowLayout {
                 visible:foot.tools;width:parent.width;height:46;spacing:4
-                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname}
+                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:rail.talk.online?rail.talk.nick:rail.room.online?rail.room.nickname:rail.shell.nickname||"还没有名字"}
                 Btn {objectName:"panelDirectory";symbol:rail.directory?"layout":"users";tip:rail.directory?"返回频道卡片":"频道列表与成员管理";onClicked:rail.directory=!rail.directory}
                 // Away while a card has these keys. They work as long as they can be seen.
                 Item {

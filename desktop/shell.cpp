@@ -1,5 +1,7 @@
 #include "platform_paths.h"
 #include "desktop.h"
+#include "backdrop.h"
+#include <QQuickWindow>
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QTemporaryFile>
@@ -130,6 +132,40 @@ public:
 private:
     Desktop &desk;QSet<int> ids;
 };
+// The task bar has its own light or dark setting, apart from that of the programs.
+// Of the two rings the one that is connected is lit: green the voice, blue the film.
+class TaskbarColours final:public QObject,public QAbstractNativeEventFilter{
+public:
+    explicit TaskbarColours(QSystemTrayIcon *tray):QObject(tray),tray(tray){
+        qApp->installNativeEventFilter(this);follow();
+    }
+    void lit(bool voice,bool film){
+        const int next=(voice?1:0)|(film?2:0);
+        if(next==state)return;
+        state=next;show();
+    }
+    ~TaskbarColours()override{if(qApp)qApp->removeNativeEventFilter(this);}
+    bool nativeEventFilter(const QByteArray &,void *raw,qintptr *)override{
+        const auto m=static_cast<MSG*>(raw);
+        if(m->message==WM_SETTINGCHANGE&&m->lParam&&!wcscmp(reinterpret_cast<const wchar_t*>(m->lParam),L"ImmersiveColorSet"))
+            QTimer::singleShot(0,this,[this]{follow();});
+        return false;
+    }
+private:
+    void follow(){
+        DWORD light=0,size=sizeof light;
+        RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
+        if(int(light!=0)==shown)return;
+        shown=light!=0;
+        show();
+    }
+    void show(){
+        static const char *const parts[]{"-idle","-voice","-film",""};
+        tray->setIcon(QIcon(QString(":/brand/tray-%1%2.ico").arg(QString(shown==1?"light":"dark")).arg(QString(parts[state]))));
+    }
+    QSystemTrayIcon *tray;int shown=-1,state=0;
+};
 #else
 class Keys final:public QObject{
     Desktop &desk;
@@ -141,7 +177,9 @@ public:
     bool bind(int code,QKeySequence seq){
         if(seq.isEmpty())return true;
         auto window=qApp->focusWindow();
-        if(!window)for(auto w:qApp->topLevelWindows())if(w->inherits("QQuickWindow")){window=w;break;}
+        // Never the window of the start, which is gone in a moment.
+        if(window&&window->type()==Qt::Tool)window=nullptr;
+        if(!window)for(auto w:qApp->topLevelWindows())if(w->inherits("QQuickWindow")&&w->type()!=Qt::Tool){window=w;break;}
         if(!window)return false;
         auto key=new QShortcut(seq,window);
         key->setContext(Qt::ApplicationShortcut);key->setAutoRepeat(false);
@@ -173,13 +211,52 @@ void Desktop::uiValue(const QString &key,int value){
     else if(key=="hall/screen"&&value==-1)prefs.remove(key);
     else if(key=="hall/screen"||key=="hall/seat")prefs.setValue(key,qBound(0,value,0xffffff));
     else if(key=="bubbleMin"||key=="bubbleMax")prefs.setValue(key,qBound(1,value,60));
+    else if(key=="ui/ground"||key=="ui/railNames"||key=="ui/opening"||key=="hall/banner")prefs.setValue(key,qBound(0,value,1));
+    else if(key=="ui/groundSoft"||key=="hall/bannerSoft")prefs.setValue(key,qBound(0,value,2));
+    else if(key=="ui/groundShow")prefs.setValue(key,qBound(10,value,50));
+    else if(key=="cards/cardPart"||key=="cards/miniCardPart")prefs.setValue(key,qBound(100,value,900));
+    else if(key=="hall/dusk")prefs.setValue(key,qBound(10,value,90));
     else if(key=="ui/scale"){if(value!=100&&value!=110&&value!=125)return;prefs.setValue(key,value);}
     else if(key=="notify/volume")prefs.setValue(key,qBound(0,value,100));
     else if(key=="notify/in"||key=="notify/out")prefs.setValue(key,qBound(0,value,3));
     else return;
     emit updated();
 }
+Desktop::StartPlace Desktop::startPlace()const{
+    const bool narrow=prefs.value("layout/view-00",0).toInt()==1;
+    int full=qBound(790,prefs.value("layout/full",1240).toInt(),8192);
+    int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
+    auto saved=prefs.value("layout/normal").toRect();
+    // Another interface scale keeps the window as large as it was on the
+    // screen; its content gets more or less room instead.
+    const int scale=qMax(100,qApp->property("uiScale").toInt());
+    const double resized=double(qMax(100,prefs.value("layout/scale",100).toInt()))/scale;
+    if(resized!=1){
+        full=qBound(790,qRound(full*resized),8192);side=qBound(260,qRound(side*resized),1920);
+        if(saved.isValid())saved=QRect((QPointF(saved.topLeft())*resized).toPoint(),(QSizeF(saved.size())*resized).toSize());
+    }
+    const bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
+    if(expand)full=1240;
+    // The opening and the main window both ask here, so they are on the same display.
+    auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):nullptr;
+    if(!screen)screen=QGuiApplication::primaryScreen();
+    const auto area=screen->availableGeometry();
+    QRect rect(QPoint{},QSize(qMin(area.width(),narrow?side:full),
+        qBound(520,saved.isValid()&&!expand?saved.height():810,qMax(520,area.height()))));
+    rect.moveCenter(area.center());
+    if(saved.isValid()){
+        int x=saved.left(),y=saved.top();
+        if(expand){
+            if(saved.width()==1080)x-=(rect.width()-saved.width())/2;
+            y-=(rect.height()-saved.height())/2;
+        }
+        rect.moveTopLeft({qBound(area.left(),x,qMax(area.left(),area.right()-rect.width()+1)),
+            qBound(area.top(),y,qMax(area.top(),area.bottom()-rect.height()+1))});
+    }
+    return {rect,full,side,narrow,!narrow&&prefs.value("layout/maximized").toBool(),!saved.isValid()};
+}
 void Desktop::shell(QWindow *window){
+    backdrop->adopt(qobject_cast<QQuickWindow*>(window));
     qApp->setStyle(new DialogStyle);
     auto refresh=[this]{
         const auto colors=themeColors();
@@ -190,7 +267,7 @@ void Desktop::shell(QWindow *window){
         if(personal){
             // Map the dark stylesheet's neutral roles before resolving accent tokens.
             const QMap<QString,QString> roles{
-                {"#eef1f6","text"},{"#eef5ff","text"},{"#0e1014","bg"},{"#161920","card"},
+                {"#eef1f6","text"},{"#eef5ff","text"},{"#0c1016","bg"},{"#151a24","card"},
                 {"#2a2f3a","stroke"},{"#0b0d11","field"},{"#343a46","border"},{"#1f232c","button"},
                 {"#232833","line"},{"#6b7383","dim"},{"#272c36","buttonHover"},{"#2f3542","checked"},
                 {"#9aa3b2","dim"},{"#262b35","checked"},{"#1b1f27","side"},{"#444a55","border"},{"#757c89","dim"}
@@ -242,43 +319,15 @@ void Desktop::shell(QWindow *window){
     }
 #endif
     if(qApp->platformName()!="offscreen"&&!qApp->arguments().contains("--demo")){
-        bool narrow=prefs.value("layout/view-00",0).toInt()==1;
-        int full=qBound(790,prefs.value("layout/full",1240).toInt(),8192);
-        int side=qBound(260,prefs.value("layout/side",315).toInt(),1920);
-        auto saved=prefs.value("layout/normal").toRect();
-        // Another interface scale keeps the window as large as it was on the
-        // screen; its content gets more or less room instead.
-        const int scale=qMax(100,qApp->property("uiScale").toInt());
-        const double resized=double(qMax(100,prefs.value("layout/scale",100).toInt()))/scale;
-        if(resized!=1){
-            full=qBound(790,qRound(full*resized),8192);side=qBound(260,qRound(side*resized),1920);
-            if(saved.isValid())saved=QRect((QPointF(saved.topLeft())*resized).toPoint(),(QSizeF(saved.size())*resized).toSize());
-        }
-        bool expand=full==1080&&(!saved.isValid()||saved.height()==760)&&!prefs.value("layout/sizeV2").toBool();
-        if(expand)full=1240;
-        auto screen=saved.isValid()?QGuiApplication::screenAt(saved.center()):window->screen();
-        if(!screen)screen=QGuiApplication::primaryScreen();
-        auto area=screen->availableGeometry();
-        window->setProperty("fullWidth",full);window->setProperty("sideWidth",side);
-        window->setProperty("compact",narrow);
-        QRect rect(QPoint{},QSize(qMin(area.width(),narrow?side:full),
-            qBound(520,saved.isValid()&&!expand?saved.height():810,qMax(520,area.height()))));
-        rect.moveCenter(area.center());
-        if(saved.isValid()){
-            int x=saved.left(),y=saved.top();
-            if(expand){
-                if(saved.width()==1080)x-=(rect.width()-saved.width())/2;
-                y-=(rect.height()-saved.height())/2;
-            }
-            int left=qBound(area.left(),x,qMax(area.left(),area.right()-rect.width()+1));
-            int top=qBound(area.top(),y,qMax(area.top(),area.bottom()-rect.height()+1));
-            rect.moveTopLeft(QPoint(left,top));
-        }
-        window->setGeometry(rect);
+        const auto place=startPlace();
+        window->setProperty("fullWidth",place.full);window->setProperty("sideWidth",place.side);
+        window->setProperty("compact",place.compact);
+        window->setGeometry(place.rect);
         // First run on a smaller display: keep the rail if both panes fit.
-        if(!saved.isValid()&&!narrow&&!prefs.contains("layout/channels")&&rect.width()>=1050&&rect.width()<1200)
+        if(place.first&&!place.compact&&!prefs.contains("layout/channels")&&place.rect.width()>=1050&&place.rect.width()<1200)
             window->setProperty("narrowChoice",0);
-        window->setProperty("startMaximized",!narrow&&prefs.value("layout/maximized").toBool());
+        window->setProperty("startMaximized",place.maximised);
+        const int scale=qMax(100,qApp->property("uiScale").toInt());
         auto save=[this,scale]{
             if(primary&&!primary->property("compact").toBool()&&!primary->property("viewChanging").toBool()){
                 if(primary->visibility()==QWindow::Maximized)prefs.setValue("layout/maximized",true);
@@ -302,20 +351,31 @@ void Desktop::shell(QWindow *window){
         connect(qApp,&QCoreApplication::aboutToQuit,this,save);
     }
     applyKeys();
-    auto tray=new QSystemTrayIcon(QApplication::windowIcon(),this);tray->setToolTip("CineSync · 个人版");
+#ifdef Q_OS_WIN
+    // Without the tile, in the colours that show on the task bar.
+    auto tray=new QSystemTrayIcon(this);auto lamps=new TaskbarColours(tray);
+    const auto lamp=[this,lamps]{lamps->lit(voice.online()&&!voice.syncOnly(),room.online());};
+    connect(&voice,&Voice::changed,lamps,lamp);connect(&room,&Room::changed,lamps,lamp);lamp();
+#else
+    auto tray=new QSystemTrayIcon(QApplication::windowIcon(),this);
+#endif
+    tray->setToolTip("M&C · 个人版");
     auto menu=new QMenu;
     connect(tray,&QObject::destroyed,menu,&QMenu::deleteLater);
     auto show=[window]{window->showNormal();window->raise();window->requestActivate();};
-    menu->addAction("显示 CineSync",this,show);
+    menu->addAction("显示 M&&C",this,show);
     menu->addAction("切换闭麦",this,[this]{voice.setMic(!voice.info()["mic"].toBool());});
     menu->addAction("退出",this,[this]{
         if((room.online()||voice.online())&&QMessageBox::question(nullptr,"退出","断开当前语音和观影连接并退出？")!=QMessageBox::Yes)return;
-        qApp->quit();
+        endNow();
     });
     connect(tray,&QSystemTrayIcon::activated,this,[show](auto r){if(r==QSystemTrayIcon::Trigger||r==QSystemTrayIcon::DoubleClick)show();});
     tray->setContextMenu(menu);
-    auto apply=[this,tray]{tray->setVisible((prefs.value("tray",false).toBool()||tray->property("moduleTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable());};
+    auto apply=[this,tray]{tray->setVisible((prefs.value("tray",false).toBool()||primary->property("inTray").toBool()||tray->property("moduleTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable());};
     apply();connect(this,&Desktop::updated,tray,apply);
+    connect(window,&QWindow::visibleChanged,this,[this](bool shown){
+        if(shown&&primary->property("inTray").toBool()){primary->setProperty("inTray",false);emit updated();}
+    });
     connect(&voice,&Voice::changed,this,[this]{alerts(true,voice.info());});
     connect(&room,&Room::changed,this,[this]{alerts(false,room.info());});
 }
@@ -358,11 +418,11 @@ void Desktop::alerts(bool isVoice,QVariantMap state){
         for(auto i=after.cbegin();i!=after.cend();++i)if(!before.contains(i.key()))changes<<i.value();
         if(changes.isEmpty())continue;
         if(!alerts||!prefs.value("notify/popup",true).toBool())
-            emit room.event(QString(isVoice?"语音频道":"观影房间")+(joined?"加入 ":"离开 ")+changes.join("、"));
+            emit room.event(QString(isVoice?"语音频道":"影厅")+(joined?"加入 ":"离开 ")+changes.join("、"));
         if(!alerts)continue;
         if(prefs.value("notify/popup",true).toBool())
             emit memberAlert(joined,changes.first()+(changes.size()>1?QString(" 等 %1 人").arg(changes.size()):QString()),
-                             isVoice?"语音频道":"观影房间");
+                             isVoice?"语音频道":"影厅");
         cue(joined);
     }
 }
@@ -400,14 +460,29 @@ void Desktop::applyKeys(){
     for(int i=0;i<commands.size();i++)
         if(shortcutAvailable(i)&&!k->bind(i,QKeySequence(prefs.value("keys/"+QString::number(i)).toString())))emit toast(commands[i]+" 快捷键不可用",false);
 }
-bool Desktop::hideInTray(){
-    if(primary&&(prefs.value("tray").toBool()||primary->property("moduleCloseToTray").toBool())&&QSystemTrayIcon::isSystemTrayAvailable()){primary->hide();return true;}
-    return false;
+QString Desktop::closingWay()const{
+    if(!trayReady())return "quit";
+    if(prefs.value("tray").toBool()||(primary&&primary->property("moduleCloseToTray").toBool()))return "tray";
+    return prefs.value("layout/closing")=="quit"?"quit":"ask";
+}
+void Desktop::setClosing(QString way){
+    if(way!="ask"&&way!="tray"&&way!="quit")return;
+    prefs.setValue("tray",way=="tray");prefs.setValue("layout/closing",way);emit updated();
+}
+bool Desktop::toTray(){
+    if(!primary||!trayReady())return false;
+    // The sign has to be there before the window goes, or nothing brings it back.
+    primary->setProperty("inTray",true);emit updated();
+    primary->hide();return true;
+}
+void Desktop::endNow(){
+    if(primary)primary->setProperty("closingConfirmed",true);
+    qApp->quit();
 }
 void Desktop::shellOptions(QString op){
     if(op=="addServer"){
         dialog.open(this,[this]{
-            if(installed("voice"))voice.connectionDialog("",64738,-1,prefs.value("nickname","我").toString());
+            if(installed("voice"))voice.connectionDialog("",64738,-1,prefs.value("nickname").toString());
         });
         return;
     }
@@ -452,9 +527,9 @@ void Desktop::shellOptions(QString op){
         finish->setObjectName("brand");row->addStretch();row->addWidget(save);row->addWidget(finish);form.addRow(row);
         connect(finish,&QPushButton::clicked,&d,&QDialog::accept);
         connect(save,&QPushButton::clicked,&d,[&]{
-            auto file=QFileDialog::getSaveFileName(&d,"保存自检报告","CineSync-自检.txt","文本 (*.txt)");
+            auto file=QFileDialog::getSaveFileName(&d,"保存自检报告","MnC-自检.txt","文本 (*.txt)");
             if(file.isEmpty())return;
-            QStringList lines{"CineSync   "+QDateTime::currentDateTime().toString(Qt::ISODate)};
+            QStringList lines{"M&C   "+QDateTime::currentDateTime().toString(Qt::ISODate)};
             for(int i=0;i<form.rowCount();++i){
                 auto label=form.itemAt(i,QFormLayout::LabelRole),value=form.itemAt(i,QFormLayout::FieldRole);
                 if(!label||!value)continue;
@@ -483,7 +558,7 @@ void Desktop::shellOptions(QString op){
     box.setWindowTitle("成员进出通知");
     QMap<QString,QCheckBox*> flags;
     for(auto key:QStringList{"voice","movie","popup"}){
-        auto cb=new QCheckBox(key=="voice"?"语音频道":key=="movie"?"观影房间":"显示右下角通知");
+        auto cb=new QCheckBox(key=="voice"?"语音频道":key=="movie"?"影厅":"显示右下角通知");
         cb->setChecked(prefs.value("notify/"+key,true).toBool());form.addRow(cb);flags[key]=cb;
     }
     auto volume=new QSpinBox;volume->setRange(0,100);volume->setValue(prefs.value("notify/volume",30).toInt());volume->setSuffix("%");form.addRow("音量",volume);

@@ -6,10 +6,12 @@ Item {
     id:page
     property var shell:null
     readonly property var stateInfo:voice.info
-    B.HomeVoice {
-        id:switcher
-        objectName:"voicePagePicker"
-        shell:page.shell||({talk:page.stateInfo,room:screening.info})
+    B.Later {
+        id:switcher;owner:page
+        B.HomeVoice {
+            objectName:"voicePagePicker"
+            shell:page.shell||({talk:page.stateInfo,room:screening.info})
+        }
     }
     readonly property bool readingNow:visible&&enabled&&Window.active
     // The window reports it together with the card that may show the same conversation.
@@ -18,7 +20,7 @@ Item {
     Component.onCompleted:Qt.callLater(report)
     // Conversations shown as tabs: the channel, read-only offline messages,
     // then private chats with people here or with unread messages.
-    readonly property var audience:[{name:stateInfo.room||"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
+    readonly property var audience:[{name:"频道",id:-1,badge:stateInfo.channelBadge||0,icon:"users"}].concat(
         stateInfo.offlineDM?[{name:"离线私信",id:-2,badge:stateInfo.offlineBadge||0,icon:"bell"}]:[],
         stateInfo.all.filter(u=>u.id!==stateInfo.session&&(u.channel===stateInfo.channel||u.badge||u.id===stateInfo.peer))
                      .map(u=>({name:u.name,id:u.id,badge:u.badge||0,icon:"chat"})))
@@ -26,6 +28,7 @@ Item {
     readonly property string speech:flag("ptt",false)?"ptt":flag("gate",true)?"gate":"open"
     // 成员 shows member cards with per-member volume; 聊天 the text chat. Remembered.
     property bool cards:desk.setting("voiceCards")
+    function typeHere(){compose.input.forceActiveFocus()}
     function showChat(){cards=false;desk.preference("voiceCards",false)}
     property string memberView:desk.preferenceText("layout/memberView")||"auto"
     readonly property var here:{
@@ -63,7 +66,7 @@ Item {
     }
     B.Card {
         anchors.fill:parent;anchors.margins:16;anchors.leftMargin:20;anchors.rightMargin:20;anchors.bottomMargin:20
-        color:page.stateInfo.online&&page.cards?B.Theme.bg:B.Theme.card
+        color:B.Theme.sheet
         radius:18;border.color:B.Theme.line
         Item {
             id:backdrop
@@ -200,12 +203,14 @@ Item {
                         page.memberView=mode
                         voiceCards.contentY=0
                     }
-                    onClicked:layoutMenu.popup(memberLayout,0,height+4)
-                    B.ActionMenu {
-                        id:layoutMenu
-                        MenuItem {text:"自动";checkable:true;checked:page.memberView==="auto";onTriggered:memberLayout.selectMode("auto")}
-                        MenuItem {text:"卡片";checkable:true;checked:page.memberView==="cards";onTriggered:memberLayout.selectMode("cards")}
-                        MenuItem {text:"紧凑";checkable:true;checked:page.memberView==="compact";onTriggered:memberLayout.selectMode("compact")}
+                    onClicked:layoutMenu.need().popup(memberLayout,0,height+4)
+                    B.Later {
+                        id:layoutMenu;owner:memberLayout
+                        B.ActionMenu {
+                            MenuItem {text:"自动";checkable:true;checked:page.memberView==="auto";onTriggered:memberLayout.selectMode("auto")}
+                            MenuItem {text:"卡片";checkable:true;checked:page.memberView==="cards";onTriggered:memberLayout.selectMode("cards")}
+                            MenuItem {text:"紧凑";checkable:true;checked:page.memberView==="compact";onTriggered:memberLayout.selectMode("compact")}
+                        }
                     }
                 }
                 Item {Layout.fillWidth:true;visible:page.stateInfo.online&&page.cards}
@@ -287,7 +292,7 @@ Item {
                     text:live?"加入本频道同步 · "+nearby.count+" 人":"在当前频道同步"
                     tip:live?nearby.host+(nearby.film?"  ·  "+nearby.film:""):""
                     onClicked:{
-                        if(live)desk.screeningConnect(page.shell.nickname||voice.info.nick||"我","","Mumble 频道",0,false)
+                        if(live)desk.screeningConnect(page.shell.nickname||voice.info.nick,"","Mumble 频道",0,false)
                         else page.shell.connection(true)
                     }
                     Rectangle {
@@ -306,27 +311,29 @@ Item {
                     text:page.stateInfo.demo?"本地演示":(page.stateInfo.udp?"UDP":"TLS")+" · "+Math.max(0,page.stateInfo.rtt)+" ms"
                     tip:"连接统计";onClicked:voice.options("stats")
                 }
-                B.Btn {objectName:"voicePageMore";visible:page.stateInfo.online;implicitHeight:34;kind:"normal";text:"更多";pixels:B.Theme.textSmall;onClicked:actions.popup()
-                    B.ActionMenu {
-                        id:actions
-                        MenuItem {objectName:"voicePageSwitch";text:"切换频道…";enabled:!page.stateInfo.guard&&!page.stateInfo.moving;onTriggered:switcher.open()}
-                        MenuSeparator {}
-                        MenuItem {text:"说话方式";enabled:false}
-                        MenuItem {text:(page.speech==="gate"?"✓  ":"     ")+"语音激活";onTriggered:{voice.option("ptt",false);voice.option("gate",true)}}
-                        MenuItem {text:(page.speech==="ptt"?"✓  ":"     ")+"按键说话";onTriggered:voice.option("ptt",true)}
-                        MenuItem {text:(page.speech==="open"?"✓  ":"     ")+"持续发言";onTriggered:{voice.option("ptt",false);voice.option("gate",false)}}
-                        MenuSeparator {}
-                        MenuItem {text:"服务器与个人资料…";onTriggered:voice.action("server")}
-                        MenuItem {text:"当前频道详情…";onTriggered:voice.action("channel",page.stateInfo.channel)}
-                        MenuItem {text:"访问令牌…";onTriggered:voice.action("token")}
-                        MenuItem {text:page.stateInfo.monitoring?"关闭耳返":"本地耳返（请佩戴耳机）";enabled:!page.stateInfo.deaf&&!page.stateInfo.demo;onTriggered:voice.action("monitor")}
-                        MenuItem {text:"服务器回环试音";enabled:!page.stateInfo.guard;onTriggered:voice.action("loop")}
-                        MenuSeparator {}
-                        MenuItem {
-                            objectName:"voicePageLeave"
-                            readonly property bool together:!!screening.info.mumble
-                            text:together?"关闭语音，保留同步":"退出语音"
-                            onTriggered:if(together)voice.setAudioEnabled(false);else voice.leave()
+                B.Btn {id:moreKey;objectName:"voicePageMore";visible:page.stateInfo.online;implicitHeight:34;kind:"normal";text:"更多";pixels:B.Theme.textSmall;onClicked:actions.need().popup()
+                    B.Later {
+                        id:actions;owner:moreKey
+                        B.ActionMenu {
+                            MenuItem {objectName:"voicePageSwitch";text:"切换频道…";enabled:!page.stateInfo.guard&&!page.stateInfo.moving;onTriggered:switcher.need().open()}
+                            MenuSeparator {}
+                            MenuItem {text:"说话方式";enabled:false}
+                            MenuItem {text:(page.speech==="gate"?"✓  ":"     ")+"语音激活";onTriggered:{voice.option("ptt",false);voice.option("gate",true)}}
+                            MenuItem {text:(page.speech==="ptt"?"✓  ":"     ")+"按键说话";onTriggered:voice.option("ptt",true)}
+                            MenuItem {text:(page.speech==="open"?"✓  ":"     ")+"持续发言";onTriggered:{voice.option("ptt",false);voice.option("gate",false)}}
+                            MenuSeparator {}
+                            MenuItem {text:"服务器与个人资料…";onTriggered:voice.action("server")}
+                            MenuItem {text:"当前频道详情…";onTriggered:voice.action("channel",page.stateInfo.channel)}
+                            MenuItem {text:"访问令牌…";onTriggered:voice.action("token")}
+                            MenuItem {text:page.stateInfo.monitoring?"关闭耳返":"本地耳返（请佩戴耳机）";enabled:!page.stateInfo.deaf&&!page.stateInfo.demo;onTriggered:voice.action("monitor")}
+                            MenuItem {text:"服务器回环试音";enabled:!page.stateInfo.guard;onTriggered:voice.action("loop")}
+                            MenuSeparator {}
+                            MenuItem {
+                                objectName:"voicePageLeave"
+                                readonly property bool together:!!screening.info.mumble
+                                text:together?"关闭语音，保留同步":"退出语音"
+                                onTriggered:if(together)voice.setAudioEnabled(false);else voice.leave()
+                            }
                         }
                     }
                 }
@@ -366,7 +373,7 @@ Item {
                 }
             }
             B.VoiceStart {
-                id:serverCards
+                id:serverCards;shell:page.shell
                 visible:!page.stateInfo.online
                 Layout.fillWidth:true;Layout.fillHeight:true
             }
@@ -426,7 +433,10 @@ Item {
                             person:memberRows.byKey[rowKey]||{name:"",id:-1}
                             info:page.stateInfo;shell:page.shell;compact:voiceCards.compact
                             width:Math.floor((cardFlow.width+cardFlow.spacing)/voiceCards.countAcross)-cardFlow.spacing
-                            onChatRequested:{page.cards=false;desk.preference("voiceCards",false)}
+                            onChatRequested:{
+                                if(page.shell)page.shell.openTalk("private",person.id)
+                                else {voice.privateChat(person.id);page.showChat()}
+                            }
                         }
                     }
                 }
@@ -464,13 +474,13 @@ Item {
                 Layout.margins:12;Layout.leftMargin:16;Layout.rightMargin:16
                 store:page.shell?.voiceDrafts??null
                 targetKey:page.stateInfo.online?(page.stateInfo.peer??-1)<0?page.stateInfo.channelTarget:page.stateInfo.destination:""
-                placeholder:"发送到"+page.stateInfo.recipient
+                placeholder:page.stateInfo.peer>=0?"写私信给 "+(page.stateInfo.all.find(u=>u.id===page.stateInfo.peer)?.name||""):"发到语音频道"
                 onSubmitted:msgs.positionViewAtEnd()
             }
         }
     }
     onVisibleChanged:{
-        if(!visible&&switcher.visible)switcher.close()
+        if(!visible)switcher.item?.close()
         if(visible&&stateInfo.online)Qt.callLater(()=>compose.input.forceActiveFocus())
     }
 }

@@ -54,9 +54,10 @@ ColumnLayout {
     property bool installedPlayer:false
     property bool join:false
     property bool switching:false
-    readonly property bool viaMumble:!join&&method.currentIndex===5
-    readonly property var methods:["auto","tailscale","lan","interface","web","mumble"]
-    readonly property bool viaServer:method.currentIndex===5&&(inlineView||!join)
+    readonly property bool viaMumble:!join&&way==="mumble"
+    readonly property var methods:["tailscale","lan","interface","web","mumble"]
+    readonly property string way:methods[method.currentIndex]||"lan"
+    readonly property bool viaServer:way==="mumble"&&(inlineView||!join)
     // An invitation in the field: joining comes next. There is one filled key at a time.
     readonly property bool leadJoin:inlineView&&!!invitation.text.trim()
     property string selectedProfile:""
@@ -65,6 +66,9 @@ ColumnLayout {
     property string syncName:""
     property var syncChoice:({})
     property bool continueSync:false
+    // The last attempt did not succeed: its reason is shown and the button offers another one.
+    property bool failed:false
+    onNoticeChanged:if(!notice)failed=false
     property bool openedSync:false
     function beginSync(id,address,port,name,choice){
         join=false
@@ -101,14 +105,14 @@ ColumnLayout {
     }
     Timer {
         id:deadline;interval:200;repeat:true;property int remaining:30000
-        onTriggered:{if(voice.info.pending)return; remaining-=interval; if(remaining<=0){dialog.cancelSync();dialog.notice="连接超时，请重试"}}
+        onTriggered:{if(voice.info.pending)return; remaining-=interval; if(remaining<=0){dialog.cancelSync();dialog.notice="连接超时，请重试";dialog.failed=true}}
     }
     Timer {
         id:resumeSync;interval:100;repeat:true;running:dialog.continueSync
         onTriggered:{
             if(!dialog.viaMumble||!dialog.openedSync){dialog.cancelSync();return}
             if(!voice.info.connected){
-                if(!voice.info.busy){dialog.continueSync=false;deadline.stop();dialog.notice=voice.info.notice}
+                if(!voice.info.busy){dialog.continueSync=false;deadline.stop();dialog.notice=voice.info.notice;dialog.failed=true}
                 return
             }
             if(!voice.info.syncOnly||voice.info.host.toLowerCase()!==dialog.syncAddress.toLowerCase()||
@@ -167,16 +171,16 @@ ColumnLayout {
     // viaChannel: preselect "Mumble 频道" to sync inside the current voice channel.
     function shareDraft(){
         if(state.online||busy||switching||typeof shell.updateDraft!=="function")return
-        shell.updateDraft({method:methods[method.currentIndex]||"auto",invite:invitation.text,
-            nickname:nickname.text,address:method.currentIndex===3?net.currentText:"",port:Number(port.text)})
+        shell.updateDraft({method:way,invite:invitation.text,
+            nickname:nickname.text,address:way==="interface"?net.currentText:"",port:Number(port.text)})
     }
     function openRoom(viaChannel,homeMethod){
         if(waiting)return
         installedPlayer=desk.playerInstalled()
         join=false
         const draft=!viaChannel&&!homeMethod&&!state.online&&typeof shell.roomDraft==="function"?shell.roomDraft():({})
-        method.currentIndex=viaChannel===true?5:Math.max(0,methods.indexOf(homeMethod||draft.method||desk.preferenceText("layout/roomMethod")))
-        advanced=method.currentIndex===3
+        method.currentIndex=methods.indexOf(viaChannel===true?"mumble":methods.find(m=>m===(homeMethod||draft.method))||desk.usualMethod())
+        advanced=way==="interface"
         notice="";waitReset();saved=voice.jointPreference()
         server.currentIndex=Qt.binding(()=>restoreServer())
         channel.currentIndex=restoreChannel()
@@ -184,7 +188,7 @@ ColumnLayout {
         nickname.text=draft.nickname||shell.nickname;addresses=screening.addresses
         if(draft.port)port.text=String(draft.port)
         if(draft.invite){invitation.text=draft.invite;join=true;together.checked=false}
-        if(method.currentIndex===3){
+        if(way==="interface"){
             const remembered=draft.address||desk.preferenceText("layout/roomAddress")
             if(remembered)net.currentIndex=addresses.indexOf(remembered)
             if(net.currentIndex<0)notice="上次的网卡不可用，请重新选择"
@@ -200,12 +204,12 @@ ColumnLayout {
         if(options){
             if(options.nickname)nickname.text=options.nickname
             if(options.port)port.text=String(options.port)
-            if(method.currentIndex===3&&options.address)net.currentIndex=addresses.indexOf(options.address)
+            if(way==="interface"&&options.address)net.currentIndex=addresses.indexOf(options.address)
         }
         together.checked=false
         if(value){join=true;acceptInvite(value);return true}
         if(viaMumble&&(!voice.info.connected||voice.info.moving||voice.info.guard))return false
-        if(method.currentIndex===3&&net.currentIndex<0)return false
+        if(way==="interface"&&net.currentIndex<0)return false
         start(false)
         return true
     }
@@ -227,15 +231,19 @@ ColumnLayout {
             voice.action("confirm",-1,voice.info.channelTarget)
         }
         const name=viaMumble?voice.info.nick:nickname.text.trim()
-        if(!name){notice="请填写昵称";return}
+        if(!name){
+            if(shell.nickname||typeof shell.named!=="function")notice="请填写昵称"
+            else shell.named(n=>{nickname.text=n;dialog.start(joining)})
+            return
+        }
         const invite=join?invitation.text.trim():""
         if(join&&!invite){notice="请粘贴邀请链接";return}
-        const addr=method.currentIndex===3?net.currentText:method.currentIndex===4?"网页房间":viaMumble?"Mumble 频道":screening.hostingAddress(method.currentIndex)
+        const addr=way==="interface"?net.currentText:way==="web"?"网页影厅":viaMumble?"Mumble 频道":screening.hostingAddress(way==="tailscale"?1:2)
         if(!join&&!addr){notice="没有找到可用的网络接口，请选择其他连接方式";return}
-        if(!join&&method.currentIndex<4&&!port.acceptableInput){notice="请输入有效端口";return}
+        if(!join&&way!=="web"&&way!=="mumble"&&!port.acceptableInput){notice="请输入有效端口";return}
         if(withVoice&&!viaMumble&&!profile.address){notice="请选择语音服务器";return}
         const plan=withVoice&&!viaMumble?{profile:profile,channel:channels[channel.currentIndex],nick:name,password:secret.text}:null
-        if(!desk.switchRoom(name,invite,addr||"",Number(port.text),false,join?"auto":methods[method.currentIndex]||"auto")){
+        if(!desk.switchRoom(name,invite,addr||"",Number(port.text),false,join?"auto":way)){
             if(!screening.info.online)notice=screening.info.status
             return
         }
@@ -249,7 +257,7 @@ ColumnLayout {
         target:screening
         function onChanged(){
             if(dialog.waiting&&screening.info.online)dialog.arrived()
-            else if(dialog.waiting&&!screening.info.connecting){dialog.notice=screening.info.status;dialog.waiting=false;dialog.pendingVoice=null}
+            else if(dialog.waiting&&!screening.info.connecting){dialog.notice=screening.info.status;dialog.failed=true;dialog.waiting=false;dialog.pendingVoice=null}
         }
     }
     onImplicitHeightChanged:revealing.restart()
@@ -276,15 +284,15 @@ ColumnLayout {
         Combo {
             id:method;objectName:"roomMethod";implicitHeight:dialog.fieldH
             // The word that matters fits the narrowest card.
-            displayText:currentIndex===5&&width<128?"Mumble":currentText;tight:width<100
+            displayText:dialog.way==="mumble"&&width<128?"Mumble":currentText;tight:width<100
             Layout.fillWidth:true;Layout.minimumWidth:0
-            model:["自动选择","Tailscale","局域网","指定网卡","网页房间","Mumble 频道"]
+            model:["Tailscale","局域网","指定网卡","网页影厅","Mumble 频道"]
             enabled:!dialog.busy
             onActivated:dialog.shareDraft()
             onCurrentIndexChanged:{
                 if(dialog.inlineView){
                     dialog.join=false
-                    if(currentIndex===3)dialog.advanced=true
+                    if(dialog.methods[currentIndex]==="interface")dialog.advanced=true
                 }
             }
         }
@@ -292,7 +300,7 @@ ColumnLayout {
     Card {
         id:banner
         Layout.fillWidth:true;implicitHeight:Math.max(86,bannerRow.implicitHeight+30)
-        visible:dialog.inlineView&&voice.info.connected&&!!dialog.nearby.count&&(method.currentIndex===0||method.currentIndex===5)
+        visible:dialog.inlineView&&voice.info.connected&&!!dialog.nearby.count&&dialog.way==="mumble"
         objectName:"channelRoomBanner"
         border.color:Qt.rgba(Theme.green.r,Theme.green.g,Theme.green.b,.42)
         gradient:Gradient {
@@ -312,13 +320,13 @@ ColumnLayout {
             }
             Btn {objectName:"joinChannelRoom";text:dialog.nearby.count?"加入":"同步";fill:Theme.green;ink:Theme.day?"white":"#091923"
                 implicitWidth:76;implicitHeight:40;enabled:!dialog.busy
-                onClicked:if(dialog.nearby.count){method.currentIndex=5;dialog.start()}}
+                onClicked:if(dialog.nearby.count)dialog.start()}
         }
     }
     RowLayout {
         visible:!dialog.inlineView;Layout.fillWidth:true;enabled:!dialog.busy
         Repeater {
-            model:["创建房间","加入房间"]
+            model:["创建影厅","加入影厅"]
             Btn {
                 required property int index;required property string modelData
                 Layout.fillWidth:true;text:modelData;checked:dialog.join===(index===1)
@@ -327,7 +335,7 @@ ColumnLayout {
             }
         }
     }
-    Btn {visible:dialog.switching;text:"返回当前房间";onClicked:{dialog.reset();dialog.back()}}
+    Btn {visible:dialog.switching;text:"返回当前影厅";onClicked:{dialog.reset();dialog.back()}}
     component Notice:Txt {
         required property bool joining
         visible:dialog.join===joining&&!!text;Layout.fillWidth:true;color:Theme.red;wrapMode:Text.Wrap;text:dialog.notice
@@ -347,7 +355,7 @@ ColumnLayout {
             Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
             Txt {
                 objectName:header.hosting?"createRoomHeading":""
-                text:header.hosting?"创建房间":"加入房间";Layout.fillWidth:true
+                text:header.hosting?"创建影厅":"加入影厅";Layout.fillWidth:true
                 font.pixelSize:header.hosting&&dialog.methodInHeader&&createBox.width<168?15:16
                 font.bold:true
             }
@@ -382,7 +390,7 @@ ColumnLayout {
                     visible:!dialog.inlineView||dialog.leadJoin&&dialog.viaServer;Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
                     text:nickname.text;onTextEdited:{nickname.text=text;dialog.shareDraft()}}
                 Field {id:invitation;Layout.row:3;Layout.columnSpan:dialog.joinBeside?1:2
-                    objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:width<150?"粘贴邀请":"粘贴房间邀请链接"
+                    objectName:"roomInvitation";onTextEdited:dialog.shareDraft();Layout.fillWidth:true;placeholderText:width<150?"粘贴邀请":"粘贴影厅邀请链接"
                     maximumLength:2800;echoMode:activeFocus?TextInput.Normal:TextInput.Password
                     enabled:!dialog.busy;onAccepted:dialog.start(true);onTextChanged:if(dialog.inlineView)dialog.join=!!text}
                 Item {
@@ -396,10 +404,11 @@ ColumnLayout {
                     readonly property bool cancelable:dialog.join&&dialog.busy
                     Layout.row:dialog.joinBeside?3:7;Layout.column:dialog.joinBeside?1:0;Layout.columnSpan:dialog.joinBeside?1:2
                     Layout.fillWidth:!dialog.joinBeside;Layout.preferredWidth:dialog.joinBeside&&!cancelable?72:-1
-                    BusyIndicator {visible:joinAction.cancelable;running:visible;implicitWidth:32;implicitHeight:32}
+                    LoadingMark {id:joining;objectName:"joinWaiting";running:joinAction.cancelable}
+                    Txt {visible:joinAction.cancelable&&!dialog.joinBeside;Layout.fillWidth:true;color:Theme.dim;wrapMode:Text.Wrap;text:"正在联系影厅"+(joining.slow?"\n"+joining.patience:"")}
                     Btn {
                         objectName:"joinRoomNow";Layout.fillWidth:true;implicitHeight:dialog.joinBeside?dialog.fieldH:40;visible:!joinAction.cancelable
-                        text:dialog.inlineView&&!dialog.joinBeside?"加入房间":"加入"
+                        text:dialog.failed&&dialog.join?"重试":dialog.inlineView&&!dialog.joinBeside?"加入影厅":"加入"
                         kind:!dialog.inlineView||dialog.leadJoin?"primary":"outline"
                         enabled:!dialog.busy;onClicked:dialog.start(true)
                     }
@@ -449,10 +458,10 @@ ColumnLayout {
                 }
                 ColumnLayout {
                     Layout.row:4;Layout.columnSpan:2
-                    visible:!dialog.viaServer&&method.currentIndex<4&&(!dialog.inlineView||dialog.advanced)
+                    visible:!dialog.viaServer&&dialog.way!=="web"&&dialog.way!=="mumble"&&(!dialog.inlineView||dialog.advanced)
                     Layout.fillWidth:true;enabled:!dialog.busy;spacing:8
                     RowLayout {
-                        visible:method.currentIndex===3;spacing:8;Layout.fillWidth:true
+                        visible:dialog.way==="interface";spacing:8;Layout.fillWidth:true
                         Label {text:"网卡"}
                         Combo {id:net;objectName:"roomInterface";onActivated:dialog.shareDraft();model:dialog.addresses;Layout.fillWidth:true;Layout.minimumWidth:0}
                     }
@@ -471,17 +480,17 @@ ColumnLayout {
                 RowLayout {
                     id:createAction;Layout.row:8;Layout.columnSpan:2;Layout.fillWidth:true
                     readonly property bool working:!dialog.join&&dialog.busy||dialog.viaServer&&pick.working
-                    BusyIndicator {visible:createAction.working;running:visible;implicitWidth:32;implicitHeight:32}
+                    LoadingMark {id:creating;objectName:"createWaiting";running:createAction.working}
                     Btn {
                         objectName:"createRoomNow"
                         Layout.fillWidth:true;implicitHeight:dialog.snug?36:40;visible:!createAction.working
-                        text:dialog.viaServer?pick.actionLabel:dialog.inlineView?"创建房间":"创建"
+                        text:dialog.failed&&!dialog.join&&!pick.trying?"重试":dialog.viaServer?pick.actionLabel:dialog.inlineView?"创建影厅":"创建"
                         symbol:dialog.inlineView&&!dialog.viaServer?"plus":""
                         kind:dialog.leadJoin&&!pick.trying?"outline":"primary"
                         enabled:!dialog.busy&&(!dialog.viaServer||pick.allowed)
                         onClicked:if(dialog.viaServer&&!voice.info.connected)pick.submit();else dialog.start(false)
                     }
-                    Txt {visible:createAction.working;Layout.fillWidth:true;color:Theme.dim;text:pick.working?voice.info.notice||"正在连接…":"正在进入…"}
+                    Txt {visible:createAction.working;Layout.fillWidth:true;color:Theme.dim;wrapMode:Text.Wrap;text:(pick.working?voice.info.notice||"正在连接…":"正在进入…")+(creating.slow?"\n"+creating.patience:"")}
                     Btn {
                         objectName:visible?"cancelCreate":"";visible:createAction.working||dialog.viaServer&&(pick.pending||pick.verify)
                         text:"取消";kind:"normal";implicitHeight:dialog.snug?36:40

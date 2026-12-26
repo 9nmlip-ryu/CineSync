@@ -4,6 +4,7 @@
 #include "organize.h"
 #include "apm.h"
 #include <random>
+#include <source_location>
 #include "desktop.h"
 #include "handover.h"
 #include "art_selection.h"
@@ -420,15 +421,18 @@ int main(int argc,char **argv){
     ENSURE(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(3))));
     QTest::qWait(260);
     QTest::keyClick(win,Qt::Key_B,Qt::ControlModifier);
-    auto aligned=[&]{return sidebar->mapToScene({sidebar->width(),0}).x()==content->x()
-        &&content->x()+content->width()==win->width();};
-    ENSURE(QTest::qWaitFor([&]{return !win->property("channelsFolded").toBool()&&sidebar->x()==0&&aligned();},1500));
-    ENSURE(content->width()==area-sidebar->width());
+    // In a narrow window the side bar lies over the page: it starts where the page starts and does not push it.
+    auto over=[&]{return sidebar->isVisible()&&sidebar->width()>=200&&sidebar->mapToScene({0,0}).x()==content->mapToScene({0,0}).x()
+        &&content->width()==area&&content->mapToScene({content->width(),0}).x()==win->width();};
+    ENSURE(QTest::qWaitFor([&]{return !win->property("channelsFolded").toBool()&&over();},1500));
     if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("rail-open.png");
-    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPoint(980,350));
-    ENSURE(!win->property("channelsFolded").toBool()&&aligned());
     QTest::keyClick(win,Qt::Key_Escape);
-    ENSURE(QTest::qWaitFor([&]{return win->property("channelsFolded").toBool()&&content->width()==area&&aligned();},1500));
+    ENSURE(QTest::qWaitFor([&]{return win->property("channelsFolded").toBool()&&!sidebar->isVisible()&&content->width()==area;},1500));
+    // A press beside it puts it away, too.
+    QTest::keyClick(win,Qt::Key_B,Qt::ControlModifier);
+    ENSURE(QTest::qWaitFor(over,1500));
+    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,QPoint(980,350));
+    ENSURE(QTest::qWaitFor([&]{return win->property("channelsFolded").toBool()&&!sidebar->isVisible()&&content->width()==area;},1500));
     win->resize(1400,810);
     ENSURE(QTest::qWaitFor([&]{return content->x()>360;},1400));
     ENSURE(!win->property("narrowWindow").toBool());
@@ -448,12 +452,12 @@ int main(int argc,char **argv){
     ENSURE(win->width()>=790&&win->height()==610&&win->y()==35);
     win->resize(before);QTest::qWait(70);
     auto click=[&](QQuickItem *target){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,target->mapToScene(target->boundingRect().center()).toPoint());QTest::qWait(90);};
-    auto item=[&](const QString &name){
+    auto item=[&](const QString &name,std::source_location at=std::source_location::current()){
         QList<QQuickItem*> stack{win->contentItem()};
         while(!stack.isEmpty()){
             auto v=stack.takeLast();if(v->objectName()==name)return v;stack+=v->childItems();
         }
-        qFatal("Missing %s",qPrintable(name));
+        qFatal("Missing %s, line %u",qPrintable(name),at.line());
     };
     auto find=[&](const QString &name)->QQuickItem*{
         QList<QQuickItem*> stack{win->contentItem()};
@@ -517,57 +521,49 @@ int main(int argc,char **argv){
         testSources.sync();
         click(item("calendarTab"));QTest::qWait(180);
         ENSURE(item("calendarPage")->isVisible());
-        auto dayCell=[&]{return item("calendarDay"+QString::number(now.date().day()));};
-        auto hoverWatch=[&]{
-            const auto row=item("watchRow");
-            QTest::mouseMove(win,row->mapToScene({16,14}).toPoint(),20);QTest::qWait(70);
+        const auto today=now.toString("yyyy-MM-dd");
+        auto first=[&]{return testSources.value(path).toList().first().toMap();};
+        ENSURE(item("calendarDay"+QString::number(now.date().day()))->isVisible()&&!find("watchRow"));
+        click(item("calendarDay"+QString::number(now.date().day())));QTest::qWait(380);
+        ENSURE(item("calendarPage")->property("picked")==today);
+        auto entry=[&]{return item("watchRow")->property("entry").toMap();};
+        ENSURE(entry()["title"]=="Fixture"&&entry()["mark"]=="half"&&entry()["label"]=="第 3 集");
+        // The three dots and the right button open the same menu.
+        auto choose=[&](const QString &what,bool right=false){
+            if(right)QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,item("watchRow")->mapToScene({16,40}).toPoint());
+            else click(item("watchMore"));
+            QTest::qWait(260);click(item(what));QTest::qWait(260);
         };
-        ENSURE(dayCell()->property("hasPartial").toBool());
-        ENSURE(item("watchStatus")->property("text")=="未看完");
         if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-partial.png");
-        hoverWatch();
-        ENSURE(item("watchDone")->isVisible()&&item("deleteWatch")->isVisible()&&!item("watchStatus")->isVisible());
-        click(item("watchDone"));
-        ENSURE(item("watchStatus")->property("text")=="已看完");
-        ENSURE(dayCell()->property("hasDone").toBool()&&!dayCell()->property("hasPartial").toBool());
-        ENSURE(testSources.value(path).toList().first().toMap()["pos"].toInt()==600);
-        if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-watch.png");
-        hoverWatch();click(item("watchDone"));
-        ENSURE(!dayCell()->property("hasDone").toBool()&&dayCell()->property("hasPartial").toBool());
-        item("watchRow")->forceActiveFocus(Qt::TabFocusReason);
-        click(item("deleteWatch"));ENSURE(item("undoWatch")->isVisible());
-        click(item("undoWatch"));ENSURE(!item("undoWatch")->isVisible());
-        ENSURE(testSources.value(path).toList().first().toMap()["pos"].toInt()==600);
-        ENSURE(!item("editFollow")->isVisible());
-        item("calendarPage")->setProperty("planEditing",true);QTest::qWait(60);
-        item("followRow")->forceActiveFocus(Qt::TabFocusReason);QTest::qWait(75);
-        click(item("editFollow"));
-        if(qEnvironmentVariableIsSet("CINESYNC_DIARY_IMAGE"))win->grabWindow().save("diary-plan.png");
-        ENSURE(item("diaryTitle")->property("text")=="Fixture");
-        item("diaryTime")->setProperty("text","25:99");
-        click(item("diarySave"));ENSURE(item("diaryError")->isVisible());
-        item("diaryTime")->setProperty("text","18:40");
-        click(item("diarySave"));QTest::qWait(100);
-        item("calendarPage")->setProperty("planEditing",false);QTest::qWait(60);
-        ENSURE(!item("editAir")->isVisible()&&!item("editFollow")->isVisible());
-        item("calendarPage")->setProperty("planEditing",true);QTest::qWait(60);
-        click(item("editAir"));
-        ENSURE(item("diaryTime")->property("text")=="18:40");
-        click(item("diaryRestore"));ENSURE(item("diaryError")->isVisible());
-        click(item("diaryRestore"));QTest::qWait(120);
-        ENSURE(!find("editAir"));
+        choose("watchDone");
+        ENSURE(entry()["mark"]=="done"&&first()["pos"].toInt()==600);
+        choose("watchOpen",true);
+        ENSURE(entry()["mark"]=="half");
+        choose("deleteWatch",true);
+        ENSURE(!find("watchRow")&&item("undoWatch")->isVisible());
+        click(item("undoWatch"));QTest::qWait(60);
+        ENSURE(item("watchRow")->isVisible()&&first()["pos"].toInt()==600);
+        // Escape puts the day away, the other spans hold the same record.
+        QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(60);
+        ENSURE(item("calendarPage")->property("picked").toString().isEmpty()&&!find("watchRow"));
+        for(const auto &[span,view]:{std::pair{"year","yearView"},{"season","seasonView"},{"week","weekView"}}){
+            QMetaObject::invokeMethod(item("calendarPage"),"show",Q_ARG(QVariant,QString(span)),Q_ARG(QVariant,now));QTest::qWait(120);
+            ENSURE(item(view)->isVisible());
+        }
+        ENSURE(entry()["title"]=="Fixture");
         // A diary click selects the exact episode without initiating playback.
         lib->setProperty("rows",QVariantList{QVariantMap{{"ident",93421},{"title","Fixture"},
             {"groupId","diary-ui"},{"filename","Fixture - 03 [1080P].mkv"},{"customEpisode",true},{"ep","S01E03"}}});
+        QTest::qWait(60);
         item("watchRow")->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(win,Qt::Key_Return);QTest::qWait(160);
-        ENSURE(lib->property("local").toBool()&&lib->property("selectedId").toInt()==93421);
-        ENSURE(item("episodeProgress0")->isVisible()&&qAbs(item("episodeProgress0")->property("ratio").toDouble()-.48)<.001);
-        click(item("calendarTab"));QTest::qWait(150);
-        hoverWatch();click(item("deleteWatch"));
+        ENSURE(lib->property("chosen")=="diary-ui"&&lib->property("selectedId").toInt()==93421);
+        // Leaving the work comes back to the calendar.
+        QMetaObject::invokeMethod(lib,"leaveWork");QTest::qWait(120);
+        ENSURE(item("calendarPage")->isVisible());
+        choose("deleteWatch");
         ENSURE(item("undoWatch")->isVisible());
-        ENSURE(QTest::qWaitFor([&]{return !find("watchRow");},7200));
-        ENSURE(testSources.value(path).toList().isEmpty());
+        ENSURE(QTest::qWaitFor([&]{return testSources.value(path).toList().isEmpty();},7200));
         testSources.remove(path);
     }
     click(item("searchTab"));ENSURE(lib->property("online").toBool());
@@ -586,13 +582,20 @@ int main(int argc,char **argv){
     item("searchTerm")->setProperty("text","星");
     emit media.resultsReady(releases,"蜜柑计划 2   ·   动漫花园 28   ·   Nyaa 28",false);QTest::qWait(360);
     auto searchView=item("resourceSearch");
-    ENSURE(searchView->property("workCount").toInt()==3&&searchView->property("groupCount").toInt()==2);
-    ENSURE(searchView->property("matches").toInt()==28);
+    ENSURE(searchView->property("workCount").toInt()==3&&!searchView->property("opened").toBool()&&item("found2")->isVisible());
+    // The first work of the wall opens its own page with everything found of it.
+    click(item("found0"));QTest::qWait(400);
+    ENSURE(searchView->property("opened").toBool()&&searchView->property("matches").toInt()==28);
     if(app.arguments().contains("--snapshot"))win->grabWindow().save("search113.png");
-    click(item("releaseEpisode3"));ENSURE(searchView->property("episode").toInt()==3);
+    auto releasesShown=[&]{return item("releaseCount")->property("text").toString().toInt();};
+    const auto allReleases=releasesShown();
+    click(item("releaseEpisode26"));ENSURE(item("releaseEpisode26")->property("checked").toBool()&&releasesShown()>0&&releasesShown()<allReleases);
     win->resize(795,560);QTest::qWait(220);
     if(app.arguments().contains("--snapshot"))win->grabWindow().save("search113-small.png");
     win->resize(before);QTest::qWait(70);
+    // Escape comes back to the wall of what was found, then the four pages can be picked again.
+    QTest::keyClick(win,Qt::Key_Escape);QTest::qWait(420);
+    ENSURE(!searchView->property("opened").toBool()&&item("found0")->isVisible());
     click(item("openDownloads"));ENSURE(win->property("mode").toInt()==0&&lib->property("downloading").toBool()&&item("downloadPane")->isVisible());
     win->setProperty("mode",0);QTest::qWait(80);click(item("localTab"));
     QVariantList rows;int id=0;
@@ -615,24 +618,16 @@ int main(int argc,char **argv){
     QSignalSpy localPlay(lib,SIGNAL(action(QString,int)));
     auto episode=item("episode3");
     auto point=episode->mapToScene(episode->boundingRect().center()).toPoint();
+    // One click plays the episode.
     QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,point);QTest::qWait(80);
-    ENSURE(localPlay.isEmpty()&&lib->property("selectedId").toInt()==5);
-    QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,point);QTest::qWait(80);
+    ENSURE(lib->property("selectedId").toInt()==5);
     ENSURE(localPlay.size()==1&&localPlay[0][0]=="play"&&localPlay[0][1]==5);
-    auto split=item("workListDivider");
-    const auto startWidth=item("workDetail")->width();
-    ENSURE(startWidth>=295);
-    auto origin=split->mapToScene(split->boundingRect().center()).toPoint();
-    QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,origin);
-    QTest::mouseMove(win,origin-QPoint(40,0),35);
-    QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,origin-QPoint(40,0));QTest::qWait(70);
-    ENSURE(item("workDetail")->width()>=startWidth+35);
-    ENSURE(media.preferenceText("layout/libraryList").toInt()==qRound(item("workDetail")->width()));
-    QTest::mouseDClick(win,Qt::LeftButton,Qt::NoModifier,split->mapToScene(split->boundingRect().center()).toPoint());
-    QTest::qWait(70);ENSURE(item("workDetail")->width()==startWidth);
-    ENSURE(media.preferenceText("layout/libraryList").toInt()==0);
-    win->resize(795,560);QTest::qWait(140);
-    ENSURE(lib->property("detailsWidth").toInt()>=330);
+    // The page of a work fits a small window, its play key and episodes stay inside.
+    win->resize(795,560);QTest::qWait(300);
+    for(const auto name:{"workDetail","playSelection","episodeLine"}){
+        auto part=item(name);const auto left=part->mapToScene({0,0}).x();
+        ENSURE(part->isVisible()&&part->width()>0&&left>=0&&left+part->width()<=win->width()+.5);
+    }
     if(app.arguments().contains("--snapshot"))win->grabWindow().save("library-small.png");
     win->resize(before);QTest::qWait(120);
     QVariantMap bookmark{{"ident",-2},{"web",true},{"title","在线番剧"},{"seriesName","在线番剧"},{"groupId","web/2"},
@@ -644,20 +639,36 @@ int main(int argc,char **argv){
     rows.removeLast();
     for(int i=0;i<65;++i)add("Movie "+QString::number(i)+"X",1);
     lib->setProperty("rows",rows);lib->setProperty("home",true);choose("");QTest::qWait(250);
-    auto drag=[&](QString name){
-        auto bar=item(name);if(!bar||!bar->isVisible())return false;
-        if(bar->mapToScene({6,6}).x()>=win->width())return false;
-        auto start=bar->mapToScene({6,6}).toPoint(),end=bar->mapToScene({6,bar->height()-2}).toPoint();
+    // Pulls the thin bar at the right edge of a list from its top to its end.
+    auto drag=[&](const QString &name){
+        auto list=item(name);QQuickItem *bar=nullptr;
+        for(auto child:list->childItems())if(child->inherits("QQuickScrollBar")&&child->property("orientation").toInt()==Qt::Vertical)bar=child;
+        if(!list->isVisible()||!bar)return false;
+        const auto thumb=bar->height()*bar->property("size").toReal();
+        const auto start=bar->mapToScene({bar->width()/2,thumb/2}).toPoint(),end=bar->mapToScene({bar->width()/2,bar->height()-2}).toPoint();
+        if(thumb>=bar->height()||start.x()>=win->width())return false;
         QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,start);
-        QTest::mouseMove(win,end,30);QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,end);
-        QTest::qWait(70);return bar->property("offset").toDouble()>bar->property("maxScroll").toDouble()*.7;
+        QTest::mouseMove(win,(start+end)/2,30);QTest::mouseMove(win,end,30);QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,end);
+        QTest::qWait(70);return bar->property("position").toReal()+bar->property("size").toReal()>.7;
     };
-    ENSURE(drag("libraryBar"));
-    click(item("openDownloads"));auto down=item("downloadBar");ENSURE(down);
-    auto download=down->parentItem();while(download&&!download->property("downloads").toBool())download=download->parentItem();
-    ENSURE(download);for(auto &v:rows){auto r=v.toMap();r["sub"]="";r["detail"]="";r["badge"]="";r["fraction"]=.3;v=r;}
-    download->setProperty("rows",rows);QTest::qWait(180);ENSURE(drag("downloadBar"));
-    download->setProperty("rows",rows);QTest::qWait(80);ENSURE(down->property("offset").toDouble()>100);
+    ENSURE(drag("libraryWall"));
+    click(item("openDownloads"));auto download=item("downloadsPage"),downloadList=item("downloadList");
+    QQmlComponent queueSource(&engine);
+    queueSource.setData("import QtQml\nQtObject{property var rows:[];property var totals:({});property var curve:[];function watch(on){}signal ticked();signal undone(bool open);signal folderPicked(string path)}",QUrl("qrc:/queue.qml"));
+    std::unique_ptr<QObject> queue(queueSource.create());ENSURE(queue);
+    auto jobs=[&](double fraction){
+        QVariantList list;
+        for(int i=1;i<=60;++i)list<<QVariantMap{{"id",i},{"name","[Test] Movie "+QString::number(i)+" [1080P].mkv"},{"state","queue"},{"note",""},{"warn",""},
+            {"size",1000000},{"received",int(1000000*fraction)},{"fraction",fraction},{"identity",QString::number(i)},{"site",""},{"place",i-1},{"movable",true}};
+        return list;
+    };
+    queue->setProperty("rows",jobs(.3));
+    auto realQueue=download->property("desk");
+    ENSURE(download->setProperty("desk",QVariant::fromValue(queue.get())));QTest::qWait(180);ENSURE(drag("downloadList"));
+    // New figures of the same tasks leave the list where it is.
+    const auto held=downloadList->property("contentY").toReal();ENSURE(held>100);
+    queue->setProperty("rows",jobs(.4));QTest::qWait(80);ENSURE(downloadList->property("contentY").toReal()==held);
+    ENSURE(download->setProperty("desk",realQueue));QTest::qWait(80);
     win->setProperty("mode",3);QTest::qWait(80);win->setProperty("mode",2);QTest::qWait(80);
     ENSURE(warnings.isEmpty());
     // Drive the same delegates used by the frameless desktop in a disposable session.
@@ -740,9 +751,11 @@ int main(int argc,char **argv){
     // Right-click in the full window. A styled Menu can be open but only as wide as its padding.
     auto voiceMenu=[&](QString kind,int id,int count){
         auto row=item("voice"+kind+"Row"+QString::number(id));
-        auto menu=win->findChild<QObject*>("voice"+kind+"Menu");
-        if(!menu||!row->isVisible())return false;
+        if(!row->isVisible())return false;
         QTest::mouseClick(win,Qt::RightButton,Qt::NoModifier,row->mapToScene(row->boundingRect().center()).toPoint());
+        // The menu is built by its first opening.
+        QObject *menu=nullptr;
+        if(!QTest::qWaitFor([&]{return (menu=win->findChild<QObject*>("voice"+kind+"Menu"))!=nullptr;},1300))return false;
         if(!QTest::qWaitFor([&]{return menu->property("opened").toBool();},1300))return false;
         qInfo()<<"Voice menu"<<kind<<menu->property("count")<<menu->property("availableWidth");
         bool ok=menu->property("count").toInt()>=count&&menu->property("availableWidth").toReal()>=165;
@@ -782,7 +795,8 @@ int main(int argc,char **argv){
     ENSURE(navigateKey(Qt::Key_2,3));
     ENSURE(navigateKey(Qt::Key_4,0));
     ENSURE(navigateKey(Qt::Key_F,0));
-    ENSURE(item("libraryQuery")->hasActiveFocus());
+    // The search of the list in the side bar is the one in sight.
+    ENSURE(item("librarySideQuery")->isVisible()&&QTest::qWaitFor([&]{return item("librarySideQuery")->hasActiveFocus();},600));
     ENSURE(navigateKey(Qt::Key_3,2));
     win->setProperty("autoFoldChannels",true);
     for(auto size:{QSize(1280,672),QSize(1024,640)}){
@@ -841,59 +855,94 @@ int main(int argc,char **argv){
         if(app.arguments().contains("--snapshot"))win->grabWindow().save("poster-setting.png");
         ENSURE(QMetaObject::invokeMethod(options,"go",Q_ARG(QVariant,QVariant(0))));
     }
+    // Brings a control into sight like a person who scrolls, then presses it.
+    // Both colours have a block of their own, only one of them shows this name.
+    auto press=[&](const QString &name){
+        QQuickItem *target=nullptr;auto area=item("settingsContent");
+        for(QList<QQuickItem*> stack{win->contentItem()};!target&&!stack.isEmpty();){
+            auto v=stack.takeLast();
+            if(v->isVisible()){if(v->objectName()==name)target=v;stack+=v->childItems();}
+        }
+        if(!target)qFatal("Not in sight: %s",qPrintable(name));
+        const auto y=target->mapToItem(area,QPointF()).y();
+        if(y<0||y+target->height()>area->height())
+            area->setProperty("contentY",qBound(0.,area->property("contentY").toReal()+y-area->height()/3,qMax(0.,area->property("contentHeight").toReal()-area->height())));
+        click(target);
+    };
     {
         QTest::qWait(180);
         win->resize(1340,1020);QTest::qWait(200);
-        click(item("openPalette"));ENSURE(item("colorMode2")->isVisible());
+        // Light or dark stands on the first level, the colours one level deeper.
+        auto shade=[&](int n){
+            QMetaObject::invokeMethod(options,"go",Q_ARG(QVariant,QVariant(0)));QTest::qWait(120);
+            for(auto part:item("colorMode")->childItems())if(part->objectName()=="segment"+QString::number(n)){click(part);return true;}
+            return false;
+        };
+        auto colours=[&]{QMetaObject::invokeMethod(options,"go",Q_ARG(QVariant,QVariant(14)));QTest::qWait(120);};
+        click(item("settingsDoor14"));ENSURE(options->property("page").toInt()==14&&item("interfacePalette")->isVisible());
+        // The entry of the group leads back to its first level.
+        click(item("preference0"));ENSURE(options->property("page").toInt()==0&&item("colorMode")->isVisible());
+        colours();
         if(app.arguments().contains("--snapshot"))win->grabWindow().save("custom-before.png");
         ENSURE(item("preset6")->isVisible());
-        click(item("preset6"));ENSURE(desk.themeColors()["base"]=="#a38aff");
+        press("preset6");ENSURE(desk.themeColors()["base"]=="#a38aff");
         ENSURE(lib->property("accent").value<QColor>()==QColor(desk.themeColors()["accent"].toString()));
         ENSURE(item("accentCode")->isVisible());
         ENSURE(item("accentCode")->property("text")=="#A38AFF");
+        press("customAccent");
         ENSURE(item("accentPlane")->width()>200&&item("accentHue")->width()>200);
-        click(item("accentHue"));click(item("accentPlane"));
+        press("accentHue");press("accentPlane");
         ENSURE(item("accentCode")->property("text")!="#A38AFF");
-        click(item("accentCode"));QTest::keyClick(win,Qt::Key_A,Qt::ControlModifier);
+        press("accentCode");QTest::keyClick(win,Qt::Key_A,Qt::ControlModifier);
         for(auto key:{Qt::Key_2,Qt::Key_D,Qt::Key_C,Qt::Key_4,Qt::Key_A,Qt::Key_A})QTest::keyClick(win,key);
         ENSURE(item("applyAccent")->isEnabled());
         if(app.arguments().contains("--snapshot")){QTest::qWait(160);win->grabWindow().save("custom-theme.png");}
-        click(item("applyAccent"));ENSURE(desk.themeColors()["base"]=="#2dc4aa");
+        press("applyAccent");ENSURE(desk.themeColors()["base"]=="#2dc4aa");
         const auto darkAccent=desk.themeColors()["accent"];
-        click(item("colorMode1"));ENSURE(desk.light()&&desk.themeColors()["base"]=="#2dc4aa");
+        ENSURE(shade(1)&&desk.light()&&desk.themeColors()["base"]=="#2dc4aa");
         ENSURE(desk.themeColors()["accent"]!=darkAccent);
-        click(item("colorMode0"));ENSURE(!desk.light()&&desk.themeColors()["base"]=="#2dc4aa");
-        click(item("colorMode2"));ENSURE(desk.themeColors()["scheme"]==2);
-        click(item("surfacePreset1"));ENSURE(desk.themeColors()["bg"]=="#102923");
-        ENSURE(win->color()==QColor("#102923"));
+        ENSURE(shade(0)&&!desk.light()&&desk.themeColors()["base"]=="#2dc4aa");
+        colours();press("ownSurface");ENSURE(desk.themeColors()["scheme"]==2);
+        press("surfacePreset1");ENSURE(desk.themeColors()["bg"]=="#102923");
+        // The colour in use, a colour being tried included.
+        auto ground=[&]{return QColor(item("surfaceCode")->property("text").toString());};
+        ENSURE(ground()==QColor("#102923"));
         ENSURE(lib->property("panel").value<QColor>()==QColor(desk.themeColors()["card"].toString()));
         const auto plane=item("surfacePlane");
         const auto pos=plane->mapToScene(plane->boundingRect().center()).toPoint();
         QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,pos);QTest::qWait(50);
-        ENSURE(win->color()!=QColor("#102923")&&desk.themeColors()["bg"]=="#102923");
+        ENSURE(ground()!=QColor("#102923")&&desk.themeColors()["bg"]=="#102923");
         QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,pos);QTest::qWait(50);
-        ENSURE(win->color()==QColor(desk.themeColors()["bg"].toString())&&win->color()!=QColor("#102923"));
-        click(item("surfacePreset1"));
+        ENSURE(ground()==QColor(desk.themeColors()["bg"].toString())&&ground()!=QColor("#102923"));
+        press("surfacePreset1");
         if(app.arguments().contains("--snapshot")){QTest::qWait(160);win->grabWindow().save("custom-surface.png");}
-        click(item("cancelSurface"));ENSURE(desk.themeColors()["bg"]=="#18283b");
-        click(item("surfacePreset6"));ENSURE(desk.light()&&win->color()==QColor("#efeaf8"));
-        click(item("colorMode0"));click(item("colorMode2"));ENSURE(win->color()==QColor("#efeaf8"));
+        press("cancelSurface");ENSURE(desk.themeColors()["bg"]=="#18283b");
+        press("surfacePreset6");ENSURE(desk.light()&&ground()==QColor("#efeaf8"));
+        // Switched off and on again the own colour is still there.
+        press("ownSurface");ENSURE(desk.themeColors()["scheme"]!=2);
+        press("ownSurface");ENSURE(desk.themeColors()["scheme"]==2&&ground()==QColor("#efeaf8"));
         win->resize(795,560);QTest::qWait(210);
         ENSURE(item("surfacePreset7")->isVisible()&&item("surfacePreset7")->mapToScene(QPointF()).x()+item("surfacePreset7")->width()<win->width());
         ENSURE(item("surfaceCode")->mapToScene(QPointF()).x()+item("surfaceCode")->width()<win->width());
         if(app.arguments().contains("--snapshot"))win->grabWindow().save("custom-narrow.png");
         click(item("resetColors"));ENSURE(desk.themeColors()["brand"]=="#5aa7ff"&&!desk.light());
+        QMetaObject::invokeMethod(options,"go",Q_ARG(QVariant,QVariant(0)));
         win->resize(before);QTest::qWait(180);
     }
     {
-        for(int i:{0,1,2,3,5,6,7,4,12,13,11,8,9,10}){
+        for(int i:{0,14,0,15,1,2,16,2,17,2,18,3,19,3,5,6,20,7,21,7,4,12,13,11,22,8,23,8,9,10}){
 #ifdef Q_OS_MACOS
             if(i==5)continue;
 #endif
-            bool subpage=i==4||i==5||i==9;
-            auto tab=item((subpage?"settingsTab":"preference")+QString::number(i));
+            const bool second=QList<int>{14,15,16,17,18,19,5,20,21,4,22,23,9}.contains(i);
+            if(!second&&options->property("page").toInt()!=i&&item("preference"+QString::number(i))->property("checked").toBool())click(item(i%2?"settingsBack":"preference"+QString::number(i)));
+            if(options->property("page").toInt()==i)continue;
+            auto tab=item((second?"settingsDoor":"preference")+QString::number(i));
+            // Installing and updating modules needs their manager, which this program does not have.
+            if(i==22){ENSURE(!tab->isVisible());continue;}
             ENSURE(tab->isVisible()&&tab->isEnabled());
-            click(tab);
+            // A long page has its doors below its edge.
+            if(second)press("settingsDoor"+QString::number(i));else click(tab);
             ENSURE(options->property("page").toInt()==i);
             if(app.arguments().contains("--snapshot")){
                 QTest::qWait(180);
@@ -901,8 +950,8 @@ int main(int argc,char **argv){
             }
         }
     }
-    click(item("settingsButton"));QTest::qWait(100);
-    ENSURE(!options->isVisible()&&!win->property("settingsShown").toBool()&&win->property("mode").toInt()==2);
+    click(item("settingsButton"));
+    ENSURE(QTest::qWaitFor([&]{return !options->isVisible();},900)&&!win->property("settingsShown").toBool()&&win->property("mode").toInt()==2);
     QMetaObject::invokeMethod(win,"connection",Q_ARG(QVariant,QVariant(false)));QTest::qWait(80);
     bool connectionOpen=false;
     auto invitation=desk.room.invitation();
@@ -946,7 +995,7 @@ int main(int argc,char **argv){
         d->reject();
     });
     extern bool pictureDialog(QImage,QString);
-    ENSURE(!pictureDialog(QImage(":/icon64.png"),"观影房间")&&imageChecked);
+    ENSURE(!pictureDialog(QImage(":/icon64.png"),"影厅")&&imageChecked);
     QTimer::singleShot(120,&app,[&]{
         if(auto d=qobject_cast<QDialog*>(app.activeModalWidget())){statsChecked=d->objectName()=="voiceDiagnostics";d->accept();}
     });
@@ -961,7 +1010,7 @@ int main(int argc,char **argv){
     desk.voice.memberVolume(2);
     ENSURE(!sliderChecked&&QTest::qWaitFor([&]{return sliderChecked;},2000));
     desk.room.leave();desk.voice.leave();QTest::qWait(280);
-    emit desk.memberAlert(true,"成员一","观影房间");
+    emit desk.memberAlert(true,"成员一","影厅");
     QTest::qWait(340);
     bool shown=false;
     for(auto w:app.allWindows())if(w->isVisible()&&w->width()==278&&w->height()==72)shown=true;
@@ -1009,7 +1058,7 @@ int main(int argc,char **argv){
     for(auto window:app.allWindows())ENSURE(window->objectName()!="connectionWindow"||!window->isVisible());
     click(item("roomAdvanced"));
     ENSURE(item("roomMethod")->isVisible());
-    item("roomMethod")->setProperty("currentIndex",5);
+    item("roomMethod")->setProperty("currentIndex",4);
     QTest::qWait(100);
     auto offersSyncServers=[&]{
         auto selector=item("syncServer");
@@ -1028,7 +1077,7 @@ int main(int argc,char **argv){
         auto previous=win;win=qobject_cast<QQuickWindow*>(window);
         window->setProperty("join",false);
         ENSURE(item("roomMethod"));
-        item("roomMethod")->setProperty("currentIndex",5);
+        item("roomMethod")->setProperty("currentIndex",4);
         QTest::qWait(100);
         syncFields=offersSyncServers();
         win=previous;window->close();
@@ -1038,7 +1087,7 @@ int main(int argc,char **argv){
     ENSURE(QTest::qWaitFor([&]{return !win->property("viewChanging").toBool()&&win->width()>=790;},1200));
     // Force the idle timer's callback without sleeping for a minute.
     ENSURE(QMetaObject::invokeMethod(win,"openPage",Q_ARG(QVariant,QVariant(0))));
-    item("libraryQuery")->setProperty("text","retained search");
+    item("librarySideQuery")->setProperty("text","retained search");
     QTest::qWait(100);
     ENSURE(QMetaObject::invokeMethod(win,"closeTab",Q_ARG(QVariant,QVariant(0))));
     auto view=item("workspaceView");
@@ -1046,7 +1095,11 @@ int main(int argc,char **argv){
     QTest::qWait(100);
     ENSURE(!view->property("active").toBool());
     click(item("libraryTab"));
-    ENSURE(view->property("active").toBool()&&item("libraryQuery")->property("text")=="retained search");
+    ENSURE(view->property("active").toBool()&&item("librarySideQuery")->property("text")=="retained search");
+    // What the page shares with the side bar has outlived the page that rested.
+    QVariant group;
+    ENSURE(QMetaObject::invokeMethod(media.property("shelf").value<QObject*>(),"groupOf",Q_RETURN_ARG(QVariant,group),Q_ARG(QVariant,QVariantMap({{"series",true},{"category","动画"}}))));
+    ENSURE(group.toString()=="番剧");
     ENSURE(warnings.isEmpty());
     qInfo()<<"Beta 2.6 desktop interaction checks passed";
     qInfo()<<"Personal native tests passed";return 0;

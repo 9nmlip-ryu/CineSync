@@ -1,557 +1,309 @@
 import QtQuick
-import QtQuick.Layouts
 import QtQuick.Controls.Basic as C
 import "qrc:/ui" as B
 
-// 追番日历: month grid with air dates and watch log, day details on the right.
-Item {
+// 观影日历: week, month and year show what was watched and what comes out; the season
+// shows what is new. Only posters and labels, the records of a day open on a click.
+FocusScope {
     id:cal
     objectName:"calendarPage"
-    property var library:null
-    property var service:null
+    property var library:null        // Library.qml
+    property var service:null        // Diary
     property var tracking:null
     property bool canTrack:false
-    // Kept off in the shipped UI. Integration tests explicitly opt in.
-    property bool planEditing:false
     signal manageTracking()
-    property bool readingLog:false
-    function showLog(){readingLog=true;detailScroll.contentY=0}
+    readonly property var shelf:library?.shelf??null
+    readonly property bool day:B.Theme.day
+    readonly property alias sheetView:scroll
+    // ---- which time, and which way to look at it
+    property string span:"month"     // week month season year
+    property date at:new Date()
+    property string picked           // the opened day of the month
+    property string shine            // the followed work under the pointer
+    property date now:new Date()
+    Timer {interval:60000;repeat:true;running:cal.visible;onTriggered:{const t=new Date();if(cal.iso(t)!==cal.iso(cal.now)||t.getMinutes()%10===0)cal.now=t}}
+    readonly property string today:iso(now)
+    readonly property string weekdays:"一二三四五六日"
+    function iso(d){return Qt.formatDate(d,"yyyy-MM-dd")}
+    function parse(s){const p=s.split("-").map(Number);return new Date(p[0],p[1]-1,p[2])}
+    function plus(d,n){return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n)}
+    function wday(d){return (d.getDay()+6)%7}
+    function quarter(d){return Math.floor(d.getMonth()/3)}
+    readonly property date monday:plus(at,-wday(at))
+    readonly property bool current:span==="week"?iso(monday)===iso(plus(now,-wday(now))):at.getFullYear()===now.getFullYear()&&
+        (span==="year"||(span==="month"?at.getMonth()===now.getMonth():quarter(at)===quarter(now)))
+    readonly property string heading:{
+        const y=at.getFullYear()
+        if(span==="year")return y+" 年"
+        if(span==="month")return y+" 年 "+(at.getMonth()+1)+" 月"
+        if(span==="season")return y+" 年"+["冬","春","夏","秋"][quarter(at)]+"季新番"
+        const a=monday,b=plus(a,6)
+        return (a.getMonth()+1)+" 月 "+a.getDate()+" 日至 "+(b.getMonth()===a.getMonth()?"":(b.getMonth()+1)+" 月 ")+b.getDate()+" 日"
+    }
+    function move(s){
+        picked=""
+        at=span==="week"?plus(at,7*s):span==="month"?new Date(at.getFullYear(),at.getMonth()+s,1):span==="season"?new Date(at.getFullYear(),at.getMonth()+3*s,1):new Date(at.getFullYear()+s,at.getMonth(),1)
+        if(!B.Theme.still){turn.way=s;turn.restart()}
+    }
+    function show(v,d){picked="";if(d)at=iso(d).slice(0,7)===today.slice(0,7)&&v==="month"?now:d;if(v===span)return;span=v;scroll.contentY=0;if(!B.Theme.still)rise.restart()}
+    function showLog(){show("month",now);picked=today}
+    // One day at a time: an opened one is put away first, whatever is picked then.
+    function pick(s){
+        picked=picked?"":s
+        if(picked)Qt.callLater(reach)
+    }
+    onPickedChanged:if(picked)library?.peek?.off()
+    // Moves the page so far that the whole opened day is in sight.
+    function reach(){
+        const box=body.item?.opened
+        if(!box)return
+        const y=box.mapToItem(scroll.contentItem,0,0).y,over=y+box.full+10-scroll.contentY-scroll.height
+        const to=y-6<scroll.contentY?y-6:over>0?scroll.contentY+Math.min(over,y-6-scroll.contentY):scroll.contentY
+        glide.stop();if(B.Theme.still)scroll.contentY=to;else{glide.to=Math.max(0,to);glide.start()}
+    }
+    onVisibleChanged:if(visible&&service)service.refresh(false)
+    Component.onCompleted:if(service)service.refresh(false)
+    // ---- what happened
+    readonly property int revision:service?service.revision:0
+    readonly property var status:{revision;return service?service.status:({})}
+    readonly property int weeks:Math.ceil((wday(new Date(at.getFullYear(),at.getMonth(),1))+new Date(at.getFullYear(),at.getMonth()+1,0).getDate())/7)
+    readonly property date first:span==="month"?plus(new Date(at.getFullYear(),at.getMonth(),1),-wday(new Date(at.getFullYear(),at.getMonth(),1))):monday
+    readonly property var days:{revision;return service&&visible&&(span==="week"||span==="month")?service.span(iso(first),span==="week"?7:weeks*7):({})}
+    readonly property var chased:{revision;now;return service&&visible?service.followed():[]}
+    readonly property bool failing:!!status.failed
+    readonly property color seenTone:"#3fcf8e"
+    readonly property color halfTone:"#efb547"
+    readonly property color newTone:"#4f9cff"
+    readonly property color oldTone:day?"#7b8799":"#8c96a8"
+    function mixed(c){const i=B.Theme.ink;return Qt.rgba(c.r*.45+i.r*.55,c.g*.45+i.g*.55,c.b*.45+i.b*.55,1)}
+    function partName(season,a,b){return !a?"":(season>1?"第 "+season+" 季 ":"")+(a===b?"第 "+a+" 集":"第 "+a+" 至 "+b+" 集")}
+    // Watched first, episodes in a row as one, then what came out and was not watched.
+    function dayOf(s){
+        const d=days[s]||{},ups=(d.updates||[]).slice().sort((x,y)=>(x.time||"9")<(y.time||"9")?-1:1),out=[]
+        const logs=(d.watched||[]).filter(w=>!w.ticket).sort((x,y)=>x.name===y.name&&x.season===y.season?x.n-y.n:x.at-y.at)
+        for(const w of logs){
+            const last=out.find(o=>o.name===w.name&&o.season===w.season&&w.n>0&&o.b===w.n-1&&o.done===!!w.done&&!w.web)
+            if(last){last.rows.push(w);last.b=w.n;continue}
+            if(w.n>0&&out.some(o=>o.name===w.name&&o.season===w.season&&w.n>=o.a&&w.n<=o.b))continue
+            out.push({rows:[w],name:w.name,group:w.group,season:w.season,a:w.n,b:w.n,done:!!w.done,share:w.share,id:w.id,part:w.part,web:!!w.web})
+        }
+        for(const o of out){
+            o.title=o.name;o.mark=o.done?"done":"half";o.tone=o.done?seenTone:halfTone
+            o.also=ups.some(u=>u.name===o.name&&u.episode>=o.a&&u.episode<=o.b)
+            o.label=partName(o.season,o.a,o.b)||o.part||(o.done?"看过":o.share>0?"看到 "+Math.round(100*o.share)+"%":o.web?"在网页看过":"未看完")
+            o.brief=o.a?(o.a===o.b?String(o.a):o.a+"-"+o.b):""
+        }
+        const rest=ups.filter(u=>!out.some(o=>o.name===u.name&&u.episode>=o.a&&u.episode<=o.b)).map(u=>({
+            name:u.name,title:u.name,group:u.group,cover:u.cover,season:u.season,a:u.episode,b:u.episode,also:true,time:u.time,date:s,id:u.ident||0,act:u.act,row:u,
+            mark:u.seen?"past":u.out?"new":"soon",tone:u.seen?oldTone:newTone,label:partName(u.season,u.episode,u.episode),brief:String(u.episode),
+            markable:u.out&&!u.seen&&(u.act==="play"||!!u.canMark)}))
+        return out.concat(rest)
+    }
+    function artOf(group,title,cover){
+        const w=shelf?.byId[group]
+        if(w)return shelf.artOf(w)
+        const found=cover||!group?covers.look(title,cover):({cover:"",hue:0})
+        return {title:title,hue:0,cover:found.cover||"",still:""}
+    }
+    Covers {id:covers;desk:cal.library?.provider?.covers??null}
+    // ---- what a click does
+    function openWork(group,title){if(shelf?.byId[group]){library.peek.off();library.choose(group)}else library.seek(title,1,0,"")}
+    function openEntry(e){
+        if(e.rows&&e.id<0){library.showDiaryItem(e.id,e.rows[0].episode||"",e.rows[0].sourceId||"");return}
+        if(e.act==="web")library.showDiaryItem(e.id,"S"+e.season+"E"+e.a)
+        else openWork(e.group,e.title)
+    }
+    function markEntry(e,on){
+        if(e.rows){for(const w of e.rows)service.setWatchDone(w.date,w.id,w.episode,on,w.sourceId||"");return}
+        if(e.act==="web")library.provider.markWeb(e.id,e.season,e.a)
+        else say(service.markAired(e.date,e.id,fileCode(e)))
+    }
+    function fileCode(e){const p=n=>String(n).padStart(2,"0");return "S"+p(e.season)+"E"+p(e.a)}
+    function dropEntry(e){for(const w of e.rows)service.deferRemoval(w.date,w.id,w.episode,w.sourceId||"")}
+    function recordMenu(e,at,x,y){records.e=e;records.popup(at,x,y)}
+    B.ActionMenu {
+        id:records;objectName:"recordMenu"
+        property var e:({})
+        C.MenuItem {objectName:"watchDone";visible:!records.e.done;height:visible?implicitHeight:0;text:"标为已看完";onTriggered:cal.markEntry(records.e,true)}
+        C.MenuItem {objectName:"watchOpen";visible:!!records.e.done;height:visible?implicitHeight:0;text:"标为没看完";onTriggered:cal.markEntry(records.e,false)}
+        C.MenuItem {objectName:"deleteWatch";visible:!!records.e.rows;height:visible?implicitHeight:0;text:"删除记录";onTriggered:cal.dropEntry(records.e)}
+    }
+    function say(t){if(t)library.provider.toast(t,false)}
+    // A viewing that was not noticed: first what came out and is still open, then anything.
+    function addLog(anchor,s){
+        const list=[]
+        for(const e of dayOf(s))if(!e.rows&&e.mark==="new"&&e.act==="play")list.push({title:e.title,season:e.season,n:e.a,id:e.id})
+        for(const f of chased){
+            const w=shelf?.byId[f.group],n=f.next
+            if(!w||!n?.n||!n.out||n.date>s||list.some(x=>x.title===f.title))continue
+            const file=w.seasons.find(x=>x.id===f.season)?.entries.find(x=>x.num===n.n)?.files[0]
+            if(file)list.push({title:f.title,season:f.season,n:n.n,id:file.ident})
+        }
+        adding.date=s;adding.rows=list.slice(0,6);adding.popup(anchor,0,anchor.height+3)
+    }
+    B.ActionMenu {
+        id:adding;objectName:"addViewing"
+        property string date
+        property var rows:[]
+        C.MenuItem {text:"补记观看";enabled:false}
+        Instantiator {
+            model:adding.rows
+            delegate:C.MenuItem {required property var modelData;text:modelData.title+" "+cal.partName(modelData.season,modelData.n,modelData.n)
+                onTriggered:cal.say(cal.service.markAired(adding.date,modelData.id,cal.fileCode({season:modelData.season,a:modelData.n})))}
+            onObjectAdded:(i,o)=>adding.insertItem(i+1,o)
+            onObjectRemoved:(i,o)=>adding.removeItem(o)
+        }
+        C.MenuItem {text:"选其他作品…";onTriggered:past.show(adding.date)}
+    }
     C.Popup {
-        enter:Transition {
-            NumberAnimation {property:"opacity";from:0;to:1;duration:B.Theme.fast}
-            NumberAnimation {property:"scale";from:.96;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-        }
-        exit:Transition {
-            NumberAnimation {property:"opacity";to:0;duration:B.Theme.fast}
-            NumberAnimation {property:"scale";to:.97;duration:B.Theme.fast}
-        }
-        id:history;modal:true;focus:true;anchors.centerIn:parent
-        width:Math.min(cal.width-22,430);height:244;padding:18
-        background:Rectangle{color:cal.panel;radius:15;border.color:cal.line}
+        id:past;objectName:"pastViewing"
+        parent:C.Overlay.overlay;anchors.centerIn:parent;modal:true;focus:true;width:Math.min(430,(parent?.width||460)-24);padding:18
+        background:Rectangle {color:B.Theme.card;radius:16;border.color:B.Theme.edge}
         property string date
         property var choices:[]
-        function show(){
-            date=Qt.formatDate(new Date(cal.year,cal.month-1,cal.picked),"yyyy-MM-dd")
-            let out=[]
-            for(let row of (cal.library.provider?.homeRows||[])){
+        property string error
+        function show(s){
+            date=s;error=""
+            const out=[]
+            for(const row of (cal.library.provider?.homeRows||[])){
                 const parts=row.web&&row.parts?.length?row.parts:[{}]
-                for(let p of parts)out.push({id:row.ident,ep:row.ep||"",source:p.sourceId||"",label:(row.homeTitle||row.displayTitle||row.title)+"  "+(p.episode||row.ep||(parts.length>1?"分段 "+p.part:""))})
+                for(const p of parts)out.push({id:row.ident,ep:row.ep||"",source:p.sourceId||"",label:(row.homeTitle||row.displayTitle||row.title)+"  "+(p.episode||row.ep||(parts.length>1?"分段 "+p.part:""))})
             }
-            choices=out;choice.currentIndex=0;result.text="";open()
+            choices=out;choice.currentIndex=0;open()
         }
-        contentItem:ColumnLayout {
-            Label {text:"补记观看   "+history.date;font.pixelSize:18;font.bold:true}
-            C.ComboBox {id:choice;Layout.fillWidth:true;model:history.choices;textRole:"label";enabled:count>0}
-            Label {text:!choice.count?"还没有可选作品。添加媒体目录后，回到这一天补记。":"仅添加这一条记录，保持自动记录开关和续播进度不变。";Layout.fillWidth:true;wrapMode:Text.Wrap}
-            Label {id:result;color:cal.accent}
-            RowLayout {
-                Item{Layout.fillWidth:true}
-                Btn{label:"取消";onGo:history.close()}
-                Btn{label:"添加目录";visible:!choice.count;foreground:cal.accent;onGo:{history.close();cal.library.action("add",0)}}
-                Btn{label:"保存";visible:choice.count>0;enabled:choice.currentIndex>=0;onGo:{
-                    const e=history.choices[choice.currentIndex]
-                    if(!e)return
-                    result.text=cal.service.backdate(history.date,e.id,e.ep,e.source)
-                    if(!result.text)history.close()
-                }}
-            }
+        function save(){
+            const e=choices[choice.currentIndex]
+            if(!e)return
+            error=date===cal.today&&e.id>0?cal.service.markAired(date,e.id,e.ep):cal.service.backdate(date,e.id,e.ep,e.source)
+            if(!error)close()
         }
-    }
-    readonly property bool day:library?library.day:false
-    readonly property color ink:day?"#1c2534":"#eef1f6"
-    readonly property color dim:day?"#536073":"#9aa3b2"
-    readonly property color panel:day?"#ffffff":"#161920"
-    readonly property color line:day?"#d8dee6":"#2a2f3a"
-    readonly property color accent:B.Theme.accent
-    readonly property color updateBg:B.Theme.selected
-    readonly property color seenBg:library.seenBg
-    readonly property color seenInk:library.seenInk
-    readonly property color warnBg:library.warnBg
-    readonly property color warnInk:library.warnInk
-    readonly property color dangerBg:B.Theme["dangerBg"]||B.Theme.btn
-    readonly property color dangerInk:B.Theme["dangerInk"]||B.Theme.red
-    readonly property bool stacked:width<760
-    readonly property date now:new Date()
-    property int year:now.getFullYear()
-    property int month:now.getMonth()+1
-    property int picked:now.getDate()
-    readonly property int revision:service?service.revision:0
-    readonly property var status:service?service.status:({})
-    readonly property var view:{revision;return service&&visible?service.month(year,month):({days:{},follows:[],today:0})}
-    readonly property var days:view.days||({})
-    readonly property int today:view.today||0
-    readonly property int length:new Date(year,month,0).getDate()
-    // Monday-first offset of the 1st.
-    readonly property int lead:(new Date(year,month-1,1).getDay()+6)%7
-    readonly property int weeks:Math.ceil((lead+length)/7)
-    readonly property var pickedDay:days[String(picked)]||({})
-    readonly property var updates:pickedDay.updates||[]
-    readonly property var watched:pickedDay.watched||[]
-    readonly property string weekdays:"一二三四五六日"
-    onVisibleChanged:if(visible&&service)service.refresh(false)
-    function shift(step){
-        let m=month+step,y=year
-        if(m<1){m=12;y--}else if(m>12){m=1;y++}
-        year=y;month=m
-        picked=(y===now.getFullYear()&&m===now.getMonth()+1)?now.getDate():1
-    }
-    function goToday(){year=now.getFullYear();month=now.getMonth()+1;picked=now.getDate()}
-    function run(item){
-        if(item.act==="web")library.showDiaryItem(item.ident,"S"+item.season+"E"+item.episode)
-        else if(item.act==="play")library.action("play",item.ident)
-        else if(item.act==="downloads")library.switchPage(2)
-    }
-
-    function alpha(c:color,a:real):color {return Qt.rgba(c.r,c.g,c.b,a)}
-    component Label: Text {
-        color:cal.ink;font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI";font.pixelSize:13
-        textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
-    }
-    component Hit:MouseArea {anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor}
-    component Btn:Rectangle {
-        id:b
-        property string label
-        property int size:13
-        property color fill:cal.panel
-        property color foreground:cal.ink
-        property color outline:cal.line
-        signal go()
-        implicitWidth:txt.implicitWidth+20;implicitHeight:30;radius:9
-        opacity:enabled?1:.44
-        color:hot.containsMouse?Qt.tint(fill,cal.alpha(foreground,.10)):fill;border.color:activeFocus?cal.accent:outline
-        activeFocusOnTab:true
-        Accessible.name:label;Accessible.role:Accessible.Button
-        Keys.onReturnPressed:go()
-        Keys.onEnterPressed:go()
-        Keys.onSpacePressed:go()
-        Label {id:txt;anchors.centerIn:parent;text:b.label;color:b.foreground;font.pixelSize:b.size;font.weight:Font.DemiBold}
-        Hit {id:hot;onClicked:b.go()}
-    }
-    component Arrow:Rectangle {
-        id:a
-        property bool forward:false
-        property string name
-        signal go()
-        width:32;height:32;radius:9
-        color:hit.containsMouse?cal.line:"transparent"
-        Accessible.name:name;Accessible.role:Accessible.Button
-        Canvas {
-            anchors.centerIn:parent;width:16;height:16
-            property color tint:cal.ink
-            onTintChanged:requestPaint()
-            onPaint:{
-                let c=getContext("2d");c.reset();c.strokeStyle=tint;c.lineWidth=2;c.lineCap="round";c.lineJoin="round"
-                c.beginPath();if(a.forward){c.moveTo(6,3);c.lineTo(11,8);c.lineTo(6,13)}else{c.moveTo(10,3);c.lineTo(5,8);c.lineTo(10,13)}
-                c.stroke()
+        contentItem:Column {
+            spacing:12
+            B.Txt {text:"补记观看   "+past.date;font.pixelSize:17;font.bold:true}
+            B.Combo {id:choice;objectName:"pastChoice";width:parent.width;model:past.choices;textRole:"label";enabled:count>0}
+            B.Txt {width:parent.width;wrapMode:Text.Wrap;color:past.error?B.Theme.red:B.Theme.dim;font.pixelSize:13
+                text:past.error||(choice.count?"只添加这一条记录，不改续播进度。":"还没有可选的作品，先添加目录。")}
+            Row {
+                spacing:8;anchors.right:parent.right
+                B.Btn {text:"取消";kind:"normal";onClicked:past.close()}
+                B.Btn {objectName:"savePast";text:"保存";kind:"primary";enabled:choice.count>0;onClicked:past.save()}
             }
         }
-        Hit {id:hit;onClicked:a.go()}
     }
-    component Chip:Rectangle {
-        property string text
-        property bool seen:false
-        property bool partial:false
-        implicitHeight:18;radius:5
-        implicitWidth:Math.min(chipText.implicitWidth+10,400)
-        color:seen?cal.seenBg:partial?cal.warnBg:cal.updateBg
-        Label {id:chipText;anchors.fill:parent;anchors.leftMargin:5;anchors.rightMargin:5;text:parent.text;font.pixelSize:11
-            color:parent.seen?cal.seenInk:parent.partial?cal.warnInk:cal.accent}
-    }
-    component RemoveBtn:Btn {
-        size:12;fill:cal.dangerBg;foreground:cal.dangerInk;outline:cal.alpha(foreground,.28)
-    }
-    component DiaryRow:FocusScope {
-        id:record
-        required property var modelData
-        property bool following:false
-        readonly property var dataRow:modelData
-        readonly property bool deleting:!following&&!!dataRow.ticket
-        readonly property bool actions:!deleting&&(hover.hovered||activeFocus)
-        readonly property bool wrapActions:actions&&width<(following?314:284)
-        Layout.fillWidth:true
-        implicitHeight:Math.max(48,body.implicitHeight+12+(wrapActions?controls.implicitHeight+6:0))
-        activeFocusOnTab:true
-        Accessible.role:following?Accessible.Grouping:Accessible.Button
-        Accessible.name:dataRow.title+" · "+dataRow.note
-        C.ToolTip.visible:hover.hovered&&titleLabel.truncated
-        C.ToolTip.text:dataRow.title
-        C.ToolTip.delay:550
-        function openEntry(){if(!following&&!deleting)cal.library.showDiaryItem(dataRow.id,dataRow.episode||"",dataRow.sourceId||"")}
-        Keys.onReturnPressed:openEntry()
-        Keys.onEnterPressed:openEntry()
-        HoverHandler {id:hover}
-        Rectangle {
-            anchors.fill:parent;radius:9
-            color:record.actions||record.deleting?B.Theme.hover:"transparent"
-            border.color:record.activeFocus?cal.accent:"transparent"
-        }
-        Hit {enabled:!record.deleting&&!record.following;onClicked:record.openEntry()}
-        Rectangle {
-            visible:!record.following&&!record.deleting
-            width:3;radius:2;x:4;y:6;height:body.height;color:record.dataRow.done?cal.seenInk:cal.warnInk
-        }
-        ColumnLayout {
-            id:body;x:record.following?6:13;y:6;spacing:2
-            width:Math.max(0,record.width-x-8-(record.wrapActions?0:controls.width+5))
-            RowLayout {
-                Layout.fillWidth:true;spacing:4
-                Label {
-                    id:titleLabel;Layout.maximumWidth:Math.max(0,body.width-(downloadTag.visible?downloadTag.width+4:0)-(chevron.visible?12:0))
-                    Layout.minimumWidth:0;font.weight:Font.DemiBold
-                    text:record.deleting?"已删除「"+record.dataRow.title+"」的观看记录":record.dataRow.title
-                    color:record.deleting?cal.dim:cal.ink;wrapMode:Text.Wrap;maximumLineCount:2
-                }
-                Label {id:chevron;visible:hover.hovered&&!record.following&&!record.deleting;text:"›";color:cal.accent}
-                Rectangle {
-                    id:downloadTag;visible:record.following&&!!record.dataRow.rule
-                    implicitWidth:tag.implicitWidth+10;implicitHeight:19;radius:5
-                    color:record.dataRow.enabled?cal.updateBg:B.Theme.btn
-                    Label {id:tag;anchors.centerIn:parent;font.pixelSize:11;color:record.dataRow.enabled?cal.accent:cal.dim
-                        text:record.dataRow.enabled?"自动下载":"自动下载 · 已暂停"}
-                }
-                Item {Layout.fillWidth:true}
-            }
-            Label {
-                visible:!record.deleting;Layout.fillWidth:true;Layout.minimumWidth:0
-                text:record.dataRow.note;font.pixelSize:12;color:record.dataRow.unmatched?cal.warnInk:cal.dim
-                wrapMode:Text.Wrap;maximumLineCount:2
-            }
-        }
+    Keys.onEscapePressed:e=>{if(picked)picked="";else e.accepted=false}
+    Shortcut {sequence:"Escape";enabled:!!cal.picked&&cal.visible&&!past.opened&&!adding.opened&&!records.opened;onActivated:cal.picked=""}
+    // The last deleted record can be brought back for a few seconds.
+    readonly property int ticket:{let n=0;for(const k in days)for(const w of days[k].watched||[])n=Math.max(n,w.ticket||0);return n}
+    Rectangle {
+        objectName:"undoBar";visible:cal.ticket>0;z:9;anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:14
+        width:undoRow.implicitWidth+28;height:46;radius:12;color:B.Theme.btn;border.color:B.Theme.edge
         Row {
-            id:controls;spacing:6;anchors.right:parent.right;anchors.rightMargin:5
-            y:record.wrapActions?body.y+body.height+6:(parent.height-height)/2
-            Chip {
-                objectName:record.following?"":"watchStatus"
-                visible:!record.following&&!record.deleting&&!record.actions
-                text:record.dataRow.web?(record.dataRow.done?"已看过":"未看"):record.dataRow.done?"已看完":"未看完";seen:!!record.dataRow.done;partial:!seen
-            }
-            Btn {
-                objectName:record.following?"":"undoWatch";visible:record.deleting
-                label:"撤销";foreground:cal.accent;onGo:cal.service.undoWatch(record.dataRow.ticket)
-            }
-            Btn {
-                objectName:record.following?"":"watchDone";visible:!record.following&&record.actions
-                size:12;label:record.dataRow.web?(record.dataRow.done?"撤销已看过":"标为已看过"):record.dataRow.done?"标为未看完":"✓ 标为已看完"
-                fill:record.dataRow.done?cal.warnBg:cal.seenBg;foreground:record.dataRow.done?cal.warnInk:cal.seenInk
-                outline:cal.alpha(foreground,.28)
-                onGo:{const w=record.dataRow;cal.service.setWatchDone(w.date,w.id,w.episode,!w.done,w.sourceId||"")}
-            }
-            RemoveBtn {
-                objectName:record.following?"":"deleteWatch";visible:!record.following&&record.actions
-                label:"删除";onGo:{const w=record.dataRow;cal.service.deferRemoval(w.date,w.id,w.episode,w.sourceId||"")}
-            }
-            Btn {objectName:record.following?"editFollow":"";visible:record.following&&cal.planEditing;label:"编辑";size:12;onGo:editor.show(record.dataRow.edit)}
-            Btn {visible:record.following&&record.actions&&!!record.dataRow.unmatched;label:"重新匹配";size:12;onGo:cal.service.rematch(record.dataRow.key)}
-            Btn {
-                visible:record.following&&record.actions&&!record.dataRow.unmatched&&!!record.dataRow.rule&&!!cal.tracking
-                label:record.dataRow.enabled?"暂停下载":"恢复下载";size:12
-                onGo:cal.tracking.enable(record.dataRow.rule,!record.dataRow.enabled)
-            }
-            RemoveBtn {visible:record.following&&record.actions;label:"不再追";onGo:cal.service.hide(record.dataRow.key)}
+            id:undoRow;anchors.centerIn:parent;spacing:14
+            B.Txt {height:30;text:"已删除这条观看记录"}
+            B.Btn {objectName:"undoWatch";height:30;kind:"primary";pixels:13;text:"撤销";onClicked:cal.service.undoWatch(cal.ticket)}
         }
     }
-    component Entry:RowLayout {
-        id:entry
-        property string title
-        property string note
-        property color mark
-        property string action
-        property var webItem:null
-        signal go()
-        spacing:10
-        Rectangle {Layout.preferredWidth:4;Layout.fillHeight:true;radius:2;color:entry.mark}
-        ColumnLayout {
-            Layout.fillWidth:true;Layout.minimumWidth:0;spacing:1
-            Label {Layout.fillWidth:true;text:entry.title;font.weight:Font.DemiBold}
-            Label {Layout.fillWidth:true;text:entry.note;color:cal.dim;font.pixelSize:12;visible:text.length>0}
-        }
-        Btn {objectName:entry.webItem?"editAir":"";visible:cal.planEditing&&!!entry.webItem;label:"编辑";size:12;onGo:editor.show(entry.webItem.edit)}
-        Btn {visible:!!entry.webItem?.canMark;label:"已看";size:12;Accessible.name:"标为已看";onGo:cal.library.provider.markWeb(entry.webItem.ident,entry.webItem.season,entry.webItem.episode)}
-        Btn {visible:entry.action.length>0;label:entry.action;size:12;onGo:entry.go()}
+    // A click anywhere outside the opened day only puts it away.
+    component Away:MouseArea {
+        visible:!!cal.picked;anchors.fill:parent;z:9;acceptedButtons:Qt.LeftButton|Qt.RightButton
+        onPressed:e=>{const box=body.item?.opened,p=box?mapToItem(box,e.x,e.y):null;e.accepted=!p||p.x<0||p.y<0||p.x>=box.width||p.y>=box.full}
+        onClicked:cal.picked=""
     }
-
-    component Input:ColumnLayout {
-        id:input
-        property string caption
-        property alias value:field.text
-        property alias name:field.objectName
-        property alias hint:field.placeholderText
-        property alias limit:field.maximumLength
-        Layout.fillWidth:true;Layout.minimumWidth:0;spacing:5
-        Label {text:input.caption;color:cal.dim;font.pixelSize:12;Layout.fillWidth:true}
-        B.Field {
-            id:field
-            Accessible.name:input.caption
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
-            maximumLength:10
+    // ---- the head
+    Item {
+        id:head;x:22;width:parent.width-44;height:40;z:2
+        readonly property bool brief:width<470
+        Away {objectName:"awayHead"}
+        Row {
+            spacing:4;anchors.verticalCenter:parent.verticalCenter
+            B.Btn {objectName:"calendarBack";symbol:"left";size:16;width:32;height:32;tip:"往前";onClicked:cal.move(-1)}
+            B.Btn {
+                objectName:"calendarMonth";text:cal.heading;pixels:head.brief?15:17;height:32;leftPadding:6;rightPadding:6;font.bold:true
+                enabled:cal.span==="week"||cal.span==="month"
+                opacity:1;tip:cal.span==="week"?"回到 "+(cal.at.getMonth()+1)+" 月":cal.span==="month"?"回到 "+cal.at.getFullYear()+" 年":""
+                onClicked:cal.show(cal.span==="week"?"month":"year",cal.at)
+            }
+            B.Btn {objectName:"calendarForward";symbol:"right";size:16;width:32;height:32;tip:"往后";onClicked:cal.move(1)}
+            B.Btn {objectName:"calendarNow";visible:!cal.current&&!head.brief;kind:"normal";pixels:12;height:30;text:({week:"本周",month:"今天",season:"本季",year:"今年"})[cal.span];onClicked:{cal.picked="";cal.at=new Date()}}
+        }
+        B.Segmented {
+            objectName:"calendarSpan";anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:head.brief?164:198;height:32
+            readonly property var spans:["week","month","season","year"]
+            model:["周","月","季","年"];currentIndex:spans.indexOf(cal.span)
+            onPicked:i=>{cal.show(spans[i]);currentIndex=Qt.binding(()=>spans.indexOf(cal.span))}
         }
     }
-    C.Popup {
-        enter:Transition {
-            NumberAnimation {property:"opacity";from:0;to:1;duration:B.Theme.fast}
-            NumberAnimation {property:"scale";from:.96;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-        }
-        exit:Transition {
-            NumberAnimation {property:"opacity";to:0;duration:B.Theme.fast}
-            NumberAnimation {property:"scale";to:.97;duration:B.Theme.fast}
-        }
-        id:editor
-        objectName:"diaryEditor"
-        property var sourceRow:({})
-        property string error:""
-        readonly property string restorePrompt:"再点一次恢复，清除本季的手动排期"
-        parent:C.Overlay.overlay
-        anchors.centerIn:parent
-        width:Math.min(440,parent.width-24)
-        height:Math.min(body.implicitHeight+2*padding,parent.height-24)
-        padding:20;modal:true;focus:true;closePolicy:C.Popup.CloseOnEscape
-        background:Rectangle {radius:14;color:cal.panel;border.color:cal.line}
-        function show(row){
-            if(!cal.planEditing)return
-            sourceRow=row;error=""
-            titleInput.value=row.title
-            dateInput.value=row.date
-            episodeInput.value=String(row.episode)
-            timeInput.value=row.time||""
-            endInput.value=String(row.end||1)
-            intervalInput.value=String(row.interval??7)
-            scroll.contentY=0;open()
-        }
-        function save(restore){
-            if(restore&&error!==restorePrompt){
-                error=restorePrompt
-                Qt.callLater(()=>scroll.contentY=Math.max(0,scroll.contentHeight-scroll.height))
-                return
-            }
-            const fields={title:titleInput.value,date:dateInput.value,episode:episodeInput.value,
-                time:timeInput.value,end:endInput.value,interval:intervalInput.value}
-            error=cal.service.editPlan(sourceRow,fields,restore)
-            if(error){Qt.callLater(()=>scroll.contentY=Math.max(0,scroll.contentHeight-scroll.height));return}
-            if(!restore){
-                const d=fields.date.split("-").map(Number)
-                cal.year=d[0];cal.month=d[1];cal.picked=d[2]
-            }
-            close()
-        }
-        contentItem:Flickable {
-            id:scroll;clip:true;boundsBehavior:Flickable.StopAtBounds
-            contentHeight:body.implicitHeight;contentWidth:width
-            // Older ABI 2 hosts do not export the desktop Scroll type.
-            C.ScrollBar.vertical:C.ScrollBar {
-                id:editorBar
-                hoverEnabled:true;implicitWidth:10;padding:2;minimumSize:.08
-                background:Item {}
-                contentItem:Rectangle {
-                    implicitWidth:editorBar.hovered||editorBar.pressed?6:4
-                    radius:3;color:B.Theme.dim
-                    opacity:editorBar.size>=1?0:editorBar.pressed?.55:editorBar.hovered?.42:editorBar.active?.28:0
-                    Behavior on opacity {NumberAnimation {duration:B.Theme.motion}}
+    // ---- the page
+    Flickable {
+        id:scroll;objectName:"calendarScroll"
+        x:22;y:head.height+4;width:parent.width-30;height:parent.height-y-(cal.docked?dock.height:0)
+        contentHeight:sheet.height+18;boundsBehavior:Flickable.StopAtBounds;clip:true
+        C.ScrollBar.vertical:B.Scroll {}
+        onContentYChanged:if(moving||glide.running)cal.library?.peek?.off()
+        NumberAnimation {id:glide;target:scroll;property:"contentY";duration:280;easing.type:Easing.OutCubic}
+        onMovementStarted:glide.stop()
+        Away {objectName:"awayPage"}
+        Column {
+            id:sheet;width:scroll.width-14;spacing:14
+            transform:Translate {id:shove}
+            SequentialAnimation {
+                id:turn;property int way:1
+                ParallelAnimation {
+                    NumberAnimation {target:shove;property:"x";from:turn.way*22;to:0;duration:205;easing.type:Easing.OutCubic}
+                    NumberAnimation {target:body;property:"opacity";from:0;to:1;duration:205}
                 }
             }
-            ColumnLayout {
-                id:body;width:scroll.width-6;spacing:13
-                Label {
-                    text:"编辑播出计划 · 第 "+editor.sourceRow.season+" 季"
-                    font.pixelSize:18;font.bold:true
-                }
-                Input {id:titleInput;name:"diaryTitle";caption:"片名";limit:512}
-                RowLayout {
-                    Layout.fillWidth:true;spacing:12
-                    Input {id:dateInput;name:"diaryDate";caption:"起播日期";hint:"YYYY-MM-DD"}
-                    Input {id:timeInput;name:"diaryTime";caption:"本地时间（可选）";hint:"HH:mm";limit:5}
-                }
-                RowLayout {
-                    Layout.fillWidth:true;spacing:12
-                    Input {
-                        id:episodeInput;name:"diaryEpisode";caption:"起始集";limit:4
-                        onValueChanged:if(editor.opened&&editor.sourceRow.episode===editor.sourceRow.end)endInput.value=value
-                    }
-                    Input {id:endInput;name:"diaryEnd";caption:"结束集";limit:4}
-                    Input {id:intervalInput;name:"diaryInterval";caption:"间隔天数";limit:3}
-                }
-                Label {
-                    Layout.fillWidth:true;wrapMode:Text.Wrap;color:cal.dim;font.pixelSize:12
-                    text:"起止集相同只改一集。间隔填 7 表示每周更新，填 0 表示同日播出。只修改日历，不改下载规则。"
-                }
-                Label {objectName:"diaryError";Layout.fillWidth:true;visible:!!text;text:editor.error;wrapMode:Text.Wrap;color:cal.warnInk}
-                RowLayout {
-                    Layout.fillWidth:true
-                    B.Btn {
-                        visible:!!editor.sourceRow.manual
-                        objectName:"diaryRestore";text:"恢复本季自动排期";pixels:12
-                        onClicked:editor.save(true)
-                    }
-                    Item {Layout.fillWidth:true}
-                    B.Btn {text:"取消";onClicked:editor.close()}
-                    B.Btn {objectName:"diarySave";kind:"primary";text:"保存";onClicked:editor.save(false)}
-                }
+            NumberAnimation {id:rise;target:body;property:"opacity";from:0;to:1;duration:230;easing.type:Easing.OutCubic}
+            Loader {
+                id:body;width:parent.width
+                sourceComponent:cal.span==="month"?months:cal.span==="week"?week:cal.span==="year"?years:season
             }
+            Failing {visible:cal.failing&&cal.span!=="season"&&!cal.chased.some(f=>f.eps.length);width:parent.width;text:"暂时取不到更新时间";busy:!!cal.status.loading;onRetry:cal.service.refresh(true)}
         }
     }
-
-    GridLayout {
-        anchors.fill:parent;anchors.margins:15;anchors.topMargin:12
-        columns:cal.stacked?1:2;rowSpacing:12;columnSpacing:16
-        Rectangle {
-            objectName:"calendarCard"
-            Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:300
-            radius:14;color:cal.panel;border.color:cal.line
-            ColumnLayout {
-                anchors.fill:parent;anchors.margins:14;spacing:8
-                RowLayout {
-                    Layout.fillWidth:true;spacing:6
-                    Arrow {name:"上个月";onGo:cal.shift(-1)}
-                    Label {objectName:"calendarMonth";text:cal.year+" 年 "+cal.month+" 月";font.pixelSize:17;font.bold:true
-                        Layout.minimumWidth:116;horizontalAlignment:Text.AlignHCenter}
-                    Arrow {name:"下个月";forward:true;onGo:cal.shift(1)}
-                    Btn {label:"今天";size:12;Layout.leftMargin:4;onGo:cal.goToday()}
-                    Item {Layout.fillWidth:true}
-                    Chip {text:"更新"}
-                    Chip {text:"未看完";partial:true}
-                    Chip {text:"已看完";seen:true}
-                }
+    // 正在追 stays at the foot of the page, at the same place in the week and in the month:
+    // only the calendar above it changes and moves. A very low window scrolls all of it.
+    readonly property bool docked:(span==="week"||span==="month")&&height>=580
+    Item {
+        id:dock;x:22;y:cal.height-height;width:sheet.width;height:chase.height+22;visible:cal.docked
+        Rectangle {width:parent.width;height:1;color:B.Theme.line}
+        Away {objectName:"awayFoot"}
+    }
+    Chase {
+        id:chase;parent:cal.docked?dock:sheet;visible:cal.span!=="season";width:parent.width;cal:cal
+        onParentChanged:if(parent===dock){x=0;y=10}
+        Component.onCompleted:if(parent===dock)y=10
+    }
+    Component {id:months;MonthView {cal:cal_.self;room:scroll.height-(cal.docked?18:chase.height+42)}}
+    Component {id:years;YearView {cal:cal_.self}}
+    Component {id:season;SeasonView {cal:cal_.self}}
+    QtObject {id:cal_;readonly property var self:cal}
+    Component {
+        id:week
+        Item {
+            id:strip;objectName:"weekView"
+            readonly property Item opened:null
+            readonly property real cell:(width-6*gap)/7
+            readonly property real gap:width<620?4:8
+            property var tops:[]
+            height:Math.max(296,Math.max(0,...tops)+8)
+            Repeater {
+                model:7
                 Rectangle {
-                    objectName:"calendarAlert"
-                    visible:!!cal.status.failed
-                    Layout.fillWidth:true;implicitHeight:38;radius:9;color:cal.warnBg
-                    RowLayout {
-                        anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:6;spacing:8
-                        Label {Layout.fillWidth:true;text:"更新日期暂不可用";color:cal.warnInk;font.weight:Font.DemiBold}
-                        Btn {objectName:"calendarRetry";label:cal.status.loading?"正在重试…":"重试";size:12
-                            onGo:if(!cal.status.loading)cal.service.refresh(true)}
+                    id:one
+                    required property int index
+                    readonly property date date:cal.plus(cal.monday,index)
+                    readonly property string key:cal.iso(date)
+                    readonly property bool now:key===cal.today
+                    objectName:"weekDay"+index
+                    x:index*(strip.cell+strip.gap);width:strip.cell;height:strip.height;radius:12;color:"#1a6e82a0";border.width:now?1.5:0;border.color:B.Theme.accent
+                    HoverHandler {id:over}
+                    B.Txt {x:11;y:6;height:24;text:"周"+cal.weekdays[one.index];font.pixelSize:12;color:one.now?B.Theme.accent:B.Theme.dim}
+                    B.Txt {anchors.right:parent.right;anchors.rightMargin:11;y:6;height:24;text:String(one.date.getDate());font.pixelSize:15;font.bold:true;color:one.now?B.Theme.accent:B.Theme.ink}
+                    DayList {
+                        id:list;x:6;y:34;width:parent.width-12;cal:cal_.self;key:one.key;add:over.hovered
+                        onHeightChanged:{const t=strip.tops.slice();t[one.index]=y+height;strip.tops=t}
                     }
-                }
-                Row {
-                    Layout.fillWidth:true
-                    Repeater {
-                        model:7
-                        Label {required property int index;width:parent.width/7;horizontalAlignment:Text.AlignHCenter
-                            text:cal.weekdays[index];color:cal.dim;font.pixelSize:12}
-                    }
-                }
-                Grid {
-                    id:grid
-                    Layout.fillWidth:true;Layout.fillHeight:true
-                    columns:7;spacing:6
-                    readonly property real cellW:Math.max(0,(width-6*spacing)/7)
-                    readonly property real cellH:Math.max(0,(height-(cal.weeks-1)*spacing)/cal.weeks)
-                    Repeater {
-                        model:cal.weeks*7
-                        Rectangle {
-                            id:cell
-                            required property int index
-                            readonly property int dayNo:index-cal.lead+1
-                            readonly property bool inMonth:dayNo>=1&&dayNo<=cal.length
-                            readonly property var info:inMonth?(cal.days[String(dayNo)]||({})):({})
-                            readonly property var events:(info.updates||[]).map(u=>({text:u.short,seen:false}))
-                                .concat((info.watched||[]).map(w=>({text:w.short,seen:!!w.done,partial:!w.done})))
-                            readonly property bool hasDone:(info.watched||[]).some(w=>w.done)
-                            readonly property bool hasPartial:(info.watched||[]).some(w=>!w.done)
-                            readonly property int room:Math.max(0,Math.floor((height-32)/21))
-                            readonly property bool chosen:inMonth&&dayNo===cal.picked
-                            objectName:inMonth?"calendarDay"+dayNo:""
-                            width:grid.cellW;height:grid.cellH;radius:9
-                            opacity:inMonth?1:.35
-                            color:pick.containsMouse&&inMonth?(cal.day?"#f1f4f7":"#1b1f27"):"transparent"
-                            border.color:chosen?cal.accent:cal.line;border.width:chosen?2:1
-                            Accessible.role:Accessible.Button
-                            Accessible.name:inMonth?cal.month+" 月 "+dayNo+" 日":""
-                            Rectangle {
-                                x:6;y:5;width:22;height:22;radius:11
-                                color:cell.inMonth&&cell.dayNo===cal.today?cal.accent:"transparent"
-                                Label {anchors.centerIn:parent;font.pixelSize:12;font.weight:Font.DemiBold
-                                    text:cell.inMonth?cell.dayNo:""
-                                    color:cell.inMonth&&cell.dayNo===cal.today?B.Theme.onBrand:cal.ink}
-                            }
-                            Row {
-                                // Too small for chips: a dot per kind beside the date.
-                                visible:cell.room<1;x:32;y:13;spacing:2
-                                Rectangle {visible:!!(cell.info.updates||[]).length;width:6;height:6;radius:3;color:cal.accent}
-                                Rectangle {visible:cell.hasPartial;width:6;height:6;radius:3;color:cal.warnInk}
-                                Rectangle {visible:cell.hasDone;width:6;height:6;radius:3;color:cal.seenInk}
-                            }
-                            Column {
-                                visible:cell.room>0
-                                x:5;y:30;width:Math.max(0,parent.width-10);spacing:3;clip:true
-                                height:Math.max(0,parent.height-34)
-                                Repeater {
-                                    model:cell.events.length>cell.room?cell.events.slice(0,Math.max(0,cell.room-1)):cell.events
-                                    Chip {
-                                        required property var modelData
-                                        text:modelData.text;seen:modelData.seen;partial:!!modelData.partial;width:parent.width
-                                        Accessible.name:text+" · "+(seen?"已看完":partial?"未看完":"更新")
-                                    }
-                                }
-                                Label {visible:cell.events.length>cell.room&&cell.room>0;text:"+"+(cell.events.length-Math.max(0,cell.room-1));color:cal.dim;font.pixelSize:11}
-                            }
-                            Hit {id:pick;enabled:cell.inMonth;onClicked:cal.picked=cell.dayNo}
-                        }
-                    }
-                }
-            }
-        }
-        Rectangle {
-            objectName:"calendarDetail"
-            Layout.fillHeight:!cal.stacked
-            Layout.fillWidth:cal.stacked
-            Layout.preferredWidth:cal.stacked?-1:Math.min(360,Math.max(260,cal.width*.30))
-            Layout.preferredHeight:cal.stacked?Math.min(320,side.implicitHeight+32):-1
-            radius:14;color:cal.panel;border.color:cal.line
-            Flickable {
-                id:detailScroll
-                anchors.fill:parent;anchors.margins:16
-                contentHeight:side.implicitHeight;clip:true
-                boundsBehavior:Flickable.StopAtBounds
-                ColumnLayout {
-                    id:side
-                    RowLayout {
-                        visible:cal.readingLog;Layout.fillWidth:true
-                        Label {text:"观看记录";color:cal.accent;font.bold:true;Layout.fillWidth:true}
-                        Btn {label:"显示更新";onGo:cal.readingLog=false}
-                    }
-                    Label {visible:cal.readingLog&&!cal.watched.length;Layout.fillWidth:true;color:cal.dim;wrapMode:Text.Wrap
-                        text:"这天没有观看记录。选择以前的日期可以补记。"}
-                    Btn {objectName:"backdateWatch";label:"补记观看";visible:!!cal.service&&new Date(cal.year,cal.month-1,cal.picked)<new Date(cal.now.getFullYear(),cal.now.getMonth(),cal.now.getDate());onGo:history.show()}
-                    width:parent.width;spacing:14
-                    ColumnLayout {
-                        spacing:2
-                        Label {objectName:"calendarDayTitle";font.pixelSize:17;font.bold:true
-                            text:cal.month+" 月 "+cal.picked+" 日 · 周"+cal.weekdays[(new Date(cal.year,cal.month-1,cal.picked).getDay()+6)%7]+(cal.picked===cal.today?" · 今天":"")}
-                        Label {color:cal.dim;font.pixelSize:12;visible:text.length>0
-                            text:[cal.updates.length?cal.updates.length+" 个更新":"",cal.watched.length?cal.watched.length+" 条观看记录":""].filter(Boolean).join(" · ")}
-                    }
-                    ColumnLayout {
-                        visible:!cal.readingLog&&cal.updates.length>0;spacing:8;Layout.fillWidth:true
-                        Label {text:"更新";color:cal.dim;font.pixelSize:12}
-                        Repeater {
-                            model:cal.updates
-                            Entry {required property var modelData;Layout.fillWidth:true
-                                webItem:modelData;title:modelData.title;note:modelData.state;mark:cal.accent
-                                action:modelData.act==="play"?"播放":modelData.act==="web"?"查看分集":modelData.act==="downloads"?"查看下载":""
-                                onGo:cal.run(modelData)}
-                        }
-                    }
-                    ColumnLayout {
-                        visible:cal.watched.length>0;spacing:8;Layout.fillWidth:true
-                        Label {visible:!cal.readingLog;text:"观看记录";color:cal.dim;font.pixelSize:12}
-                        Repeater {
-                            model:cal.watched
-                            DiaryRow {objectName:"watchRow"}
-                        }
-                    }
-                    Label {visible:!cal.readingLog&&!cal.updates.length&&!cal.watched.length;text:"这天没有更新，也没有观看记录";color:cal.dim}
-                    Rectangle {Layout.fillWidth:true;implicitHeight:1;color:cal.line}
-                    ColumnLayout {
-                        objectName:"calendarFollows"
-                        spacing:8;Layout.fillWidth:true
-                        Label {text:"追番中";color:cal.dim;font.pixelSize:12}
-                        Repeater {
-                            model:cal.view.follows||[]
-                            DiaryRow {following:true;objectName:"followRow"}
-                        }
-                        Label {visible:!(cal.view.follows||[]).length;text:"还没有追番";color:cal.dim}
-                    }
-                    Btn {objectName:"calendarTracking";visible:cal.canTrack;Layout.fillWidth:true;label:"管理追番";onGo:cal.manageTracking()}
                 }
             }
         }

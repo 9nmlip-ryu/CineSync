@@ -1,4 +1,6 @@
 import QtQuick
+import CineSync.Frames 1.0
+import "Pace.js" as Pace
 
 // Shared by the dashboard and the voice page. A handshake can take arbitrarily
 // long. Only the real change of channel state releases the joining impulse.
@@ -24,9 +26,12 @@ Item {
     property real originCharge:0
     property int transitionKind:0
     readonly property bool ready:previousStage!==""
-    readonly property color warm:Theme.brand
-    readonly property color cool:Theme.day?"#107f83":"#47dbcf"
-    readonly property color tone:person<0?cool:Theme.speakerInk(person,info.session)
+    // The two ends have the colours of the logo, voice at the left. A connected line is
+    // green all over.
+    readonly property color warm:Theme.logoGreen
+    readonly property color cool:Theme.logoBlue
+    readonly property color steady:Theme.logoGreen
+    readonly property color tone:person<0?steady:Theme.speakerInk(person,info.session)
     opacity:background ? .64:1
 
     // What the previous state was still doing when the stage changed. It is
@@ -39,7 +44,37 @@ Item {
     property var seam:null          // after a failure: old minus new shape
     property bool seamFresh:false   // still the old shape, not yet the difference
     function release(){tail=null;link=null;exitAge=-1;seam=null}
-    function requestPaint(){sheet.redraw()}
+    // Past every animation there are only the waiting strands or the connected
+    // line. They have a painter of their own: one picture and one frame per
+    // update. The canvas draws everything else and gives way without a gap in
+    // either direction.
+    readonly property bool plain:!joining&&elapsed>=1.21
+    property bool sheeted:false     // the canvas is the one to look at
+    onPlainChanged:{if(plain)sheeted=false;requestPaint()}
+    function requestPaint(){
+        if(!plain){sheet.redraw();return}
+        if(!online){plainLine.wait(live?phase:0);return}
+        let peak=0
+        for(const a of tracks)peak=Math.max(peak,a.level)
+        plainLine.show(live?phase:0,.88*(1-ramp(.01,.24,peak)),hush,
+                    peak<.003?[]:inked(tracks,person).map(a=>({id:a.id,at:a.at,level:a.level,share:a.share,color:shade(Theme.speakerInk(a.id,info.session))})))
+    }
+    // Keep draw cost bounded in a large channel. All envelopes participate in
+    // lead selection. The lead and up to three strongest peers get ink, the lead
+    // on top of the others.
+    function inked(voices,lead){
+        if(voices.length>4)voices.sort((a,b)=>a.id===lead?-1:b.id===lead?1:(b.share+b.mean)-(a.share+a.mean))
+        const top=voices.slice(0,4),main=top.findIndex(a=>a.id===lead)
+        if(main>=0)top.push(top.splice(main,1)[0])
+        return top
+    }
+    // Colours are held back a little where the line lies behind other things.
+    function shade(color){
+        const c=typeof color==="string"?Qt.color(color):color
+        if(!background)return c
+        const grey=.2126*c.r+.7152*c.g+.0722*c.b,mix=x=>grey+(x-grey)*.54
+        return Qt.rgba(mix(c.r),mix(c.g),mix(c.b),1)
+    }
 
     // One envelope per audible session. Keep only scalar levels here, never audio.
     property var members:new Map()
@@ -157,6 +192,7 @@ Item {
     onToneChanged:requestPaint()
     onWarmChanged:requestPaint()
     onCoolChanged:requestPaint()
+    onSteadyChanged:requestPaint()
     onFocusXChanged:if(activeCount)requestPaint()
     onLayoutGainChanged:if(activeCount)requestPaint()
     Connections {
@@ -167,18 +203,11 @@ Item {
     // The slow idle drift needs fewer redraws than the impulse or speech. A
     // connected, quiet channel needs no continuous clock at all.
     readonly property bool resting:!online&&!joining&&elapsed>=1.21
-    Timer {
+    Beat {
         // Pause completely between updates instead of continuously submitting
         // frames to the scene graph on displays above 60 Hz.
-        interval:42;repeat:true
         running:wave.live&&wave.resting
-        property double last:0
-        onRunningChanged:last=Date.now()
-        onTriggered:{
-            const now=Date.now(),dt=Math.max(.001,Math.min(.1,(now-last)/1000))
-            last=now;wave.phase+=dt
-            wave.requestPaint()
-        }
+        onPassed:dt=>{wave.phase+=dt;wave.requestPaint()}
     }
     readonly property bool voiced:online&&elapsed>=1.21&&activeCount>0
     // Connected and nobody talking: the line breathes a little. A few pictures
@@ -192,29 +221,20 @@ Item {
         const tau=2*Math.PI,e=Math.min(1,Math.min(x,1-x)/.24)
         return e*e*(3-2*e)*(.64*Math.sin(tau*(1.15*x-t/3.6))+.36*Math.sin(tau*(2.2*x+t/5.1)))
     }
-    Timer {
-        interval:42;repeat:true
+    Beat {
         running:wave.live&&wave.online&&wave.elapsed>=1.21&&!wave.activeCount&&wave.Window.active
-        property double last:0
-        onRunningChanged:last=Date.now()
-        onTriggered:{
-            const now=Date.now(),dt=Math.max(.001,Math.min(.1,(now-last)/1000))
-            last=now;wave.phase+=dt;wave.breathe(dt)
-            wave.requestPaint()
-        }
+        onPassed:dt=>{wave.phase+=dt;wave.breathe(dt);wave.requestPaint()}
     }
     FrameAnimation {
         running:wave.live&&(wave.joining||wave.elapsed<1.21||wave.voiced)
-        property int waited:0
         onTriggered:{
             const dt=Math.min(frameTime,.1)
             wave.phase+=dt
             wave.breathe(dt)
             if(wave.voiced){
-                // Real frame time, an even pace: every refresh up to 75 Hz,
-                // every second one up to 165 Hz, every third one at 240 Hz.
+                // Real frame time, an even pace.
                 wave.advance(dt)
-                if(++waited>=Math.max(1,Math.round(1/75/Math.max(.001,smoothFrameTime)))){waited=0;wave.requestPaint()}
+                if(Pace.due(smoothFrameTime))wave.requestPaint()
                 return
             }
             wave.elapsed+=dt
@@ -245,8 +265,17 @@ Item {
         }
         return data
     }
+    VoiceLine {
+        id:plainLine;objectName:"voiceLine"
+        x:sheet.x;y:sheet.y;width:sheet.width;height:sheet.height
+        visible:!wave.sheeted
+        area:Qt.size(wave.width,wave.height)
+        large:wave.background;taper:wave.taper;focusX:wave.focusX;gain:wave.layoutGain
+        calm:wave.shade(wave.steady);cool:wave.shade(wave.cool);warm:wave.shade(wave.warm)
+    }
     Canvas {
-        id:sheet
+        id:sheet;objectName:"voiceSheet"
+        visible:wave.sheeted
         // Whole device pixels. The curve keeps its exact place inside them, so
         // it is never resampled on its way to the screen.
         readonly property real dpr:Screen.devicePixelRatio
@@ -264,10 +293,17 @@ Item {
             if(inFlight>1&&Date.now()-asked<120){again=true;return}
             again=false;requestPaint()
         }
-        onPainted:{inFlight=Math.max(0,inFlight-1);if(again&&wave.live)redraw()}
+        property bool drawn:false
+        onPainted:{
+            inFlight=Math.max(0,inFlight-1)
+            if(again&&wave.live)redraw()
+            if(drawn&&!wave.plain)wave.sheeted=true
+        }
         onVisibleChanged:{inFlight=0;again=false}
-        onAvailableChanged:{inFlight=0;if(available)redraw()}
+        onAvailableChanged:{inFlight=0;if(available)wave.requestPaint()}
         onPaint:{
+            drawn=!wave.plain
+            if(!drawn)return
             const g=getContext("2d"),width=wave.width,height=wave.height
             g.reset()
             // At fractional scale a resize can leave a partly cleared last
@@ -304,28 +340,22 @@ Item {
                 charge:waiting?mix(originCharge,1,1-exp(-age/1.23)):originCharge*(1-ramp(0,online ? .156:.46,age)),
                 part:transitionKind===-2&&age<.71?age:-1}
             const config={curve:43,force:19,voice:39},seam=transitionKind===-2&&age<.14?wave.seam:null
-            function ink(color){
-                const c=typeof color==="string"?Qt.color(color):color
-                if(!background)return c
-                const grey=.2126*c.r+.7152*c.g+.0722*c.b
-                return Qt.rgba(mix(grey,c.r,.54),mix(grey,c.g,.54),mix(grey,c.b,.54),1)
-            }
+            const ink=wave.shade
             const translucent=(c,a)=>Qt.rgba(c.r,c.g,c.b,sat(a))
-            const C={warm:ink(warm),cool:ink(cool),
-                glow:ink(Theme.day?"#009e88":"#59ffda"),spark:ink(Theme.day?"#fffef9":"#efffff"),
-                bad:ink(Theme.day?"#ce382d":"#ff5969"),beacon:ink(Theme.day?"#e1372e":"#ff564c"),
-                hot:ink(Theme.day?"#fff0dd":"#fff0e7")}
+            const C={warm:ink(warm),cool:ink(cool),on:ink(steady),duo:ink(Theme.day?"#2391a6":"#8fe3ea"),
+                glow:ink(Theme.day?"#0c9a58":"#6df2b4"),spark:ink(Theme.day?"#fffef9":"#f0fff7"),
+                bad:ink(Theme.day?"#ce382d":"#ff5969")}
             function line(paint,thick,alpha=1){
                 if(alpha<.002)return
                 g.strokeStyle=paint;g.globalAlpha=sat(alpha);g.lineWidth=thick*strokeScale;g.stroke();g.globalAlpha=1
             }
             // A connected line with nobody talking.
             function rest(a){
-                if(wave.hush<.002)return bar(0,w,C.cool,1.52,a)
+                if(wave.hush<.002)return bar(0,w,C.on,1.52,a)
                 const A=wave.hush*(background?1.15:1.7)
                 g.beginPath();g.moveTo(0,cy)
                 for(let i=1;i<=72;i++)g.lineTo(w*i/72,cy+A*wave.swell(i/72,phase))
-                line(C.cool,1.52,a)
+                line(C.on,1.52,a)
             }
             function bar(x1,x2,c,thick,a=1){
                 g.beginPath();g.moveTo(x1,cy);g.lineTo(x2,cy);line(c,thick,a)
@@ -342,7 +372,7 @@ Item {
                 g.globalAlpha=sat(a);g.fillStyle=halo;g.fillRect(-1,-1,2,2);g.restore()
             }
             function strand(side,p,t,opacity,trail=null){
-                const left=side<0,c=left?C.warm:C.cool,start=left?0:w,dir=-side
+                const left=side<0,c=left?C.warm:C.cool,own=Theme.day?c:Theme.mix(c,"#ffffff",.22),start=left?0:w,dir=-side
                 const angle=t*tau/7.2,phase=angle+(left?0:1.31)
                 const u=p.lock,wait=p.pull,charge=p.charge
                 const reach=.808+.013*sin(phase),inflect=.82+config.curve*.023
@@ -484,7 +514,7 @@ Item {
                     }
                     if(trail.heat>.002){
                         trace(0,limit)
-                        for(const [color,wide,a] of [[C.beacon,8,.11],[C.beacon,3.4,.74],[C.spark,1.42,.93]]){
+                        for(const [color,wide,a] of [[own,8,.11],[own,3.4,.74],[C.spark,1.42,.93]]){
                             const ink=g.createLinearGradient(start,0,x,0)
                             ink.addColorStop(0,color);ink.addColorStop(sat(1-soft/limit),color)
                             ink.addColorStop(sat(1-.045*off/limit),translucent(color,0))
@@ -500,14 +530,14 @@ Item {
                             if(i)g.lineTo(xx,yy);else g.moveTo(xx,yy)
                         }
                         const glare=g.createLinearGradient(x-dir*length*reach*w,y,x,y)
-                        glare.addColorStop(0,translucent(C.beacon,0))
-                        glare.addColorStop(.69,translucent(C.beacon,.42))
-                        glare.addColorStop(1,C.beacon)
+                        glare.addColorStop(0,translucent(own,0))
+                        glare.addColorStop(.69,translucent(own,.42))
+                        glare.addColorStop(1,own)
                         line(glare,2.05,power)
-                        glow(x,y,15+13*trail.speed,10,C.beacon,.31*power)
-                        glow(x,y,9.2,8.8,C.beacon,.61*power)
-                        dot(x,y,3.32,C.beacon,power)
-                        dot(x,y,1.38,C.hot,.94*power)
+                        glow(x,y,15+13*trail.speed,10,own,.31*power)
+                        glow(x,y,9.2,8.8,own,.61*power)
+                        dot(x,y,3.32,own,power)
+                        dot(x,y,1.38,C.spark,.94*power)
                     }
                     if(trail.sinceCross>0&&trail.sinceCross<.91)sparks()
                 }
@@ -545,7 +575,7 @@ Item {
                     const tail=.69+.024*cos(k*2.12+phase)
                     if(opening&&left&&part<.265){
                         const marker=1-out(part/.265)
-                        ink.addColorStop(0,C.cool);ink.addColorStop(marker,C.cool);ink.addColorStop(marker,c)
+                        ink.addColorStop(0,C.on);ink.addColorStop(marker,C.on);ink.addColorStop(marker,c)
                     }else{
                         ink.addColorStop(0,translucent(c,.94));ink.addColorStop(.42,c)
                         ink.addColorStop(tail,translucent(c,.84+.15*inkTension))
@@ -605,11 +635,11 @@ Item {
                             const lag=min(r-origin,.0025+.0085*(1-sat(age/.45)))
                             const [xx,yy]=path(r-lag);g.beginPath()
                             g.moveTo(xx+dir*ahead,yy+side*fan*.93);g.lineTo(x,y)
-                            line(C.beacon,radius*.92,alpha*.58)
-                            glow(x,y,4.7,3.9,C.beacon,alpha*.25)
+                            line(own,radius*.92,alpha*.58)
+                            glow(x,y,4.7,3.9,own,alpha*.25)
                         }
-                        dot(x,y,radius,C.beacon,alpha)
-                        if(bright)dot(x,y,radius*.43,C.hot,alpha*.85)
+                        dot(x,y,radius,own,alpha)
+                        if(bright)dot(x,y,radius*.43,C.spark,alpha*.85)
                     }
                 }
                 if(error>.003){
@@ -656,13 +686,13 @@ Item {
                         flash(link.age+age-contact,C.glow,null,1-ramp(0,.12,age))
                     }else if(tail)speaking(t,1,tail)
                     else rest(.88)
-                    if(trail.heat>0)streak(C.beacon,trail.heat)
+                    if(trail.heat>0)streak(C.duo,trail.heat)
                     g.restore()
                 }
                 if(u>.0001){
                     strand(-1,base,t,1,trail);strand(1,base,t,1,trail)
                 }
-                flash(sinceCross,C.beacon,trail.tips,gain,true)
+                flash(sinceCross,C.duo,trail.tips,gain,true)
             }
             function flare(at){return ramp(-.041,.006,at)*(1-ramp(.057,finish-contact,at))}
             function streak(color,level){
@@ -696,11 +726,6 @@ Item {
                 if(!basis)basis=curveTable()
                 const data=basis,shift=background?max(-.24,min(.24,focusX-.5)):0
                 const n=Math.min(480,Math.ceil(width/4))
-                // Keep draw cost bounded in a large channel. All envelopes participate
-                // in lead selection. The lead and up to three strongest peers get ink.
-                const voices=tracks
-                if(count>4)voices.sort((a,b)=>a.id===person?-1:b.id===person?1:(b.share+b.mean)-(a.share+a.mean))
-                const layers=min(count,4)
                 function draw(a){
                     const strength=a.level
                     if(strength<.003)return
@@ -735,12 +760,7 @@ Item {
                         }else line(color,.92,gain*(k===1?.29:k===2?.18:.10))
                     }
                 }
-                let main=null
-                for(let i=0;i<layers;i++){
-                    if(voices[i].id===person)main=voices[i]
-                    else draw(voices[i])
-                }
-                if(main)draw(main)
+                for(const a of wave.inked(tracks,person))draw(a)
             }
             if(transitionKind===-1&&live&&age<1.21){
                 returnToIdle(age,t,{lock:0,pull:0,charge:0,part:-1})

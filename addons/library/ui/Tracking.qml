@@ -159,8 +159,12 @@ Popup {
                     onClicked:{panel.service.queue(panel.picks);panel.picks=[]}}
             }
             Rectangle {Layout.fillWidth:true;implicitHeight:1;color:Theme.stroke}
-            Hint {visible:!!text;text:panel.rows.length&&panel.stale?"条件已修改，请重新查找缺集":
+            RowLayout {
+              spacing:8;visible:!!message.text
+              Searching {objectName:"trackingWaiting";running:!!panel.s.busy;side:20}
+              Hint {id:message;text:panel.rows.length&&panel.stale?"条件已修改，请重新查找缺集":
                 panel.rows.length>24?"已选 "+panel.picks.length+" / "+panel.rows.length+" 集，每次最多下载 24 集":panel.s.message||""}
+            }
             ListView {
                 id: list;objectName:"trackingList"
                 Layout.fillHeight:true;Layout.fillWidth:true;clip:true;spacing:6

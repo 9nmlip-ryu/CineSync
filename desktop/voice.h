@@ -48,6 +48,9 @@ signals:
     void audible(int id,quint64 serial,int strength);
     void quality(int rate,int frame,int buffer,int repaired,int lost,int discarded,int jitterMs);
     void level(int value);
+    // What the gate measured, what it takes to open, and whether the frame is sent.
+    // Nothing is measured for it unless somebody listens.
+    void gate(int loudness,int trigger,bool sent);
     void encoded(const QByteArray &frame,quint64 ticket);
     void warning(const QString &message);
 private:
@@ -67,6 +70,7 @@ class Voice final:public QObject {
     Q_PROPERTY(QVariantList messages READ messages NOTIFY textChanged)
     Q_PROPERTY(QVariantList conversationFeed READ conversationFeed NOTIFY feedChanged)
     Q_PROPERTY(QVariantList channelMessages READ channelMessages NOTIFY textChanged)
+    Q_PROPERTY(QVariantList besideMessages READ besideMessages NOTIFY textChanged)
 public:
     explicit Voice(const QString &path,bool simulation=false);
     ~Voice() override;
@@ -98,6 +102,15 @@ public:
     bool hideWelcome()const{return config.value("chat/hideWelcome",false).toBool();}
     void setHideWelcome(bool hide){config.setValue("chat/hideWelcome",hide);emit textChanged();}
     QVariantList channelMessages() const;
+    // A private conversation that is open in the floating window, beside the one the
+    // voice page shows. -1: none.
+    QVariantList besideMessages() const;
+    QString besideTarget() const;
+    int beside() const{return besidePeer;}
+    QString nameOf(int peer) const{return users.value(peer).name;}
+    Q_INVOKABLE void openBeside(int peer);
+    Q_INVOKABLE void readingBeside(bool active);
+    Q_INVOKABLE bool submitBeside(QString text,QString line={},QString excerpt={});
     QString channelTarget() const;
     Q_INVOKABLE void readingChannel(bool active);
     Q_PROPERTY(QVariantMap audio READ audioPreferences NOTIFY audioChanged)
@@ -111,6 +124,10 @@ public:
     QVariantList profiles();
     void preview();
     Q_PROPERTY(int inputLevel READ inputLevel NOTIFY meter)
+    // True while a meter is on the screen.
+    Q_PROPERTY(bool metering READ metering WRITE setMetering NOTIFY meteringChanged)
+    bool metering()const{return watched;}
+    void setMetering(bool on);
     int inputLevel()const{return level;}
     Q_INVOKABLE bool canDenoise()const{return VoiceAudio::noiseAvailable();}
     Q_INVOKABLE bool canLocate()const{return Spatializer::available();}
@@ -139,12 +156,17 @@ public:
     QString destination()const;
     int imageLimit()const{return html?imageBytes:0;}
     void sendImage(QString jpeg,bool channelOnly=false);
+    void sendImageTo(int recipient,QString jpeg){deliver({},jpeg,recipient);}
     QVariantMap audioPreferences()const{return settings;}
     void applyAudio();
     void arrival();
     void lost(QString why);
     void dial(QString server,int port,QString name,QString secret);
     void transmitText(QString text,QString jpeg={},bool channelOnly=false);
+    void deliver(QString text,QString jpeg,int recipient);
+    bool submitTo(int recipient,QString text);
+    QVariantList messagesOf(int peer)const;
+    QString targetOf(int peer)const;
     Q_INVOKABLE QVariantMap offer(QString invite) const;
     void speakerReference(QByteArray pcm);
     Q_INVOKABLE void credentialChoice(QString id,bool remember);
@@ -164,6 +186,7 @@ public:
     Q_INVOKABLE void trust(const QString &fingerprint);
     Q_INVOKABLE void leave();
     Q_INVOKABLE void setMic(bool on);
+    void switchMic(bool on);
     Q_INVOKABLE void setDeaf(bool on);
     Q_INVOKABLE void changeChannel(int id);
     Q_INVOKABLE void say(const QString &text);
@@ -176,12 +199,16 @@ signals:
     void viewChanged();
     void administrativeReply(int type,QByteArray data);
     void textChanged();
+    // A private message that nobody has seen yet.
+    void privateArrived(int peer,QVariantMap row);
     void feedChanged();
     void audioChanged();
     void profilesChanged();
     void syncServerRequested(QString profile,QString address,int port,QString nick,QVariantMap channel,QObject *owner);
     void event(QString message);
     void meter();
+    void gated(int loudness,int trigger,bool sent);
+    void meteringChanged();
     void speakerLevel(int session,int strength);
     void mutedActivity(int session);
 private:
@@ -252,6 +279,7 @@ private:
     PingTrack tunnelPing;
     QTimer duckPreview;
     bool chatVisible=false,channelVisible=false;
+    bool besideVisible=false;
     QMap<int,int> unread;
     QMap<int,qint64> utterance;
     void sampleNetwork();
@@ -281,12 +309,13 @@ private:
     void publishRoute();
     int jitterMs(const LinkStats &net)const{return net.active?net.jitter:tunnelPing.jitter();}
     bool exhausted=false;
-    int target=-1,peerId=-1,imageBytes=131072,messageBytes=5000,failures=0;
+    int target=-1,peerId=-1,besidePeer=-1,imageBytes=131072,messageBytes=5000,failures=0;
     quint64 generation=0;
     quint64 channelEpoch=0,moveRequest=0;
     bool retryGuard=false;
     QString confirmedChannel,confirmedPath;
     int confirmedId=-1;
+    bool watched=false;
     bool guard=false,restoreMic=false,html=false,fromRetry=false;
     bool passwordNeeded=false,identityRejected=false;
     void changeIdentity(QString id,QString user,bool rollback);

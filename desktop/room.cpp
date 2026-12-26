@@ -108,10 +108,10 @@ QVariantMap Room::info() const {
     // Only a masked suffix reaches the card. copyInvite() keeps the full link
     // and its secret out of the QML model.
     const auto marker=online()&&!viaMumble?link.section('#',1).right(4):QString{};
-    return {{"inviteMark",marker},{"health",details},{"route",originUrl.isEmpty()?routeLabel:QString("网页房间")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
+    return {{"inviteMark",marker},{"health",details},{"route",originUrl.isEmpty()?routeLabel:QString("网页影厅")},{"dual",routes.size()>1},{"clockSynced",clockSynced},{"clockOffset",referenceOffset()},{"jitter",qRound(1000*jitter)},{"reconnects",reconnects},
         {"offsetEnabled",adjust!=0},{"offsetValue",rememberedOffset},{"demo",!companions.isEmpty()},{"utc",schedule["utc"].toDouble()},{"at",schedule["start"].toDouble()},{"nickname",nickname},{"online",online()},{"connecting",connected()&&!online()},{"me",uid},{"leader",leader},
-        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},{"attempt",qBound(1,attempts+1,attemptLimit())},{"attemptLimit",attemptLimit()},
-        {"manualHold",manualHold},{"canControl",calibrating||leading()||!locked},{"rtt",qRound(rtt*1000)},{"offset",adjust},
+        {"leading",leading()},{"locked",locked},{"members",roster},{"seats",seats},{"status",notice},{"retrying",retry.isActive()},{"rejoining",rejoining()},{"attempt",qBound(1,attempts+1,attemptLimit())},{"attemptLimit",attemptLimit()},
+        {"manualHold",manualHold},{"canControl",calibrating||leading()||!locked},{"comparing",comparing>0},{"rtt",qRound(rtt*1000)},{"offset",adjust},
         {"host",relay->listening()},{"cloud",!originUrl.isEmpty()},{"mumbleChannel",viaMumble?joinedChannel:-1},{"mediaPath",historySource()},{"mumble",viaMumble},{"waiting",waiting},{"calibrating",calibrating},
         {"schedule",schedule["utc"].toDouble()>0?QDateTime::fromMSecsSinceEpoch(schedule["utc"].toDouble()*1000).toString("HH:mm:ss"):QString()},
         {"chatCompatible",chatCapable},{"film",hint["title"].toString()},{"ep",hint["ep"].toString()},{"shared",!ownId.isEmpty()},
@@ -204,11 +204,11 @@ void Room::dial() {
     retry.stop();
     if(!originUrl.isEmpty()){connectCloud();return;}
     welcomed=false;lastSeq=-1;
-    notice=routes.size()>1?"正在验证房间并比较两条线路…":"正在验证房间…";
+    notice=routes.size()>1?"正在验证影厅并比较两条线路…":"正在验证影厅…";
     racing=startRace(this,routes,port,key,[this](QTcpSocket *s,QString address,bool mismatch){
         racing.clear();
         if(!s){
-            if(mismatch)return stop("房间密钥不匹配，请重新获取邀请");
+            if(mismatch)return stop("影厅密钥不匹配，请重新获取邀请");
             return lost();
         }
         emit event(routes.size()>1?"已通过双地址探测并选定线路":"直连验证通过");
@@ -244,7 +244,7 @@ bool Room::adopt(Room &c){
         auto w=c.ws.data();c.ws.clear();w->disconnect(&c);w->setParent(this);ws=w;attachCloud(w);
     }
     c.link.clear();c.members.clear();c.tick.stop();
-    if(!hint.isEmpty()){updateMatches(true);tryProbe();}
+    if(!hint.isEmpty()){updateMatches(!askFirst||!askFirst());tryProbe();}
     emit changed();emit chatChanged();emit timeChanged();
     return true;
 }
@@ -253,13 +253,13 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     connect(s,&QTcpSocket::readyRead,this,[this,s]{
         while (socket==s && s->canReadLine()) {
             auto data=s->readLine();
-            if (data.size()>(welcomed?2400000:4096)) return stop("收到超长房间消息");
+            if (data.size()>(welcomed?2400000:4096)) return stop("收到超长影厅消息");
             auto doc=QJsonDocument::fromJson(data);
-            if (!doc.isObject()) return stop("对方的房间协议不兼容");
+            if (!doc.isObject()) return stop("对方的影厅协议不兼容");
             lastSeen=clock.elapsed();
             process(doc.object());
         }
-        if (socket==s && s->bytesAvailable()>2400000) stop("收到超长房间消息");
+        if (socket==s && s->bytesAvailable()>2400000) stop("收到超长影厅消息");
     });
     connect(s,&QTcpSocket::errorOccurred,this,[this](auto){lost();});
     connect(s,&QTcpSocket::disconnected,this,&Room::lost);
@@ -270,13 +270,13 @@ void Room::attachSocket(QTcpSocket *s,bool handshake){
     emit changed();
 }
 void Room::lost() {
-    emit event("房间连接中断");
+    emit event("影厅连接中断");
     ++reconnects;clockSynced=false;clockSamples.clear();peerState.clear();
     disconnectClient();
-    invalidate();
+    invalidate(true);
     members.clear(); leader.clear();
     if (link.isEmpty()) return;
-    if(++attempts>=attemptLimit())return stop(originUrl.isEmpty()?"邀请中的地址均不可达，请确认房间或网络":"无法连接网页房间，请检查同步服务器或使用直连");
+    if(++attempts>=attemptLimit())return stop(originUrl.isEmpty()?"邀请中的地址均不可达，请确认影厅或网络":"无法连接网页影厅，请检查同步服务器或使用直连");
     if(originUrl.isEmpty()&&!routes.isEmpty())route=(route+1)%routes.size();
     notice="连接中断，正在重试…";
     // Allow an established room to survive a temporary network switch.
@@ -286,13 +286,13 @@ void Room::lost() {
 void Room::stop(const QString &why) {
     retry.stop();
     leaveMumble();
-    if(connected())emit event(why.isEmpty()?"已退出房间":"房间连接已结束");
+    if(connected())emit event(why.isEmpty()?"已退出影厅":"影厅连接已结束");
     link.clear(); key.clear();
     disconnectClient();
     while(!companions.isEmpty()){auto bot=companions.takeLast();bot->leave();bot->deleteLater();}
     relay->stop();
     uid=roomId();token=roomId();
-    invalidate();
+    invalidate();heldPlayer=0;choosing=held=false;
     chatFile.clear();chatCapable=chatService=false;chatKnocks.clear();recentEffects.clear();nextEmoji.clear();
     members.clear(); chat.clear(); leader.clear(); routes.clear();
     playOwner.clear();playClock=0;
@@ -346,12 +346,12 @@ void Room::process(const QJsonObject &o) {
     if (type=="error") return stop(o["text"].toString().left(140));
     if (!welcomed) {
         if (type=="welcome" && o["you"]==uid) {chatService=viaMumble||o["chatV1"].toBool();welcomed=true;return;}
-        return stop("房间验证异常");
+        return stop("影厅验证异常");
     }
     if(type=="snapshot"&&!viaMumble&&leading()){lastBeat=-100000;return;}
     if (type=="room") {
         auto next=o["members"].toArray();
-        if (next.isEmpty() || next.size()>8) return stop("房间成员信息无效");
+        if (next.isEmpty() || next.size()>8) return stop("影厅成员信息无效");
         QSet<QString> ids;
         QVariantList roster;
         for (auto value:next) {
@@ -362,7 +362,7 @@ void Room::process(const QJsonObject &o) {
             roster<<QVariantMap{{"uid",id},{"name",m["name"].toString().left(20)},{"seat",m["seat"].toString().left(2)},
                                 {"host",id==o["host"].toString()},{"requesting",m["requesting"].toBool()}};
         }
-        if (!ids.contains(uid)||!ids.contains(o["leader"].toString())) return stop("房间主控无效");
+        if (!ids.contains(uid)||!ids.contains(o["leader"].toString())) return stop("影厅主控无效");
         bool entering=!online(),newPeer=roster.size()>members.size();
         if (leader!=o["leader"].toString()) {
             peerState.clear();deviations=direction=0;
@@ -371,9 +371,9 @@ void Room::process(const QJsonObject &o) {
                 outbox.dropPlayback();resetFeatures();
                 remote={};pending={};runId.clear();lastOwn=0;lastBeat=-100000;
                 clearProbe();ownId.clear();remoteId.clear();hint={};work={};matches.clear();
-            }else invalidate();
+            }else invalidate(entering&&joinedBefore);
             leader=o["leader"].toString();
-            notice=leader==uid?"你是房间主控":"已加入观影房间";
+            notice=leader==uid?"你是影厅主控":"已加入影厅";
         }
         peerState.removeIf([&](const std::pair<const QString&,PeerState&> &p){
             for(auto r:roster)if(r.toMap()["uid"].toString()==p.first)return false;
@@ -412,9 +412,9 @@ void Room::process(const QJsonObject &o) {
         // "held" is the time the reply waited in the sender's rate-limited queue (Mumble mode).
         double sample=clock.elapsed()/1000.-o["ts"].toDouble(-100)-qBound(0.,o["held"].toDouble(),15.);
         if(sample<0||sample>=15)return;
-        if(stamp>0&&!clockSynced)emit event(QString("房间校时完成 · 往返 %1 ms").arg(qRound(sample*1000)));
+        if(stamp>0&&!clockSynced)emit event(QString("影厅校时完成 · 往返 %1 ms").arg(qRound(sample*1000)));
         if((sample>.35&&rtt<=.35)||(sample<=.35&&rtt>.35))
-            emit event(QString("房间往返延迟 %1 ms").arg(qRound(sample*1000)));
+            emit event(QString("影厅往返延迟 %1 ms").arg(qRound(sample*1000)));
         if(stamp>0){
             clockSynced=true;
             // Use the offset of the fastest recent exchange (NTP style): its
@@ -443,7 +443,7 @@ void Room::process(const QJsonObject &o) {
         const auto extra=info["work"].toObject();
         work=validWork(extra)?extra:QJsonObject{};
         if (hint.isEmpty()) notice="主控已取消分享";
-        else updateMatches(true);
+        else updateMatches(!askFirst||!askFirst());
         emit changed();
     } else if (type=="hb" || type=="state") {
         if(calibrating||waiting)return;

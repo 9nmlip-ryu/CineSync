@@ -1,4 +1,5 @@
 #include "voice.h"
+#include "brand.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDialog>
@@ -62,12 +63,15 @@ class NetworkChart final:public QWidget{
 public:
     QVariantList data;
     bool online=false,light=false;
+    // Until there are two samples there is no line to draw.
+    WaitingLine *first=new WaitingLine("正在采样…",this);
+    void resizeEvent(QResizeEvent *)override{first->setGeometry(width()/2-60,height()/2-14,130,28);}
     void paintEvent(QPaintEvent *)override{
         QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);p.setBrush(QColor(light?"#eef1f5":"#1a1d24"));p.drawRoundedRect(rect(),10,10);
         QColor gray(light?"#546171":"#a7afbf"),green("#45be94"),blue("#599dfe"),orange("#ff9346");
         p.setPen(gray);
-        if(data.size()<2){p.drawText(rect(),Qt::AlignCenter,online?"正在采样…":"连接语音后显示");return;}
+        if(data.size()<2){if(!online)p.drawText(rect(),Qt::AlignCenter,"连接语音后显示");return;}
         const double span=(width()-66)/60.,base=height()*.57;
         const auto now=data.last().toMap()["time"].toLongLong();
         int limit=100;double peak=1;
@@ -124,7 +128,7 @@ bool pictureDialog(QImage image,QString dest){
     if(dest.isEmpty()){
         button("复制",[&]{QApplication::clipboard()->setImage(image);});
         button("另存为",[&]{
-            auto path=QFileDialog::getSaveFileName(&d,"保存图片","CineSync.png","PNG (*.png)");
+            auto path=QFileDialog::getSaveFileName(&d,"保存图片","MnC.png","PNG (*.png)");
             if(!path.isEmpty()&&!image.save(path,"PNG"))QMessageBox::warning(&d,"保存失败","请检查目标目录");
         });
     }else button("取消",[&]{d.reject();});

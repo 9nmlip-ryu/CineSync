@@ -181,7 +181,7 @@ QVariantList Library::jobs() const {
         rows<<QVariantMap{{"ident",id},{"title",name},{"sub",sub},{"detail",rates},
                           {"queuePosition",rank},{"active",workers.contains(id)},{"speed",j["speed"].toInteger()},
                           {"fraction",fraction},{"completed",complete},{"deleted",deleted},{"partial",missing>0&&!deleted},
-                          {"completedAt",stamp},{"badge","BT"},{"poster",""}};
+                          {"completedAt",stamp},{"identity",j["identity"].toString()},{"badge","BT"},{"poster",""}};
     }
     std::stable_sort(rows.begin(),rows.end(),[](const QVariant &a,const QVariant &b){
         const auto x=a.toMap(),y=b.toMap();
@@ -243,6 +243,8 @@ void Library::addJob(bool magnet,QString source,QString title,QString episodeKey
         if(task["identity"]==key||task["episodeKey"]==episodeKey||
            (task["episodeKey"].toString().section('/',0,1)==episodeKey.section('/',0,1)&&
             (!episodeKey.endsWith("/upgrade")||!task["complete"].toBool())))return;
+    // Asked for on the search page: its key turns into the progress there.
+    const bool found=siteOf.contains(key);
     // The same BTIH may arrive as base32, hexadecimal, or a .torrent.
     auto duplicate=[&]{
         for(int id:tasks.keys()){
@@ -261,7 +263,8 @@ void Library::addJob(bool magnet,QString source,QString title,QString episodeKey
                     emit toast("已为原任务补充 Tracker",true);
                 }else emit toast("已在下载列表中，未重复添加",false);
             }else emit toast("已在下载列表中，未重复添加",false);
-            emit openDownloads();return true;
+            if(!found)emit openDownloads();
+            return true;
         }
         return false;
     };
@@ -312,11 +315,12 @@ void Library::addJob(bool magnet,QString source,QString title,QString episodeKey
         emit toast("无法写入任务文件，未开始下载",false);return;
     }
     tasks[id]={{"identity",key},{"root",root},{"owner",owner},{"name",title},{"path",target},{"staged",staged},{"state","已暂停"},
-               {"id",id},{"seed",false},{"complete",false}};
+               {"id",id},{"seed",!tracked&&prefs.value("bt/seedAfter",false).toBool()},{"complete",false}};
+    if(const auto site=siteOf.take(key);!site.isEmpty())tasks[id]["site"]=site;
     if(tracked)tasks[id]["episodeKey"]=episodeKey;
     saveJob(id);
     startJob(id);
-    if(!tracked)emit openDownloads();
+    if(!tracked&&!found)emit openDownloads();
 }
 QJsonObject transferLimits(QSettings &prefs,QJsonObject job,int count,bool busy){
     QJsonObject out;
@@ -932,6 +936,7 @@ void Library::launchJob(int id){
             if(QFileInfo::exists(path+"/.cinesync-incomplete"))completeDownload(id);
         } else if (!code) j["state"]="已暂停";
         else if (!j["state"].toString().startsWith("错误")) j["state"]="下载进程异常退出，可重试";
+        if(!j["complete"].toBool())j["endedAt"]=QDateTime::currentMSecsSinceEpoch();
         saveJob(id);
         if(!draining&&!quitting&&j["complete"].toBool()&&!j["seed"].toBool())transferOrder.removeOne(id);
         dispatchTransfers();

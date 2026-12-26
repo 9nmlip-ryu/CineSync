@@ -76,12 +76,37 @@ void Desktop::soloRead(){
     const auto result=alone.poll.result();
     if(!result.valid){
         // One missed answer is not the end of the film.
-        if(++alone.failures>=3)soloClear();
+        if(++alone.failures>=3){soloClear();soloFollow();}
         return;
     }
     alone.failures=0;
     alone.state=result;alone.path=watching.path;
+    // A film that had stopped in the page plays again.
+    if(!remember.isActive()){failures=0;remember.start(5000);}
     emit soloChanged();
+}
+// The embedded player was given another film, from the Explorer or its own list. The
+// controls follow the window. The library's record of the earlier film ends here.
+void Desktop::soloFollow(){
+    if(!holdsPicture(watching.window)||following.isRunning())return;
+    following.disconnect(this);
+    connect(&following,&QFutureWatcherBase::finished,this,[this,stamp=playbackEpoch->load()]{
+        const auto next=following.result();
+        if(!next.window||room.online()||!opening.isEmpty()||stamp!=playbackEpoch->load()||
+           next.window!=watching.window)return;
+        ++*playbackEpoch;
+        watching=next;playbackIdentity.clear();playingPath=next.path;failures=0;
+        if(remember.isActive())publish("media.closed");
+        remember.start(5000);
+        soloRun();
+    });
+    following.setFuture(QtConcurrent::run([now=watching,epoch=playbackEpoch,stamp=playbackEpoch->load()]{
+        extern QList<PotTarget> openPlayers();
+        for(const auto &p:openPlayers())
+            if(p.window==now.window&&p.path.compare(now.path,Qt::CaseInsensitive)&&
+               exchangePlayer(p,{},epoch,stamp).valid)return p;
+        return PotTarget{};
+    }));
 }
 void Desktop::soloSend(bool playing,double position,bool toggle){
     if(room.online()||!alone.state.valid)return;

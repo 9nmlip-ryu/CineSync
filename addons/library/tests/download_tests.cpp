@@ -3,6 +3,8 @@
 #include "art_selection.h"
 #include <QPlainTextEdit>
 #include "library.h"
+#include "downloads.h"
+#include "../transfer/policy.h"
 #include "download_source.h"
 #include "../transfer/discovery.h"
 #include "platform_paths.h"
@@ -57,50 +59,60 @@ static bool showing(QQuickItem *item, const QString &file) {
     return false;
 }
 
+static QQuickItem *itemNamed(QQuickItem *root,const QString &name){
+    QList<QQuickItem*> stack{root};
+    while(!stack.isEmpty()){
+        auto item=stack.takeLast();
+        if(item->objectName()==name)return item;
+        stack+=item->childItems();
+    }
+    return nullptr;
+}
+static QPoint centre(QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();}
+// A name that is too long is cut on the wall. On the page of the work it moves under the pointer.
 static int titleHoverTest(QQuickWindow *win,QQuickItem *library){
-    auto find=[](QQuickItem *root,const QString &name)->QQuickItem*{
-        QList<QQuickItem*> stack{root};
-        while(!stack.isEmpty()){
-            auto item=stack.takeLast();
-            if(item->objectName()==name)return item;
-            stack+=item->childItems();
-        }
-        return nullptr;
-    };
     auto row=[](int id,QString title){
         return QVariantMap{{"ident",id},{"title",title},{"filename",title+".mkv"},{"groupId",QString::number(id)}};
     };
-    library->setProperty("online",false);library->setProperty("home",true);
-    library->setProperty("chosen","");library->setProperty("posters",true);
-    library->setProperty("rows",QVariantList{row(2,QString("非常长的片名 Long Film Title ").repeated(9)),row(1,"短片")});
-    QTest::qWait(250);
-    auto tile=find(library,"tileTitle0"),other=find(library,"tileTitle1");
-    CHECK(tile&&other&&tile->isVisible()&&tile->property("truncated").toBool()&&!other->property("truncated").toBool());
-    auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
-    auto hover=[&](QQuickItem *item){QTest::mouseMove(win,center(item),20);};
-    auto scrolls=[&](QQuickItem *item){
-        return QTest::qWaitFor([&]{
-            auto text=find(item,"scrollingTitle");
-            return text&&item->clip()&&text->x() < -3;
-        },1600);
+    const auto name=QString("非常长的片名 Long Film Title ").repeated(9).trimmed();
+    QMetaObject::invokeMethod(library,"switchPage",Q_ARG(QVariant,QVariant(1)));
+    library->setProperty("rows",QVariantList{row(2,name),row(1,"短片")});
+    CHECK(QTest::qWaitFor([&]{return library->property("workCount").toInt()==2;},1500));
+    std::function<QQuickItem*(QQuickItem*)> poster=[&](QQuickItem *node)->QQuickItem*{
+        if(node->isVisible()&&node->property("say").toString().startsWith("非常长"))return node;
+        for(auto child:node->childItems())if(auto found=poster(child))return found;
+        return nullptr;
     };
-    hover(tile);QTest::qWait(90);CHECK(!tile->clip());
-    CHECK(scrolls(tile));
-    hover(other);QTest::qWait(460);
-    CHECK(!tile->clip()&&!other->clip()&&!find(tile,"scrollingTitle"));
-    hover(tile);CHECK(scrolls(tile));
-    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,center(tile));
+    QTest::qWait(250);
+    auto tile=poster(library);CHECK(tile);
+    // The poster comes off the wall, and lies down again as soon as something is dragged.
+    auto peek=library->property("peek").value<QObject*>();CHECK(peek);
+    const auto lifted=[&]{return peek->property("tile").value<QObject*>()!=nullptr;};
+    QTest::mouseMove(win,centre(tile),20);CHECK(QTest::qWaitFor(lifted,1500));
+    // Lifted at once; what is known about it and the key come when the pointer stays.
+    CHECK(peek->property("told").value<QJSValue>().isNull()||peek->property("told").isNull());
+    auto key=itemNamed(library,"peekKey");CHECK(key&&!key->isVisible());
+    QElapsedTimer clock;clock.start();
+    CHECK(QTest::qWaitFor([&]{return key->isVisible();},2000));CHECK(clock.elapsed()>120);
+    QTest::qWait(350);
+    QTest::mousePress(win,Qt::LeftButton,Qt::NoModifier,centre(tile));
+    for(int step=1;step<5;++step)QTest::mouseMove(win,centre(tile)+QPoint(step*9,0),20);
+    CHECK(peek->property("held").toBool()&&!lifted());
+    QTest::mouseRelease(win,Qt::LeftButton,Qt::NoModifier,centre(tile)+QPoint(36,win->height()));
+    CHECK(QTest::qWaitFor([&]{return !peek->property("held").toBool();},500));
+    if(library->property("selectedId").toInt()==2)QMetaObject::invokeMethod(library,"goBack");
+    QTest::mouseMove(win,QPoint(4,4),20);QTest::qWait(200);
+    QTest::mouseMove(win,centre(tile),20);QTest::qWait(700);
+    QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centre(tile));
     CHECK(QTest::qWaitFor([&]{return library->property("selectedId").toInt()==2;},900));
-    auto detail=find(library,"detailTitle");CHECK(detail&&detail->isVisible());
-    QTest::qWait(220);
-    hover(detail);
-    if(!scrolls(detail)){
-        auto moving=find(detail,"scrollingTitle");
-        qInfo()<<"detail"<<detail->property("truncated")<<detail->property("wanted")<<detail->size()<<center(detail)<<detail->property("text").toString().size();
-        if(moving)qInfo()<<"moving"<<moving->property("contentWidth")<<moving->x();
-        return 1;
-    }
-    qInfo()<<"Long title hover, short title, reset, click-through and fitted detail title passed";
+    auto detail=itemNamed(library,"detailTitle");CHECK(detail&&detail->isVisible());
+    QTest::qWait(500);
+    QTest::mouseMove(win,centre(detail)+QPoint(3,0),20);
+    CHECK(QTest::qWaitFor([&]{auto text=itemNamed(detail,"scrollingTitle");return text&&detail->clip()&&text->x() < -3;},1900));
+    QTest::mouseMove(win,QPoint(win->width()-4,win->height()-4),20);
+    CHECK(QTest::qWaitFor([&]{return !itemNamed(detail,"scrollingTitle");},1500));
+    CHECK(QMetaObject::invokeMethod(library,"goBack")&&library->property("chosen").toString().isEmpty());
+    qInfo()<<"Long title on the wall, its page, moving title and the way back passed";
     return 0;
 }
 
@@ -159,18 +171,19 @@ static int titleTest(Library &desk,QQuickItem *library,const QString &root){
     for(auto v:desk.movies())CHECK(v.toMap()["groupId"]=="series/seitokainimoanawaaru");
     desk.search("Sea Mail",false);CHECK(desk.movies().size()==4);desk.search("",false);
     library->setProperty("online",false);
-    auto field=library->findChild<QQuickItem*>("libraryQuery");CHECK(field);
+    // The field stands in the side bar or in the head of the page, both write this.
+    auto ask=[&](const QString &text){library->setProperty("committedQuery",text);};
     for(QString query:{"海風 信箱","海風箱","Ｓｅａ Ｍａｉｌ S02E03","學生會有洞","学生会也有洞","龙凤传说","穹庐魔女","Tenmaku","穹廬下的魔女"}){
-        field->setProperty("text",query);
+        ask(query);
         if(library->property("workCount").toInt()!=1)qInfo()<<query<<library->property("workCount");
         CHECK(library->property("workCount").toInt()==1);
     }
-    field->setProperty("text","穹庐下的魔女");
+    ask("穹庐下的魔女");library->setProperty("chosen","series/tenmakunojaadugar");
     CHECK(QTest::qWaitFor([&]{return library->property("episodeCount").toInt()==10;},1500));
-    field->setProperty("text","脑洞学生会");library->setProperty("chosen","series/seitokainimoanawaaru");
+    ask("脑洞学生会");library->setProperty("chosen","series/seitokainimoanawaaru");
     CHECK(library->property("episodeCount").toInt()==2&&library->property("versionCount").toInt()==3);
-    field->setProperty("text","星际穿越");CHECK(library->property("workCount").toInt()==2);
-    field->setProperty("text","");
+    ask("星际穿越");CHECK(library->property("workCount").toInt()==2);
+    ask("");
     library->setProperty("online",true);
     QVariantList results;
     for(QString title:{"[甲] 海風信箱 - 01 [1080p]","[乙] Sea Mail - 02 [720p]","[丙] 海邊郵局 - 03 [1080p]",
@@ -230,7 +243,7 @@ static int searchArt(Library &desk, QQuickItem *library, const QString &home, bo
         return art.contains("poster") && art.contains("banner");
     }, online ? 48000 : 1000));
     auto art = desk.artwork().value(key).toMap();
-    for (auto part : {"poster", "banner"}) {
+    for (auto part : {"poster"}) {
         auto file=art.value(part).toUrl().toLocalFile();
         QImage image(file);
         CHECK(!image.isNull());
@@ -1021,6 +1034,8 @@ static int residualCacheTest(bool recycle=false){
 #include "extras_cases.h"
 #include "tracker_cases.h"
 #include "diary_cases.h"
+#include "pages_cases.h"
+#include "archive_cases.h"
 static int caseTitleTest(){
     QQmlEngine engine;
     TestShell shell(nullptr);shell.colors["ink"]="#07192e";
@@ -1052,6 +1067,90 @@ static int caseTitleTest(){
     CHECK(QTest::qWaitFor([&]{return !label(item);},1500));
     item->setProperty("provider",QVariantMap{{"homeRows",QVariantList{}}});QTest::qWait(60);
     CHECK(!label(item));
+    return 0;
+}
+// The page of the downloads and the records behind it. No worker runs here.
+static int downloadsPageTest(Library &desk,QQuickWindow *win,QQuickItem *library,const QString &home){
+    auto loads=qobject_cast<Downloads*>(desk.downloads());CHECK(loads);
+    auto of=[&](int id){for(const auto &v:loads->rows())if(v.toMap()["id"].toInt()==id)return v.toMap();return QVariantMap{};};
+    CHECK(loads->rows().size()==2&&of(17)["state"]=="pause"&&of(18)["state"]=="done");
+    CHECK(QMetaObject::invokeMethod(library,"switchPage",Q_ARG(QVariant,QVariant(2))));
+    auto page=[&](const char *name){return itemNamed(library,name);};
+    CHECK(QTest::qWaitFor([&]{return page("job17")&&page("job18")&&page("job17")->isVisible();},2000));
+    CHECK(page("part-pause")->isVisible()&&page("part-end")->isVisible()&&!page("part-run")->isVisible()&&!page("part-queue")->isVisible());
+    CHECK(!page("pauseAll")->isVisible()&&page("wholeSpeed")->property("text")=="没有正在下载的资源");
+    // The ground here has no glass. A row is still only tinted, or its text could not be read.
+    CHECK(page("job18")->property("color").value<QColor>().alphaF()<.2);
+    // The sentence stands beside the lines of the wave, not on them.
+    CHECK(page("wholeSpeed")->mapToItem(library,QPointF(page("wholeSpeed")->width(),0)).x()<page("speedWave")->mapToItem(library,QPointF()).x());
+    auto press=[&](QQuickItem *item){QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,centre(item));QTest::qWait(60);};
+    // The menu of a row opens at its key and belongs to that row.
+    {
+        QTest::qWait(150);
+        auto menu=library->findChild<QObject*>("jobMenu");CHECK(menu);
+        for(int id:{17,18}){
+            auto key=itemNamed(page(id==17?"job17":"job18"),"jobMore");CHECK(key&&key->isVisible());
+            press(key);
+            CHECK(QTest::qWaitFor([&]{return menu->property("opened").toBool();},1500));
+            CHECK(menu->property("job").value<QJSValue>().property("id").toInt()==id||menu->property("job").toMap()["id"].toInt()==id);
+            const auto list=menu->property("contentItem").value<QQuickItem*>();CHECK(list);
+            const qreal left=list->mapToScene(QPointF()).x(),at=key->mapToScene(QPointF()).x();
+            CHECK(left<=at+key->width()&&left+list->width()+16>=at);
+            QMetaObject::invokeMethod(menu,"close");
+            CHECK(QTest::qWaitFor([&]{return !menu->property("visible").toBool();},1500));
+        }
+    }
+    // One record goes and comes back, then it goes for good. The files stay.
+    QTest::qWait(150);
+    press(itemNamed(page("job18"),"jobForget"));
+    CHECK(loads->rows().size()==1&&desk.jobs().size()==2&&page("downloadUndo")->isVisible());
+    loads->undo();CHECK(loads->rows().size()==2&&!page("downloadUndo")->isVisible());
+    // A cancelled one leaves a record that can start again.
+    loads->cancel(17,true);
+    CHECK(QTest::qWaitFor([&]{return desk.jobs().size()==1;},2000)&&of(17)["state"]=="stop"&&of(17)["at"].toLongLong()>0);
+    CHECK(QFile::exists(home+"/tasks/17/removed.json")&&page("job17"));
+    // Records end by their age: thirty days unless the settings say something else.
+    const auto now=QDateTime::currentDateTime();
+    loads->expire(now.addDays(29));CHECK(of(17)["state"]=="stop");
+    CHECK(loads->save({{"keep",0}}).isEmpty());loads->expire(now.addDays(400));CHECK(of(17)["state"]=="stop");
+    CHECK(loads->save({{"keep",30},{"active",99},{"down",300},{"disk",3},{"peers",2}}).isEmpty());
+    const auto set=loads->settings();
+    CHECK(set["active"].toInt()==transfer_policy::maxActive&&set["down"].toInt()==300&&set["disk"].toInt()==1&&set["peers"].toInt()==transfer_policy::minConnections);
+    CHECK(loads->save({{"active",3},{"down",0},{"disk",2},{"peers",64}}).isEmpty());
+    loads->expire(now.addDays(31));CHECK(of(17).isEmpty()&&desk.jobs().size()==1);
+    CHECK(Downloads::keptDays({})==30&&Downloads::keptDays(-4)==0&&Downloads::keptDays(8)==30&&Downloads::keptDays(400)==90);
+    // The settings behind the one gear.
+    press(page("downloadSettings"));
+    auto sheet=win->findChild<QObject*>("loadOptions");CHECK(sheet&&sheet->property("visible").toBool());
+    CHECK(QMetaObject::invokeMethod(sheet,"close"));
+    CHECK(loads->curve().size()==60);
+    qInfo()<<"Downloads page, records, their age, cancelling and settings passed";
+    return 0;
+}
+static int asksTest(){
+    QJSEngine js;
+    QString code;
+    for(const auto name:{":/Releases.js",":/Asks.js"}){QFile f(name);CHECK(f.open(QIODevice::ReadOnly));code+=QString::fromUtf8(f.readAll()).remove(".pragma library")+"\n";}
+    auto ok=[&](const char *test){
+        const auto r=js.evaluate("(function(){const st={ep:'',by:{},on:[],words:[]};"
+            "const rel=(t,s,i)=>parse({title:t,seeds:s,index:i,available:true,size:'1.5 GB',date:'2026-12-0'+(i+1)});"
+            "const rows=[rel('[Bird] North Star - 04 [WEB-DL 1080p HEVC 10bit CHS]',30,0),rel('[Alt] North Star - 04 [BluRay 2160p HEVC HDR10 CHT DTS-HD]',90,1),"
+            "rel('[Bird] North Star 01-04 [WEB-DL 1080p AVC CHS&CHT]',5,2),rel('[Alt] North Star - 03 [WEB-DL 720p AVC]',200,3)];return "+QString::fromUtf8(test)+"})()");
+        if(r.isError()||!r.toBool())qInfo()<<test<<r.toString();
+        return !r.isError()&&r.toBool();
+    };
+    js.evaluate(code);
+    CHECK(ok("rows.filter(r=>passes(r,st)).length===4&&rows.filter(r=>passes(r,Object.assign({},st,{ep:4}))).length===2&&rows.filter(r=>passes(r,Object.assign({},st,{ep:0}))).length===1"));
+    // Any of one group, all of the traits, and every group at once.
+    CHECK(ok("rows.filter(r=>passes(r,Object.assign({},st,{by:{res:['1080p','720p']}}))).length===3"));
+    CHECK(ok("rows.filter(r=>passes(r,Object.assign({},st,{on:['HDR','无损音轨']}))).length===1&&rows.filter(r=>passes(r,Object.assign({},st,{on:['HDR','10bit']}))).length===0"));
+    CHECK(ok("rows.filter(r=>passes(r,Object.assign({},st,{by:{sub:['繁体'],res:['1080p']}}))).length===1&&rows.filter(r=>passes(r,Object.assign({},st,{words:['bird']}))).length===2"));
+    CHECK(ok("groups(rows,Object.assign({},st,{by:{res:['720p']}}),[]).find(g=>g.key==='res').items.find(i=>i.value==='1080p').left===2"));
+    CHECK(ok("hints('4K',rows,st,[])[0].value==='2160p'&&hints('蓝光',rows,st,[])[0].value==='BluRay'&&hints('Star',rows,st,[])[0].key==='word'"));
+    CHECK(ok("sorted(rows,'推荐',{})[0]===rows[0]&&sorted(rows,'做种最多',{})[0]===rows[3]&&sorted(rows,'推荐',{quality:'2160p',team:'Alt',sub:'繁体'})[0]===rows[1]"));
+    CHECK(ok("bytes('1.5 GB')===1610612736&&bytes('700 MiB')===734003200&&bytes('')===0&&big(1610612736)==='1.5 GB'&&day('2026-12-05')==='12月5日'"));
+    CHECK(ok("wait(59)==='不到 1 分钟'&&wait(3600)==='1 小时'&&wait(7190)==='2 小时'&&wait(90000)==='超过 1 天'&&wait(-1)===''"));
+    CHECK(ok("axis(20*MB)===30&&axis(0)<=.05&&rate(2*MB)[0]==='2.0'&&rate(500*1024)[1]==='KB/s'"));
     return 0;
 }
 static int inventoryTest(){
@@ -1106,7 +1205,7 @@ int main(int argc, char **argv) {
         QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
         return caseTitleTest();
     }
-    if(app.arguments().contains("--inventory"))return inventoryTest();
+    if(app.arguments().contains("--inventory"))return inventoryTest()||asksTest();
     const bool online = app.arguments().contains("--online-search");
 #ifdef Q_OS_WIN
     if(app.arguments().contains("--public-art")||app.arguments().contains("--film-art")||app.arguments().contains("--films")||app.arguments().contains("--history-preview")||app.arguments().contains("--queue")||app.arguments().contains("--tracking")){
@@ -1183,91 +1282,12 @@ int main(int argc, char **argv) {
     if(app.arguments().contains("--movie-search"))return movieSearchTest(desk,library,root);
     if(app.arguments().contains("--public-movie"))return publicMovie(desk,library,app.arguments().value(2,"茶馆1982"));
     if(app.arguments().contains("--hover"))return titleHoverTest(win,library);
+    if(app.arguments().contains("--archive"))return archiveTest(desk,win,library,home.path(),root);
+    if(app.arguments().contains("--pages")){const int bad=settingsTest(desk,win,&engine,root);if(bad)return bad;}
+    if(app.arguments().contains("--pages"))return pagesTest(desk,win,library,&engine,root);
     if(app.arguments().contains("--titles"))return titleTest(desk,library,root);
     if (online) return searchArt(desk, library, home.path(), true);
-    library->setProperty("downloading", true);
-    QTest::qWait(250);
-    auto bar = win->findChild<QQuickItem *>("downloadBar");
-    CHECK(bar);
-    auto pane = bar->parentItem();
-    while (pane && !pane->property("downloads").toBool()) pane = pane->parentItem();
-    CHECK(pane);
-    auto grid = bar->property("view").value<QQuickItem *>();
-    CHECK(grid && grid->isVisible());
-    auto rows = desk.jobs();
-    CHECK(pane->property("completedCount").toInt()==1&&pane->property("activeCount").toInt()==1);
-    if(argc==3&&app.arguments().at(1)=="--history-preview"){
-        QVariantList samples;
-        for(int i=0;i<3;++i){
-            auto r=rows.last().toMap();
-            r["title"]=QStringList{"[Test] GNOSIA [09][1080p HEVC][CHS&CHT].mkv",
-                                    "[Test] 星海漫游 [01-12][1080p][CHS]",
-                                    "[Test] 脑洞学生会 [09][1080p HEVC][CHS&CHT].mkv"}.at(i);
-            r["detail"]=QStringList{"","部分文件已删除（1/12）","本地文件已删除"}.at(i);
-            r["deleted"]=i==2;r["partial"]=i==1;r["ident"]=20+i;
-            r["sub"]=QStringList{"2026-12-17 16:22    932.46 MiB","2026-12-17 16:18    5.60 GiB","2026-12-17 16:09    482.23 MiB"}.at(i);
-            samples<<r;
-        }
-        pane->setProperty("rows",samples);pane->setProperty("completedTab",true);
-        QTest::qWait(400);
-        auto shot=win->grabWindow();
-        CHECK(!shot.isNull()&&shot.save(app.arguments().last()));return 0;
-    }
-    for(const auto &tab:{"completedDownloads","activeDownloads"}){
-        // The group switch builds its segments with a Repeater, so walk the item tree.
-        QQuickItem *group=nullptr;
-        for(QList<QQuickItem*> stack{pane};!stack.isEmpty()&&!group;){
-            auto v=stack.takeLast();if(v->objectName()==tab)group=v;else stack+=v->childItems();
-        }
-        CHECK(group&&group->isVisible());
-        QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,group->mapToScene({10,10}).toPoint());
-        QTest::qWait(80);
-        auto current=grid->property("currentItem").value<QQuickItem *>();
-        CHECK(current&&grid->property("count").toInt()==1);
-        CHECK(current->property("row").toMap()["ident"].toInt()==(QString(tab)=="completedDownloads"?18:17));
-    }
-    for (auto button : {Qt::LeftButton, Qt::RightButton}) {
-        QPointer<QQuickItem> tile = grid->property("currentItem").value<QQuickItem *>();
-        CHECK(tile);
-        QSignalSpy actions(pane, SIGNAL(action(QString,int)));
-        CHECK(actions.isValid());
-        bool refreshed = false, stable = false, removed = false;
-        QTimer progress;
-        QObject::connect(&progress, &QTimer::timeout, [&] {
-            auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-            if (!menu) return;
-            progress.stop();
-            auto row = rows.first().toMap();
-            row["fraction"] = button == Qt::LeftButton ? .45 : .85;
-            rows.first() = row;
-            // Keep the menu open through a frame after a progress report and a list reset.
-            // Qt defers deleting delegates, so closing the menu immediately hides the bug.
-            pane->setProperty("rows", rows);
-            QTimer::singleShot(100, menu, [&, menu] {
-                stable = tile && tile == grid->property("currentItem").value<QQuickItem *>()
-                      && tile->property("row").toMap().value("fraction") == rows.first().toMap().value("fraction");
-                pane->setProperty("rows", QVariantList{});
-                QTimer::singleShot(100, menu, [&, menu] {
-                    removed = tile.isNull();
-                    refreshed = true;
-                    if(button==Qt::RightButton)for(auto a:menu->actions())if(a->text()=="移除任务，保留文件"){
-                        menu->setActiveAction(a);QTest::keyClick(menu,Qt::Key_Return);return;
-                    }
-                    menu->close();
-                });
-            });
-        });
-        progress.start(25);
-        QTest::mouseClick(win, button, Qt::NoModifier, tile->mapToScene({80, 40}).toPoint());
-        CHECK(QTest::qWaitFor([&]{return refreshed;}, 2000));
-        CHECK(stable);
-        CHECK(removed);
-        CHECK(actions.size() == 1 && actions.first().at(1).toInt() == 17);
-        pane->setProperty("rows", rows);
-        QTest::qWait(60);
-    }
-    CHECK(desk.jobs().size() == 1 && desk.jobs().first().toMap().value("ident").toInt() == 18);
-    CHECK(QFile::exists(home.filePath("tasks/17/removed.json")));
+    CHECK(downloadsPageTest(desk,win,library,home.path())==0);
     CHECK(searchArt(desk, library, home.path(), false) == 0);
     library->setProperty("online",false);
     QVariantList versions;

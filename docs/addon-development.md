@@ -79,6 +79,8 @@ addons/example/
 | --- | --- |
 | `state` | `running` 表示正常运行，绿色。 `busy` 表示处理中，蓝色。 `error` 表示需要用户处理，红色。并发任务按异常、运行、处理的顺序合并 |
 | `detail` | 悬停提示的简短说明，可带运行数量、速率或延迟。禁止输出凭据、完整链接和本地路径 |
+| `place` | 可选，仅在 `running` 时使用。`{name, longitude, latitude}`，经纬度以度为单位，精确到国家或地区。首页卡片的地球转到该处后停住并标出名称。须来自本地离线数据，不确定时省略整项，不要猜测。旧版宿主会忽略此项。模组页面可用 `qrc:/ui/PlaceGlobe.qml` 显示同样的地球，旧版宿主没有此文件，需自行回退 |
+| `origin` | 可选，与 `place` 同时使用，格式相同，表示本机一端。只能使用用户自己选定的国家或地区，不得读取网卡、语言或时区来推断。两端都有时，地球放大到容纳两处的局部地图并以弧线相连，相距极远时保留整个地球，同一处只标一个点。缺少时按 `place` 单独显示 |
 | 图标 | 签名清单可用 `glyph` 指定宿主 Theme.paths 中的图标名，例如 `route`。支持按需加载前显示并跟随主题着色。未知名称回退至模组图标。面板服务可公开 `railIcon` 或复用 `panel.moduleIcon`，使用本地封装的图标。不提供时使用名称首字。工作区复用原入口图形 |
 | 右键 | 提供 `Q_INVOKABLE void popupMenu()`，遵循当前任务权限及暂停状态。旧面板可走 `panel.trayMenu()`。都没有时宿主提供打开和模组管理 |
 | 指示灯 | 导航条使用宿主绘制的状态灯。模组通过 railActivity 报告状态，入口无需自绘 |
@@ -145,7 +147,7 @@ $HostBuild = 'D:\build\cinesync-host'
 $Package = 'D:\dist\example.csaddon'
 ctest --test-dir $HostBuild -R '^module-coexistence$' --no-tests=error --output-on-failure
 if ($LASTEXITCODE -ne 0) { throw '宿主共存测试失败' }
-$check = Start-Process -FilePath (Join-Path $HostBuild 'CineSync.exe') -Wait -PassThru `
+$check = Start-Process -FilePath (Join-Path $HostBuild 'MnC.exe') -Wait -PassThru `
     -WindowStyle Hidden -ArgumentList @('--smoke-addon', '--test-package', ('"{0}"' -f $Package))
 if ($check.ExitCode -ne 0) { throw "目标面板包自检失败，退出码 $($check.ExitCode)" }
 ```

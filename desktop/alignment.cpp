@@ -256,7 +256,7 @@ void Room::autoSync(const QJsonObject &o){
     if(src=="loopback"||(src.isEmpty()&&loopbackEnabled)){
         samples=property("pcm").toByteArray();start=property("pcmStart").toDouble();
         if(samples.size()<32000||QDateTime::currentMSecsSinceEpoch()-property("pcmTime").toLongLong()>5000)
-            return dialogMessage("请播放至少 3 秒，或在房间操作中指定声音来源");
+            return dialogMessage("请播放至少 3 秒，或在影厅操作中指定声音来源");
     }else if(!state.valid||!QFileInfo(src).isFile())return dialogMessage("请在对齐设置里选择本机影片");
     QByteArray fallback;
     if(loopbackEnabled&&alignFile.isEmpty()&&samples.isEmpty()&&QDateTime::currentMSecsSinceEpoch()-property("pcmTime").toLongLong()<3000){
@@ -268,7 +268,8 @@ void Room::autoSync(const QJsonObject &o){
     auto stamp=epoch->load();
     connect(job,&QFutureWatcher<QJsonObject>::finished,this,[=,this]{
         job->deleteLater();
-        if(runId!=run||stamp!=epoch->load()||!online())return;
+        --comparing;
+        if(runId!=run||stamp!=epoch->load()||!online()){emit changed();return;}
         auto r=job->result();
         if(generate){
             if(r.isEmpty())return dialogMessage("音轨不可用或太短，请检查音轨选择");
@@ -285,6 +286,7 @@ void Room::autoSync(const QJsonObject &o){
         }else autoSync({{"t","reverse"},{"run",run}});
     });
     int track=alignTrack;double pos=state.position;
+    ++comparing;
     job->setFuture(QtConcurrent::run([=]()mutable{
         if(samples.isEmpty()){
             auto result=generate?audioSignature(src,track,pos):matchSignature(src,track,pos,o);

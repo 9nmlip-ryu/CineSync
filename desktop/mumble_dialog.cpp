@@ -277,7 +277,7 @@ void MumbleImport::show(QList<MumbleSource> sources){
             }
         }
         details<<"保存变更时将更新最近一次撤销备份。确认继续？";
-        if(QMessageBox::question(&dlg,"导入到 CineSync",summary->text()+"\n"+details.join("\n"),
+        if(QMessageBox::question(&dlg,"导入到 M&C",summary->text()+"\n"+details.join("\n"),
             QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes)finish(apply(selected));
     });
     load();

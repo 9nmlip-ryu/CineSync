@@ -309,7 +309,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         auto stillLoaded=panel(active);
         w->requestActivate();CHECK(QTest::qWaitFor([&]{return w->isActive();},800));
         CHECK(invoke("openPage",7));QTest::qWait(100);
-        CHECK(!active->property("foreground").toBool());
+        CHECK(QTest::qWaitFor([&]{return !active->property("foreground").toBool();},1500));
         CHECK(w->property("mode")==7&&panel(active)==stillLoaded&&!stillLoaded->isVisible());
         CHECK(invoke("openPage",14)&&stillLoaded->isVisible());
         CHECK(QTest::qWaitFor([&]{return active->property("foreground").toBool();}));
@@ -383,7 +383,7 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(home()&&waitCard(false,"dark"));
     desk.preference("light",true);
     CHECK(waitCard(false,"light"));
-    desk.preference("simpleHome",true);
+    desk.leanOffered=true;desk.preference("simpleHome",true);
     CHECK(waitCard(true,"light")&&!alphaCard()->property("awake").toBool());
     desk.preference("simpleHome",false);desk.preference("light",false);
     CHECK(waitCard(false,"dark"));
@@ -414,7 +414,8 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
         return entry&&QMetaObject::invokeMethod(entry,"launch");
     };
     CHECK(open("addonTab-alpha")&&w->property("mode")==5&&first->isVisible()&&!second->isVisible());
-    CHECK(open("addonTab-bravo")&&w->property("mode")==6&&!first->isVisible()&&second->isVisible());
+    // With motion on, the page that is left fades out first.
+    CHECK(open("addonTab-bravo")&&w->property("mode")==6&&second->isVisible()&&QTest::qWaitFor([&]{return !first->isVisible();},1500));
     CHECK(open("addonTab-alpha")&&panel(a)==first&&panel(b)==second);
     CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
     auto toggle=w->findChild<QQuickItem*>("toggleLocalAddon");
@@ -428,7 +429,11 @@ static int run(QApplication &app,QString dir,Catalog &net,int stage){
     CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11))));
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
     CHECK(!settings->isVisible()&&toggle->isVisible());
-    CHECK(w->property("mode")==6&&second->isVisible());
+    // The neighbour takes the place of the page. It rests while the settings, which let
+    // the ground through, cover it, and is there as soon as they close.
+    CHECK(w->property("mode")==6&&!second->isVisible());
+    CHECK(QMetaObject::invokeMethod(w,"closePreferences")&&second->isVisible());
+    CHECK(QMetaObject::invokeMethod(w,"preferences",Q_ARG(QVariant,QVariant(11)))&&toggle->isVisible());
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&panel(a)&&settings->isVisible()&&open("addonTab-alpha"));
     CHECK(QMetaObject::invokeMethod(toggle,"clicked")&&!panel(a)&&panel(b)==second);
     net.requested.clear();

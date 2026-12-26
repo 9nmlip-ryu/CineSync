@@ -194,6 +194,7 @@ Popup {
             }
             Column {
                 anchors.centerIn:parent; width:parent.width-32; spacing:12; visible:list.count===0
+                Searching {objectName:"captionWaiting"; side:40; running:!!panel.s.busy&&!panel.s.writing&&panel.tab!==1&&list.count===0; anchors.horizontalCenter:parent.horizontalCenter}
                 Txt {
                     width:parent.width; horizontalAlignment:Text.AlignHCenter; font.pixelSize:16
                     text:panel.tab===1?(panel.s.tip||""):(panel.s.busy?"正在搜索…":panel.found.length?"没有符合筛选条件的字幕":"暂无在线结果")
@@ -209,6 +210,7 @@ Popup {
             Btn {text:"重置"; onClicked:panel.service.offset(0)}
         }
         RowLayout {
+            Searching {objectName:"captionMore"; side:18; running:!!panel.s.busy&&!panel.s.writing&&panel.tab!==1&&list.count>0}
             Hint {text:panel.s.note||""; wrapMode:Text.Wrap; maximumLineCount:3}
             Btn {visible:!!panel.s.busy; text:panel.s.writing?"停止剩余任务":"取消"; onClicked:panel.s.writing ? panel.service.cancel() : panel.service.back()}
             Btn {visible:panel.planned&&!panel.s.busy; text:"返回"; enabled:!panel.s.busy; onClicked:panel.service.back()}

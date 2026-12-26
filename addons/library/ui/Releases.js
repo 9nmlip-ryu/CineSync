@@ -95,7 +95,7 @@ function group(rows,aliases,provider,query) {
         if(!byId[id]){
             var hash=0
             for(var j=0;j<id.length;j++)hash=(hash*31+id.charCodeAt(j))%65521
-            byId[id]={id:id,title:r.title,caption:r.caption||r.title,edition:r.edition,distinct:r.distinct,original:r.original,category:r.category,year:year,series:r.series,hue:hash%8,rows:[],seasons:[],cover:"",banner:""}
+            byId[id]={id:id,title:r.title,caption:r.caption||r.title,edition:r.edition,distinct:r.distinct,ids:[],original:r.original,category:r.category,year:year,series:r.series,hue:hash%8,rows:[],seasons:[],cover:"",banner:""}
             results.push(byId[id])
         }
         var w=byId[id]
@@ -104,6 +104,7 @@ function group(rows,aliases,provider,query) {
         if(!w.lookup)w.lookup=r.lookup||r.names.find(s=>/^[A-Za-z0-9]/.test(s)&&/[a-zA-Z]{3}/.test(s)&&!/^(?:v\d|vost|uncensored|unrated|multi|raw|web|bdrip|sub|hdtv|chs|cht|gb|big5|hevc|avc|1080|2160|720)/i.test(s))
         if(w.seasons.indexOf(r.season)<0)w.seasons.push(r.season)
         w.rows.push(r)
+        if(r.providerId&&w.ids.indexOf(r.providerId)<0)w.ids.push(r.providerId)
     }
     for(var item of results){
         item.seasons.sort(function(a,b){return a-b})

@@ -13,7 +13,7 @@ Item {
     property bool words:true         // "已静音" and "听不到" fit
     property string exitLabel:""
     property string exitTip:exitLabel
-    property bool exitMenu:false
+    readonly property int exitWidth:exitLabel.length>2?106:78
     property string exitName:""
     readonly property alias exitButton:exit
     signal leave()
@@ -41,10 +41,10 @@ Item {
     }
     Btn {
         id:exit;objectName:keys.exitName
-        quiet:keys.quiet;kind:hovered||down?"danger":"normal";ink:hovered?"white":Theme.red
-        symbol:"leave";size:17;menu:keys.exitMenu;text:keys.exitLabel;tip:text?"":keys.exitTip
+        quiet:keys.quiet;kind:"normal";alarm:true
+        symbol:"leave";size:17;text:keys.exitLabel;tip:text?"":keys.exitTip
         Accessible.name:keys.exitTip
-        width:text?Math.ceil(implicitWidth):menu?58:38;height:38;x:parent.width-width
+        width:text?keys.exitWidth:38;height:38;x:parent.width-width
         onClicked:keys.leave()
     }
 }

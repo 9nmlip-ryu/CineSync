@@ -105,7 +105,7 @@ bool MumbleImport::apply(const Options &options){
     if((!secured.isEmpty()||options.tokens)&&!readDatabase(&secured,options.tokens))return false;
     if(snapshot!=sourceStamp())return fail("迁移期间来源发生变化，请刷新预览。");
     v.config.sync();
-    if(v.config.status()!=QSettings::NoError||targetStamp()!=target)return fail("CineSync 设置发生变化，请刷新预览。");
+    if(v.config.status()!=QSettings::NoError||targetStamp()!=target)return fail("M&C 设置发生变化，请刷新预览。");
     QVariantMap changes;
     auto put=[&](const QString &path,const QVariant &value){
         if(!equivalent(v.config.value(path),value))changes.insert(path,value);
@@ -216,7 +216,7 @@ bool MumbleImport::undo(){
 }
 void MumbleImport::refresh(){
     v.host=v.config.value("server").toString();v.port=v.config.value("port",64738).toInt();
-    v.nick=v.config.value("name","观众").toString();
+    v.nick=v.config.value("name").toString();
     v.identityRejected=v.passwordNeeded=false;v.protectedPass.clear();v.notice.clear();
     v.settings.clear();v.loadSettings();
     emit v.profilesChanged();emit v.audioChanged();emit v.changed();

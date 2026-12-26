@@ -126,7 +126,7 @@ double Gain::update(double rms,bool enabled){
 bool Gate::open(double level,double probability,double threshold,bool adaptive,int release){
     const bool probable=probability<0||probability>(hold>0?.24:.48);
     if(!hold&&(!probable||level<threshold))floor+=.03*(std::clamp(level,10.,1200.)-floor);
-    const double trigger=adaptive?qMax(threshold,qMin(720.,floor*2.2)):threshold;
+    trigger=adaptive?qMax(threshold,qMin(720.,floor*2.2)):threshold;
     if(probable&&level>trigger*(hold?.7:1.))hold=release;
     if(!hold)return false;
     --hold;return true;

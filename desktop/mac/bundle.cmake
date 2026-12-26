@@ -5,7 +5,6 @@ set_target_properties(CineSyncNative PROPERTIES OUTPUT_NAME CineSync
 if(CINESYNC_BETA)
   target_compile_definitions(CineSyncNative PRIVATE CINESYNC_BETA=1)
 endif()
-add_dependencies(CineSyncNative CineSyncIcons)
 add_executable(CineSyncRoomTests sync_tests.cpp)
 target_link_libraries(CineSyncRoomTests PRIVATE synchronization)
 add_test(NAME room-loopback COMMAND CineSyncRoomTests)

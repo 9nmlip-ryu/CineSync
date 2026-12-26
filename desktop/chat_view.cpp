@@ -179,7 +179,7 @@ void Desktop::chatPolicy(QString action,int days){
         if(path!=(days?room.currentChatFile():voice.currentChatFile())||!logs(home).contains(path)){
             notify("会话已切换，请重试");return;
         }
-        auto file=QDir(target).filePath("CineSync-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss")+".jsonl");
+        auto file=QDir(target).filePath("MnC-"+QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss")+".jsonl");
         notify(QFile::copy(path,file)?"已导出本机会话副本，请妥善保管":"导出失败，请检查文件夹或重试");
         return;
     }else if(action=="folder"){

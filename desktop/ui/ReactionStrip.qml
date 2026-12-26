@@ -9,7 +9,7 @@ Row {
     height:36;spacing:4
     function modify(i){
         if(inlineEdit)edit(i)
-        else {chooser.slot=i;editor.open();chooser.forceActiveFocus()}
+        else {const e=editor.need();e.marks.slot=i;e.open();e.marks.forceActiveFocus()}
     }
     function send(i){
         if(!enabled||!visible||!screening.interact(marks[i]))return
@@ -36,10 +36,14 @@ Row {
         }
     }
     Btn {width:(strip.width-32)/9;height:36;text:"✎";pixels:20;focusPolicy:Qt.NoFocus;onClicked:strip.modify(0)}
-    Popup {
-        id:editor;popupType:Popup.Item;padding:8;margins:0
-        width:Math.min(strip.width+12,370);height:Math.min(251,Overlay.overlay?.height||251)
-        background:Rectangle{color:Theme.card;radius:10;border.color:Theme.line}
-        QuickMarks {id:chooser;anchors.fill:parent}
+    Later {
+        id:editor;owner:strip
+        Popup {
+            readonly property alias marks:chooser
+            popupType:Popup.Item;padding:8;margins:0
+            width:Math.min(strip.width+12,370);height:Math.min(251,Overlay.overlay?.height||251)
+            background:Rectangle{color:Theme.card;radius:10;border.color:Theme.line}
+            QuickMarks {id:chooser;anchors.fill:parent}
+        }
     }
 }

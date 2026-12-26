@@ -4,21 +4,21 @@ import QtQuick.Layouts
 import QtQuick.Controls.Basic as Controls
 import "Series.js" as Series
 
+// The page of the library. The list of the works stands in the side bar (SideList.qml),
+// both look at the same Shelf.qml.
 Rectangle {
     id: page
     objectName: "library"
     property bool downloadEnabled:true
     property int downloadCount:0
-    property bool closable:true
     property bool day:false
-    property bool posters:true
     property bool syncEnabled:true
     property bool searchEnabled:true
     property var rows:[]
     property var aliases:[]
     property string filterName:"全部影片"
     property string status
-    property string summary
+    property bool working:false      // `status` tells about something that still goes on
     property var provider:null
     readonly property var captions:provider&&provider.captions?provider.captions:null
     readonly property int captionVersion:captions?captions.revision:0
@@ -28,11 +28,9 @@ Rectangle {
         let f=entry.files.find(v=>v.ident===selectedId)||entry.files[0]
         return captions.status(f.ident)
     }
-    function seasonLabel(s){
-        if(s.id===-2)return "附加内容   ·   "+s.entries.length
-        if(work&&!work.series)return "正片"
-        let count=s.entries.filter(e=>subtitleStatus(e).chinese).length
-        return s.label+"   ·   "+s.entries.length+" 集"+(captions?"   ·   中文 "+count:"")
+    function openCaptions(){
+        const ids=work.series?picked.season.entries.filter(e=>!e.kind).map(e=>e===picked.episode?selectedId:e.files[0].ident):[]
+        captionPopup.present(selectedId,work.title,ids)
     }
     DropArea {
         anchors.fill:parent
@@ -40,117 +38,155 @@ Rectangle {
         onEntered:drag=>{drag.accepted=drag.hasUrls}
         onDropped:drop=>{
             if(drop.hasUrls&&page.provider.importDrop(drop.urls)){
-                drop.accept(Qt.CopyAction);page.switchPage(1);query.clear();page.home=true
+                drop.accept(Qt.CopyAction);page.switchPage(1);page.committedQuery="";page.chosen=""
             }
         }
     }
     Rectangle {
         parent:trackingPopup.visible?trackingPopup.contentItem:page
         anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter;anchors.bottomMargin:16
-        z:500;visible:!!page.provider?.undoText
+        objectName:"libraryUndo";z:500;visible:!!page.provider?.undoText
         color:B.Theme.btn;radius:10;border.color:B.Theme.edge
         width:noticeRow.implicitWidth+32;height:48
         Row {
             id:noticeRow;anchors.centerIn:parent;spacing:16
-            Label {anchors.verticalCenter:parent.verticalCenter;text:page.provider?.undoText||""}
-            Btn {primary:true;label:"撤销";implicitHeight:30;onGo:page.provider.undoRemoval()}
+            B.Txt {anchors.verticalCenter:parent.verticalCenter;text:page.provider?.undoText||""}
+            B.Btn {objectName:"libraryUndoKey";kind:"primary";text:page.provider?.undoKey||"撤销";height:30;onClicked:page.provider.undoRemoval()}
         }
     }
     LibraryCaptions {id:captionPopup;service:page.captions}
     Tracking {id:trackingPopup;service:page.provider&&page.provider.tracking?page.provider.tracking:null
-        onBrowseLocal:{close();page.switchPage(1);page.home=true}}
+        onBrowseLocal:{close();page.switchPage(1);page.chosen=""}}
+    // ---- the works. The shelf is shared with the list in the side bar.
+    property QtObject shelf:null
+    property bool counted:false
+    function attach(){
+        if(shelf)return
+        // A page on its own, as in a test of one view, has a shelf of its own.
+        shelf=typeof provider?.needShelf==="function"?provider.needShelf(page):Qt.createComponent("Shelf.qml").createObject(page,{provider:provider})
+        chosen=shelf.chosen;committedQuery=shelf.query;sortMode=shelf.sort
+    }
+    readonly property bool wants:!!shelf&&visible
+    onWantsChanged:if(shelf&&wants!==counted){counted=wants;shelf.users+=wants?1:-1}
+    onProviderChanged:{if(shelf&&shelf.provider!==provider){if(counted){--shelf.users;counted=false}shelf=null}attach();wantsChanged()}
+    Component.onCompleted:{attach();wantsChanged()}
+    Component.onDestruction:if(shelf){if(counted)--shelf.users;shelf.atHome=true;shelf.onDownloads=false}
+    Binding {target:page.shelf;when:!!page.shelf;property:"rows";value:page.rows}
+    Binding {target:page.shelf;when:!!page.shelf;property:"aliases";value:page.aliases}
+    Binding {target:page.shelf;when:!!page.shelf;property:"artwork";value:page.artwork}
+    Binding {target:page.shelf;when:!!page.shelf;property:"onDownloads";value:page.downloading&&!page.work}
+    Binding {target:page.shelf;when:!!page.shelf;property:"atHome";value:page.local}
+    Connections {
+        target:page.shelf
+        function onChosenChanged(){if(page.chosen!==page.shelf.chosen)page.chosen=page.shelf.chosen}
+        function onQueryChanged(){page.committedQuery=page.shelf.query}
+        function onSortChanged(){page.sortMode=page.shelf.sort}
+    }
     property string chosen:""
+    property string committedQuery:""
+    property int sortMode:0
+    onChosenChanged:if(shelf&&shelf.chosen!==chosen)shelf.chosen=chosen
+    onCommittedQueryChanged:if(shelf)shelf.query=committedQuery
+    onSortModeChanged:if(shelf)shelf.sort=sortMode
     property int seasonId:-1
     property int fileId:0
     property string managedEpisode:""
-    property int sortMode:0
-    // Host theme first; the literals only serve hosts older than the v4 theme.
-    readonly property color ink:B.Theme.ink||(day?"#1c2534":"#eef1f6")
-    readonly property color dim:B.Theme.dim||(day?"#536073":"#9aa3b2")
-    readonly property color panel:B.Theme.card||(day?"#ffffff":"#161920")
-    readonly property color line:B.Theme.stroke||(day?"#d8dee6":"#2a2f3a")
+    readonly property var works:shelf?shelf.works:[]
+    readonly property var found:shelf?shelf.found:[]
+    readonly property var items:shelf?shelf.items:[]
+    readonly property var kept:shelf?shelf.kept:[]
+    readonly property var archive:provider&&provider.archive?provider.archive:null
+    readonly property var archived:work&&archive?archive.works[chosen]||null:null
+    readonly property var work:chosen&&shelf?shelf.byId[chosen]||null:null
+    readonly property var picked:work?Series.pick(work,seasonId,fileId,managedEpisode):null
+    readonly property var file:picked?picked.file:null
+    readonly property int workCount:found.length
+    readonly property int episodeCount:work?work.episodes:0
+    readonly property int versionCount:picked?picked.episode.files.length:0
+    readonly property int selectedId:file?file.ident:0
+    readonly property color ink:B.Theme.ink
+    readonly property color dim:B.Theme.dim
+    readonly property color panel:B.Theme.card
+    readonly property color line:B.Theme.stroke
     readonly property color seenBg:day?"#e1f2e9":"#192d26"
     readonly property color seenInk:day?"#08784d":"#5fd69a"
     readonly property color warnBg:day?"#fff4dc":"#2e2615"
     readonly property color warnInk:day?"#8a5a00":"#f3c66b"
     readonly property var progress:{
-        if(!diary||!local||!visible||!work?.series)return ({})
+        if(!diary||!visible||!work?.series)return ({})
         const revision=diary.revision
         return diary.progress()
     }
     readonly property color active:B.Theme.selected
     readonly property color accent:B.Theme.accent
     readonly property bool narrow:width<870
-    // Below this width the detail card takes the whole page instead of sitting beside the works.
-    readonly property bool stacked:width<760
     readonly property bool local:!online&&!downloading&&!calendar
-    // savedListWidth / listWidth now size the detail card on the right (pref layout/libraryList).
-    property int savedListWidth:0
-    readonly property int minListWidth:330
-    readonly property int maxListWidth:Math.max(minListWidth,Math.min(560,width-360))
-    readonly property int defaultListWidth:Math.max(minListWidth,Math.min(400,Math.round(width*.34)))
-    readonly property int listWidth:Math.min(maxListWidth,Math.max(minListWidth,savedListWidth||defaultListWidth))
-    readonly property int detailsWidth:stacked?width-24:listWidth
-    signal listResized(int value)
-    function resetListWidth(){savedListWidth=0;listResized(0)}
-    property var workCache: new Map()
-    property string committedQuery:""
-    readonly property var works:Series.refresh(rows,aliases,workCache)
-    readonly property var found:Series.filter(works,committedQuery,provider)
-    readonly property var items:found.slice().sort((a,b)=>{
-        const cmp=String(a.title).localeCompare(String(b.title))
-        if(sortMode===1)return cmp
-        if(sortMode===2)return b.added-a.added||cmp
-        return b.latest-a.latest||b.added-a.added||cmp
-    })
-    readonly property var work:chosen?found.filter(function(w){return w.id===chosen})[0]||null:null
-    readonly property var picked:work?Series.pick(work,seasonId,fileId,managedEpisode):null
-    readonly property var file:picked?picked.file:null
-    readonly property int workCount:found.length
-    readonly property int episodeCount:work?work.episodes:0
-    readonly property int versionCount:picked?picked.episode.files.length:0
     signal action(string key,int ident)
     signal search(string query)
-    color:day?"#f3f5f8":"#0e1014"
+    signal request(string op,string value,int index)
+    // The ground of the window shines through, as on every other page.
+    color:B.Theme.veil!==undefined?"transparent":day?"#f3f5f8":"#0e1014"
     property string webSelection:""
     readonly property var webParts:file?.parts||[]
     readonly property var webEntry:webParts.find(p=>p.url===webSelection)||webParts.find(p=>p.url===file?.recentUrl)||webParts[0]
     function showDiaryItem(id,code="",source="") {
-        query.clear()
-        if(filterName!=="全部影片")action("clearFilter",0)
         const match=works.find(w=>w.files.some(f=>f.ident===id))
         if(!match){missingEntry.open();return}
-        switchPage(1);home=false;choose(match.id);fileId=id;reveal()
+        choose(match.id);fileId=id;origin=pageIndex
         if(id<0&&code){
             const m=/S(\d+)E(\d+)/i.exec(code)
             const part=m&&webParts.find(p=>p.order===Number(m[1])*10000+Number(m[2])&&(!source||p.sourceId===source))
             webSelection=part?.url||""
             if(!part&&webParts.length)missingEntry.open()
         }
-        const index=items.findIndex(w=>w.id===match.id)
-        if(index>=0)shelf.positionViewAtIndex(index,GridView.Contain)
     }
     Controls.ToolTip {id:missingEntry;text:"该作品已不在影视库中";timeout:2200;anchors.centerIn:parent}
+    // Opens a work over the page that is shown; leaving it comes back there.
+    property int origin:1
     function choose(id) {
-        webSelection="";managedEpisode="";chosen=id;seasonId=-1;fileId=work?work.lastId:0
-        if(work && query.text) {
-            let code=/S\d+E\d+/i.exec(query.text)
-            if(code) for(let s of work.seasons) for(let e of s.entries)
-                if(e.code===code[0].toUpperCase()) fileId=e.files[0].ident
+        webSelection="";managedEpisode="";seasonId=-1;origin=pageIndex;chosen=id
+        const now=work?shelf.nowOf(work):null
+        fileId=now?.file?.ident||0
+        if(work&&committedQuery){
+            const code=/S\d+E\d+/i.exec(committedQuery)
+            if(code)for(const s of work.seasons)for(const e of s.entries)if(e.code===code[0].toUpperCase())fileId=e.files[0].ident
         }
         reveal()
     }
-    function reveal() {
-        Qt.callLater(function(){
-            if(!picked)return
-            let n=picked.season.entries.indexOf(picked.episode)
-            if(n<0||!episodes.visible){detailScroll.contentY=0;return}
-            const y=Math.floor(n/Math.max(1,Math.round(episodes.width/episodes.cellWidth)))*episodes.cellHeight
-            detailScroll.contentY=Math.max(0,Math.min(detailScroll.contentHeight-detailScroll.height,y-episodes.cellHeight))
-        })
+    function reveal(){Qt.callLater(()=>details.item?.reveal())}
+    function activate(w,poster) {
+        const from=poster?peek.tile===poster?Qt.rect(peek.box.x+(peek.toRight?0:peek.box.width-peek.pw),peek.box.y,peek.pw,peek.box.height):poster.mapToItem(page,0,0,poster.width,poster.posterH):null
+        peek.off();choose(w.id)
+        if(from&&details.item)travel.go(currentArt(w),from,details.item.poster)
     }
-    function activate(w) {home=false;choose(w.id)}
+    // Back to the wall, or to the page the work was opened from.
+    function leaveWork(){
+        if(!work)return false
+        const id=chosen,from=details.item?details.item.poster.mapToItem(page,0,0,details.item.poster.width,details.item.poster.height):null,art=currentArt(work)
+        chosen=""
+        if(local)wall.reveal(id)
+        const to=local&&from?wall.tileOf(id):null
+        if(to)travel.go(art,from,to)
+        return true
+    }
+    // One result of the search, over the wall it was found on.
+    readonly property bool results_:online&&resourceSearch.opened
+    function openResult(w,tile){
+        const from=tile?peek.tile===tile?Qt.rect(peek.box.x+(peek.toRight?0:peek.box.width-peek.pw),peek.box.y,peek.pw,peek.box.height):tile.mapToItem(page,0,0,tile.width,tile.posterH):null
+        const art=resourceSearch.art(w)
+        peek.off();resourceSearch.selected=w.id
+        if(from&&resultPage.item)travel.go(art,from,resultPage.item.poster)
+    }
+    function leaveResult(){
+        if(!results_)return false
+        const w=resourceSearch.openWork,item=resultPage.item,from=item?item.poster.mapToItem(page,0,0,item.poster.width,item.poster.height):null
+        resourceSearch.selected=""
+        const to=from?resourceSearch.tileOf(w.id):null
+        if(to)travel.go(resourceSearch.art(w),from,to)
+        return true
+    }
     function manageWork(w){
+        if(w.absent){keptMenu.present(w);return}
         const key=w.id,id=w.files[0].ident
         Qt.callLater(()=>{
             const match=page.items.find(row=>row.id===key)
@@ -163,6 +199,25 @@ Rectangle {
         fileId=id
         const key=chosen
         Qt.callLater(function(){if(page.chosen===key&&page.work?.files.some(f=>f.ident===id))page.request(scope,key,id)})
+    }
+    function setState(name){
+        const id=chosen,had=shelf.stateOf(work)
+        provider.setWatchState(id,name)
+        if(name==="following"&&had!=="following"&&canTrack&&!web_&&!(provider.tracking?.state.rules||[]).some(r=>r.group===id))track()
+    }
+    readonly property bool web_:!!file?.web
+    function track(){if(work)trackWork(work.id)}
+    // The settings of a followed series, its newest season.
+    function trackWork(id){
+        const w=shelf?.byId[id]
+        const here=w===work?picked?.season:null,s=here?.id>0?here:w?.seasons.filter(s=>s.id>0).slice(-1)[0]
+        const file=s?.entries.find(e=>!e.kind&&e.num>0)?.files[0]
+        if(file)trackBox.present(w,s.id,file.ident)
+        else provider.toast("没有找到可以追的集数",false)
+    }
+    Track {
+        id:trackBox;service:trackingPopup.service;diary:page.diary;provider:page.provider
+        onMore:id=>trackingPopup.present(id)
     }
     function openFromHome(section){
         if(section==="downloads"){
@@ -178,42 +233,29 @@ Rectangle {
         if(section==="history"&&calendarLoader.item)calendarLoader.item.showLog()
         if(section==="track"&&canTrack)trackingPopup.present(0)
     }
-    function play() {if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
-    component Label: Text {
-        color:page.ink;font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI";font.pixelSize:13
-        textFormat:Text.PlainText;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter
+    // Called by the shell when a row of the side bar is clicked, "" for the start page.
+    function openWork(id){
+        if(pageIndex!==1){pageTrail=[];backing=true;switchPage(1);backing=false}
+        if(!id){leaveWork();return}
+        if(chosen!==id||!work)choose(id)
+        origin=1
     }
-    component FilmTitle:B.Marquee {
-        font.family:Qt.platform.os==="osx"?"PingFang SC":"Microsoft YaHei UI"
-        font.pixelSize:13
-        renderType:Text.QtRendering
+    KeptMenu {id:keptMenu;provider:page.provider;finds:page.searchEnabled;onOpen:id=>page.choose(id);onFind:id=>page.seekKept(page.shelf.byId[id])}
+    function play() {if(file?.absent)seekWork();else if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
+    function playEpisode(group,id,season,episode){if(id<0)showDiaryItem(id,"S"+season+"E"+episode);else action("play",id)}
+    // Resources for a work, or for one episode of it.
+    function seek(title,season,episode,group){
+        if(!searchEnabled)return
+        chosen="";switchPage(0)
+        resourceSearch.look(title,season||0,episode||0,group||"")
     }
-    component Hit:MouseArea {anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor}
-    component Btn:Rectangle {
-        id:b
-        property string label
-        property bool primary:false
-        property bool selected:false
-        property bool seen:false
-        property bool menu:false
-        signal go()
-        signal doubleGo()
-        Behavior on color {ColorAnimation{duration:B.Theme.fast}}
-        implicitWidth:txt.implicitWidth+(menu?18:0)+(page.narrow?15:22);implicitHeight:32;radius:10
-        color:seen?page.seenBg:primary?(hot.containsMouse?B.Theme.bright:B.Theme.brand):selected?page.active:hot.containsMouse?page.line:page.panel
-        border.color:activeFocus||selected?page.accent:seen?page.seenBg:primary?color:page.line
-        border.width:selected?2:1
-        activeFocusOnTab:true
-        Accessible.name:label;Accessible.role:Accessible.Button
-        Keys.onReturnPressed:go()
-        Row {
-            anchors.centerIn:parent;spacing:6
-            Label {id:txt;anchors.verticalCenter:parent.verticalCenter;text:b.label;font.weight:Font.DemiBold;color:b.seen?page.seenInk:b.primary?B.Theme.onBrand:b.selected?page.accent:page.ink}
-            B.Icon {visible:b.menu;name:"down";size:12;tint:txt.color;opacity:.8;anchors.verticalCenter:parent.verticalCenter}
-        }
-        Hit {id:hot;onClicked:b.go();onDoubleClicked:b.doubleGo()}
+    function seekKept(w){if(w)seek(w.title,w.series?w.seasons.find(s=>s.id>0)?.id||0:0,0,w.id)}
+    function seekWork(){
+        const n=picked?.episode
+        seek(work.title,work.series?picked.season.id:0,work.series&&n.num>0&&!n.kind?n.num:0,work.id)
     }
     property bool online:false
+    readonly property bool showsLoads:downloading
     property bool downloading:false
     property bool calendar:false
     readonly property var diary:provider&&provider.diary?provider.diary:null
@@ -221,18 +263,22 @@ Rectangle {
     // 0 search, 1 local, 2 downloads, 3 calendar
     readonly property int pageIndex:downloading?2:online?0:calendar?3:1
     property Component downloadView
-    NumberAnimation {id:tabFade;target:page;property:"opacity";from:.83;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+    NumberAnimation {id:tabFade;target:pagesArea;property:"opacity";from:.6;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
+    signal wantsList()               // the search field stands in the side bar
     function focusSearch(){
         if(online)resourceSearch.focusTerm()
-        else if(downloading)downloadsLoader.item?.item?.focusSearch()
-        else {if(calendar)switchPage(1);query.forceActiveFocus();query.selectAll()}
+        else if(downloading)downloadsLoader.item?.forceActiveFocus()
+        else {
+            if(calendar)switchPage(1)
+            if(shelf?.listed)shelf.focusList();else wall.focusSearch()
+        }
     }
-    // Back (mouse back button, Alt+Left, the header arrow): the full-page detail first, then earlier pages.
+    // Back (mouse back button, Alt+Left, the header arrow): the open work first, then earlier pages.
     property var pageTrail:[]
     property bool backing:false
-    readonly property bool canGoBack:(local&&stacked&&!!work)||pageTrail.length>0
+    readonly property bool canGoBack:!!work||results_||pageTrail.length>0
     function goBack(){
-        if(local&&stacked&&work){home=true;choose("");return true}
+        if(leaveWork()||leaveResult())return true
         if(!pageTrail.length)return false
         const trail=pageTrail.slice(),target=trail.pop()
         pageTrail=trail;backing=true;switchPage(target);backing=false
@@ -241,12 +287,13 @@ Rectangle {
     function switchPage(index) {
         if(index!==pageIndex&&!backing)pageTrail=pageTrail.filter(n=>n!==pageIndex).concat([pageIndex]).slice(-8)
         if(index!==pageIndex)tabFade.restart()
+        peek.off();chosen=""
         downloading=index===2 && downloadEnabled
         online=index===0 && searchEnabled
         calendar=index===3 && !!diary
         if(online)resourceSearch.focusTerm()
     }
-    property bool home:false
+    Shortcut {sequence:"Escape";enabled:page.visible&&(!!page.work||page.results_)&&!page.Window.window?.sideOver&&!(page.Controls.Overlay.overlay?.children||[]).some(c=>c.visible&&c.modal);onActivated:page.leaveWork()||page.leaveResult()}
     property bool canOrganize:false
     property var artwork:({})
     property var results:[]
@@ -255,103 +302,78 @@ Rectangle {
     // The host keeps this small, session-only state while the QML tree is idle.
     readonly property bool canReleaseView:!waiting
     function saveView(){
-        return {tab:pageIndex,trail:pageTrail.slice(),query:query.text,home:home,work:chosen,season:seasonId,
-            file:fileId,episode:managedEpisode,y:shelf.contentY-shelf.originY,results:results,response:response,
+        return {tab:pageIndex,trail:pageTrail.slice(),query:committedQuery,work:chosen,season:seasonId,
+            file:fileId,episode:managedEpisode,y:wall.view.contentY-wall.view.originY,results:results,response:response,
             search:resourceSearch.saveSearch()}
     }
     function restoreView(s){
-        query.text=s.query;home=s.home;chosen=s.work;seasonId=s.season;fileId=s.file;managedEpisode=s.episode
         results=s.results;response=s.response
         resourceSearch.restoreSearch(s.search)
         backing=true;switchPage(s.tab);backing=false;pageTrail=s.trail||[]
-        Qt.callLater(function(){shelf.contentY=shelf.originY+Math.max(0,Math.min(s.y,shelf.contentHeight-shelf.height))})
+        committedQuery=s.query;chosen=s.work;seasonId=s.season;fileId=s.file;managedEpisode=s.episode
+        Qt.callLater(function(){const v=wall.view;v.contentY=v.originY+Math.max(0,Math.min(s.y,v.contentHeight-v.height))})
     }
-    property var selected:work?picked:null
     readonly property var pictures:work?(artwork[work.id]||{}):({})
-    readonly property int selectedId:file?file.ident:0
-    signal request(string op,string value,int index)
-    function currentArt(w) {
-        let p=artwork[w.id]||{}
-        return {title:w.title,hue:w.hue,cover:p.poster||w.cover||"",banner:p.banner||w.banner||p.thumb||"",still:p.thumb||""}
-    }
-    function selectDefault() {
-        if(!work && items.length && !home) choose(items[0].id)
-    }
+    function currentArt(w){return shelf?shelf.artOf(w):({title:w?.title||"",hue:0,cover:"",banner:"",still:""})}
+    // A film that is filed under another work takes the open page along.
     onItemsChanged:Qt.callLater(function(){
-        if(fileId>0&&chosen&&!home){
-            for(let w of items)for(let s of w.seasons||[])for(let ep of s.entries)
-                if(ep.files.some(f=>f.ident===fileId)){
-                    if(chosen!==w.id){chosen=w.id;seasonId=s.id;managedEpisode=ep.code||""}
-                    return
-                }
-        }
-        selectDefault()
+        if(!(fileId>0)||!chosen||work)return
+        for(const w of works)for(const s of w.seasons||[])for(const ep of s.entries)
+            if(ep.files.some(f=>f.ident===fileId)){chosen=w.id;seasonId=s.id;managedEpisode=ep.code||"";return}
     })
     readonly property string selectedEpisode:picked?JSON.stringify([chosen,picked.season.id,picked.episode.key]):""
-    onSelectedEpisodeChanged:if(picked) reveal()
+    onSelectedEpisodeChanged:if(picked)reveal()
     onSearchEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     onDownloadEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
+    // Words that come in while the larger poster is out already.
+    Connections {target:page.provider;ignoreUnknownSignals:true;function onAboutChanged(){peek.renew()}}
+    Connections {target:page.provider?.covers??null;ignoreUnknownSignals:true;function onTold(){peek.renew()}}
+    // What the larger poster says about a work, and its one key.
+    function cardOf(w){
+        if(w?.found)return resourceSearch.cardOf(w)
+        if(w?.plain)return newCard(w)
+        if(!w?.files)return null
+        const said=shelf.about(w,true),n=shelf.fresh[w.id]
+        if(w.absent)return Object.assign({title:w.title,tags:["无本地文件"].concat(shelf.tagsOf(w,said)),text:said.text||"",waiting:!!said.waiting},searchEnabled?{symbol:"chatFind",act:"搜索",run:()=>seekKept(w)}:{})
+        return {title:w.title,tags:shelf.tagsOf(w,said),text:said.text||"",waiting:!!said.waiting,symbol:"play",
+            act:shelf.playWord(w,true),run:()=>shelf.play(w)}
+    }
+    // A work that is not on this computer: a new show of the season, or a followed one.
+    function newCard(w){
+        const known=provider.covers?.about(w.title)||({}),card={title:w.title,tags:w.tags||[known.year,known.kind].filter(t=>!!t).map(String),text:known.text||""}
+        if(!w.show)return Object.assign(card,searchEnabled?{symbol:"chatFind",act:"搜索",run:()=>seek(w.title,1,0,"")}:{})
+        const kept=(diary.followed()||[]).find(f=>f.wanted===w.show.id)
+        return Object.assign(card,w.followed&&!kept?{}:kept?{symbol:"check",act:"不再追",run:()=>diary.unwant(w.show.id)}:{symbol:"plus",act:"追番",run:()=>diary.want(w.show)})
+    }
+    // The page is a card of its own, in line with the one in the side bar.
+    readonly property int gutter:width<560?8:15
+    readonly property int rim:Math.min(gutter,11)
+    Rectangle {
+        anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim}
+        visible:B.Theme.sheet!==undefined;color:B.Theme.sheet||"transparent";radius:18;border.color:B.Theme.edge
+    }
     ColumnLayout {
-        anchors.fill:parent;spacing:0
-        GridLayout {
-            readonly property bool wrapHeader:page.local&&page.width<680
-            columns:wrapHeader?2:6;columnSpacing:8;rowSpacing:4
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:wrapHeader?90:54;Layout.maximumHeight:wrapHeader?90:54;Layout.leftMargin:12;Layout.rightMargin:12
-            Label {objectName:"workspaceTitle";text:"影视库";font.pixelSize:18;font.bold:true;visible:page.width>=920}
+        id:pagesArea;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
+        spacing:0
+        RowLayout {
+            id:header;objectName:"libraryHeader"
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:56;Layout.maximumHeight:56;Layout.leftMargin:14;Layout.rightMargin:16
             Switcher {
                 id:pages
-                Layout.columnSpan:parent.wrapHeader?2:1;Layout.fillWidth:parent.wrapHeader;Layout.minimumWidth:0
+                Layout.minimumWidth:0
                 day:page.day
                 // Order follows use: local first, then search and downloads. Indices map to switchPage().
                 readonly property var entries:[{label:"本地资源",name:"localTab",page:1},
-                    {label:"追番日历",name:"calendarTab",page:3,on:!!page.diary},
-                    {label:"搜索资源",name:"searchTab",page:0,on:page.searchEnabled},
-                    {label:"下载管理",name:"openDownloads",page:2,on:page.downloadEnabled,count:page.downloadCount}].filter(e=>e.on!==false)
+                    {label:"观影日历",name:"calendarTab",page:3,on:!!page.diary},
+                    {label:"资源搜索",name:"searchTab",page:0,on:page.searchEnabled},
+                    {label:"下载中心",name:"openDownloads",page:2,on:page.downloadEnabled,count:page.downloadCount}].filter(e=>e.on!==false)
                 model:entries
                 implicitWidth:entries.length*(page.narrow?82:96)+6
                 currentIndex:entries.findIndex(e=>e.page===page.pageIndex)
                 onPicked:index=>{page.switchPage(entries[index].page);currentIndex=Qt.binding(()=>entries.findIndex(e=>e.page===page.pageIndex))}
             }
-            Item {Layout.fillWidth:true;visible:!parent.wrapHeader}
-            Rectangle {
-                visible:page.local;Layout.fillWidth:parent.wrapHeader;Layout.minimumWidth:0
-                Layout.preferredWidth:Math.max(112,Math.min(208,page.width-(page.narrow?510:666)));implicitHeight:34
-                color:page.day?"#ffffff":"#0b0d11";radius:10;border.color:query.activeFocus?page.accent:page.line
-                Canvas {
-                    x:10;anchors.verticalCenter:parent.verticalCenter;width:14;height:14
-                    property color tint:page.dim
-                    onTintChanged:requestPaint()
-                    onPaint:{
-                        let c=getContext("2d");c.reset();c.strokeStyle=tint;c.lineWidth=1.6;c.lineCap="round"
-                        c.beginPath();c.arc(6,6,4.6,0,Math.PI*2);c.moveTo(9.6,9.6);c.lineTo(13,13);c.stroke()
-                    }
-                }
-                TextInput {
-                    id:query;objectName:"libraryQuery";anchors.fill:parent;anchors.leftMargin:30;anchors.rightMargin:24
-                    clip:true;font.pixelSize:13;color:page.ink;verticalAlignment:TextInput.AlignVCenter
-                    selectByMouse:true;selectionColor:B.Theme.deep
-                    function commit(){
-                        searchDelay.stop()
-                        if(inputMethodComposing||page.committedQuery===text)return
-                        page.home=false
-                        page.committedQuery=text
-                        Qt.callLater(page.selectDefault)
-                    }
-                    Timer {id:searchDelay;interval:130;onTriggered:query.commit()}
-                    onInputMethodComposingChanged:if(inputMethodComposing)searchDelay.stop();else searchDelay.restart()
-                    onTextChanged:if(!inputMethodComposing){if(!activeFocus||!text)commit();else searchDelay.restart()}
-                    onAccepted:{
-                        if(inputMethodComposing)return
-                        commit()
-                        if(page.found.length)page.choose(page.found[0].id)
-                    }
-                    Label {anchors.fill:parent;text:"搜索作品或网站";color:page.dim;visible:!query.text&&!query.preeditText}
-                }
-                Label {anchors.right:parent.right;width:23;height:parent.height;text:"×";visible:!!query.text;Hit {onClicked:query.clear()}}
-            }
-            Btn {visible:page.closable;label:"×";onGo:page.action("close",0)}
+            Item {Layout.fillWidth:true}
         }
-        Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
         Loader {
             id:downloadsLoader;objectName:"downloadPane"
             Layout.fillWidth:true;Layout.fillHeight:true
@@ -363,8 +385,9 @@ Rectangle {
             id:calendarLoader
             Layout.fillWidth:true;Layout.fillHeight:true;visible:active
             active:page.calendar&&!page.online&&!page.downloading
+            readonly property var host:page
             sourceComponent:Calendar {
-                library:page;service:page.diary;tracking:trackingPopup.service;canTrack:page.canTrack
+                library:calendarLoader.host;service:page.diary;tracking:trackingPopup.service;canTrack:page.canTrack
                 onManageTracking:trackingPopup.present(0)
             }
         }
@@ -372,372 +395,51 @@ Rectangle {
             id:resourceSearch;library:page
             Layout.fillWidth:true;Layout.fillHeight:true;visible:page.online&&!page.downloading
         }
-        RowLayout {
-            visible:page.local;Layout.fillHeight:true;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:0
-            ColumnLayout {
-                objectName:"workArea"
-                visible:!(page.stacked&&page.work)
-                Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0;Layout.leftMargin:15;Layout.topMargin:12;spacing:10
-                RowLayout {
-                    Layout.fillWidth:true;Layout.rightMargin:page.work?0:12;spacing:6
-                    Btn {
-                        label:"≡  ·  "+(page.filterName==="全部影片"?"全部作品":page.filterName)+"  "+page.workCount
-                        implicitHeight:28;onGo:page.action("filter",0)
-                    }
-                    Btn {
-                        label:"排序 · "+["最近","名称","添加时间"][page.sortMode];menu:true;implicitHeight:28;onGo:orderMenu.popup()
-                        B.ActionMenu {
-                            id:orderMenu
-                            Controls.MenuItem {text:"最近观看";onTriggered:page.sortMode=0}
-                            Controls.MenuItem {text:"作品名称";onTriggered:page.sortMode=1}
-                            Controls.MenuItem {text:"添加时间";onTriggered:page.sortMode=2}
-                        }
-                    }
-                    Item {Layout.fillWidth:true}
-                    Switcher {
-                        objectName:"viewSwitch";visible:page.local
-                        day:page.day
-                        model:[{label:"海报墙",name:"wallView"},{label:"列表",name:"listView"}]
-                        implicitWidth:page.narrow?124:150
-                        currentIndex:page.posters?0:1
-                        onPicked:index=>{if((index===0)!==page.posters)page.action("view",0);currentIndex=Qt.binding(()=>page.posters?0:1)}
-                    }
-                    Btn {label:"管理目录";implicitHeight:28;onGo:page.action("manage",0)}
-                }
-                    Item {
-                        Layout.fillWidth:true;Layout.fillHeight:true
-                        GridView {
-                            id:shelf;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
-                            // Animate one viewport per entry. Progress and artwork changes never reset the clock.
-                            property real arrival:1
-                            property int firstShown:0
-                            property bool entered:false
-                            function reveal(){
-                                if(!visible||entered||count===0||height<=0||width<=0)return
-                                entered=true
-                                firstShown=Math.max(0,indexAt(contentX+1,contentY+1))
-                                if(!B.Theme.still)appear.restart()
-                            }
-                            onVisibleChanged:{if(!visible){entered=false;appear.stop();arrival=1}else Qt.callLater(reveal)}
-                            onCountChanged:if(!entered)Qt.callLater(reveal)
-                            onHeightChanged:if(!entered)Qt.callLater(reveal)
-                            onWidthChanged:if(!entered)Qt.callLater(reveal)
-                            onMovementStarted:{appear.stop();arrival=1}
-                            NumberAnimation{id:appear;target:shelf;property:"arrival";from:0;to:1;duration:B.Theme.motion*2}
-                            activeFocusOnTab:true
-                            Keys.onPressed:e=>{
-                                const w=page.items[currentIndex];if(!w)return
-                                if(e.key===Qt.Key_Menu||(e.key===Qt.Key_F10&&(e.modifiers&Qt.ShiftModifier)))page.manageWork(w)
-                                else if(e.key===Qt.Key_Enter||e.key===Qt.Key_Return)page.activate(w)
-                                else return
-                                e.accepted=true
-                            }
-                            onModelChanged:Qt.callLater(()=>{if(page.chosen)currentIndex=page.items.findIndex(w=>w.id===page.chosen)})
-                            model:StableRows {id:posterRows;entries:page.items}
-                            cellWidth:page.posters?width/Math.max(2,Math.floor(width/150)):width
-                            cellHeight:page.posters?Math.round(cellWidth*1.25)+55:76
-                            delegate:Item {
-                                id:tile;required property string rowKey;required property int index
-                                readonly property var modelData:posterRows.byKey[rowKey]||{id:"",title:"",hue:0,caption:"",meta:"",favorite:false}
-                                objectName:"tile"+index;width:shelf.cellWidth;height:shelf.cellHeight
-                                readonly property int offset:index-shelf.firstShown
-                                readonly property real shown:offset<0||offset>15?1:Math.max(0,Math.min(1,shelf.arrival*2-offset*.064))
-                                opacity:.30+.70*shown
-                                transform:Translate {y:6*(1-tile.shown)}
-                                Rectangle {
-                                    anchors.fill:parent;anchors.rightMargin:14;anchors.bottomMargin:page.posters?12:6;radius:10
-                                    readonly property bool chosen:tile.modelData.id===page.chosen
-                                    color:!page.posters&&chosen?page.active:hover.containsMouse&&!page.posters?page.line:page.posters?"transparent":page.panel
-                                    Behavior on color {ColorAnimation {duration:B.Theme.fast}}
-                                    Art {id:cover
-                                        transform:Translate {y:page.posters&&hover.containsMouse?-2:0;Behavior on y {NumberAnimation {duration:B.Theme.fast}}}
-                                        work:page.currentArt(tile.modelData);x:page.posters?0:8;y:page.posters?0:6;width:page.posters?parent.width:38;height:page.posters?parent.height-46:parent.height-12}
-                                    Rectangle {
-                                        visible:page.posters&&(parent.chosen||hover.containsMouse);transform:Translate {y:hover.containsMouse?-2:0;Behavior on y {NumberAnimation {duration:B.Theme.fast}}}
-                                        width:cover.width;height:cover.height;radius:4
-                                        color:"transparent";border.width:2;border.color:parent.chosen?page.accent:"#80ffffff"
-                                    }
-                                    Rectangle {
-                                        visible:page.posters && tile.modelData.favorite
-                                        anchors.right:parent.right;anchors.rightMargin:7;y:7;width:24;height:24;radius:12;color:"#b00e1624"
-                                        Label {anchors.centerIn:parent;text:"★";color:"#ffc27e"}
-                                    }
-                                    FilmTitle {
-                                        objectName:"tileTitle"+tile.index
-                                        x:page.posters?2:58;y:page.posters?cover.height+6:12;width:parent.width-x-4
-                                        font.pixelSize:14;font.bold:true;text:tile.modelData.caption
-                                        color:parent.chosen||hover.containsMouse?page.accent:page.ink
-                                    }
-                                    Label {
-                                        x:page.posters?2:58;y:page.posters?cover.height+27:36;width:parent.width-x-4
-                                        text:tile.modelData.meta+(tile.modelData.files?.[0]?.countries?.length?" · "+tile.modelData.files[0].countries.join(" / "):"")+(tile.modelData.latest?"    ·    最近看过":"");color:page.dim;font.pixelSize:12
-                                    }
-                                    Hit {
-                                        id:hover;acceptedButtons:Qt.LeftButton|Qt.RightButton
-                                        onClicked:m=>{
-                                            shelf.currentIndex=tile.index;shelf.forceActiveFocus()
-                                            if(m.button===Qt.RightButton)page.manageWork(tile.modelData)
-                                            else page.activate(tile.modelData)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        DragBar {objectName:"libraryBar";view:shelf;day:page.day}
-                        Column {
-                            anchors.centerIn:parent;visible:!page.workCount;spacing:12
-                            Label {anchors.horizontalCenter:parent.horizontalCenter;text:query.text||page.filterName!=="全部影片"?"没有匹配的作品":"还没有作品";font.pixelSize:20;font.bold:true}
-                            Btn {anchors.horizontalCenter:parent.horizontalCenter
-                                label:query.text?"清除搜索":page.filterName!=="全部影片"?"清除筛选":"＋ 添加目录"
-                                onGo:if(query.text)query.clear();else if(page.filterName!=="全部影片")page.action("clearFilter",0);else page.action("add",0)}
-                        }
-                    }
-                Label {Layout.fillWidth:true;Layout.bottomMargin:8;font.pixelSize:12;color:page.dim;text:page.summary+(page.status?"    ·    "+page.status:"")}
-            }
-            MouseArea {
-                id:divider;objectName:"workListDivider"
-                visible:!!page.work&&!page.stacked
-                Layout.fillHeight:true;Layout.preferredWidth:12
-                cursorShape:Qt.SplitHCursor;hoverEnabled:true;preventStealing:true
-                property real initialX
-                property int initialWidth
-                property bool moved
-                onPressed:event=>{
-                    moved=false
-                    initialX=mapToGlobal(event.x,0).x;initialWidth=page.listWidth
-                }
-                onPositionChanged:event=>{
-                    if(!pressed)return
-                    let delta=Math.round(initialX-mapToGlobal(event.x,0).x)
-                    if(!moved&&Math.abs(delta)<2)return
-                    moved=true
-                    page.savedListWidth=Math.max(page.minListWidth,Math.min(page.maxListWidth,initialWidth+delta))
-                }
-                onReleased:if(moved)page.listResized(page.savedListWidth)
-                onDoubleClicked:page.resetListWidth()
-                Rectangle {
-                    anchors.centerIn:parent;width:3;height:44;radius:2
-                    color:divider.containsMouse||divider.pressed?page.accent:page.dim
-                    opacity:divider.containsMouse||divider.pressed?1:.3
-                }
-            }
-            Rectangle {
-                id:detailCard;objectName:"workDetail"
-                visible:!!page.work
-                Layout.fillHeight:true;Layout.topMargin:12;Layout.bottomMargin:12;Layout.rightMargin:12
-                Layout.leftMargin:page.stacked?12:0
-                Layout.fillWidth:page.stacked
-                Layout.preferredWidth:page.stacked?-1:page.listWidth;Layout.maximumWidth:page.stacked?100000:page.listWidth
-                radius:14;color:page.panel;border.color:page.line;clip:true
-                Btn {
-                    z:2;visible:page.stacked;label:"‹ 全部作品";x:10;y:10;implicitHeight:28
-                    onGo:{page.home=true;page.choose("")}
-                }
-                // Rounds the hero picture's corners: Rectangle.clip only clips to the square bounds.
-                Canvas {
-                    anchors.fill:parent;z:5;enabled:false
-                    property color outside:page.color
-                    property color edge:page.line
-                    onOutsideChanged:requestPaint()
-                    onEdgeChanged:requestPaint()
-                    onWidthChanged:requestPaint()
-                    onHeightChanged:requestPaint()
-                    onPaint:{
-                        let c=getContext("2d"),r=detailCard.radius,w=width,h=height
-                        c.reset()
-                        function shape(i){
-                            c.beginPath();c.moveTo(r,i);c.arcTo(w-i,i,w-i,h-i,r-i);c.arcTo(w-i,h-i,i,h-i,r-i)
-                            c.arcTo(i,h-i,i,i,r-i);c.arcTo(i,i,w-i,i,r-i);c.closePath()
-                        }
-                        c.fillStyle=outside;c.fillRect(0,0,w,h)
-                        c.globalCompositeOperation="destination-out";shape(0);c.fill()
-                        c.globalCompositeOperation="source-over";c.strokeStyle=edge;c.lineWidth=1;shape(.5);c.stroke()
-                    }
-                }
-                    ColumnLayout {
-                        id:localDetail
-                        anchors.fill:parent;spacing:0
-                        transform:Translate {id:detailMove}
-                        ParallelAnimation {
-                            id:workFade
-                            NumberAnimation {target:localDetail;property:"opacity";from:.76;to:1;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-                            NumberAnimation {target:detailMove;property:"x";from:6;to:0;duration:B.Theme.motion;easing.type:Easing.OutCubic}
-                        }
-                        Connections {target:page;function onChosenChanged(){if(page.visible&&page.chosen&&!B.Theme.still)workFade.restart()}}
-                        Art {
-                            Layout.fillWidth:true;Layout.preferredHeight:Math.max(98,Math.min(220,page.height*.295))
-                            work:page.work?page.currentArt(page.work):null;wide:true
-                            Column {
-                                z:1;x:21;width:parent.width-42;anchors.bottom:parent.bottom;anchors.bottomMargin:16;spacing:6
-                                Label {text:(page.work?page.work.category:"")+(page.file?.countries?.length?"  ·  "+page.file.countries.join(" / "):"");width:parent.width;elide:Text.ElideRight;font.pixelSize:12;color:"#c4d4e8"}
-                                Image {id:logo;visible:status===Image.Ready&&(!page.work||!/[\u3400-\u9fff]/.test(page.work.title)||page.pictures.userLogo);source:page.pictures.logo||"";width:Math.min(parent.width*.64,240);height:Math.min(78,page.height*.1);fillMode:Image.PreserveAspectFit;horizontalAlignment:Image.AlignLeft;asynchronous:true}
-                                FilmTitle {objectName:"detailTitle";visible:!logo.visible;text:page.work?page.work.caption:"";width:parent.width;color:"white";font.pixelSize:page.detailsWidth<420?23:32;minimumPixelSize:16;fontSizeMode:Text.HorizontalFit;font.letterSpacing:1;font.bold:true}
-                                Label {text:page.work&&page.work.web?page.work.meta+"  ·  "+page.file.folder:page.work?page.work.meta+"   ·   "+page.work.files.length+" 个文件   "+(page.file.quality||""):"";color:"#d4dfeb";width:parent.width}
-                            }
-                            Hit {acceptedButtons:Qt.RightButton;onClicked:page.request("art",page.chosen,page.selectedId)}
-                        }
-                        RowLayout {
-                            Layout.fillWidth:true;Layout.margins:11;spacing:7
-                            Btn {
-                                visible:!!page.file?.web
-                                enabled:page.webEntry?page.webEntry.order>0:!page.file?.watched
-                                label:page.webEntry?.watched?"撤销已看过":!page.webEntry&&page.file?.watched?"已看过":"标为已看过"
-                                onGo:page.webEntry?page.provider.webPart(page.file.ident,page.webEntry.url,page.webEntry.watched?"undo":"mark"):page.provider.markWeb(page.file.ident,1,0)
-                            }
-                            Btn {objectName:"playSelection";primary:true;label:page.file&&page.file.web?"打开网页":page.file?(page.file.position?"继续观看":"播放 "+(page.work.series?page.picked.episode.label:"")):"播放";onGo:page.play()}
-                            Label {visible:!!page.file&&!!page.file.position&&page.detailsWidth>510;text:page.file?page.picked.episode.label+" · "+page.file.badge:"";color:page.dim}
-                            Btn {visible:page.syncEnabled&&!(page.file&&page.file.web);label:"一起看";onGo:if(page.file)page.action("together",page.file.ident)}
-                            Item {Layout.fillWidth:true}
-                            Btn {
-                                objectName:"subtitleEntry";label:"字幕"
-                                visible:!!page.captions&&!!page.file&&!page.file.web&&!page.file.extraKind
-                                onGo:{
-                                    let ids=page.work.series?page.picked.season.entries.filter(e=>!e.kind).map(e=>
-                                        e===page.picked.episode?page.selectedId:e.files[0].ident):[]
-                                    captionPopup.present(page.selectedId,page.work.title,ids)
-                                }
-                            }
-                            Btn {label:"管理";onGo:page.manageFile(page.selectedId)}
-                        }
-                        Rectangle {Layout.fillWidth:true;implicitHeight:1;color:page.line}
-                        Item {
-                            Layout.fillWidth:true;Layout.preferredHeight:seasons.visible&&seasons.contentWidth>seasons.width?53:42;Layout.leftMargin:12
-                            visible:!!page.work&&(page.work.series||page.work.extraCount>0)
-                            Label {
-                                visible:!!page.work&&page.work.seasons.length===1
-                                anchors.verticalCenter:parent.verticalCenter
-                                width:Math.max(0,parent.width-(seasonTools.visible?seasonTools.width+18:0))
-                                text:visible?page.seasonLabel(page.work.seasons[0]):"";color:page.dim
-                            }
-                            ListView {
-                                visible:!!page.work&&page.work.seasons.length>1
-                                id:seasons;anchors.fill:parent;anchors.rightMargin:seasonTools.visible?seasonTools.width+18:0;clip:true;orientation:ListView.Horizontal;spacing:6
-                                model:page.work?page.work.seasons:[]
-                                delegate:Btn {
-                                    required property var modelData
-                                    y:5;label:page.seasonLabel(modelData)
-                                    selected:page.picked?page.picked.season.id===modelData.id:false
-                                    onGo:{page.seasonId=modelData.id;page.fileId=0;detailScroll.contentY=0}
-                                }
-                            }
-                            DragBar {view:seasons;day:page.day;horizontal:true}
-                            Btn {
-                                id:seasonTools;objectName:"trackSeason";label:"补集 / 自动下载"
-                                anchors.right:parent.right;anchors.rightMargin:11;anchors.verticalCenter:parent.verticalCenter
-                                visible:!!trackingPopup.service&&page.searchEnabled&&page.downloadEnabled&&!!page.work&&page.work.series&&!!page.file&&!page.file.web&&!!page.picked&&page.picked.season.id>0
-                                onGo:trackingPopup.present(page.selectedId)
-                            }
-                        }
-                        Flickable {
-                            id:detailScroll;Layout.fillWidth:true;Layout.fillHeight:true
-                            clip:true;boundsBehavior:Flickable.StopAtBounds
-                            contentWidth:width;contentHeight:detailBody.implicitHeight
-                            Controls.ScrollBar.vertical:Controls.ScrollBar {}
-                            ColumnLayout {
-                                id:detailBody;width:detailScroll.width;spacing:4
-                                Label {
-                                    visible:page.webParts.length>0;Layout.fillWidth:true;Layout.leftMargin:12
-                                    text:"已发现 "+page.webParts.length+" 个入口 · "+new Set(page.webParts.filter(p=>p.order>0).map(p=>p.order)).size+" 集正片"+
-                                         (page.file?.claimed?" · 标题标注 "+page.file.claimed+" 集":"")
-                                }
-                                Flow {
-                                    Layout.fillWidth:true;Layout.margins:10;spacing:5;visible:page.webParts.length>0
-                                    Repeater {
-                                        model:page.webParts
-                                        Btn {
-                                            required property var modelData
-                                            label:(modelData.episode|| (modelData.extra?"附加":modelData.candidate?"第"+modelData.candidate+"集候选":"待核对"))+" · P"+modelData.part
-                                            selected:page.webEntry?.url===modelData.url;seen:modelData.watched
-                                            onGo:page.webSelection=modelData.url
-                                            onDoubleGo:page.provider.webPart(page.file.ident,modelData.url,"open")
-                                        }
-                                    }
-                                }
-                                Btn {visible:!!page.webEntry;Layout.leftMargin:10;label:"修正分集…";onGo:page.provider.webPart(page.file.ident,page.webEntry.url,"edit")}
-                        Item {
-                            Layout.fillWidth:true;Layout.preferredHeight:episodes.contentHeight;Layout.leftMargin:12
-                            visible:!!page.picked&&(page.work.series||page.picked.season.id===-2)
-                            GridView {
-                                id:episodes;interactive:false;anchors.fill:parent;anchors.rightMargin:3;clip:true;boundsBehavior:Flickable.StopAtBounds
-                                cellWidth:(width-12)/Math.max(2,Math.min(7,Math.floor((width-12)/78)));cellHeight:45
-                                model:StableRows {id:episodeRows;entries:page.picked?page.picked.season.entries:[];keyField:"key"}
-                                delegate:Item {
-                                    id:ep;required property string rowKey;required property int index
-                                    readonly property var modelData:episodeRows.byKey[rowKey]||{files:[],num:0,label:""}
-                                    objectName:"episode"+index;width:episodes.cellWidth;height:episodes.cellHeight
-                                    Btn {
-                                        width:ep.width-6;height:ep.height-6
-                                        readonly property var caption:page.subtitleStatus(ep.modelData)
-                                        HoverHandler {id:ccHover}
-                                        Controls.ToolTip.visible:ccHover.hovered&&!!caption.tip
-                                        Controls.ToolTip.text:caption.tip||""
-                                        Controls.ToolTip.delay:400
-                                        Label {
-                                            visible:parent.caption.count>0
-                                            text:"CC";font.pixelSize:9;font.bold:true;color:parent.caption.chinese?page.accent:page.dim
-                                            anchors.bottom:parent.bottom;anchors.right:parent.right;anchors.margins:3
-                                        }
-                                        selected:!!page.picked&&page.picked.episode.num===ep.modelData.num&&page.picked.episode.kind===ep.modelData.kind
-                                        label:(page.picked&&page.picked.season.id===-2?ep.modelData.label:(ep.modelData.kind?ep.modelData.kind+" ":"")+Series.pad(ep.modelData.num))
-                                        seen:!!ep.modelData.seen
-                                        Rectangle {
-                                            objectName:"episodeProgress"+ep.index
-                                            readonly property real ratio:ep.modelData.files.reduce((max,f)=>Math.max(max,page.progress[f.ident]||0),0)
-                                            visible:!parent.seen&&ratio>0
-                                            x:4;y:parent.height-5;height:3;radius:1.5;width:Math.max(0,parent.width-8)*ratio;color:page.warnInk
-                                        }
-                                        onGo:page.fileId=ep.modelData.files[0].ident
-                                        onDoubleGo:{page.fileId=ep.modelData.files[0].ident;page.play()}
-                                        Rectangle {visible:ep.modelData.files.length>1;width:5;height:5;radius:3;color:page.accent;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:5}
-                                    }
-                                }
-                            }
-                        }
-                        RowLayout {
-                            Layout.fillWidth:true;Layout.leftMargin:14;Layout.rightMargin:14;Layout.preferredHeight:37
-                            Label {Layout.fillWidth:true;text:page.file&&page.file.web?"已收藏的观看入口":page.picked?page.picked.episode.label+" · "+page.versionCount+" 个版本":""}
-                            Btn {label:page.file&&page.file.web?"复制地址":"文件位置";onGo:page.webEntry?page.provider.webPart(page.file.ident,page.webEntry.url,"copy"):page.action("folder",page.selectedId)}
-                        }
-                        Item {
-                            Layout.fillWidth:true;Layout.leftMargin:12
-                            Layout.preferredHeight:page.versionCount*51
-                            ListView {
-                                id:versions;interactive:false;anchors.fill:parent;clip:true;boundsBehavior:Flickable.StopAtBounds
-                                model:StableRows {id:fileRows;entries:page.picked?page.picked.episode.files:[];keyField:"ident"}
-                                delegate:Rectangle {
-                                    id:version;required property string rowKey;required property int index
-                                    readonly property var modelData:fileRows.byKey[rowKey]||{ident:0,title:"",filename:"",folder:""}
-                                    objectName:"version"+index;width:versions.width-14;height:51
-                                    readonly property bool selected:!!page.file && page.file.ident===modelData.ident
-                                    color:selected?page.active:fileHit.containsMouse?page.line:page.panel
-                                    Behavior on color {ColorAnimation {duration:B.Theme.motion}}
-                                    Rectangle {x:8;y:7;width:3;height:parent.height-14;radius:1.5;visible:version.selected;color:page.accent}
-                                    FilmTitle {x:20;y:5;width:parent.width-32;text:version.modelData.filename;color:version.selected?page.accent:page.ink;elide:Text.ElideMiddle}
-                                    Label {
-                                        x:20;y:27;font.pixelSize:12;width:parent.width-32;color:page.dim;elide:Text.ElideMiddle
-                                        text:(version.modelData.size||"")+"   ·   "+
-                                             (version.modelData.retainedDownload?"保留的下载原件   ·   ":version.modelData.downloadSource?"下载原件   ·   ":"")+
-                                             (version.modelData.location||version.modelData.folder)
-                                    }
-                                    Hit {
-                                        id:fileHit;acceptedButtons:Qt.LeftButton|Qt.RightButton
-                                        property int pressedId:0
-                                        onPressed:pressedId=version.modelData.ident
-                                        onClicked:m=>{
-                                            if(pressedId!==version.modelData.ident)return
-                                            page.fileId=pressedId
-                                            if(m.button===Qt.RightButton)page.manageFile(pressedId,"version")
-                                        }
-                                        onDoubleClicked:m=>{if(m.button===Qt.LeftButton){page.fileId=version.modelData.ident;page.play()}}
-                                    }
-                                }
-                            }
-                        }
-                            }
-                        }
-                        Item {Layout.preferredHeight:10}
-                    }
-            }
+        Wall {id:wall;page:page;visible:page.local;Layout.fillWidth:true;Layout.fillHeight:true}
+        // The open work lies over all of it.
+        opacity:1;enabled:!page.work&&!page.results_
+    }
+    states:State {
+        name:"work";when:!!page.work||page.results_
+        PropertyChanges {pagesArea.visible:false}
+    }
+    property alias peek:peek
+    Peek {id:peek;page:page;view:page.calendar?calendarLoader.item?.sheetView??null:page.online?resourceSearch.wallView:wall.view;enabled_:!page.work&&!page.results_&&page.visible;card:w=>page.cardOf(w)}
+    Loader {
+        id:resultPage;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
+        active:page.results_;visible:active&&!page.work
+        readonly property var host:page
+        readonly property var desk:resourceSearch
+        sourceComponent:Result {page:resultPage.host;search:resultPage.desk;onLeave:resultPage.host.leaveResult()}
+        onLoaded:if(!B.Theme.still)appear.restart()
+        NumberAnimation {id:appear;target:resultPage;property:"opacity";from:0;to:1;duration:260;easing.type:Easing.OutCubic}
+    }
+    Loader {
+        id:details;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
+        active:!!page.work;visible:active
+        readonly property var host:page
+        sourceComponent:Detail {page:details.host;fromPage:["资源搜索","主页","下载中心","观影日历"][details.host.pageIndex];onLeave:details.host.leaveWork()}
+        onLoaded:if(!B.Theme.still)arrive.restart()
+        NumberAnimation {id:arrive;target:details;property:"opacity";from:0;to:1;duration:260;easing.type:Easing.OutCubic}
+    }
+    // The poster is one object: it goes from its place on the wall into the page of its work.
+    Picture {
+        id:travel
+        property rect from
+        property rect to
+        property Item target:null
+        property real t:1
+        visible:flight.running;z:70;radius:11
+        x:from.x+(to.x-from.x)*t;y:from.y+(to.y-from.y)*t;width:to.width;height:to.height;transformOrigin:Item.TopLeft
+        scale:to.width?(from.width+(to.width-from.width)*t)/to.width:1
+        function go(picture,rect,item){
+            if(B.Theme.still)return
+            Qt.callLater(()=>{
+                if(!item?.visible)return
+                art=picture;from=rect;target=item
+                to=item.mapToItem(page,0,0,item.width,item.posterH||item.height);item.opacity=0;flight.restart()
+            })
         }
+        NumberAnimation {id:flight;target:travel;property:"t";from:0;to:1;duration:360;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,0,.1,1,1,1];onStopped:if(travel.target)travel.target.opacity=1}
     }
 }
