@@ -16,7 +16,8 @@ QtObject {
     // 0 watched last, 1 name, 2 added last, 3 year
     property int sort:0
     property string kind:"全部"
-    readonly property var kinds:["全部","番剧","剧集","电影","没看完"]
+    readonly property var kinds:["全部","番剧","剧集","电影"]
+    property bool open:false          // only what is not seen to the end, together with a kind
     readonly property var sorts:["最近观看","作品名称","添加时间","年份"]
     property string chosen:""
     property string lit:""            // under the pointer in the list
@@ -25,18 +26,23 @@ QtObject {
     property bool atHome:true         // the page shows the wall of the works here
     property bool onDownloads:false   // the page of the downloads shows them already
     signal focusList()
-    property var folded:({})
+    property var folded:({"已归档":true})
     property var cache:new Map()
     readonly property var works:Series.refresh(rows,aliases,cache)
     readonly property var matching:Series.filter(works,query,provider)
-    readonly property var found:kind==="全部"?matching:matching.filter(w=>kind==="没看完"?!!nowOf(w).left||isNew(w):groupOf(w)===kind)
-    readonly property var items:found.slice().sort((a,b)=>{
+    // Works whose files are gone stand apart, see src/archive.h.
+    readonly property var found:matching.filter(w=>!w.absent&&(kind==="全部"||groupOf(w)===kind)&&(!open||!!nowOf(w).left||isNew(w)))
+    readonly property bool narrowed:kind!=="全部"||open||(provider?.filter||"全部影片")!=="全部影片"
+    function widen(){kind="全部";open=false;if((provider?.filter||"全部影片")!=="全部影片")provider.action("clearFilter",0)}
+    readonly property var items:sorted(found)
+    readonly property var kept:open?[]:sorted(matching.filter(w=>w.absent&&(kind==="全部"||groupOf(w)===kind)))
+    function sorted(list){return list.slice().sort((a,b)=>{
         const name=String(a.title).localeCompare(String(b.title))
         if(sort===1)return name
         if(sort===2)return b.added-a.added||name
         if(sort===3)return Number(b.year||0)-Number(a.year||0)||name
         return b.latest-a.latest||b.added-a.added||name
-    })
+    })}
     readonly property var byId:{const m=({});for(const w of works)m[w.id]=w;return m}
     readonly property var diary:live&&provider.diary?provider.diary:null
     readonly property var news:{const r=diary?diary.revision:0;return diary&&typeof diary.news==="function"?diary.news():({rows:[]})}
@@ -103,7 +109,8 @@ QtObject {
         const job=running[0]
         if(job)return "正在下载 "+nameOf(job).title+" "+Math.floor(100*(job.fraction||0))+"%"
         const today=(news.rows||[]).filter(n=>/^今天/.test(n.when)).length
-        return today?"今天更新 "+today+" 部":works.length?works.length+" 部作品":"还没有作品"
+        const count=works.filter(w=>!w.absent).length
+        return today?"今天更新 "+today+" 部":count?count+" 部作品":"还没有作品"
     }
     // ---- words from the catalogues: year, country, length, kinds, what it is about
     property int told:0
@@ -117,6 +124,9 @@ QtObject {
         if(ask)provider.needAbout(w.id)
         return provider.aboutOf(w.id)
     }
+    // Who made it, and where the words come from if their licence asks for it.
+    function creditOf(said){return [said?.by,said?.article?"简介摘自中文维基百科（CC BY-SA 4.0）":""].filter(t=>!!t).join(" · ")}
+    function articleOf(said){return said?.article?"https://zh.wikipedia.org/wiki/"+encodeURIComponent(said.article):""}
     function lengthOf(file,said){
         const m=Number(file?.duration)>0?Math.round(file.duration/60):Number(said?.minutes)||0
         return m<=0?"":m>=60&&m%60===0?m/60+" 小时":m>=100?Math.floor(m/60)+" 小时 "+m%60+" 分":m+" 分钟"

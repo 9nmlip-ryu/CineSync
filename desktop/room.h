@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "pot_sync.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -210,6 +211,14 @@ public:
     // Dropped out of a room, on the way back in.
     bool rejoining()const{return joinedBefore&&connected()&&!online();}
     bool changingMedia()const{return opening;}
+    // Asked when the film of the room becomes known, before this computer looks for it or
+    // takes a player over. While it says true nothing here changes. release() goes on.
+    std::function<bool()> askFirst;
+    bool onHold()const{return held;}
+    void hold(){held=true;}
+    void release();
+    // Whether a file on this computer is the film the room shows, as far as names can tell.
+    bool sameFilm(const QString &path)const;
     quint64 mediaGeneration()const{return epoch->load();}
     bool correct=true,bufferWait=true;
     void setThreshold(double value){threshold=qBound(.05,value,3.);}
@@ -249,6 +258,7 @@ signals:
     void receivedState();
 private:
     friend struct ChatChecks;
+    friend struct VoiceChecks;
     bool joinedBefore=false;
     int attemptLimit()const{return joinedBefore?12:4;}
     void startArchive();
@@ -426,7 +436,7 @@ private:
     bool opening=false,identifying=false;
     qint64 lastScan=-1500,lastCorrection=-3000;
     quintptr previousPlayer=0,heldPlayer=0;
-    bool choosing=false;
+    bool choosing=false,held=false;
     void discover();
     void ingest(Transport st,bool applied);
     void push(double pos,bool playing,const QString &reason);

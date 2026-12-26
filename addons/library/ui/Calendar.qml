@@ -47,10 +47,12 @@ FocusScope {
     }
     function show(v,d){picked="";if(d)at=iso(d).slice(0,7)===today.slice(0,7)&&v==="month"?now:d;if(v===span)return;span=v;scroll.contentY=0;if(!B.Theme.still)rise.restart()}
     function showLog(){show("month",now);picked=today}
+    // One day at a time: an opened one is put away first, whatever is picked then.
     function pick(s){
-        picked=picked===s?"":s
+        picked=picked?"":s
         if(picked)Qt.callLater(reach)
     }
+    onPickedChanged:if(picked)library?.peek?.off()
     // Moves the page so far that the whole opened day is in sight.
     function reach(){
         const box=body.item?.opened
@@ -105,7 +107,7 @@ FocusScope {
     }
     Covers {id:covers;desk:cal.library?.provider?.covers??null}
     // ---- what a click does
-    function openWork(group,title){if(shelf?.byId[group])library.openWork(group);else library.seek(title,1,0,"")}
+    function openWork(group,title){if(shelf?.byId[group]){library.peek.off();library.choose(group)}else library.seek(title,1,0,"")}
     function openEntry(e){
         if(e.rows&&e.id<0){library.showDiaryItem(e.id,e.rows[0].episode||"",e.rows[0].sourceId||"");return}
         if(e.act==="web")library.showDiaryItem(e.id,"S"+e.season+"E"+e.a)
@@ -118,6 +120,14 @@ FocusScope {
     }
     function fileCode(e){const p=n=>String(n).padStart(2,"0");return "S"+p(e.season)+"E"+p(e.a)}
     function dropEntry(e){for(const w of e.rows)service.deferRemoval(w.date,w.id,w.episode,w.sourceId||"")}
+    function recordMenu(e,at,x,y){records.e=e;records.popup(at,x,y)}
+    B.ActionMenu {
+        id:records;objectName:"recordMenu"
+        property var e:({})
+        C.MenuItem {objectName:"watchDone";visible:!records.e.done;height:visible?implicitHeight:0;text:"标为已看完";onTriggered:cal.markEntry(records.e,true)}
+        C.MenuItem {objectName:"watchOpen";visible:!!records.e.done;height:visible?implicitHeight:0;text:"标为没看完";onTriggered:cal.markEntry(records.e,false)}
+        C.MenuItem {objectName:"deleteWatch";visible:!!records.e.rows;height:visible?implicitHeight:0;text:"删除记录";onTriggered:cal.dropEntry(records.e)}
+    }
     function say(t){if(t)library.provider.toast(t,false)}
     // A viewing that was not noticed: first what came out and is still open, then anything.
     function addLog(anchor,s){
@@ -181,7 +191,7 @@ FocusScope {
         }
     }
     Keys.onEscapePressed:e=>{if(picked)picked="";else e.accepted=false}
-    Shortcut {sequence:"Escape";enabled:!!cal.picked&&cal.visible&&!past.opened&&!adding.opened;onActivated:cal.picked=""}
+    Shortcut {sequence:"Escape";enabled:!!cal.picked&&cal.visible&&!past.opened&&!adding.opened&&!records.opened;onActivated:cal.picked=""}
     // The last deleted record can be brought back for a few seconds.
     readonly property int ticket:{let n=0;for(const k in days)for(const w of days[k].watched||[])n=Math.max(n,w.ticket||0);return n}
     Rectangle {
@@ -193,10 +203,17 @@ FocusScope {
             B.Btn {objectName:"undoWatch";height:30;kind:"primary";pixels:13;text:"撤销";onClicked:cal.service.undoWatch(cal.ticket)}
         }
     }
+    // A click anywhere outside the opened day only puts it away.
+    component Away:MouseArea {
+        visible:!!cal.picked;anchors.fill:parent;z:9;acceptedButtons:Qt.LeftButton|Qt.RightButton
+        onPressed:e=>{const box=body.item?.opened,p=box?mapToItem(box,e.x,e.y):null;e.accepted=!p||p.x<0||p.y<0||p.x>=box.width||p.y>=box.full}
+        onClicked:cal.picked=""
+    }
     // ---- the head
     Item {
         id:head;x:22;width:parent.width-44;height:40;z:2
         readonly property bool brief:width<470
+        Away {objectName:"awayHead"}
         Row {
             spacing:4;anchors.verticalCenter:parent.verticalCenter
             B.Btn {objectName:"calendarBack";symbol:"left";size:16;width:32;height:32;tip:"往前";onClicked:cal.move(-1)}
@@ -219,12 +236,13 @@ FocusScope {
     // ---- the page
     Flickable {
         id:scroll;objectName:"calendarScroll"
-        x:22;y:head.height+4;width:parent.width-30;height:parent.height-y
+        x:22;y:head.height+4;width:parent.width-30;height:parent.height-y-(cal.docked?dock.height:0)
         contentHeight:sheet.height+18;boundsBehavior:Flickable.StopAtBounds;clip:true
         C.ScrollBar.vertical:B.Scroll {}
         onContentYChanged:if(moving||glide.running)cal.library?.peek?.off()
         NumberAnimation {id:glide;target:scroll;property:"contentY";duration:280;easing.type:Easing.OutCubic}
         onMovementStarted:glide.stop()
+        Away {objectName:"awayPage"}
         Column {
             id:sheet;width:scroll.width-14;spacing:14
             transform:Translate {id:shove}
@@ -241,10 +259,22 @@ FocusScope {
                 sourceComponent:cal.span==="month"?months:cal.span==="week"?week:cal.span==="year"?years:season
             }
             Failing {visible:cal.failing&&cal.span!=="season"&&!cal.chased.some(f=>f.eps.length);width:parent.width;text:"暂时取不到更新时间";busy:!!cal.status.loading;onRetry:cal.service.refresh(true)}
-            Chase {id:chase;visible:cal.span!=="season";width:parent.width;cal:cal}
         }
     }
-    Component {id:months;MonthView {cal:cal_.self;room:scroll.height-chase.height-42}}
+    // 正在追 stays at the foot of the page, at the same place in the week and in the month:
+    // only the calendar above it changes and moves. A very low window scrolls all of it.
+    readonly property bool docked:(span==="week"||span==="month")&&height>=580
+    Item {
+        id:dock;x:22;y:cal.height-height;width:sheet.width;height:chase.height+22;visible:cal.docked
+        Rectangle {width:parent.width;height:1;color:B.Theme.line}
+        Away {objectName:"awayFoot"}
+    }
+    Chase {
+        id:chase;parent:cal.docked?dock:sheet;visible:cal.span!=="season";width:parent.width;cal:cal
+        onParentChanged:if(parent===dock){x=0;y=10}
+        Component.onCompleted:if(parent===dock)y=10
+    }
+    Component {id:months;MonthView {cal:cal_.self;room:scroll.height-(cal.docked?18:chase.height+42)}}
     Component {id:years;YearView {cal:cal_.self}}
     Component {id:season;SeasonView {cal:cal_.self}}
     QtObject {id:cal_;readonly property var self:cal}

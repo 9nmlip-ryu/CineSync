@@ -6,6 +6,7 @@ import QtQuick.Layouts
 Flickable {
     id:start
     objectName:"voiceStart"
+    property var shell:null
     clip:true
     contentHeight:cards.implicitHeight+48
     boundsBehavior:Flickable.StopAtBounds
@@ -71,6 +72,7 @@ Flickable {
             else if(busy)return
             else if(verify){voice.retryPassword(secret.text);voice.credentialChoice(server.id||"",remember.checked)}
             else if(manual){
+                if(!nick.text.trim()&&start.shell&&!start.shell.nickname){start.shell.named(n=>{nick.text=n;login.connectNow()});return}
                 start.temporary=true
                 voice.enter(address.text,Number(port.text),nick.text,secret.text);voice.credentialChoice("",remember.checked)
             }else{
@@ -95,7 +97,7 @@ Flickable {
                 Field {id:address;objectName:login.manual?"temporaryHost":"";Layout.fillWidth:true;Layout.minimumWidth:60;placeholderText:"服务器地址或 mumble:// 频道链接";text:start.info.host}
                 Field {id:port;Layout.preferredWidth:76;text:String(start.info.port);placeholderText:"端口";validator:IntValidator{bottom:1;top:65535}}
             }
-            Field {id:nick;visible:login.manual;Layout.fillWidth:true;text:start.info.nick;placeholderText:"昵称";enabled:!login.busy&&!login.verify}
+            Field {id:nick;visible:login.manual;Layout.fillWidth:true;text:start.info.nick||start.shell?.nickname||"";placeholderText:"昵称";enabled:!login.busy&&!login.verify}
             Field {
                 id:secret;visible:(login.manual||login.verify)&&!login.pending&&!login.busy
                 Layout.fillWidth:true;echoMode:TextInput.Password

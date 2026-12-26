@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic as Controls
-import CineSync.Frames 1.0
 import "qrc:/ui" as B
 import "Series.js" as Series
 
@@ -31,41 +30,19 @@ Item {
     readonly property int leftW:Math.max(posterW,236)
     property alias poster:poster
     property string fromPage:"主页"
+    readonly property bool absent:!!work?.absent       // it is kept, its files are gone
     readonly property bool strip:!!work&&(work.series||work.extraCount>0||page.webParts.length>1)
     signal leave()
     function reveal(){episodes.centre()}
-    RoundPicture {
-        objectName:"detailBanner"
-        anchors.fill:parent;radius:B.Theme.cornerCard||0;melt:true;keep:.4
-        source:detail.work?detail.page.currentArt(detail.work).banner:""
-        opacity:ready?1:0
-        Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:420;easing.type:Easing.OutQuad}}
-        Rectangle {
-            anchors.fill:parent;radius:parent.radius
-            gradient:Gradient {
-                GradientStop {position:0;color:B.Theme.day?"#c0ffffff":"#990c1016"}GradientStop {position:.26;color:B.Theme.day?"#55ffffff":"#260c1016"}
-                GradientStop {position:.5;color:B.Theme.day?"#c8ffffff":"#850c1016"}GradientStop {position:.82;color:B.Theme.day?"#f5ffffff":"#f20c1016"}
-            }
-        }
-        Rectangle {
-            anchors.fill:parent;radius:parent.radius
-            gradient:Gradient {orientation:Gradient.Horizontal;GradientStop {position:0;color:B.Theme.day?"#e0ffffff":"#c40c1016"}GradientStop {position:.6;color:B.Theme.day?"#00ffffff":"#000c1016"}}
-        }
-    }
-    MouseArea {
-        id:bare;anchors.fill:parent;hoverEnabled:true;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
-        onClicked:m=>{if(m.button===Qt.RightButton)detail.page.request("art",detail.page.chosen,detail.page.selectedId);else detail.leave()}
-    }
-    Flickable {
-        id:scroll;objectName:"detailScroll";anchors.fill:parent;contentHeight:column.height+2*detail.pad;boundsBehavior:Flickable.StopAtBounds;clip:contentHeight>height;interactive:contentHeight>height
-        pressDelay:0
+    WorkFrame {
+        id:frame;tag:"detail";anchors.fill:parent
+        banner:detail.work?detail.page.currentArt(detail.work).banner:"";title:detail.work?.caption||"";backTo:detail.fromPage
+        low:detail.low;pad:detail.pad;titleH:detail.titleH;gap:detail.gap;reach:detail.pad+detail.posterW+24+620
+        tall:frame.upper+column.height+detail.pad
+        onLeave:detail.leave()
+        onPictured:detail.page.request("art",detail.page.chosen,detail.page.selectedId)
         Column {
-            id:column;x:detail.pad;y:detail.pad;width:detail.width-2*detail.pad;spacing:detail.gap
-            property real enter:1
-            B.Marquee {
-                objectName:"detailTitle";width:Math.min(implicitWidth,parent.width-(back.width+12));height:detail.titleH
-                text:detail.work?.caption||"";font.pixelSize:detail.low?27:34;font.bold:true;font.letterSpacing:.5
-            }
+            id:column;x:detail.pad;y:frame.upper;width:detail.width-2*detail.pad;spacing:detail.gap
             Row {
                 spacing:24;width:parent.width
                 Picture {
@@ -77,13 +54,13 @@ Item {
                     width:Math.min(620,parent.width-detail.posterW-24);height:detail.posterH
                     Column {
                         id:words;anchors.bottom:parent.bottom;width:parent.width;spacing:12
-                        Tags {id:tags;objectName:"detailTags";width:parent.width;tags:detail.work?detail.shelf.tagsOf(detail.work,detail.said):[];rows:detail.posterH<200?1:3
-                            MouseArea {parent:tags.parent;x:tags.x;y:tags.y;width:tags.width;height:tags.height}}
+                        Tags {id:tags;objectName:"detailTags";solid:true;width:parent.width;tags:detail.work?detail.shelf.tagsOf(detail.work,detail.said):[];rows:detail.posterH<200?1:3}
                         Flickable {
                             id:text;width:parent.width;clip:true;boundsBehavior:Flickable.StopAtBounds;contentHeight:about.implicitHeight
                             height:Math.min(contentHeight,Math.max(52,Math.floor((detail.posterH-tags.height-(by.visible?by.height+12:0)-12)/26)*26))
                             // The wheel moves the page only. A long text is dragged.
                             interactive:contentHeight>height
+                            MouseArea {width:about.width;height:about.height;visible:!!about.text}
                             B.Txt {
                                 id:about;objectName:"detailAbout";width:parent.width;text:detail.said.text||"";wrapMode:Text.Wrap;font.pixelSize:15;lineHeight:26;lineHeightMode:Text.FixedHeight;verticalAlignment:Text.AlignTop;elide:Text.ElideNone
                                 visible:!!text
@@ -92,11 +69,15 @@ Item {
                                 visible:!about.text;spacing:12;height:40
                                 onVisibleChanged:text.contentHeight=Qt.binding(()=>visible?40:about.implicitHeight)
                                 Component.onCompleted:text.contentHeight=Qt.binding(()=>visible?40:about.implicitHeight)
-                                B.Txt {text:"没有找到资料";color:detail.soft;height:30}
-                                B.Btn {visible:!detail.web&&detail.page.selectedId>0;text:"手动匹配";kind:"normal";height:30;pixels:13;onClicked:detail.page.manageFile(detail.page.selectedId)}
+                                Searching {objectName:"detailWaiting";running:!!detail.said.waiting;side:22;anchors.verticalCenter:parent.verticalCenter}
+                                B.Txt {text:detail.said.waiting?"正在获取资料…":"没有找到资料";color:detail.soft;height:30}
+                                B.Btn {visible:!detail.said.waiting&&!detail.web&&!detail.absent&&detail.page.selectedId>0;text:"手动匹配";kind:"normal";height:30;pixels:13;onClicked:detail.page.manageFile(detail.page.selectedId)}
                             }
                         }
-                        B.Txt {id:by;visible:!!detail.said.by;width:parent.width;text:detail.said.by||"";font.pixelSize:13;color:detail.soft}
+                        B.Txt {
+                            id:by;objectName:"detailCredit";visible:!!by.text;width:parent.width;text:detail.shelf.creditOf(detail.said);font.pixelSize:13;color:detail.soft
+                            MouseArea {anchors.fill:parent;enabled:!!detail.said.article;cursorShape:Qt.PointingHandCursor;onClicked:Qt.openUrlExternally(detail.shelf.articleOf(detail.said))}
+                        }
                     }
                 }
             }
@@ -115,14 +96,14 @@ Item {
                             pressed_:lit
                             Accessible.name:"本地资源"
                             onClicked:if(versions.length>1)versionMenu.popup(0,height+4)
-                            TapHandler {acceptedButtons:Qt.RightButton;onTapped:detail.page.manageFile(detail.page.selectedId,"version")}
+                            TapHandler {enabled:!detail.absent;acceptedButtons:Qt.RightButton;onTapped:detail.page.manageFile(detail.page.selectedId,"version")}
                             contentItem:Item {
                                 Column {
                                     x:13;anchors.verticalCenter:parent.verticalCenter;width:parent.width-26-(source.versions.length>1?20:0)
-                                    B.Txt {objectName:"localQuality";width:parent.width;font.weight:Font.DemiBold;text:!detail.file?"还没有本地资源":detail.web?detail.file.folder||"网页视频":detail.file.quality||detail.file.edition||"本地文件"}
+                                    B.Txt {objectName:"localQuality";width:parent.width;font.weight:Font.DemiBold;text:!detail.file?"还没有本地资源":detail.absent?"没有本地文件":detail.web?detail.file.folder||"网页视频":detail.file.quality||detail.file.edition||"本地文件"}
                                     B.Txt {objectName:"localFile";width:parent.width;font.pixelSize:12;color:detail.soft;elide:Text.ElideMiddle
-                                        text:!detail.file?"":detail.web?(detail.page.webParts.length?"已发现 "+detail.page.webParts.length+" 个入口":"网页"):[detail.file.size,detail.file.retainedDownload?"保留的下载原件":detail.file.downloadSource?"下载原件":"",detail.file.filename].filter(t=>!!t).join(" · ")
-                                        Controls.ToolTip.visible:source.hovered&&!!detail.file&&!detail.web;Controls.ToolTip.delay:650;Controls.ToolTip.text:(detail.file?.filename||"")+"\n"+(detail.file?.location||detail.file?.folder||"")}
+                                        text:!detail.file?"":detail.absent?detail.page.archived?"归档于 "+Qt.formatDate(new Date(detail.page.archived.at*1000),"yyyy-MM-dd"):"":detail.web?(detail.page.webParts.length?"已发现 "+detail.page.webParts.length+" 个入口":"网页"):[detail.file.size,detail.file.retainedDownload?"保留的下载原件":detail.file.downloadSource?"下载原件":"",detail.file.filename].filter(t=>!!t).join(" · ")
+                                        Controls.ToolTip.visible:source.hovered&&!!detail.file&&!detail.web&&!detail.absent;Controls.ToolTip.delay:650;Controls.ToolTip.text:(detail.file?.filename||"")+"\n"+(detail.file?.location||detail.file?.folder||"")}
                                 }
                                 B.Icon {visible:source.versions.length>1;anchors.right:parent.right;anchors.rightMargin:13;anchors.verticalCenter:parent.verticalCenter;name:"down";size:15;tint:B.Theme.dim}
                             }
@@ -157,7 +138,7 @@ Item {
                                 }
                             }
                             Key {
-                                id:captionKey;objectName:"subtitleEntry";visible:!!detail.page.captions&&!!detail.file&&!detail.web&&!detail.file.extraKind;symbol:"chat"
+                                id:captionKey;objectName:"subtitleEntry";visible:!!detail.page.captions&&!!detail.file&&!detail.web&&!detail.absent&&!detail.file.extraKind;symbol:"chat"
                                 readonly property var found:detail.picked?detail.page.subtitleStatus(detail.picked.episode):({count:0})
                                 text:width<74?"字幕":found.count?"字幕"+(found.chinese?" · 中文":""):"没有字幕";tip:found.tip||""
                                 onClicked:detail.page.openCaptions()
@@ -171,15 +152,22 @@ Item {
                     Row {
                         width:parent.width;height:detail.low?40:46;spacing:8
                         B.Btn {
-                            objectName:"playSelection";kind:"primary";symbol:!detail.file&&detail.page.searchEnabled?"chatFind":"play";size:17;pixels:15;rounding:11;height:parent.height
-                            width:parent.width-(calendarKey.visible?parent.height+8:0)
-                            text:detail.web?"打开网页":!detail.file?"播放":(Number(detail.file.position)>0?"继续播放":detail.file.seen&&!detail.work?.series?"再看一遍":"播放")+(detail.work?.series&&detail.picked?.episode.num>0?" "+detail.picked.episode.label.replace(/^第 0+/,"第 "):"")
-                            enabled:!!detail.file;onClicked:detail.page.play()
+                            objectName:"playSelection";kind:"primary";symbol:detail.absent||!detail.file&&detail.page.searchEnabled?"chatFind":"play";size:17;pixels:15;rounding:11;height:parent.height
+                            width:parent.width-(calendarKey.visible?parent.height+8:0)-(archiveKey.visible?parent.height+8:0)
+                            text:detail.absent?"搜索资源":detail.web?"打开网页":!detail.file?"播放":(Number(detail.file.position)>0?"继续播放":detail.file.seen&&!detail.work?.series?"再看一遍":"播放")+(detail.work?.series&&detail.picked?.episode.num>0?" "+detail.picked.episode.label.replace(/^第 0+/,"第 "):"")
+                            enabled:!!detail.file&&(!detail.absent||detail.page.searchEnabled);onClicked:detail.absent?detail.page.seekKept(detail.work):detail.page.play()
                         }
                         B.Btn {
-                            id:calendarKey;objectName:"trackSeason";visible:detail.page.canTrack&&!!detail.work?.series&&!detail.web;width:parent.height;height:parent.height;rounding:11;kind:"normal"
+                            id:calendarKey;objectName:"trackSeason";visible:detail.page.canTrack&&!!detail.work?.series&&!detail.web&&!detail.absent;width:parent.height;height:parent.height;rounding:11;kind:"normal"
                             symbol:"calendar";size:21;tip:"追番设置";ink:detail.state_==="following"?B.Theme.accent:B.Theme.ink
                             onClicked:detail.page.track()
+                        }
+                        B.Btn {
+                            id:archiveKey;objectName:"archiveWork";visible:!!detail.page.archive&&!!detail.work&&!detail.web;width:parent.height;height:parent.height;rounding:11;kind:"normal"
+                            readonly property bool on:!!detail.page.archived
+                            symbol:"archive";size:21;ink:on?B.Theme.accent:B.Theme.ink
+                            tip:detail.absent?"删除归档记录":on?"已归档，删掉文件后仍会保留":"归档：删掉文件后仍保留海报和观看记录"
+                            onClicked:detail.page.archive.set(detail.page.chosen,!on)
                         }
                     }
                 }
@@ -187,9 +175,15 @@ Item {
                     id:rightBox;x:detail.leftW+24;width:parent.width-x;visible:detail.strip
                     Row {
                         height:28;spacing:12
-                        B.Txt {text:detail.page.webParts.length?"分集":"选集";height:28;font.pixelSize:13;color:detail.soft}
+                        // All of them at once, where they do not fit into one line.
+                        B.Btn {
+                            objectName:"unfoldEpisodes";visible:episodes.overlong||episodes.unfolded;height:28;pixels:13;kind:"normal";checked:episodes.unfolded
+                            text:(detail.page.webParts.length?"分集 ":"选集 ")+episodes.entries.length;symbol:episodes.unfolded?"up":"down";size:13
+                            tip:episodes.unfolded?"收成一行":"展开全部";onClicked:episodes.turn()
+                        }
+                        B.Txt {visible:!episodes.overlong&&!episodes.unfolded;text:detail.page.webParts.length?"分集":"选集";height:28;font.pixelSize:13;color:detail.soft}
                         LineView {
-                            id:seasons;objectName:"seasonLine";visible:(detail.work?.seasons.length||0)>1;height:28;width:Math.min(line.width,rightBox.width-60)
+                            id:seasons;objectName:"seasonLine";visible:(detail.work?.seasons.length||0)>1;height:28;width:Math.min(line.width,rightBox.width-110)
                             content:Row {
                                 id:line;spacing:4
                                 Repeater {
@@ -205,7 +199,7 @@ Item {
                         }
                     }
                     Item {width:1;height:6}
-                    EpisodeLine {id:episodes;objectName:"episodeLine";width:parent.width;page:detail.page;low:detail.low}
+                    Episodes {id:episodes;objectName:"episodes";width:parent.width;page:detail.page;low:detail.low;view:frame.view}
                 }
             }
         }
@@ -213,14 +207,5 @@ Item {
     component Key:B.Btn {
         width:Math.floor(keys.width/keys.shown);height:keys.height;rounding:0;pixels:13;size:15;iconColor:detail.soft
         Rectangle {width:1;height:parent.height;color:B.Theme.edge;visible:parent.x>0}
-    }
-    Rectangle {
-        id:back;objectName:"detailBack"
-        anchors {right:parent.right;top:parent.top;margins:detail.pad}
-        width:backWord.implicitWidth+38;height:34;radius:10;color:"#b80c1016";border.color:"#2bffffff"
-        opacity:bare.containsMouse?1:0
-        Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:B.Theme.motion}}
-        B.Icon {x:9;anchors.verticalCenter:parent.verticalCenter;name:"left";size:15;tint:"white"}
-        B.Txt {id:backWord;x:28;height:parent.height;text:"返回"+detail.fromPage;color:"white";font.pixelSize:13}
     }
 }

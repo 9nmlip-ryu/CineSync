@@ -2,6 +2,7 @@
 #include "module_key.h"
 #include "addon_keys.h"
 #include "native_provider.h"
+#include "resting.h"
 #include <QQmlComponent>
 #include <QScopeGuard>
 #include <QDirIterator>
@@ -167,7 +168,9 @@ AddonManager::AddonManager(QString dir,QQmlApplicationEngine &qml,bool test,QNet
     profile(dir),base(dir+"/addon-host"),settings(dir+"/addon-host.ini",QSettings::IniFormat),engine(qml),isolated(test),
     network(transport?transport:new QNetworkAccessManager(this)){}
 AddonManager::~AddonManager(){
+    if(service&&settings.value(packageKey(liveId)+"lazy").toBool())RestingLibrary::remember(service,restFile());
     const bool saved=park();
+    delete standIn.data();
     if(service)delete service.data();
     if(saved)finishUpdates();
     for(auto pin:pins)CloseHandle(pin);

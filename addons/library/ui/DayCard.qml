@@ -2,7 +2,8 @@ import QtQuick
 import "qrc:/ui" as B
 
 // One thing that happened on a day: a viewing, or an episode that came out. The same in
-// the week and in the opened day of the month. Its keys lie over its picture.
+// the week and in the opened day of the month. A click opens the work, the right button and the
+// three dots open what can be done with the record.
 Item {
     id:card
     required property var entry      // see Calendar.dayOf()
@@ -12,7 +13,7 @@ Item {
     property bool bright:false
     readonly property color tone:entry.tone
     readonly property bool viewing:!!entry.rows
-    readonly property bool awake:hover.hovered||done.visualFocus||drop.visualFocus||activeFocus
+    readonly property bool keys:viewing||!!entry.markable
     readonly property real shot:Math.round((width-8)*9/16)
     height:shot+4+(title.height+part.height)+7
     opacity:dimmed?.32:1
@@ -21,8 +22,12 @@ Item {
     Accessible.role:Accessible.Button;Accessible.name:entry.title+"，"+entry.label
     Keys.onReturnPressed:cal.openEntry(entry)
     Keys.onSpacePressed:cal.openEntry(entry)
-    HoverHandler {id:hover;cursorShape:Qt.PointingHandCursor}
-    TapHandler {onTapped:card.cal.openEntry(card.entry)}
+    Keys.onMenuPressed:if(keys)cal.recordMenu(entry,dots,0,dots.height+3)
+    HoverHandler {id:hover}
+    MouseArea {
+        anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
+        onClicked:m=>{if(m.button===Qt.LeftButton)card.cal.openEntry(card.entry);else if(card.keys)card.cal.recordMenu(card.entry,card,m.x,m.y)}
+    }
     Rectangle {
         anchors.fill:parent;radius:9
         color:card.entry.mark==="soon"||card.entry.mark==="new"?card.bright?Qt.alpha(card.tone,.34):"transparent":Qt.alpha(card.tone,card.bright?.34:hover.hovered?.28:.15)
@@ -49,25 +54,12 @@ Item {
         Rectangle {height:3;radius:1.5;width:parent.width*(card.entry.share||0);color:"#4f9cff"}
     }
     B.Txt {id:title;x:7;y:card.shot+6;width:parent.width-14;height:19;text:card.entry.title;font.pixelSize:12;font.bold:true}
-    B.Txt {id:part;x:7;y:card.shot+25;width:parent.width-14;height:15;text:card.entry.label;font.pixelSize:11;color:card.cal?card.cal.mixed(card.tone):B.Theme.dim}
-    Rectangle {
-        x:4;y:4;width:parent.width-8;height:card.shot;radius:6;color:"#c90a0e16"
-        opacity:card.awake&&(done.visible||drop.visible)?1:0;visible:opacity>0
-        Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:B.Theme.motion}}
-        component Key:B.Btn {
-            id:key
-            property color tone
-            width:parent.width;height:Math.max(18,Math.min(25,(card.shot-8)/2));rounding:7;pixels:card.width<100?11:12
-            fill:Qt.tint("#10151f",Qt.alpha(tone,hovered?.52:.26));ink:Qt.tint("white",Qt.alpha(tone,.45))
-        }
-        Column {
-            anchors.centerIn:parent;width:parent.width-10;spacing:3
-            Key {
-                id:done;objectName:"watchDone"
-                visible:card.viewing||card.entry.markable;tone:card.entry.done?"#efb547":"#3fcf8e"
-                text:card.entry.done?"标为未看完":"标为已看完";onClicked:card.cal.markEntry(card.entry,!card.entry.done)
-            }
-            Key {id:drop;objectName:"deleteWatch";visible:card.viewing;tone:"#ff6b5e";text:"删除";onClicked:card.cal.dropEntry(card.entry)}
-        }
+    B.Txt {id:part;x:7;y:card.shot+25;width:parent.width-14-(card.keys?18:0);height:15;text:card.entry.label;font.pixelSize:11;color:card.cal?card.cal.mixed(card.tone):B.Theme.dim}
+    // The same menu as under the right button.
+    B.Btn {
+        id:dots;objectName:"watchMore";visible:card.keys
+        anchors {right:parent.right;bottom:parent.bottom;margins:3}
+        width:22;height:20;rounding:6;symbol:"more";size:13;tip:"更多";ink:hovered||hover.hovered?B.Theme.ink:B.Theme.dim
+        onClicked:card.cal.recordMenu(card.entry,dots,0,height+3)
     }
 }

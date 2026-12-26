@@ -18,6 +18,7 @@ Rectangle {
     property var aliases:[]
     property string filterName:"全部影片"
     property string status
+    property bool working:false      // `status` tells about something that still goes on
     property var provider:null
     readonly property var captions:provider&&provider.captions?provider.captions:null
     readonly property int captionVersion:captions?captions.revision:0
@@ -50,7 +51,7 @@ Rectangle {
         Row {
             id:noticeRow;anchors.centerIn:parent;spacing:16
             B.Txt {anchors.verticalCenter:parent.verticalCenter;text:page.provider?.undoText||""}
-            B.Btn {kind:"primary";text:"撤销";height:30;onClicked:page.provider.undoRemoval()}
+            B.Btn {objectName:"libraryUndoKey";kind:"primary";text:page.provider?.undoKey||"撤销";height:30;onClicked:page.provider.undoRemoval()}
         }
     }
     LibraryCaptions {id:captionPopup;service:page.captions}
@@ -61,12 +62,8 @@ Rectangle {
     property bool counted:false
     function attach(){
         if(shelf)return
-        if(provider&&provider.shelf)shelf=provider.shelf
-        else{
-            const made=Qt.createComponent("Shelf.qml").createObject(provider||page,{provider:provider})
-            if(provider&&"shelf" in provider)provider.shelf=made
-            shelf=made
-        }
+        // A page on its own, as in a test of one view, has a shelf of its own.
+        shelf=typeof provider?.needShelf==="function"?provider.needShelf(page):Qt.createComponent("Shelf.qml").createObject(page,{provider:provider})
         chosen=shelf.chosen;committedQuery=shelf.query;sortMode=shelf.sort
     }
     readonly property bool wants:!!shelf&&visible
@@ -97,6 +94,9 @@ Rectangle {
     readonly property var works:shelf?shelf.works:[]
     readonly property var found:shelf?shelf.found:[]
     readonly property var items:shelf?shelf.items:[]
+    readonly property var kept:shelf?shelf.kept:[]
+    readonly property var archive:provider&&provider.archive?provider.archive:null
+    readonly property var archived:work&&archive?archive.works[chosen]||null:null
     readonly property var work:chosen&&shelf?shelf.byId[chosen]||null:null
     readonly property var picked:work?Series.pick(work,seasonId,fileId,managedEpisode):null
     readonly property var file:picked?picked.file:null
@@ -186,6 +186,7 @@ Rectangle {
         return true
     }
     function manageWork(w){
+        if(w.absent){keptMenu.present(w);return}
         const key=w.id,id=w.files[0].ident
         Qt.callLater(()=>{
             const match=page.items.find(row=>row.id===key)
@@ -239,7 +240,8 @@ Rectangle {
         if(chosen!==id||!work)choose(id)
         origin=1
     }
-    function play() {if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
+    KeptMenu {id:keptMenu;provider:page.provider;finds:page.searchEnabled;onOpen:id=>page.choose(id);onFind:id=>page.seekKept(page.shelf.byId[id])}
+    function play() {if(file?.absent)seekWork();else if(webEntry)provider.webPart(file.ident,webEntry.url,"open");else if(file) action(file.position?"resume":"play",file.ident)}
     function playEpisode(group,id,season,episode){if(id<0)showDiaryItem(id,"S"+season+"E"+episode);else action("play",id)}
     // Resources for a work, or for one episode of it.
     function seek(title,season,episode,group){
@@ -247,6 +249,7 @@ Rectangle {
         chosen="";switchPage(0)
         resourceSearch.look(title,season||0,episode||0,group||"")
     }
+    function seekKept(w){if(w)seek(w.title,w.series?w.seasons.find(s=>s.id>0)?.id||0:0,0,w.id)}
     function seekWork(){
         const n=picked?.episode
         seek(work.title,work.series?picked.season.id:0,work.series&&n.num>0&&!n.kind?n.num:0,work.id)
@@ -267,7 +270,7 @@ Rectangle {
         else if(downloading)downloadsLoader.item?.forceActiveFocus()
         else {
             if(calendar)switchPage(1)
-            if(shelf?.listed)shelf.focusList();else{query.forceActiveFocus();query.selectAll()}
+            if(shelf?.listed)shelf.focusList();else wall.focusSearch()
         }
     }
     // Back (mouse back button, Alt+Left, the header arrow): the open work first, then earlier pages.
@@ -322,13 +325,17 @@ Rectangle {
     onSelectedEpisodeChanged:if(picked)reveal()
     onSearchEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
     onDownloadEnabledChanged:if(!searchEnabled&&!downloadEnabled)online=false
+    // Words that come in while the larger poster is out already.
+    Connections {target:page.provider;ignoreUnknownSignals:true;function onAboutChanged(){peek.renew()}}
+    Connections {target:page.provider?.covers??null;ignoreUnknownSignals:true;function onTold(){peek.renew()}}
     // What the larger poster says about a work, and its one key.
     function cardOf(w){
         if(w?.found)return resourceSearch.cardOf(w)
         if(w?.plain)return newCard(w)
         if(!w?.files)return null
         const said=shelf.about(w,true),n=shelf.fresh[w.id]
-        return {title:w.title,tags:shelf.tagsOf(w,said),text:said.text||"",symbol:"play",
+        if(w.absent)return Object.assign({title:w.title,tags:["无本地文件"].concat(shelf.tagsOf(w,said)),text:said.text||"",waiting:!!said.waiting},searchEnabled?{symbol:"chatFind",act:"搜索",run:()=>seekKept(w)}:{})
+        return {title:w.title,tags:shelf.tagsOf(w,said),text:said.text||"",waiting:!!said.waiting,symbol:"play",
             act:shelf.playWord(w,true),run:()=>shelf.play(w)}
     }
     // A work that is not on this computer: a new show of the season, or a followed one.
@@ -348,15 +355,12 @@ Rectangle {
     ColumnLayout {
         id:pagesArea;anchors {fill:parent;leftMargin:page.gutter;rightMargin:page.gutter;topMargin:page.rim;bottomMargin:page.rim+1}
         spacing:0
-        GridLayout {
+        RowLayout {
             id:header;objectName:"libraryHeader"
-            readonly property bool own:page.local&&!page.shelf?.listed
-            readonly property bool wrapHeader:own&&page.width<720
-            columns:wrapHeader?2:5;columnSpacing:8;rowSpacing:4
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:wrapHeader?92:56;Layout.maximumHeight:wrapHeader?92:56;Layout.leftMargin:14;Layout.rightMargin:16
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:56;Layout.maximumHeight:56;Layout.leftMargin:14;Layout.rightMargin:16
             Switcher {
                 id:pages
-                Layout.columnSpan:parent.wrapHeader?2:1;Layout.fillWidth:parent.wrapHeader;Layout.minimumWidth:0
+                Layout.minimumWidth:0
                 day:page.day
                 // Order follows use: local first, then search and downloads. Indices map to switchPage().
                 readonly property var entries:[{label:"本地资源",name:"localTab",page:1},
@@ -368,15 +372,7 @@ Rectangle {
                 currentIndex:entries.findIndex(e=>e.page===page.pageIndex)
                 onPicked:index=>{page.switchPage(entries[index].page);currentIndex=Qt.binding(()=>entries.findIndex(e=>e.page===page.pageIndex))}
             }
-            Item {Layout.fillWidth:true;visible:!parent.wrapHeader}
-            FindBox {
-                id:query;objectName:"libraryFind";visible:header.own;shelf:page.shelf
-                Layout.fillWidth:header.wrapHeader;Layout.preferredWidth:Math.max(150,Math.min(230,page.width*.34))
-                onAccepted:if(page.found.length)page.choose(page.items[0].id)
-                onDown:wall.view.forceActiveFocus()
-            }
-            B.Btn {objectName:"libraryAdd";visible:header.own;kind:"normal";symbol:"plus";size:16;text:"添加";implicitHeight:36;onClicked:addMenu.popup(0,height+5)
-                AddMenu {id:addMenu;provider:page.provider}}
+            Item {Layout.fillWidth:true}
         }
         Loader {
             id:downloadsLoader;objectName:"downloadPane"

@@ -90,7 +90,7 @@ const Way &way(){static const Way all;return all;}
 
 struct Part {double from,to;};
 using Parts=std::vector<Part>;
-constexpr double firstRound=1.1,laterRound=1.65,overlap=.2,opening=1.15;
+constexpr double overlap=.2,opening=introTime-firstRound;
 // What is to be seen of the &: later rounds write it over the one before.
 Parts written(double t){
     if(t<firstRound)return {{0,pace(t/firstRound)}};
@@ -240,7 +240,16 @@ void writing(QPainter &p,QPointF centre,double letters,const QColor &ink,double 
     ampersand(p,{ink,ink,ink,ink},seconds<0?Parts{{0,1}}:written(seconds));
     p.restore();
 }
-void intro(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds){
+double roundEnd(double seconds){
+    return seconds<=firstRound?firstRound:firstRound+laterRound*std::ceil((seconds-firstRound)/laterRound-1e-6);
+}
+void sign(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds){
+    p.save();p.setRenderHint(QPainter::Antialiasing);
+    p.translate(area.width()/2,area.height()/2);p.scale(letters/100,letters/100);p.translate(-158.5,-50);
+    ampersand(p,c,seconds<0?Parts{{0,1}}:written(seconds));
+    p.restore();
+}
+void intro(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds,int sides){
     const bool rests=seconds<0||seconds>=introTime;
     const double go=rests?1:pace(at(seconds,firstRound,firstRound+opening));
     const bool alone=!rests&&seconds<firstRound;
@@ -248,7 +257,7 @@ void intro(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds
     const double shift=-(right+.015*letters)*(1-go);
     p.save();p.setRenderHint(QPainter::Antialiasing);
     p.translate(area.width()/2+right,area.height()/2);p.scale(z,z);p.translate(-157,-50);
-    if(!alone){
+    if(!alone&&sides&Round){
         const double u=at(go,.12,1),away=(1-u)*34;
         p.save();p.setOpacity(p.opacity()*soft(at(go,.12,.8)));
         icon(p,{157-(right+(all-side)/2)/z+away*1.5,50},side/z,c);
@@ -258,7 +267,7 @@ void intro(QPainter &p,QSizeF area,double letters,const Colors &c,double seconds
     }
     p.translate(shift/z,0);
     if(!alone&&go<1)hollow(p);
-    ampersand(p,c,alone?written(seconds):Parts{{0,1}});
+    if(sides&Sign)ampersand(p,c,alone?written(seconds):Parts{{0,1}});
     p.restore();
 }
 
@@ -283,6 +292,7 @@ double Waiting::strength()const{
 static void registerPictures(){
     qmlRegisterType<LogoItem>("CineSync.Frames",1,0,"LogoPicture");
     qmlRegisterType<WritingItem>("CineSync.Frames",1,0,"WritingSign");
+    qRegisterMetaType<WaitingLine*>("WaitingLine*");
 }
 Q_COREAPP_STARTUP_FUNCTION(registerPictures)
 
@@ -293,6 +303,8 @@ LogoItem::LogoItem(QQuickItem *parent):QQuickPaintedItem(parent){
 void LogoItem::paint(QPainter *p){
     const Brand::Colors c{green,blue,blend,ink};
     if(part=="intro"){Brand::intro(*p,size(),letters,c,seconds);return;}
+    if(part=="sign"){Brand::sign(*p,size(),letters,c,seconds);return;}
+    if(part=="round"){Brand::intro(*p,size(),letters,c,seconds,Brand::Round);return;}
     const double middle=height()/2;
     Brand::icon(*p,{icon/2,middle},icon,c);
     if(part=="both")Brand::name(*p,{icon+gap,middle-letters/2},letters,c);

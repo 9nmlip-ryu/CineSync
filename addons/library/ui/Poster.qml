@@ -14,6 +14,7 @@ Item {
     property string mark             // a small word on the poster
     property bool follow:false
     property bool lit:false
+    property bool grey:false         // the files are gone
     property bool waiting:false
     property bool flat:false         // grows upwards inside its own row only
     property var peek:null
@@ -31,7 +32,7 @@ Item {
     Keys.onMenuPressed:menu()
     Item {
         id:card;width:parent.width;height:tile.posterH;opacity:tile.taken?0:1
-        Picture {anchors.fill:parent;art:tile.art;visible:!tile.waiting}
+        Picture {anchors.fill:parent;art:tile.art;grey:tile.grey;opacity:tile.grey?.8:1;visible:!tile.waiting}
         Rectangle {
             anchors.fill:parent;visible:tile.waiting;radius:9;color:B.Theme.btn;border.color:B.Theme.line
             Loader {anchors.centerIn:parent;active:tile.waiting;sourceComponent:B.LoadingMark {running:true;side:32}}
@@ -57,10 +58,11 @@ Item {
     HoverHandler {
         id:hover;acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad
         cursorShape:Qt.PointingHandCursor
-        onHoveredChanged:{tile.over(hovered);if(tile.peek)hovered?tile.peek.ask(tile,point.position.x<tile.width/2?-1:1):tile.peek.leave(tile)}
+        readonly property bool found:hovered&&!tile.peek?.held
+        onFoundChanged:{tile.over(found);if(tile.peek)found?tile.peek.ask(tile,point.position.x<tile.width/2?-1:1):tile.peek.leave(tile)}
         onPointChanged:if(tile.taken)tile.peek.point(point.position.x/tile.width*2-1,Math.min(1,point.position.y/tile.posterH*2-1))
     }
-    Connections {target:tile.peek;ignoreUnknownSignals:true;function onRested(){if(hover.hovered)tile.peek.ask(tile,1)}}
+    Connections {target:tile.peek;ignoreUnknownSignals:true;function onRested(){if(hover.found)tile.peek.ask(tile,1)}}
     MouseArea {
         anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
         onClicked:m=>{if(m.button===Qt.RightButton){tile.peek?.off();tile.menu()}else tile.picked()}

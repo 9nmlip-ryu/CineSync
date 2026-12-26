@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "opening.h"
 #include "avatar_letters.h"
 #include <QColor>
 #include <QRegularExpression>
@@ -32,6 +33,28 @@ QColor readable(QColor color, QColor background, QColor toward, double ratio=4.5
 }
 }
 
+// The same choice as logoColors in Theme.qml, before there is any QML.
+OpeningLook Desktop::openingLook()const{
+    const auto colors=themeColors();
+    const QColor ground(colors["bg"].toString()),pale("#f4f6fa"),deep("#14181f");
+    const QColor ink=contrast(pale,ground)>=contrast(deep,ground)?pale:deep;
+    const auto pair=[](const char *a,const char *b,const char *c){return Brand::Colors{QColor(a),QColor(b),QColor(c),{}};};
+    const auto dark=pair("#3fcf8e","#4f9cff","#48b7c4"),light=pair("#18a866","#2f7ae5","#2391a6");
+    const auto least=[&](const Brand::Colors &c){return qMin(contrast(c.green,ground),contrast(c.blue,ground));};
+    const bool onDark=least(dark)>=least(light);
+    auto own=onDark?dark:light;
+    if(const int tint=prefs.value("ui/logoTint").toInt()){
+        const auto mono=prefs.value("ui/logoMono").toString();
+        const QColor one=mono.isEmpty()?ink:QColor(mono);
+        if(tint==1)own.green=own.blue=own.blend=one;
+        else{
+            own.green=mix(one,Qt::white,onDark?.5:.18);own.blue=mix(one,Qt::black,onDark?0:.38);
+            own.blend=mix(own.green,own.blue,.5);
+        }
+    }
+    own.ink=ink;
+    return {own,ground,colors["day"].toBool(),!prefs.contains("ui/opened"),reduceMotion()};
+}
 bool Desktop::setThemeColor(QString hex, bool custom) {
     hex=hex.trimmed().toLower();
     if(!valid(hex))return false;

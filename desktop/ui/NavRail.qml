@@ -6,6 +6,10 @@ import "Pace.js" as Pace
 Rectangle {
     id:bar
     required property var shell
+    // At the start the sign lands here and becomes the picture: Opening.qml.
+    readonly property alias avatar:picture
+    // One of its windows is open, or an entry is being moved.
+    readonly property bool engaged:card.visible||actions.visible||picker.visible||gainIn.sheetOpen||gainOut.sheetOpen||dragFrom>=0
     readonly property string membership:shell.entryPages.join(",")
     readonly property var pages:membership?membership.split(",").map(Number):[]
     readonly property var people:shell.talk.online?shell.talk.all.filter(u=>u.channel===shell.talk.channel):[]
@@ -28,6 +32,9 @@ Rectangle {
             actions.open()
         }
     }
+    // Whether the card of a connection is out of sight: the side bar folded or turned to
+    // another page, and not on the home page either.
+    function unseen(page){return !!(shell.cardsAway??shell.channelsFolded)&&!(shell.homeActive&&shell.homeShows(page===3?"voice":"sync"))}
     readonly property bool tight:height<510
     readonly property int gap:4
     readonly property int step:(tight?46:58)+gap
@@ -67,6 +74,8 @@ Rectangle {
     function placeOf(page){return core.y+Math.max(0,shell.railCore.indexOf(page))*step}
     function go(page){
         if(page===shell.mode&&!shell.settingsShown){
+            // Cinema mode: there is no column to fold.
+            if(shell.theaterOnly)return
             if(page===0&&shell.besideLibrary)shell.libraryAgain()
             else shell.toggleChannels()
             return
@@ -84,6 +93,8 @@ Rectangle {
         target:bar.shell
         function onModeChanged(){bar.untuck();Qt.callLater(bar.reveal)}
         function onCompactChanged(){bar.untuck()}
+        ignoreUnknownSignals:true
+        function onCardsAwayChanged(){delay.stop();card.close()}
         function onChannelsFoldedChanged(){delay.stop();card.close();bar.tuckCards()}
     }
     Rectangle {anchors.right:parent.right;width:1;height:parent.height;color:Theme.line}
@@ -211,7 +222,7 @@ Rectangle {
                 objectName:chat?"voiceTab":"movieTab"
                 title:bar.shell.railName(page)
                 base:26
-                connected:live
+                connected:live;filled:bar.unseen(page)
                 bare:bar.tucking&&live
                 art:[
                     RailSign {
@@ -387,6 +398,7 @@ Rectangle {
     }
     Popup {
         id:actions;objectName:"moduleActions";property int page:-1
+        popupType:desk.embedding.active?Popup.Window:Popup.Item
         x:bar.width+4;width:164;padding:6
         background:Card{raised:true}
         contentItem:Column {
@@ -427,14 +439,18 @@ Rectangle {
             Item {
                 width:parent.width;height:parent.full
                 transformOrigin:Item.Top;scale:parent.height/height
-                Gain {objectName:"gainInput";input:true}
-                Gain {objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
+                Gain {id:gainIn;objectName:"gainInput";input:true}
+                Gain {id:gainOut;objectName:"gainOutput";y:Theme.controlLarge+tools.spacing}
             }
         }
         Btn {
-            objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
+            id:picture;objectName:"railAvatar";visible:bar.shell.hasVoice&&bar.shell.height>=760
+            property real arrival:1
+            transform:Scale {origin.x:18;origin.y:18;xScale:picture.arrival;yScale:xScale}
             width:36;height:36;rounding:18;kind:"normal";anchors.horizontalCenter:parent.horizontalCenter
-            text:Theme.avatarText(bar.self||{name:bar.shell.talk.nick||bar.shell.nickname||"我"},bar.shell.talk)
+            readonly property bool unnamed:!bar.self&&!(bar.shell.talk.nick||bar.shell.nickname)
+            text:unnamed?"":Theme.avatarText(bar.self||{name:bar.shell.talk.nick||bar.shell.nickname},bar.shell.talk)
+            symbol:unnamed?"person":"";size:19
             pixels:text.length>1?11:14
             Image {anchors.fill:parent;visible:status===Image.Ready;source:bar.self?.avatar?"data:image/jpeg;base64,"+bar.self.avatar:"";fillMode:Image.PreserveAspectCrop;sourceSize.width:72;sourceSize.height:72}
             tip:"语音与身份";Accessible.name:tip
@@ -458,7 +474,7 @@ Rectangle {
         // Crossing a neighbouring live icon on the diagonal must not redirect
         // the exit button to the other connection.
         function offer(item){
-            if(!bar.shell.channelsFolded)return
+            if(!bar.unseen(item.page))return
             if(visible&&item===anchorItem){delay.stop();candidate=null;hide.stop();return}
             candidate=item
             delay.restart()
@@ -483,7 +499,7 @@ Rectangle {
         y:Math.max(0,Math.min(bar.height,bottomEdge)-height)
         x:bar.width+6;width:248;padding:14
         background:Card{raised:true}
-        Timer {id:delay;interval:380;onTriggered:if(bar.shell.channelsFolded&&card.candidate?.hovered&&!card.inside)card.show(card.candidate)}
+        Timer {id:delay;interval:380;onTriggered:if(card.candidate?.hovered&&!card.inside&&bar.unseen(card.candidate.page))card.show(card.candidate)}
         Timer {id:hide;interval:460;onTriggered:if(!card.inside&&!card.anchorItem?.hovered&&!delay.running)card.close()}
         contentItem:Column {
             spacing:6
@@ -528,7 +544,7 @@ Rectangle {
         }
     }
     Popup {
-        id:picker;objectName:"openedTabs";x:bar.width-4;y:Math.max(0,bar.height-height-6)
+        id:picker;objectName:"openedTabs";popupType:desk.embedding.active?Popup.Window:Popup.Item;x:bar.width-4;y:Math.max(0,bar.height-height-6)
         width:218;height:Math.min(340,bar.pages.length*37+12);padding:6;margins:6
         background:Rectangle {radius:Theme.cornerControl;color:Theme.card;border.color:Theme.edge}
         contentItem:ListView {

@@ -17,7 +17,8 @@
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QProgressDialog>
+#include <QVBoxLayout>
+#include "brand.h"
 #include <QEventLoop>
 #include <QDateTimeEdit>
 #include <QDir>
@@ -70,6 +71,12 @@ void Desktop::manageServer(QString address,bool remove){
         prefs.setValue("sync/default",host);
     }
     emit updated();
+}
+QString Desktop::usualMethod()const{
+    const auto last=prefs.value("layout/roomMethod").toString();
+    if(QStringList{"tailscale","lan","interface","web","mumble"}.contains(last))return last;
+    if(voice.online())return "mumble";
+    return !room.hostingAddress(1).isEmpty()?"tailscale":!room.hostingAddress(2).isEmpty()?"lan":"web";
 }
 bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bool withVoice,QString method){
     if(nick.simplified().isEmpty()||!installed("sync"))return false;
@@ -147,16 +154,19 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
         destination.cloud(nick,server,invite,code);
     }
     if(!original.isEmpty()){
-        QProgressDialog pending("正在验证新影厅，原影厅保持连接…","取消",0,0);
-        pending.setWindowTitle("切换影厅");pending.setWindowModality(Qt::ApplicationModal);
-        pending.setMinimumDuration(0);
+        QDialog pending;bool cancelled=false;
+        pending.setWindowTitle("切换影厅");pending.setWindowModality(Qt::ApplicationModal);pending.setMinimumWidth(380);
+        QVBoxLayout rows(&pending);rows.setSpacing(14);
+        rows.addWidget(new WaitingLine("正在验证新影厅，原影厅保持连接…"));
+        auto keys=new QDialogButtonBox(QDialogButtonBox::Cancel);rows.addWidget(keys);
+        connect(keys,&QDialogButtonBox::rejected,&pending,&QDialog::reject);
         QEventLoop loop;QTimer timeout;timeout.setSingleShot(true);
         connect(&timeout,&QTimer::timeout,&loop,&QEventLoop::quit);
-        connect(&pending,&QProgressDialog::canceled,&loop,&QEventLoop::quit);
+        connect(&pending,&QDialog::rejected,&loop,[&]{cancelled=true;loop.quit();});
         connect(&candidate,&Room::changed,&loop,[&]{if(candidate.online()||!candidate.connected())loop.quit();});
         if(candidate.connected()&&!candidate.online()){timeout.start(12000);pending.show();loop.exec();}
         pending.hide();
-        if(pending.wasCanceled()||original!=room.invitation()||!installed("sync"))return false;
+        if(cancelled||original!=room.invitation()||!installed("sync"))return false;
         if(!room.adopt(candidate)){
             emit toast("切换失败，已保留当前影厅 · "+(candidate.connected()?QString("连接超时"):candidate.info()["status"].toString()),false);
             return false;

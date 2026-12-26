@@ -52,7 +52,7 @@ target_link_libraries(cinesyncObjects PUBLIC crypt32 bcrypt winmm sapi shell32 o
 endif()
 target_sources(cinesyncObjects PRIVATE spatial.cpp embed.cpp shell.cpp classic.cpp voice_options.cpp identity.cpp datagram.cpp voice_link.cpp voice_link.h ../native/ocb.cpp interactions.cpp solo.cpp chat.cpp chat_view.cpp video_chat.cpp webplayer.cpp webplayer.h)
 target_link_libraries(cinesyncObjects PUBLIC Qt6::WebSockets)
-target_sources(cinesyncObjects PRIVATE theme.cpp extension.cpp brand.cpp brand.h brand_shapes.h picture.cpp picture.h ground.cpp ground.h)
+target_sources(cinesyncObjects PRIVATE theme.cpp extension.cpp brand.cpp brand.h brand_shapes.h picture.cpp picture.h ground.cpp ground.h backdrop.cpp backdrop.h opening.cpp opening.h resting.cpp resting.h)
 target_sources(cinesyncObjects PRIVATE fx/layer.cpp fx/layer.h fx/stage.cpp fx/tomato.cpp fx/popcorn.cpp fx/party.cpp)
 # The shaders are compiled beforehand (see the first line of each), so that no build needs Shader Tools.
 qt_add_resources(cinesyncObjects movie_effects PREFIX "/" FILES fx/sprite.vert.qsb fx/sprite.frag.qsb fx/pieces.webp fx/juice.webp)
@@ -74,16 +74,18 @@ set_source_files_properties(../assets/icon.ico PROPERTIES QT_RESOURCE_ALIAS icon
 set_source_files_properties(../assets/icon64.png PROPERTIES QT_RESOURCE_ALIAS icon64.png)
 qt_add_resources(cinesyncObjects tray_icons PREFIX "/" BASE "../assets" FILES ../assets/brand/tray-dark.ico ../assets/brand/tray-dark-idle.ico ../assets/brand/tray-dark-voice.ico ../assets/brand/tray-dark-film.ico ../assets/brand/tray-light.ico ../assets/brand/tray-light-idle.ico ../assets/brand/tray-light-voice.ico ../assets/brand/tray-light-film.ico)
 set(shell_ui
-    ui/Logo.qml ui/AboutLogo.qml ui/LogoColours.qml ui/LoadingMark.qml
+    ui/Logo.qml ui/AboutLogo.qml ui/LogoColours.qml ui/LoadingMark.qml ui/Opening.qml
     ui/qmldir ui/dark.qss ui/light.qss ui/down.svg ui/up.svg ui/check.svg
-    ui/NavRail.qml ui/RailEntry.qml ui/RailWave.qml ui/RailSign.qml ui/Sign.qml ui/MemberMenu.qml ui/Links.js ui/Pace.js ui/Beat.qml ui/CardTuck.qml ui/SideStep.qml ui/SourceChips.qml ui/GainButton.qml ui/GainSheet.qml ui/SoundKey.qml ui/Cover.qml ui/PrintSway.qml ui/PrintShine.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Portrait.qml ui/CrewList.qml ui/VoiceBars.qml ui/CardKeys.qml ui/CardBar.qml ui/CardMelt.qml ui/CardHalo.qml ui/Dusk.qml ui/CardOutline.js ui/RingKey.qml ui/HostKey.qml ui/RoomTalk.qml ui/NewsDesk.qml ui/MessageNote.qml ui/AimKey.qml ui/HallChat.qml ui/CardChat.qml ui/FilmSign.qml ui/FloatChat.qml ui/TalkPane.qml ui/TalkName.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MemberRow.qml ui/PlaceGlobe.qml ui/land.mask
+    ui/NavRail.qml ui/RailEntry.qml ui/RailWave.qml ui/RailSign.qml ui/Sign.qml ui/MemberMenu.qml ui/Links.js ui/Pace.js ui/Beat.qml ui/CardTuck.qml ui/SideStep.qml ui/SourceChips.qml ui/GainButton.qml ui/GainSheet.qml ui/SoundKey.qml ui/Cover.qml ui/PrintSway.qml ui/PrintShine.qml ui/Home.qml ui/VoiceWave.qml ui/Dashboard.qml ui/Portrait.qml ui/CrewList.qml ui/VoiceBars.qml ui/CardKeys.qml ui/CardBar.qml ui/CardMelt.qml ui/CardHalo.qml ui/Dusk.qml ui/CardOutline.js ui/RingKey.qml ui/HostKey.qml ui/RoomTalk.qml ui/NewsDesk.qml ui/MessageNote.qml ui/AimKey.qml ui/HallChat.qml ui/CardChat.qml ui/FilmSign.qml ui/FloatChat.qml ui/TalkPane.qml ui/TalkName.qml ui/Foyer.qml ui/HomeCardSlot.qml ui/SignalGlobe.qml ui/Land.js ui/Segmented.qml ui/MemberCard.qml ui/MicMeter.qml ui/EdgeRail.qml ui/EmbedChoice.qml ui/MemberRow.qml ui/PlaceGlobe.qml ui/land.mask
     ui/ChannelPicker.qml ui/HomeConnect.qml ui/HomeVoice.qml ui/HomeSource.qml
     ui/Theme.qml ui/Servers.qml ui/Icon.qml ui/Txt.qml ui/Marquee.qml ui/Btn.qml ui/Field.qml ui/Spring.qml ui/SwitchBar.qml
     ui/RangeBar.qml ui/Scroll.qml ui/Card.qml ui/Combo.qml ui/ActionMenu.qml ui/Messages.qml ui/ChannelNotice.qml ui/Composer.qml ui/ChatSearch.qml ui/ReactionStrip.qml ui/VideoChat.qml ui/FloatingMark.qml ui/EmojiGrid.qml ui/ChatPopup.qml ui/ActivityGroup.qml ui/HandlePosition.qml ui/HandleSheet.qml ui/QuickMarks.qml ui/StylePanel.qml ui/VideoPanel.qml ui/InteractionOptions.qml ui/Split.qml
-    ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml
+    ui/HallStyle.qml ui/Seat.qml ui/ScreenLight.qml ui/ThemePicker.qml ui/LookPreview.qml
     ui/Sheet.qml ui/Schedule.qml ui/VoiceStart.qml ui/RoomStart.qml ui/SyncServer.qml ui/RoomConnect.qml ui/Frame.qml ui/Sidebar.qml ui/Preferences.qml ui/PreferencesWindow.qml ui/ExtensionManager.qml ui/Decision.qml ui/Later.qml ui/LogBook.qml ui/Notice.qml
 )
 qt_add_resources(cinesyncObjects ui PREFIX "/" FILES ${shell_ui} Main.qml Screening.qml VoicePage.qml ${shared_ui} ../assets/icon.ico ../assets/icon64.png)
+# The home card of the library, for as long as the library itself is not loaded.
+qt_add_resources(cinesyncObjects library_rest PREFIX "/addons/library/rest" BASE "../addons/library/ui/home" FILES ../addons/library/ui/home/LibraryCard.qml)
 qt_add_resources(cinesyncObjects keyed_rows PREFIX "/ui" BASE "../sdk" FILES ../sdk/StableRows.qml)
 enable_testing()
 add_executable(CineSyncSpatialTests spatial_tests.cpp spatial.cpp)
@@ -111,6 +113,10 @@ if(WIN32)
   add_test(NAME player-embedding COMMAND CineSyncPlayerEmbedTests)
   set_tests_properties(player-embedding PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 120)
 endif()
+add_executable(CineSyncStartTests start_tests.cpp)
+target_link_libraries(CineSyncStartTests PRIVATE cinesyncObjects Qt6::Test)
+add_test(NAME start COMMAND CineSyncStartTests)
+set_tests_properties(start PROPERTIES ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_executable(CineSyncPreferencesTests preferences_tests.cpp)
 target_link_libraries(CineSyncPreferencesTests PRIVATE cinesyncObjects Qt6::Test)
 add_test(NAME settings-modules COMMAND CineSyncPreferencesTests)
@@ -129,13 +135,14 @@ set_tests_properties(chat-field home-ticket docked-ticket PROPERTIES ENVIRONMENT
 add_test(NAME member-cards COMMAND CineSyncPreferencesTests --members)
 add_test(NAME voice-layers COMMAND CineSyncPreferencesTests --voice-layers)
 set_tests_properties(voice-layers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 35)
+add_test(NAME leaving COMMAND CineSyncPreferencesTests --leaving)
 add_test(NAME first-use COMMAND CineSyncPreferencesTests --first-use)
 set_tests_properties(first-use PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 120)
 add_test(NAME ui-handoff COMMAND CineSyncPreferencesTests --motion --audit)
 set_tests_properties(ui-handoff PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 60)
 add_test(NAME room-motion COMMAND CineSyncPreferencesTests --motion)
 add_test(NAME view-transitions COMMAND CineSyncPreferencesTests --views)
-set_tests_properties(settings-modules brand home-cards joined-cards card-chat movie-effects voice-sidebar sync-form member-cards room-motion view-transitions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
+set_tests_properties(settings-modules brand home-cards joined-cards card-chat movie-effects voice-sidebar sync-form member-cards room-motion view-transitions leaving PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
 # With animations on this one runs for about 47 s on a real desktop.
 set_tests_properties(new-interface PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 120)
 if(APPLE)

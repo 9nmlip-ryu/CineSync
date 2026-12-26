@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
-import CineSync.Frames 1.0
 import "qrc:/ui" as B
 import "Releases.js" as Releases
 import "Asks.js" as Asks
@@ -14,7 +13,8 @@ Item {
     readonly property var shelf:page.shelf
     readonly property var provider:page.provider
     readonly property var work:search.openWork
-    readonly property var local:search.localOf(work)
+    readonly property var kept:{const w=search.localOf(work);return w?.absent?w:null}
+    readonly property var local:kept?null:search.localOf(work)
     readonly property var said:local?shelf.about(local,true):search.saidOf(work)
     readonly property bool series:!!work?.series
     readonly property color soft:B.Theme.mix(B.Theme.card,B.Theme.ink,.74)
@@ -101,35 +101,16 @@ Item {
         return !!r.episode&&!!local.seasons.find(s=>s.id===r.season)?.entries.some(e=>!e.kind&&e.num===r.episode)
     }
     TextEdit {id:clip_;visible:false;function put(t){text=t;selectAll();copy()}}
-    // ---- the picture behind
-    RoundPicture {
-        anchors.fill:parent;radius:18;melt:true;keep:.4;source:result.work?result.search.art(result.work).banner:"";opacity:ready?1:0
-        Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:420}}
-        Rectangle {
-            anchors.fill:parent;radius:18
-            gradient:Gradient {
-                GradientStop {position:0;color:B.Theme.day?"#c8ffffff":"#a60c1016"}GradientStop {position:.3;color:B.Theme.day?"#a0ffffff":"#730c1016"}
-                GradientStop {position:.6;color:B.Theme.day?"#e6ffffff":"#d00c1016"}GradientStop {position:1;color:B.Theme.day?"#f5ffffff":"#f20c1016"}
-            }
-        }
-    }
-    MouseArea {id:bare;anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:result.leave()}
-    Flickable {
-        id:scroll;objectName:"resultScroll";anchors.fill:parent;contentHeight:Math.max(left.height,right.height)+titleH+gap+2*pad
-        readonly property int titleH:result.titleH
-        readonly property int gap:result.gap
-        readonly property int pad:result.pad
-        boundsBehavior:Flickable.StopAtBounds;clip:contentHeight>height;interactive:contentHeight>height
-        C.ScrollBar.vertical:B.Scroll {}
-        B.Marquee {
-            objectName:"resultTitle";x:scroll.pad;y:scroll.pad;width:Math.min(implicitWidth,scroll.width-2*scroll.pad-back.width-12);height:scroll.titleH
-            text:result.work?.caption||result.work?.title||"";font.pixelSize:result.low?27:34;font.bold:true;font.letterSpacing:.5
-        }
+    WorkFrame {
+        id:frame;tag:"result";anchors.fill:parent
+        banner:result.work?result.search.art(result.work).banner:"";title:result.work?.caption||result.work?.title||"";backTo:"搜索结果"
+        low:result.low;pad:result.pad;titleH:result.titleH;gap:result.gap;reach:result.pad+result.posterW+24+640
+        tall:Math.max(left.height,right.height)+upper+pad
+        onLeave:result.leave()
         Column {
-            id:left;x:scroll.pad;width:result.leftW;spacing:10
-            readonly property int home:scroll.pad+scroll.titleH+scroll.gap
+            id:left;x:frame.pad;width:result.leftW;spacing:10
             // Stays in sight, unless it is higher than the page.
-            y:Math.max(home,Math.min(scroll.contentY+Math.min(scroll.pad,scroll.height-height-scroll.pad),scroll.contentHeight-height-scroll.pad))
+            y:Math.max(frame.upper,Math.min(frame.view.contentY+Math.min(frame.pad,frame.height-height-frame.pad),frame.tall-height-frame.pad))
             Picture {id:poster;objectName:"resultPoster";width:result.posterW;height:result.posterH;radius:12;art:result.work?result.search.art(result.work):null
                 Rectangle {anchors.fill:parent;visible:!!poster.art?.waiting;radius:12;color:B.Theme.btn;Loader {anchors.centerIn:parent;active:parent.visible;sourceComponent:B.LoadingMark {running:true;side:44}}}
             }
@@ -144,7 +125,7 @@ Item {
                     contentItem:Item {
                         Column {
                             x:12;width:parent.width-x-(result.local?30:10);anchors.verticalCenter:parent.verticalCenter
-                            B.Txt {width:parent.width;text:result.local?box.file?.quality||"本地资源":"还没有本地资源";font.weight:Font.DemiBold;font.pixelSize:result.local?14:13;color:result.local?B.Theme.ink:result.soft}
+                            B.Txt {width:parent.width;text:result.local?box.file?.quality||"本地资源":result.kept?"已归档，没有本地文件":"还没有本地资源";font.weight:Font.DemiBold;font.pixelSize:result.local?14:13;color:result.local?B.Theme.ink:result.soft}
                             B.Txt {visible:!!result.local;width:parent.width;font.pixelSize:12;color:result.soft
                                 text:[result.series?(result.local?.episodes||0)+" 集":"",Asks.big(box.bulk)].filter(t=>!!t).join(" · ")}
                         }
@@ -170,10 +151,14 @@ Item {
             }
         }
         Column {
-            id:right;x:scroll.pad+result.posterW+(result.tight?16:24);y:scroll.pad+scroll.titleH+scroll.gap;width:scroll.width-x-scroll.pad;spacing:10
-            Tags {width:parent.width;rows:2;tags:result.local?result.shelf.tagsOf(result.local,result.said):[result.work?.year||result.said.year||"",(result.said.countries||[]).slice(0,2).join(" / "),result.said.episodes?"共 "+result.said.episodes+" 集":"",result.said.minutes?result.said.minutes+" 分钟":"",result.work?.edition||""].concat(result.said.kinds?.length?result.said.kinds:[result.search.kindOf(result.work||{})]).filter(t=>!!t)}
-            B.Txt {objectName:"resultAbout";visible:!!text;width:Math.min(parent.width,640);text:result.said.text||"";wrapMode:Text.Wrap;maximumLineCount:result.low?2:4;elide:Text.ElideRight;font.pixelSize:15;lineHeight:26;lineHeightMode:Text.FixedHeight}
-            B.Txt {visible:!!text;width:parent.width;text:result.said.by||"";font.pixelSize:13;color:result.soft}
+            id:right;x:frame.pad+result.posterW+(result.tight?16:24);y:frame.upper;width:frame.width-x-frame.pad;spacing:10
+            Tags {solid:true;width:parent.width;rows:2;tags:result.local?result.shelf.tagsOf(result.local,result.said):[result.work?.year||result.said.year||"",(result.said.countries||[]).slice(0,2).join(" / "),result.said.episodes?"共 "+result.said.episodes+" 集":"",result.said.minutes?result.said.minutes+" 分钟":"",result.work?.edition||""].concat(result.said.kinds?.length?result.said.kinds:[result.search.kindOf(result.work||{})]).filter(t=>!!t)}
+            B.Txt {objectName:"resultAbout";visible:!!text;width:Math.min(parent.width,640);text:result.said.text||"";wrapMode:Text.Wrap;maximumLineCount:result.low?2:4;elide:Text.ElideRight;font.pixelSize:15;lineHeight:26;lineHeightMode:Text.FixedHeight
+                MouseArea {width:parent.width;height:parent.height}}
+            B.Txt {
+                objectName:"resultCredit";visible:!!text;width:parent.width;text:result.shelf.creditOf(result.said);font.pixelSize:13;color:result.soft
+                MouseArea {anchors.fill:parent;enabled:!!result.said.article;cursorShape:Qt.PointingHandCursor;onClicked:Qt.openUrlExternally(result.shelf.articleOf(result.said))}
+            }
             Item {
                 width:parent.width;height:34
                 B.Txt {id:head;height:34;text:"下载资源";font.pixelSize:15;font.bold:true}
@@ -340,10 +325,15 @@ Item {
                 readonly property bool asked:!line.job&&!!result.sent[line.r?.raw.index]
                 enabled:!!line.r?.raw.available&&!asked;quiet:asked
                 kind:line.prime&&!line.job&&!line.here?"primary":"normal";symbol:line.job||line.here||asked?"":"importFile"
-                text:asked?"正在添加":busy?hovered?"取消":line.job.state==="pause"?"已暂停":line.job.state==="queue"?"等待":Math.floor(100*line.job.fraction)+"%"
+                text:asked?"":busy?hovered?"取消":line.job.state==="pause"?"已暂停":line.job.state==="queue"?"等待":Math.floor(100*line.job.fraction)+"%"
                     :line.job?.state==="done"&&!hovered?"已下载":line.job?.state==="fail"?"重试":line.here&&!hovered?"已有":"下载"
-                tip:busy?"取消下载":line.here?"再下载一份":""
+                tip:asked?"":busy?"取消下载":line.here?"再下载一份":""
                 onClicked:if(busy)result.provider.downloads.cancel(line.job.id);else if(line.job?.state==="fail")result.provider.downloads.again(line.job.id);else result.get(line.r)
+                Row {
+                    visible:getKey.asked;anchors.centerIn:parent;spacing:4
+                    B.LoadingMark {running:getKey.asked;side:18;anchors.verticalCenter:parent.verticalCenter}
+                    B.Txt {text:"正在添加";font.pixelSize:12;color:result.soft;anchors.verticalCenter:parent.verticalCenter}
+                }
                 Rectangle {visible:getKey.busy;x:8;y:parent.height-6;width:parent.width-16;height:3;radius:1.5;color:B.Theme.line;Rectangle {height:3;radius:1.5;width:parent.width*(line.job?.fraction||0);color:B.Theme.brand}}
             }
         }
@@ -361,11 +351,4 @@ Item {
         C.MenuItem {readonly property string team:more.a.team?.[0]||"";enabled:!!team;text:result.has("team",team)?"显示全部发布组":"只看这个发布组";onTriggered:result.change({by:Object.assign({},result.st.by,{team:result.has("team",team)?[]:[team]})})}
     }
     Filter {id:filter;host:result}
-    Rectangle {
-        id:back;anchors {right:parent.right;top:parent.top;margins:result.pad}
-        width:backWord.implicitWidth+38;height:34;radius:10;color:"#b80c1016";border.color:"#2bffffff";opacity:bare.containsMouse?1:0
-        Behavior on opacity {enabled:!B.Theme.still;NumberAnimation {duration:B.Theme.motion}}
-        B.Icon {x:9;anchors.verticalCenter:parent.verticalCenter;name:"left";size:15;tint:"white"}
-        B.Txt {id:backWord;x:28;height:parent.height;text:"返回搜索结果";color:"white";font.pixelSize:13}
-    }
 }

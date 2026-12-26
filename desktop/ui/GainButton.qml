@@ -9,6 +9,7 @@ Btn {
     // "right": popup opens beside the button (navigation rail);
     // "above": popup opens above it (side panel only window).
     property string popupSide:"right"
+    readonly property bool sheetOpen:volume.visible
     readonly property var talk:shell.talk
     symbol:input?(talk.mic?"mic":"mute"):(talk.deaf?"deaf":"head")
     ink:input?(!talk.mic&&talk.online?Theme.red:Theme.dim):(talk.deaf?Theme.red:Theme.dim)

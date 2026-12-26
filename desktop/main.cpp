@@ -1,11 +1,12 @@
 #include "platform_paths.h"
 #include "desktop.h"
-#include "ground.h"
+#include "backdrop.h"
 #include "frozenframe.h"
 #include "dotglobe.h"
 #include "voiceline.h"
 #include "fx/layer.h"
 #include "vault.h"
+#include <QSystemTrayIcon>
 #include <QApplication>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
@@ -28,10 +29,14 @@
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <cmath>
-QObject *Desktop::groundColours()const{return ground;}
+QObject *Desktop::backdropObject()const{return backdrop;}
 Desktop::Desktop(const QString &base):
     voice(base+"/voice.ini"),home(base), prefs(base+"/native.ini",QSettings::IniFormat) {
-    ground=new GroundSource(this);
+    trayReady=[]{return QSystemTrayIcon::isSystemTrayAvailable();};
+    // This was the name of everybody who had not chosen one.
+    if(prefs.value("nickname").toString()=="我")prefs.remove("nickname");
+    backdrop=new Backdrop(this);
+    backdrop->companion=[this]{return snap.window;};
     room.setChatRoot(base);
     room.saveChat=voice.saveChat=prefs.value("chat/save",true).toBool();
     auto prune=new QTimer(this);
@@ -67,6 +72,11 @@ Desktop::Desktop(const QString &base):
     room.configureAudio(prefs.value("sync/loopback").toBool(),prefs.value("sync/autoFile",true).toBool());
     connect(&room,&Room::speakerFrame,&voice,&Voice::speakerReference);
     room.useMumble(&voice.syncBus());
+    room.askFirst=[this]{return askAboutFilm();};
+    connect(&room,&Room::changed,this,&Desktop::followFilm);
+    for(auto news:{&Desktop::soloChanged,&Desktop::embeddingChanged,&Desktop::updated})connect(this,news,this,&Desktop::tellFilm);
+    connect(&room,&Room::changed,this,&Desktop::tellFilm);
+    connect(this,&Desktop::serviceEvent,this,&Desktop::tellFilm);
     connect(&room,&Room::changed,this,[this,wasMumble=false,wasSynced=false,wasOnline=false]()mutable{
         const bool active=room.overMumble();
         const bool synced=active&&room.online();
@@ -77,7 +87,8 @@ Desktop::Desktop(const QString &base):
         if(room.online()&&!wasOnline&&!active&&!room.info()["demo"].toBool()){
             const auto meta=room.info();
             const auto method=meta["cloud"].toBool()?QString("web"):room.property("requestMethod").toString();
-            navigation("roomMethod",method.isEmpty()?"auto":method);
+            // A room joined by its invitation says nothing about the way to open one.
+            if(!method.isEmpty()&&method!="auto")navigation("roomMethod",method);
             if(method=="interface")navigation("roomAddress",room.property("requestAddress").toString());
         }
         wasOnline=room.online();
@@ -96,7 +107,8 @@ Desktop::Desktop(const QString &base):
     web.enterRoom=[this](QString name,QString link,bool create)->QString{
         if(!installed("sync")||room.connected())return "请先退出当前影厅";
         if(name.isEmpty())name=prefs.value("nickname").toString().simplified();
-        if(name.isEmpty())name="朋友";
+        const bool unnamed=name.isEmpty();
+        if(unnamed)name="朋友";
         static const QRegularExpression phone(R"(^\+?(?:[\s().-]*\d){10,15}[\s().-]*$)");
         if(phone.match(name.normalized(QString::NormalizationForm_KC)).hasMatch())
             return "影厅昵称疑似手机号，请改用其他昵称";
@@ -111,7 +123,8 @@ Desktop::Desktop(const QString &base):
             room.cloud(name,url,link,code);
         }
         if(!room.connected())return room.info()["status"].toString();
-        saveName(name);emit showRoom();return {};
+        if(!unnamed)saveName(name);
+        emit showRoom();return {};
     };
     room.setThreshold(prefs.value("sync/threshold",.30).toDouble());
     connect(&room,&Room::changed,this,[this]{voice.seats(room.info()["members"].toList(),room.myId(),room.overMumble());});
@@ -244,6 +257,67 @@ void Desktop::rememberPlayback(bool force){
     while(order.size()>100)prefs.remove("playback/"+order.takeFirst());
     prefs.setValue("playback/index",order);
 }
+bool Desktop::filmOpen()const{
+    for(auto window:{watching.window,roomFilm.window,snap.window}){
+#ifdef Q_OS_WIN
+        if(window&&IsWindow(reinterpret_cast<HWND>(window)))return true;
+#else
+        if(window)return true;
+#endif
+    }
+    return false;
+}
+void Desktop::followFilm(){
+    const bool seated=room.online()||room.rejoining();
+    if(seated&&!wasSeated){
+        roomFilm={};
+        joinedWith=!room.leading()&&holdsPicture(watching.window)?watching:PotTarget{};
+    }
+    if(!seated||room.leading())joinedWith={};
+    if(asked.window&&(!seated||room.leading()||!room.onHold()||room.info()["film"].toString().isEmpty())){
+        asked={};emit filmQuestionChanged();room.release();
+    }
+    if(const auto now=room.activePlayer();now.window)roomFilm=now;
+    // A film that stands in the page goes on there, whoever had opened it.
+    if(!seated&&wasSeated&&roomFilm.window&&holdsPicture(roomFilm.window)&&watching.window!=roomFilm.window){
+        ++*playbackEpoch;
+        watching=roomFilm;playbackIdentity.clear();playingPath=roomFilm.path;failures=0;
+        remember.start(5000);
+    }
+    wasSeated=seated;
+}
+bool Desktop::askAboutFilm(){
+    // The film can be known in the same step in which the room is entered.
+    if(!wasSeated)followFilm();
+    if(asked.window){
+        if(!room.sameFilm(asked.path)){emit filmQuestionChanged();return true;}
+        asked={};emit filmQuestionChanged();room.release();return false;
+    }
+    const auto own=joinedWith;
+    joinedWith={};
+    if(!own.window||room.leading()||!holdsPicture(own.window))return false;
+    const auto path=roomFilm.window==own.window?roomFilm.path:own.path;
+    if(room.sameFilm(path))return false;
+    asked={own.window,path};room.hold();
+    emit filmQuestionChanged();
+    return true;
+}
+QVariantMap Desktop::filmQuestion()const{
+    if(!asked.window)return {};
+    const auto now=room.info();
+    return {{"own",QFileInfo(asked.path).completeBaseName()},{"room",QString(now["film"].toString()+" "+now["ep"].toString()).trimmed()}};
+}
+void Desktop::answerFilm(bool close){
+    if(!asked.window)return;
+    if(close){
+        closeEmbeddedPlayer();
+        if(watching.window==asked.window)watching={};
+    }
+    asked={};emit filmQuestionChanged();
+    // Nobody takes over a player that is on its way out.
+    if(close)QTimer::singleShot(1500,this,[this]{if(!asked.window)room.release();});
+    else room.release();
+}
 void Desktop::trackPosition(){
     connect(&remember,&QTimer::timeout,this,[this]{
         if(progress.isRunning()||!watching.window||!opening.isEmpty())return;
@@ -281,7 +355,7 @@ void Desktop::preference(const QString &key,bool value) {
         configureInteraction(key.mid(12),value);
         return;
     }
-    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","hallDusk","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
+    if (QStringList{"light","tray","theater","roomFold","voiceFold","miniFloat","notify/voice","notify/movie","notify/popup","hallPlayerFold","hallMembersFold","hallTimerFold","hallAlign","hallMessagesFold","hallNoMembers","hallNoTimer","hallNoAlign","hallNoPlayer","hallFlip","hallNoScreen","hallNoNames","hallDusk","noBubbles","movieBothChat","movieSoloChat","voiceCards","embedPlayer","embedIdle","ui/opened","hallIdleOpen","homeSetupHidden","simpleHome","cardFoldVoice","cardFoldRoom","cardFoldJoint","cardJoined",
                    "miniCardFoldVoice","miniCardFoldRoom","miniCardFoldJoint","miniCardJoined","miniCardsReady",
                    "cardTalkOffVoice","cardTalkOffRoom","cardTalkOffJoint","cardJointVoice",
                    "miniCardTalkOffVoice","miniCardTalkOffRoom","miniCardTalkOffJoint","miniCardJointVoice"}.contains(key)) prefs.setValue(key,value);
@@ -421,7 +495,8 @@ void Desktop::play(QVariantMap row,bool announce,bool automatic){
 }
 
 bool Desktop::bindWorkspace(QObject *service){
-    if(service&&provider)return false;
+    // The stand-in of a library that is not loaded yet gives way to it.
+    if(service&&provider&&!provider->property("resting").toBool())return false;
     if(provider)disconnect(provider,nullptr,this,nullptr);
     provider=service;
     if(service){

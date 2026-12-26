@@ -12,7 +12,7 @@ ApplicationWindow {
     visible: false
     title: "M&C v"+desk.clientVersion+"  ·  "+(desk.betaBuild?"测试版":"正式版")
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint
-    color: B.Theme.bg
+    color: desk.backdrop.layered?"transparent":B.Theme.bg
     font.pixelSize:B.Theme.textBody
     palette.window:B.Theme.card
     palette.windowText:B.Theme.ink
@@ -33,6 +33,14 @@ ApplicationWindow {
     readonly property bool hasVoice:desk.installed("voice")
     readonly property bool hasSync:desk.installed("sync")
     readonly property bool hasLibrary:!!desk.workspace
+    // Installed, but only loaded once something needs it (resting.h).
+    readonly property bool libraryRests:!!desk.workspace?.resting
+    // What to do with the page of the library as soon as it is there.
+    property var whenLibrary:null
+    function withLibrary(run){
+        if(!libraryRests&&lib.item)run(lib.item)
+        else whenLibrary=run
+    }
     readonly property var signedAddons:typeof addonManager==="undefined"?null:addonManager
     readonly property var legacyPlugin:typeof localAddon==="undefined"?null:localAddon
     readonly property var providers:signedAddons?signedAddons.providers:
@@ -152,6 +160,7 @@ ApplicationWindow {
     function manageHomeCards(){
         preferences(0)
         optionsPage.showHomeCards()
+        optionsPage.straight=optionsPage.page
     }
     function reorder(list,from,to,rail){
         if(from===to||from<0||to<0||from>=list.length||to>=list.length)return
@@ -213,7 +222,7 @@ ApplicationWindow {
     // A work picked in the list, or "" for the wall.
     function openWork(id){
         openPage(0)
-        if(typeof lib.item?.openWork==="function")lib.item.openWork(id)
+        withLibrary(page=>{if(typeof page.openWork==="function")page.openWork(id)})
         shutOver()
     }
     // The downloads can be seen already: in the side bar or on the page.
@@ -423,6 +432,7 @@ ApplicationWindow {
         forwardStack=[]
     }
     function goBack(){
+        if(settingsShown&&optionsPage.fine){optionsPage.go(0);return}
         if(settingsShown){const next=forwardStack.concat([-1]);closePreferences();forwardStack=next;return}
         if(pageCanGoBack&&lib.item.goBack())return
         let stack=backStack.filter(n=>(n===4||openTabs.includes(n))&&n!==mode)
@@ -439,6 +449,7 @@ ApplicationWindow {
         shownMode=mode
         if(initialized&&pageKey(mode))desk.navigation("lastPage",pageKey(mode))
         if(mode===0&&hasLibrary)libraryOpen=true
+        if(mode!==0)whenLibrary=null
         if(mode!==4)recents=[mode].concat(recents.filter(n=>n!==mode))
     }
     function syncWorkspace(){
@@ -465,7 +476,33 @@ ApplicationWindow {
     property bool voiceFold:desk.setting("voiceFold")
     property bool roomFold:desk.setting("roomFold")
     property bool initialized:false
-    property string nickname:desk.preferenceText("nickname")||"我"
+    property string nickname:desk.preferenceText("nickname")
+    // Whoever has no name yet is asked for it when they first go somewhere, and then goes on.
+    function named(then){
+        const have=nickname.trim()
+        if(have)then(have);else nameAsk.need().ask(then)
+    }
+    B.Later {
+        id:nameAsk;owner:win
+        B.Decision {
+            id:nameBox;objectName:"nameAsk"
+            property var next:null
+            function ask(then){next=then;nameField.clear();open();Qt.callLater(()=>nameField.forceActiveFocus())}
+            title:"你想叫什么名字？";confirmText:"继续"
+            message:"频道和影厅里的人会看到它，以后可以在设置里改。"
+            acceptable:!!nameField.text.trim()
+            fields:B.Field {
+                id:nameField;objectName:"nameField";Layout.fillWidth:true;maximumLength:20;placeholderText:"你的昵称"
+                onAccepted:if(nameBox.acceptable){nameBox.close();nameBox.accepted()}
+            }
+            onAccepted:{
+                const name=nameField.text.trim(),then=next
+                next=null;win.nickname=name;desk.saveName(name)
+                if(then)then(name)
+            }
+            onClosed:Qt.callLater(()=>{if(!nameBox.visible)nameBox.next=null})
+        }
+    }
     readonly property bool maxed:visibility===Window.Maximized
     property bool voiceSession:false
     property bool movieSession:false
@@ -474,17 +511,46 @@ ApplicationWindow {
     onClosing:close=>{
         viewTransition.finish()
         if(closingConfirmed)return
-        if(desk.hideInTray()){close.accepted=false;return}
-        if((room.host&&room.members.length>1&&!room.demo)||(talk.online&&!talk.demo)){
-            close.accepted=false;quitConfirm.need().open()
+        const way=desk.closingWay()
+        if(way==="tray"&&desk.toTray()){close.accepted=false;return}
+        const speaking=talk.online&&!talk.demo
+        // Who decided to leave for good is only stopped where others would lose their room.
+        if(way==="ask"||hosting||speaking&&desk.preferenceText("layout/closing")!=="quit"){
+            close.accepted=false;quitConfirm.need().ask(way==="ask")
         }
     }
+    readonly property bool hosting:!!room.host&&room.members.length>1&&!room.demo
     B.Later {
         id:quitConfirm;owner:win
         B.Decision {
-            title:"退出 M&C";confirmText:"退出"
-            message:win.room.host&&win.room.members.length>1?"你是直连房主，退出会结束所有成员的同步。确定退出？":"断开语音并退出 M&C？"
-            onAccepted:{win.closingConfirmed=true;win.close()}
+            id:quitBox;objectName:"quitAsk"
+            property bool choice:false
+            function ask(both){choice=both;keep.checked=false;open()}
+            title:choice?"关闭 M&C":"退出 M&C"
+            confirmText:"退出";otherText:choice?"最小化到托盘":""
+            message:win.hosting?"影厅开在你的电脑上，退出后所有人的同步都会结束。":win.talk.online&&!win.talk.demo?"退出会断开语音。":choice?"":"确定退出？"
+            fields:CheckBox {id:keep;objectName:"quitKeep";visible:quitBox.choice;text:"记住我的选择";palette.windowText:B.Theme.ink;leftPadding:0}
+            onAccepted:{if(choice&&keep.checked)desk.setClosing("quit");win.closingConfirmed=true;win.close()}
+            onOther:{if(keep.checked)desk.setClosing("tray");desk.toTray()}
+        }
+    }
+    // The film that stands in the page is not the one the room shows.
+    readonly property bool filmAsked:!!desk.filmQuestion?.own
+    onFilmAskedChanged:if(filmAsked)filmAsk.need().open();else filmAsk.item?.close()
+    B.Later {
+        id:filmAsk;owner:win
+        B.Decision {
+            objectName:"filmAsk"
+            // The player lies over this window, so the question gets one of its own.
+            popupType:desk.embedding.active?Popup.Window:Popup.Item
+            modal:false;cancels:false
+            title:"你的影片和影厅放的不一样"
+            message:"影厅在放「"+(desk.filmQuestion?.room||"")+"」，你嵌入的是「"+(desk.filmQuestion?.own||"")+"」。"
+            confirmText:"弹出 PotPlayer";otherText:"关闭 PotPlayer"
+            closePolicy:Popup.CloseOnEscape
+            onOther:desk.answerFilm(true)
+            // Without motion it is closed before the key's own answer arrives.
+            onClosed:Qt.callLater(()=>{if(win.filmAsked&&!visible){screeningView.item?.popOut();desk.answerFilm(false)}})
         }
     }
     Component.onCompleted:{
@@ -496,7 +562,7 @@ ApplicationWindow {
         if(n===undefined){
             const slot=providers.find(p=>p.id===id)
             if(slot&&(slot.plugin?.panel||(slot.dormant&&!slot.disabled)))openPage(slot.page)
-        } else if((n===0&&hasLibrary)||(n===2&&hasSync)||(n===3&&hasVoice))openPage(n)
+        } else if((n===0&&hasLibrary&&!libraryRests)||(n===2&&hasSync)||(n===3&&hasVoice))openPage(n)
     }
     property bool hadVoiceSession:false
     property bool hadMovieSession:false
@@ -649,11 +715,11 @@ ApplicationWindow {
         if(n===3)voiceOpen=true
         if(n>=5&&!addonPages.includes(n))addonPages=addonPages.concat(n)
         mode=n
-        if(downloads&&lib.item)lib.item.switchPage(2)
+        if(downloads)withLibrary(page=>page.switchPage(2))
     }
     function homeLibrary(section){
         openPage(0)
-        Qt.callLater(function(){if(lib.item&&typeof lib.item.openFromHome==="function")lib.item.openFromHome(section)})
+        Qt.callLater(()=>win.withLibrary(page=>{if(typeof page.openFromHome==="function")page.openFromHome(section)}))
     }
     property bool homeVoiceStarted:false
     property bool homeRoomStarted:false
@@ -686,7 +752,7 @@ ApplicationWindow {
         }
     }
     // Playback belongs on the watch page once its picture is embedded there.
-    function pictureEmbeds(){return Qt.platform.os==="windows"&&!webPlayer.selected&&desk.setting(room.online?"embedPlayer":"embedIdle")}
+    function pictureEmbeds(){return Qt.platform.os==="windows"&&!webPlayer.selected&&(screeningView.item?.embeds??desk.setting(room.online?"embedPlayer":"embedIdle"))}
     function schedule(){if(room.online)scheduleWindow.need().setup()}
     // Settings: a page in the full window, its own window in the compact modes.
     property bool settingsShown:false
@@ -784,7 +850,7 @@ ApplicationWindow {
             side.focusSearch()
         }else if(hasLibrary){
             openPage(0)
-            Qt.callLater(()=>{if(typeof lib.item?.focusSearch==="function")lib.item.focusSearch()})
+            Qt.callLater(()=>win.withLibrary(page=>{if(typeof page.focusSearch==="function")page.focusSearch()}))
         }
     }
     // Only one shortcut per window. A visible composer owns chat search.
@@ -895,8 +961,8 @@ ApplicationWindow {
             }
         }
     }
-    // ---- the ground: frosted glass of the desktop's colours, or soft light. With 自动关灯
-    // the soft light covers the glass while a film plays in this window, and everything
+    // ---- the ground: what stands behind the window shines through, or soft light. With
+    // 自动关灯 the soft light covers it while a film plays in this window, and everything
     // around the film gets darker (Dusk.qml).
     readonly property bool filmHere:mode===2&&!settingsShown&&foreground&&!!desk.embedding?.active
     readonly property bool filmPlays:filmHere&&B.Theme.dusk&&!!screeningView.item?.time?.playing
@@ -912,22 +978,86 @@ ApplicationWindow {
         calmWait.stop()
         if(filmPlays)calmTo(1,1400);else if(filmHere)calmWait.restart()
     }
-    onFilmHereChanged:if(!filmHere){calmWait.stop();calmTo(0,0)}
+    onFilmHereChanged:if(!filmHere){
+        // The lights come back at once with the other page; only the ground fades.
+        const rest=Math.max(hide,calm)
+        calmWait.stop();calmTo(0,0)
+        if(rest>hide){hide=rest;hideGround(500)}
+    }
     Binding {target:B.Theme;property:"calm";value:win.calm}
-    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass?glassGround.extreme:softGround.extreme}
-    component Ground:WindowGround {
-        anchors.fill:parent;z:-2
-        source:desk.ground;base:B.Theme.bg;day:B.Theme.day
+    // The other reasons for soft light: the choice, a computer that cannot do it, another
+    // program's full screen, and the start.
+    property bool waits:false
+    readonly property bool hides:waits||!B.Theme.glass||!pictured&&(desk.backdrop.eclipsed||!!desk.embedding?.fullscreen)
+    // A film that is on lends its banner, if the hall settings say so: it stands there instead
+    // of what is behind the window or of the soft light. Read once and kept, nothing moves.
+    readonly property string filmArt:B.Theme.banner?homeView.groundArt:""
+    property string groundArt:""
+    property real picture:0
+    readonly property bool pictured:groundArt!==""&&groundArt===filmArt&&filmGround.ready
+    NumberAnimation {id:pictureMove;target:win;property:"picture";easing.type:Easing.InOutQuad;onFinished:win.nextArt()}
+    function nextArt(){if(picture===0&&groundArt!==filmArt)groundArt=filmArt}
+    onFilmArtChanged:turnArt()
+    onPicturedChanged:turnArt()
+    function turnArt(){
+        const goal=pictured?1:0
+        pictureMove.stop()
+        if(motionReduced||picture===goal||calm===1){picture=goal;Qt.callLater(nextArt);return} // not while `pictured` is being worked out
+        pictureMove.to=goal;pictureMove.duration=goal?700:400;pictureMove.start()
     }
-    Ground {
-        id:glassGround;objectName:"glassGround"
-        glass:true;show:B.Theme.glassShow/100;place:Qt.point(win.x,win.y)
-        visible:B.Theme.glass&&win.calm<1
+    property real hide:1
+    readonly property real cover:Math.max(calm,hide)
+    // The soft light fades over the banner when the lights go out, and away from it when it
+    // was the ground before. The lower of two layers stays whole, or the window would show through.
+    readonly property real softShare:Math.max(calm,hide*(1-picture))
+    readonly property real pictureShare:picture>0&&hide===1?1:picture
+    NumberAnimation {id:hideMove;target:win;property:"hide";easing.type:Easing.InOutQuad}
+    function hideGround(time){
+        hideMove.stop()
+        if(motionReduced){hide=hides?1:0;return}
+        hideMove.to=hides?1:0;hideMove.duration=time;hideMove.start()
     }
-    Ground {
-        id:softGround;objectName:"softGround"
-        visible:!B.Theme.glass||win.calm>0;opacity:B.Theme.glass?win.calm:1
+    onHidesChanged:hideGround(opening.active?700:500)
+    Binding {target:B.Theme;property:"cover";value:win.cover}
+    Binding {target:B.Theme;property:"groundExtreme";value:B.Theme.glass||win.picture>0?B.Theme.mix(win.picture>0?B.Theme.mix(glassGround.extreme,filmGround.extreme,win.pictureShare):glassGround.extreme,softGround.extreme,win.softShare):softGround.extreme}
+    // Covered completely, nothing of it runs any more.
+    Binding {target:desk.backdrop;property:"chosen";value:B.Theme.wantsGlass}
+    Binding {target:desk.backdrop;property:"wanted";value:win.cover<1&&win.picture<1}
+    Binding {target:desk.backdrop;property:"softness";value:B.Theme.glassSoft}
+    component Ground:WindowGround {anchors.fill:parent;base:B.Theme.bg;day:B.Theme.day}
+    // Not part of the content: it stands from the first moment on, before the interface opens.
+    background:Item {
+        Ground {
+            id:glassGround;objectName:"glassGround"
+            glass:true;show:B.Theme.glassShow/100;visible:win.cover<1&&win.picture<1
+        }
+        Ground {
+            id:filmGround;objectName:"filmGround"
+            art:win.groundArt;softness:B.Theme.bannerSoft;show:B.Theme.glassShow/100;ink:B.Theme.dim
+            visible:win.picture>0&&win.softShare<1;opacity:win.pictureShare
+        }
+        Ground {
+            id:softGround;objectName:"softGround"
+            visible:win.softShare>0;opacity:win.softShare
+        }
     }
+    // ---- the start: opening.cpp shows the sign while everything loads. This window takes
+    // over from the same picture and opens the interface.
+    property real unfold:1
+    readonly property bool starting:opening.active
+    // Rail, side bar and page come one after another.
+    function arrives(n){return 1-Math.max(0,Math.min(1,(unfold-n*.12)/.76))}
+    Loader {
+        id:opening;parent:win.contentItem.parent;anchors.fill:parent;z:2;active:false
+        property var look:({})
+        sourceComponent:B.Opening {
+            shell:win;stage:win.contentItem;goal:nav.avatar
+            first:!!opening.look.first;still:!!opening.look.still;paint:opening.look
+            onDone:Qt.callLater(()=>opening.active=false)
+        }
+    }
+    function greet(look){opening.look=look;opening.active=true;unfold=look.still?1:0;waits=true}
+    function welcome(){if(!opening.item)return;opening.item.play();waits=false}
     Rectangle {
         id:header
         // The full toolbar only fits after the panel has opened far enough.
@@ -1026,7 +1156,21 @@ ApplicationWindow {
         shell:win;x:viewTransition.railEdge-width;y:win.headSize;height:parent.height-y
         width:win.viewChanging?78:win.navSize;visible:viewTransition.railEdge>0
         B.Dusk {}
+        transform:Translate {x:-18*win.arrives(0)}
+        states:State {
+            when:navEdge.allowed
+            ParentChange {target:nav;parent:navEdge.slot}
+            PropertyChanges {nav.x:0;nav.y:0;nav.width:78;nav.visible:true}
+        }
+        Rectangle {z:-1;anchors.fill:parent;visible:navEdge.allowed;color:B.Theme.side}
     }
+    // Cinema mode leaves the window to the film. At its very edge the rail comes back.
+    B.EdgeRail {
+        id:navEdge;z:15;x:0;y:win.headSize;height:parent.height-y
+        allowed:win.theaterOnly&&!win.viewChanging&&!desk.embedding?.fullscreen
+        held:nav.engaged
+    }
+    readonly property real railOver:navEdge.share*66
     B.MessageNote {
         id:railNote;objectName:"railNote";z:12;news:win.news;keys:["voice","room","private"];motion:!win.motionReduced
         property bool spoken:true
@@ -1045,6 +1189,7 @@ ApplicationWindow {
         B.Sidebar {
             id:side;objectName:"channelSidebar";shell:win
             width:viewTransition.sideSize;height:parent.height;x:parent.width-width
+            transform:Translate {x:-26*win.arrives(1)}
             ground:pages.pressing?homeView.docking:1
             B.Dusk {news:homeView.saying}
         }
@@ -1163,6 +1308,7 @@ ApplicationWindow {
         NumberAnimation {id:slideIn;target:pages;property:"glide";from:0;to:1;duration:250;easing.type:Easing.BezierSpline;easing.bezierCurve:[.3,0,.1,1,1,1]}
         clip:!pressing;visible:!win.compact||win.viewChanging;enabled:!win.compact
         x:viewTransition.pageEdge;y:win.headSize
+        transform:Translate {y:18*win.arrives(2)}
         width:viewTransition.resizing?viewTransition.pageWidth:Math.max(0,parent.width-x)
         height:parent.height-y-(syncBar.shown?syncBar.height+14:0)
         // Everything but the home page, which has a way of its own to come and go.
@@ -1183,6 +1329,9 @@ ApplicationWindow {
                     cached=true
                     if(snapshot&&typeof item.restoreView==="function")item.restoreView(snapshot)
                     snapshot=null
+                    const run=win.whenLibrary
+                    win.whenLibrary=null
+                    if(run)run(item)
                 }
                 function releaseView(){
                     if(keep||selected||!item||!evictable||item.canReleaseView===false)return
@@ -1195,12 +1344,26 @@ ApplicationWindow {
                     onTriggered:lib.releaseView()
                 }
             }
+            // The library is being loaded. The sign is drawn on the render thread and goes on
+            // moving meanwhile; the first picture of the page comes before the work.
+            Loader {
+                id:waking;objectName:"libraryWaking";anchors.fill:parent
+                active:win.libraryRests&&win.mode===0&&!win.settingsShown
+                sourceComponent:Item {
+                    Column {
+                        anchors.centerIn:parent;spacing:12
+                        SteadySign {width:64;height:64;ink:B.Theme.day?"#14181f":"#f4f6fa";still:B.Theme.still;anchors.horizontalCenter:parent.horizontalCenter}
+                        B.Txt {text:"正在打开影视库";color:B.Theme.bareDim;anchors.horizontalCenter:parent.horizontalCenter}
+                    }
+                    Timer {interval:Math.max(60,B.Theme.still?0:280);running:true;onTriggered:desk.workspace.wake()}
+                }
+            }
             Page {
                 id:screeningView;page:2;source:desk.modulePage("sync")
                 onLoaded:item.shell=win
                 Connections {
                     target:screeningView.item;ignoreUnknownSignals:true
-                    function onBrowse(){if(win.hasLibrary){win.openPage(0);if(lib.item)lib.item.switchPage(1)}else desk.action("manual",0)}
+                    function onBrowse(){if(win.hasLibrary){win.openPage(0);win.withLibrary(page=>page.switchPage(1))}else desk.action("manual",0)}
                     function onDismiss(){win.openPage(win.libraryOpen&&win.hasLibrary?0:4);win.roomOpen=false}
                 }
             }

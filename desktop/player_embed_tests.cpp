@@ -184,10 +184,16 @@ struct SoloChecks {
             REQUIRE(QTest::qWaitFor(bound,6000));
             QTest::qWait(300);
             REQUIRE(shown()&&player.stripped==1&&!player.framed);
-            // Leaving for good gives back a player this app did not open.
+            // Leaving for good changes nothing in the page, whoever had opened the player:
+            // it goes on without the room, and gets its frame back when it leaves the page.
             desk.room.discoverPlayers=false;desk.room.leave();
-            REQUIRE(QTest::qWaitFor([&]{return player.hasFrame();},2000));
+            REQUIRE(QTest::qWaitFor([&]{return !desk.room.online();},2000));
+            QTest::qWait(700);
+            REQUIRE(shown()&&player.stripped==1&&!player.framed&&!player.closed);
+            REQUIRE(desk.watching.window==player.target().window&&desk.watching.path==player.file);
             desk.releasePlayer();
+            REQUIRE(QTest::qWaitFor([&]{return player.hasFrame();},2000)&&!player.closed);
+            desk.remember.stop();desk.watching={};
             qInfo()<<"joining, a dropped connection and a new film in the room OK";
         }
         // Which windows make way for a new film.

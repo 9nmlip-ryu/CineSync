@@ -19,7 +19,7 @@ Column {
             bright:!!list.cal.shine&&!!entry.also&&list.cal.shine===entry.title;dimmed:!!list.cal.shine&&!bright
         }
     }
-    B.Txt {visible:!list.entries.length&&list.add;width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;height:visible?implicitHeight+10:0;font.pixelSize:12;color:B.Theme.dim
+    B.Txt {visible:!list.entries.length&&list.add;width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;elide:Text.ElideNone;topPadding:5;bottomPadding:5;font.pixelSize:12;color:B.Theme.dim
         text:list.key>list.cal.today?"还没到这一天":"没有记录"}
     B.Btn {
         id:plus;objectName:"backdateWatch"

@@ -28,10 +28,12 @@ Rectangle {
     readonly property real inside:width-13-(whisper?whom.width+5:0)-(warning.visible?Math.ceil(warning.implicitWidth)+2:0)
     readonly property bool aimBrief:twoWay&&inside<190
     readonly property real spare:inside-(twoWay?(aimBrief?30:62)+2:0)-(hasText?72:16)
-    readonly property bool fitsPlus:spare>=31
-    readonly property bool fitsMarks:hasText||spare>=(fitsPlus?31:0)+32
-    readonly property bool fitsFloat:spare>=(fitsPlus?31:0)+(emoji||hasText?32:0)+26
-    readonly property bool popping:[ordinary,adding,interactMenu,editMenu,options].some(l=>!!l.item?.visible)
+    readonly property bool fitsFaces:spare>=31
+    readonly property bool fitsMarks:hasText||spare>=(fitsFaces?31:0)+32
+    readonly property real taken:(fitsFaces?31:0)+(emoji||hasText?32:0)
+    readonly property bool fitsPicture:images&&spare>=taken+31
+    readonly property bool fitsFloat:spare>=taken+(fitsPicture?31:0)+26
+    readonly property bool popping:[ordinary,interactMenu,editMenu,options].some(l=>!!l.item?.visible)
     readonly property bool tools:!shy||over.hovered||entry.activeFocus||hasText||popping
     HoverHandler {id:over}
     // What the pickers open over: the messages, or on a card the whole card, whose
@@ -147,17 +149,6 @@ Rectangle {
         }
     }
     Later {
-        id:adding;owner:box
-        ChatPopup {
-            id:addLayer;objectName:"addMenu";view:box.sheet;desiredWidth:140;desiredHeight:box.images?80:44
-            Column {
-                width:parent.width
-                Btn {objectName:"addEmoji";width:parent.width;height:36;alignLeft:true;symbol:"chatSmile";size:17;text:"表情";onClicked:{addLayer.close();box.lift(ordinary,plus.x+plus.width/2)}}
-                Btn {objectName:"addPicture";visible:box.images;width:parent.width;height:36;alignLeft:true;symbol:"image";size:17;text:"图片";onClicked:{addLayer.close();desk.picture(box.channel,false,box.channelOnly,box.beside)}}
-            }
-        }
-    }
-    Later {
         id:interactMenu;owner:box
         ChatPopup {
             id:interactLayer;view:box.sheet;desiredWidth:384;desiredHeight:editMode?251:52
@@ -268,7 +259,8 @@ Rectangle {
             text:entry.length>box.limit?("超出 "+(entry.length-box.limit)+" 字"):box.bytesLeft<0?("超出 "+(-box.bytesLeft)+" B"):
                 box.unsent?"未发出，请重试":("剩余 "+box.bytesLeft+" B")
         }
-        Btn {id:plus;objectName:"addKey";visible:box.tools&&box.fitsPlus;enabled:!box.disconnected;implicitWidth:29;symbol:"plus";size:18;tip:box.images?"表情和图片":"表情";onClicked:box.lift(adding,plus.x+plus.width/2)}
+        Btn {objectName:"addPicture";visible:box.tools&&box.fitsPicture;enabled:!box.disconnected;implicitWidth:29;symbol:"image";size:18;tip:"图片";onClicked:desk.picture(box.channel,false,box.channelOnly,box.beside)}
+        Btn {id:faces;objectName:"addEmoji";visible:box.tools&&box.fitsFaces;enabled:!box.disconnected;implicitWidth:29;symbol:"chatSmile";size:18;tip:"表情";onClicked:box.lift(ordinary,faces.x+faces.width/2)}
         // The marks for the film. While something is written the send key stands there.
         Btn {
             objectName:"sendKey";implicitWidth:30;visible:(box.emoji||box.hasText)&&box.tools&&box.fitsMarks

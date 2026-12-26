@@ -96,11 +96,16 @@ QVariantMap Covers::about(QString title){
     const bool series=w.kind!="movie";
     QByteArray body;
     const auto url=About::address(w.id,series,&body);
-    lib->fetch(url,4*1024*1024,[this,key,provider=w.id.section(':',0,0)](QByteArray data,QString error){
+    lib->fetch(url,4*1024*1024,[this,key,series,id=w.id](QByteArray data,QString error){
         if(!error.isEmpty())return;
-        auto found=About::read(provider,data);
-        found["asked"]=true;works[key].words=found;
-        emit told(works[key].title);
+        const auto found=About::read(id.section(':',0,0),data);
+        lib->chineseWords({id},series,found["text"].toString(),[this,key,found](QString text,bool,QString article){
+            auto words=found;
+            if(!text.isEmpty())words["text"]=text;
+            if(!article.isEmpty())words["article"]=article;
+            words["asked"]=true;works[key].words=words;
+            emit told(works[key].title);
+        });
     },body);
     return w.words;
 }

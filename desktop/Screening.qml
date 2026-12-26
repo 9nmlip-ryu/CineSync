@@ -39,13 +39,12 @@ Item {
         return ["talk","hall","timer"].includes(last)?last:""
     }
     property bool details:false
-    readonly property string current:!inRoom?(embedded&&panel==="talk"?"connect":""):
+    readonly property string current:cinema?"":!inRoom?(embedded&&panel==="talk"?"connect":""):
         managing?"connect":embedded?(panel==="talk"?"chat":panel):
         saved("hallMembersFold")?"":plainTab
     onInRoomChanged:managing=false
     // A dropped connection keeps the seat, and with it the picture, while it is restored.
     readonly property bool seated:!!info.online||!!info.rejoining
-    onSeatedChanged:if(!seated)carried=saved("embedIdle")
     function setPanel(key){panel=key;desk.navigation("embedPanel",key)}
     function canPick(key){return inRoom||key==="connect"}
     function showConnection(){
@@ -55,8 +54,9 @@ Item {
         if(embedded)setPanel("talk")
         roomLobby.contentY=0
     }
-    function pick(key){
+    function pick(key,entry){
         if(!canPick(key)||(!inRoom&&!embedded))return
+        if(cinema){preview.turn(entry);return}
         preview.dismiss()
         if(key==="connect"&&inRoom){managing=!managing;return}
         if(managing){
@@ -141,7 +141,15 @@ Item {
     property int revision:0
     readonly property real tick:shell?shell.roomTime:Date.now()/1000
     readonly property string remaining:!info.utc?"--:--:--":info.utc<=tick?"已开播":stamp(Math.ceil(info.utc-tick))
-    readonly property bool folded:saved("hallPlayerFold")
+    // Cinema mode: the picture has the page. The rail comes back at the edge, what the panel
+    // showed comes as a preview beside it, the player is one line. Nothing of it is saved.
+    readonly property bool cinema:shell?.theaterOnly===true
+    property bool barOpen:false
+    onCinemaChanged:{barOpen=false;preview.dismiss()}
+    readonly property bool folded:cinema?!barOpen:saved("hallPlayerFold")
+    // How much of the film the rails cover, for its handle.
+    readonly property real leftOver:shell?.railOver??0
+    readonly property real rightOver:stripEdge.share*62
     readonly property bool flipped:saved("hallFlip")
     readonly property bool small:width<665
     readonly property bool still:desk.reduceMotion()
@@ -152,18 +160,20 @@ Item {
     onVisibleChanged:if(!visible)seen=false
     Timer {interval:180;running:roomPage.visible&&!roomPage.seen;onTriggered:roomPage.seen=true}
     readonly property bool canEmbed:Qt.platform.os==="windows"&&!webPlayer.selected
-    // Embedding without a room is its own habit. Joining keeps that picture
-    // for this session, without changing the choice made for rooms.
-    property bool carried:desk.setting("embedIdle")
+    B.EmbedChoice {
+        id:stand
+        seated:roomPage.seated;inRoom:roomPage.saved("embedPlayer");alone:roomPage.saved("embedIdle")
+        mini:!!roomPage.shell?.compact;film:()=>desk.filmOpen()
+        onChosen:(seated,on)=>desk.preference(seated?"embedPlayer":"embedIdle",on)
+    }
     // The form for joining and creating is in sight.
     readonly property bool showsForm:!inRoom&&(embedded?current==="connect":stage.mainWidth>0)
-    readonly property bool embedded:canEmbed&&(seated?saved("embedPlayer")||carried:saved("embedIdle"))
-    function toggleEmbed(){
-        const on=!embedded
-        if(!seated){carried=on;desk.preference("embedIdle",on);return}
-        desk.preference("embedPlayer",on)
-        carried=false
-    }
+    readonly property bool embedded:canEmbed&&stand.on
+    // What the page wants, also while the window is too small for it.
+    readonly property bool embeds:canEmbed&&stand.wanted
+    function toggleEmbed(){stand.toggle()}
+    // Into its own window for now. The habit stays.
+    function popOut(){stand.wanted=false}
     readonly property var embedState:desk.embedding
     function exclusiveNotice(){exclusiveTip.help=false;exclusiveExpire.restart()}
     Timer {id:exclusiveExpire;interval:8500}
@@ -518,7 +528,7 @@ Item {
                     onClicked:leadMenu.need().popup(leadButton,0,leadButton.height+4)
                 }
                 B.Btn {objectName:"playOptionsButton";visible:roomPage.inRoom;symbol:"more";ink:B.Theme.dim;tip:"播放与影厅操作";onClicked:playOptions.need().popup()}
-                B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:roomPage.toggle("hallPlayerFold")}
+                B.Btn {symbol:roomPage.folded?"right":"down";size:15;ink:B.Theme.dim;tip:roomPage.folded?"展开播放器":"收起播放器";onClicked:if(roomPage.cinema)roomPage.barOpen=!roomPage.barOpen;else roomPage.toggle("hallPlayerFold")}
             }
             // The same scrubber moves into the title slot when the controls are folded.
             RowLayout {
@@ -632,7 +642,7 @@ Item {
             readonly property int panelWidth:panelWidthAt(width)
             readonly property bool open:roomPage.current!==""
             readonly property bool flip:roomPage.flipped
-            function videoWidth(w){return open?(w<700?0:w-stripWidth-20-panelWidthAt(w)):w-stripWidth-10}
+            function videoWidth(w){return roomPage.cinema?w:open?(w<700?0:w-stripWidth-20-panelWidthAt(w)):w-stripWidth-10}
             readonly property int mainWidth:videoWidth(width)
             B.Card {
                 id:mainCard;objectName:!roomPage.inRoom?"screenIdle":roomPage.embedded?"pictureCard":"roomChatCard"
@@ -836,7 +846,9 @@ Item {
             }
             B.Card {
                 id:strip;objectName:"roomStrip"
-                x:stage.flip?0:parent.width-width;width:stage.stripWidth;height:parent.height
+                parent:roomPage.cinema?stripEdge.slot:stage
+                Rectangle {z:-2;anchors.fill:parent;radius:parent.radius;visible:roomPage.cinema;color:B.Theme.side}
+                x:roomPage.cinema||stage.flip?0:parent.width-width;width:stage.stripWidth;height:parent.height
                 readonly property bool compact:height<336
                 B.Dusk {radius:parent.radius}
                 readonly property int entryHeight:Math.max(26,Math.min(58,Math.floor((height-40)/(roomPage.canEmbed?5:4))))
@@ -874,9 +886,9 @@ Item {
                             quiet:!stage.open
                             onHoveredChanged:if(hovered)preview.hover(stripEntry);else preview.leave(stripEntry)
                             count:roomPage.inRoom&&modelData.key==="chat"?roomPage.unread:0
-                            barRight:!stage.flip
-                            MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.pick(stripEntry.modelData.key)}
-                            Accessible.onPressAction:roomPage.pick(modelData.key)
+                            barRight:roomPage.cinema||!stage.flip
+                            MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.pick(stripEntry.modelData.key,stripEntry)}
+                            Accessible.onPressAction:roomPage.pick(modelData.key,stripEntry)
                         }
                     }
                 }
@@ -889,7 +901,7 @@ Item {
                         id:embedEntry;objectName:"embedToggle"
                         width:strip.width;height:strip.entryHeight;tight:strip.compact
                         title:"嵌入画面";glyph:"film"
-                        selected:roomPage.embedded;barRight:!stage.flip
+                        selected:roomPage.embedded;barRight:roomPage.cinema||!stage.flip
                         MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:roomPage.toggleEmbed()}
                         Accessible.role:Accessible.CheckBox;Accessible.checked:roomPage.embedded
                         Accessible.onPressAction:roomPage.toggleEmbed()
@@ -901,34 +913,45 @@ Item {
                 id:preview;objectName:"roomPreview"
                 property string key:""
                 property var anchorEntry:null
-                readonly property bool allowed:roomPage.visible&&roomPage.enabled&&!roomPage.shell?.compact&&roomPage.info.online&&!stage.open&&
+                readonly property bool allowed:roomPage.visible&&roomPage.enabled&&!roomPage.shell?.compact&&!stage.open&&
                     !roomPage.shell?.settingsShown&&!roomPage.embedState.fullscreen
                 onAllowedChanged:if(!allowed)dismiss()
-                function duplicate(entry){return entry?.modelData?.key==="connect"||entry?.modelData?.key==="chat"&&!roomPage.embedded&&stage.mainWidth>0}
+                // Without a room there is only the way into one.
+                function useful(k){return roomPage.info.online||k==="connect"}
+                readonly property bool orphan:visible&&!useful(key)
+                onOrphanChanged:if(orphan)dismiss()
+                function duplicate(entry){const k=entry?.modelData?.key;return !useful(k)||k==="connect"&&(roomPage.current===k||strip.mainKey===k||!roomPage.inRoom&&!roomPage.embedded)||k==="chat"&&!roomPage.embedded&&stage.mainWidth>0}
                 function dismiss(){offer.stop();linger.stop();anchorEntry=null;close()}
                 function hover(entry){
+                    // A half written address is not lost to a pointer that passes by.
+                    if(visible&&key==="connect"&&previewInput.item?.typing)return
                     if(!allowed||duplicate(entry)){dismiss();return}
                     anchorEntry=entry
                     linger.stop()
                     if(visible)present()
                     else offer.restart()
                 }
-                function present(){
-                    if(!allowed||!anchorEntry?.hovered||duplicate(anchorEntry)){dismiss();return}
+                function present(now){
+                    if(!allowed||!now&&!anchorEntry?.hovered||duplicate(anchorEntry)){dismiss();return}
                     key=anchorEntry.modelData.key
                     open()
                     linger.restart()
+                }
+                // A click does not wait.
+                function turn(entry){
+                    if(!entry||!allowed||duplicate(entry)){dismiss();return}
+                    offer.stop();anchorEntry=entry;present(true)
                 }
                 function leave(entry){
                     if(anchorEntry===entry){offer.stop();if(visible)linger.restart()}
                 }
                 Timer {id:offer;interval:380;onTriggered:preview.present()}
                 Timer {id:linger;interval:320;onTriggered:{
-                    if(overPreview.hovered||preview.anchorEntry?.hovered||preview.key==="chat"&&previewInput.item?.typing)restart()
+                    if(overPreview.hovered||preview.anchorEntry?.hovered||previewInput.item?.typing)restart()
                     else preview.dismiss()
                 }}
                 popupType:roomPage.embedState.active?Popup.Window:Popup.Item
-                x:stage.flip?stage.stripWidth+6:stage.width-stage.stripWidth-width-6
+                x:stage.flip&&!roomPage.cinema?stage.stripWidth+6:stage.width-stage.stripWidth-width-6
                 y:0;width:Math.min(stage.panelWidth,420);height:stage.height;padding:1
                 focus:false;modal:false
                 // Use a stable hover target even for a separate popup window.
@@ -941,12 +964,12 @@ Item {
                 background:B.Card{raised:true}
                 contentItem:Item {
                     HoverHandler {id:overPreview}
-                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
+                    B.Txt {x:18;y:10;height:32;font.pixelSize:B.Theme.textTitle;text:({connect:roomPage.inRoom?"连接":"加入或创建影厅",hall:"影厅",chat:roomPage.chatLabel,timer:"定时与对齐"})[preview.key]||""}
                     Loader {
                         id:previewInput
                         x:0;y:48;width:parent.width;height:parent.height-48
                         active:preview.visible
-                        sourceComponent:preview.key==="chat"?chatPanel:preview.key==="timer"?timerPanel:hallPanel
+                        sourceComponent:preview.key==="connect"?roomPage.inRoom?connectionPanel:joinPanel:preview.key==="chat"?chatPanel:preview.key==="timer"?timerPanel:hallPanel
                     }
                 }
             }
@@ -1031,6 +1054,13 @@ Item {
 
         }
     }
+    // The rail of this page in cinema mode, always on the right: the left edge is the
+    // window's own.
+    B.EdgeRail {
+        id:stripEdge;z:20;atRight:true;x:parent.width-width;y:main.y+stage.y;height:stage.height;span:75
+        allowed:roomPage.cinema&&roomPage.visible&&!roomPage.shell.viewChanging&&!roomPage.embedState.fullscreen
+        held:preview.visible
+    }
     Component {
         id:connectionPanel
         Flickable {
@@ -1075,6 +1105,21 @@ Item {
                 B.Btn {visible:!roomPage.info.mumble;Layout.fillWidth:true;kind:"outline";symbol:"copy";text:"复制邀请链接";onClicked:screening.copyInvite()}
                 B.Btn {Layout.fillWidth:true;kind:"normal";symbol:"route";text:"管理连接与切换影厅";onClicked:roomPage.shell.connection()}
                 B.Btn {Layout.fillWidth:true;kind:"danger";symbol:"leave";text:roomPage.info.host&&roomPage.info.members.length>1?"结束影厅":"退出影厅";onClicked:desk.roomMenu("leave")}
+            }
+        }
+    }
+    Component {
+        id:joinPanel
+        Flickable {
+            id:joinView
+            // Somebody writes an address, or the connection is being made.
+            readonly property bool typing:joinForm.busy||joinForm.leadJoin||within(Window.activeFocusItem)
+            function within(o){for(;o;o=o.parent)if(o===joinForm)return true;return false}
+            contentHeight:joinForm.implicitHeight+24;clip:true;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:B.Scroll {}
+            B.RoomStart {
+                id:joinForm;objectName:"previewStart";shell:roomPage.shell;inlineView:true
+                x:14;y:2;width:joinView.width-28;goalWidth:width;viewportHeight:joinView.height-24
             }
         }
     }

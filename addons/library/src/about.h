@@ -13,4 +13,14 @@ QVariantMap read(const QString &provider,const QByteArray &json);
 QString choose(const QStringList &ids,bool token);
 // Where the words about a work are asked for. AniList takes a body.
 QUrl address(const QString &id,bool series,QByteArray *body);
+// Whether a description can be read by somebody who reads Chinese only.
+bool chinese(const QString &text);
+// An article of the Chinese Wikipedia, found through the number of the work in Wikidata:
+// the entry with that number, the name of its article, and what the article says.
+QUrl entry(const QString &id,bool series);
+QUrl article(const QStringList &entries);
+QUrl words(const QString &title);
+QStringList entries(const QByteArray &json);
+QString title(const QByteArray &json);
+QString plot(const QByteArray &json);
 }

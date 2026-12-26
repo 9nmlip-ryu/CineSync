@@ -11,4 +11,6 @@ QString localizedName(QString title,const QVariantList &aliases);
 class QImage;
 int stillScore(QImage &image);
 QByteArray thumbnail(QString file);
+// One picture out of a film, the first one that shows something.
+QImage episodeStill(QString file);
 QVariantMap matchArtwork(QJsonArray items,QString title,QString year,bool animation,bool series,QVariantMap *metadata=nullptr);

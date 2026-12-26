@@ -20,7 +20,7 @@ FocusScope {
     onProviderChanged:{attach();count()}
     function attach(){
         if(!provider)return
-        if(!provider.shelf)provider.shelf=Qt.createComponent("qrc:/Shelf.qml").createObject(provider,{provider:provider})
+        if(!provider.shelf)provider.needShelf(side)
         visible_=true
     }
     property bool counted:false
@@ -37,6 +37,7 @@ FocusScope {
         const names=["番剧","剧集","电影","其他"],by=({})
         for(const w of shelf.items){const g=shelf.groupOf(w);(by[g]=by[g]||[]).push(w)}
         const out=[]
+        if(shelf.kept?.length){names.push("已归档");by["已归档"]=shelf.kept}
         for(const g of names)if(by[g]){
             const shut=!!shelf.folded[g]&&!shelf.query
             out.push({key:"g/"+g,head:g,count:by[g].length,shut:shut})
@@ -44,6 +45,7 @@ FocusScope {
         }
         return out
     }
+    KeptMenu {id:keptMenu;provider:side.provider;onOpen:id=>side.open(id)}
     // ---- one row
     B.Btn {
         id:row;objectName:"librarySideRow"
@@ -62,7 +64,7 @@ FocusScope {
                 id:fan;width:66;height:46;anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter
                 visible:side.width>250
                 Repeater {
-                    model:side.folded&&side.shelf?.works?side.shelf.works.filter(w=>!!side.shelf.artOf(w).cover).sort((a,b)=>b.latest-a.latest).slice(0,3).reverse():[]
+                    model:side.folded&&side.shelf?.works?side.shelf.works.filter(w=>!w.absent&&!!side.shelf.artOf(w).cover).sort((a,b)=>b.latest-a.latest).slice(0,3).reverse():[]
                     Picture {
                         required property var modelData
                         required property int index
@@ -107,7 +109,7 @@ FocusScope {
             onClicked:{if(side.shelf)side.shelf.chosen="";side.open("")}
         }
         FindBox {id:query;objectName:"librarySideQuery";y:86;width:parent.width;shelf:side.shelf
-            onAccepted:if(side.shelf?.items.length)side.open(side.shelf.items[0].id)
+            onAccepted:{const first=side.shelf?.items[0]||side.shelf?.kept?.[0];if(first)side.open(first.id)}
             onDown:{list.forceActiveFocus();if(list.currentIndex<0)list.currentIndex=0}
         }
         ListView {
@@ -133,25 +135,24 @@ FocusScope {
                 readonly property var entry:groupsModel.byKey[rowKey]||{}
                 readonly property var work:entry.work||null
                 readonly property bool here:!!work&&side.onPage&&work.id===side.shelf?.chosen
-                readonly property var now:work&&side.shelf?side.shelf.nowOf(work):null
+                readonly property var now:work&&!work.absent&&side.shelf?side.shelf.nowOf(work):null
                 readonly property bool fresh:!!work&&!!side.shelf?.fresh[work.id]
                 width:list.width;height:work?42:32
                 objectName:work?"librarySideWork"+index:"librarySideGroup"+index
-                HoverHandler {
-                    id:over
-                    onHoveredChanged:{
-                        if(!line.work||!side.shelf)return
-                        if(hovered){side.shelf.lit=line.work.id;side.deal(line,line.work)}
-                        else{if(side.shelf.lit===line.work.id)side.shelf.lit="";side.hush()}
-                    }
+                readonly property bool under:over.hovered&&!grip.moved
+                onUnderChanged:{
+                    if(!line.work||!side.shelf)return
+                    if(under){side.shelf.lit=line.work.id;side.deal(line,line.work)}
+                    else{if(side.shelf.lit===line.work.id)side.shelf.lit="";side.gone(line)}
                 }
+                HoverHandler {id:over}
                 Accessible.role:Accessible.ListItem;Accessible.name:work?work.title:entry.head||""
                 function act(){
                     if(work){side.hush(true);side.open(work.id);return}
                     const next=Object.assign({},side.shelf.folded);next[entry.head]=!next[entry.head];side.shelf.folded=next
                 }
                 Rectangle {
-                    anchors.fill:parent;radius:9;visible:!!line.work;color:line.here?B.Theme.selected:over.hovered?B.Theme.hover:"transparent"
+                    anchors.fill:parent;radius:9;visible:!!line.work;color:line.here?B.Theme.selected:line.under?B.Theme.hover:"transparent"
                     border.color:B.Theme.accent;border.width:list.activeFocus&&list.currentIndex===line.index?1:0
                     Behavior on color {ColorAnimation {duration:B.Theme.fast}}
                 }
@@ -161,10 +162,10 @@ FocusScope {
                     B.Txt {height:parent.height;text:line.entry.head||"";font.pixelSize:12;color:over.hovered?B.Theme.ink:B.Theme.dim}
                     B.Txt {height:parent.height;text:String(line.entry.count||"");font.pixelSize:12;color:B.Theme.dim;opacity:.75}
                 }
-                Picture {x:9;y:3;width:24;height:36;radius:4;visible:!!line.work;art:line.work&&side.shelf?side.shelf.artOf(line.work):null}
+                Picture {x:9;y:3;width:24;height:36;radius:4;visible:!!line.work;grey:!!line.work?.absent;opacity:grey?.8:1;art:line.work&&side.shelf?side.shelf.artOf(line.work):null}
                 B.Marquee {
                     visible:!!line.work;x:44;height:parent.height;width:parent.width-x-10-(tail.width?tail.width+8:0)-(line.fresh?15:0)
-                    text:line.work?.title||"";color:line.here?B.Theme.accent:B.Theme.ink;font.pixelSize:14
+                    text:line.work?.title||"";color:line.here?B.Theme.accent:line.work?.absent?B.Theme.dim:B.Theme.ink;font.pixelSize:14
                 }
                 Rectangle {visible:line.fresh;width:7;height:7;radius:3.5;color:B.Theme.brand;anchors.verticalCenter:parent.verticalCenter;x:parent.width-width-11-(tail.width?tail.width+8:0)}
                 B.Txt {
@@ -175,12 +176,31 @@ FocusScope {
                     anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;cursorShape:Qt.PointingHandCursor
                     onClicked:m=>{
                         if(m.button===Qt.LeftButton){line.act();return}
-                        if(line.work){side.hush(true);side.provider.request("work",line.work.id,line.work.files[0].ident)}
+                        if(line.work?.absent){side.hush(true);keptMenu.present(line.work)}
+                        else if(line.work){side.hush(true);side.provider.request("work",line.work.id,line.work.files[0].ident)}
                     }
                 }
             }
-            B.Txt {anchors.horizontalCenter:parent.horizontalCenter;y:28;visible:!list.count;color:B.Theme.dim;font.pixelSize:13
-                text:side.shelf?.works.length?"没有匹配的作品":"还没有作品"}
+            Column {
+                id:none;anchors.horizontalCenter:parent.horizontalCenter;y:28;visible:!list.count;spacing:10
+                // Beside its page the sign is there already.
+                readonly property bool reading:!side.shelf?.works.length&&!!side.provider?.working
+                Searching {running:none.visible&&none.reading&&!side.onPage;side:30;anchors.horizontalCenter:parent.horizontalCenter}
+                B.Txt {color:B.Theme.dim;font.pixelSize:13;text:side.shelf?.works.length?"没有匹配的作品":none.reading?"正在识别作品":"还没有作品"}
+            }
+        }
+        // A drag looks for nothing under the pointer, and lets go of what it had found. It is
+        // watched from above the rows, whose own click would keep the press to itself.
+        Item {
+            anchors.fill:list
+            PointHandler {
+                id:grip
+                readonly property bool dragging:active&&(list.dragging||Math.abs(point.position.x-point.pressPosition.x)+Math.abs(point.position.y-point.pressPosition.y)>Application.styleHints.startDragDistance)
+                property bool moved:false
+                onDraggingChanged:if(dragging)moved=true
+                onActiveChanged:if(!active)moved=false
+                onMovedChanged:if(moved)side.hush(true)
+            }
         }
         // Only as long as something is coming in, and not beside the page that shows it.
         Column {
@@ -226,23 +246,31 @@ FocusScope {
         if(quiet||!awake||side.onPage&&shelf?.chosen===work.id){hush(true);return}
         warm.row=row;warm.work=work;warm.interval=hot?45:130;warm.restart()
     }
+    // The next row may have been entered before this one was left.
+    function gone(row){if(!warm.running||warm.row===row)hush()}
     function hush(now){warm.stop();if(now){hot=null;cool.stop()}else if(hot)cool.restart()}
     onVisibleChanged:if(!visible)hush(true)
-    Timer {id:warm;property Item row;property var work;onTriggered:{side.hotRow=row;side.hot=work}}
+    Timer {id:warm;property Item row;property var work;onTriggered:{side.hotRow=warm.row;side.hot=warm.work}}
     Timer {id:cool;interval:30;onTriggered:side.hot=null}
     Item {
-        id:deck;parent:Overlay.overlay?.parent??null;z:9;clip:true;visible:!!side.hot||away.running
+        id:deck;parent:side.Overlay.overlay?.parent??null;z:9;clip:true;visible:!!side.hot||away.running
         readonly property point edge:{const h=side.hot;return visible&&parent?side.mapToItem(parent,side.width+11,0):Qt.point(0,0)}
         x:edge.x;y:0;width:300;height:parent?.height||0
         property var shown:null
         property real t:0
+        property real at:0            // level with the row
+        property real rest:0          // where it stays
         Connections {
             target:side
             function onHotChanged(){
                 if(side.hot){
                     away.stop();deck.shown=side.hot
                     const at=side.hotRow?.mapToItem(deck.parent,0,side.hotRow.height/2).y||0
-                    flying.y=Math.max(48,Math.min(deck.height-285-12,at-142))
+                    // Every row has its own height for it: beside the row in the middle of the
+                    // window, drawn in little by little towards the edges.
+                    const top=48,room=Math.max(286,deck.height-12-top)
+                    deck.at=at-142
+                    deck.rest=at-285*Math.max(0,Math.min(1,(at-top)/room))
                     if(B.Theme.still)deck.t=1;else come.restart()
                 }else{come.stop();if(B.Theme.still)deck.t=0;else away.restart()}
             }
@@ -250,7 +278,7 @@ FocusScope {
         NumberAnimation {id:come;target:deck;property:"t";from:0;to:1;duration:500;easing.type:Easing.OutCubic}
         NumberAnimation {id:away;target:deck;property:"t";to:0;duration:130;easing.type:Easing.InCubic}
         Item {
-            id:flying;x:14-215*(1-deck.t);width:190;height:285
+            id:flying;objectName:"librarySidePoster";x:14-215*(1-deck.t);y:deck.rest+(deck.at-deck.rest)*(1-deck.t);width:190;height:285
             readonly property real angle:away.running?0:-180*(1-Math.max(0,Math.min(1,(deck.t-.3)/.7)))
             rotation:-7*(1-deck.t);scale:.88+.12*deck.t
             transform:Rotation {origin.x:95;origin.y:142;axis {x:0;y:1;z:0}angle:flying.angle}

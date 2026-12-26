@@ -20,6 +20,8 @@ Item {
         keyboard=false;opened=true;tool.talk(key,peer);syncKeys()
         return true
     }
+    // Beside a rail that has come over the film, not under it.
+    readonly property real handleX:pos.cx+(pos.dragging?0:pos.right?-(page.rightOver??0):page.leftOver??0)
     property bool opened:false
     property bool keyboard:false
     property bool blockHover:false
@@ -117,7 +119,7 @@ Item {
             (pos.right?area.w-x:x)<Math.min(220,Math.max(110,area.w*.16))
         if(hot&&!nearEdge)delay.restart()
         nearEdge=hot
-        overButton=inside&&Math.hypot(x-pos.cx,y-pos.cy)<=20
+        overButton=inside&&Math.hypot(x-handleX,y-pos.cy)<=20
         if(!overButton&&!pressed&&!snapBack.running)blockHover=false
         const px=x+area.x-tool.x,py=y+area.y-tool.y
         const outside=!overButton&&!(px>=0&&py>=0&&px<tool.width&&py<tool.height)
@@ -313,7 +315,7 @@ Item {
         }
         // A first burst can arrive before the window has a content size.
         Item {id:canvas;width:hud.area.w||0;height:hud.area.h||0;clip:true}
-        Rectangle {visible:hud.trace;x:pos.cx-width/2;y:pos.cy-height/2;width:5;height:44;radius:3;color:"white";opacity:.42;border.color:"black"}
+        Rectangle {visible:hud.trace;x:hud.handleX-width/2;y:pos.cy-height/2;width:5;height:44;radius:3;color:"white";opacity:.42;border.color:"black"}
         Item {
             id:guides;anchors.fill:parent;opacity:pos.dragging?1:0
             Behavior on opacity {NumberAnimation{duration:Theme.motion;easing.type:Easing.OutCubic}}
@@ -325,7 +327,7 @@ Item {
         flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowDoesNotAcceptFocus|Qt.NoDropShadowWindowHint|Qt.WindowStaysOnTopHint
         width:pos.dragging&&!Theme.still?44:40;height:width
         visible:hud.usable&&hud.button
-        property real localX:pos.cx
+        property real localX:hud.handleX
         property real localY:pos.cy
         Behavior on localX {enabled:!pos.dragging&&hud.pressed;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
         Behavior on localY {enabled:!pos.dragging&&hud.pressed;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}

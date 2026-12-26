@@ -244,7 +244,7 @@ bool Room::adopt(Room &c){
         auto w=c.ws.data();c.ws.clear();w->disconnect(&c);w->setParent(this);ws=w;attachCloud(w);
     }
     c.link.clear();c.members.clear();c.tick.stop();
-    if(!hint.isEmpty()){updateMatches(true);tryProbe();}
+    if(!hint.isEmpty()){updateMatches(!askFirst||!askFirst());tryProbe();}
     emit changed();emit chatChanged();emit timeChanged();
     return true;
 }
@@ -292,7 +292,7 @@ void Room::stop(const QString &why) {
     while(!companions.isEmpty()){auto bot=companions.takeLast();bot->leave();bot->deleteLater();}
     relay->stop();
     uid=roomId();token=roomId();
-    invalidate();heldPlayer=0;choosing=false;
+    invalidate();heldPlayer=0;choosing=held=false;
     chatFile.clear();chatCapable=chatService=false;chatKnocks.clear();recentEffects.clear();nextEmoji.clear();
     members.clear(); chat.clear(); leader.clear(); routes.clear();
     playOwner.clear();playClock=0;
@@ -443,7 +443,7 @@ void Room::process(const QJsonObject &o) {
         const auto extra=info["work"].toObject();
         work=validWork(extra)?extra:QJsonObject{};
         if (hint.isEmpty()) notice="主控已取消分享";
-        else updateMatches(true);
+        else updateMatches(!askFirst||!askFirst());
         emit changed();
     } else if (type=="hb" || type=="state") {
         if(calibrating||waiting)return;

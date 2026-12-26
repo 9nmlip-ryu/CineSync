@@ -17,6 +17,9 @@ Item {
     property int count:0
     property bool pulse:false
     property bool connected:false
+    // A live connection paints the entry green only where nothing else shows it.
+    property bool filled:false
+    readonly property color liveFill:hot.hovered?(Theme.day?"#b5e8cf":"#20543e"):(Theme.day?"#daf4e6":"#15392d")
     // While a card shrinks into the entry, that card is the background.
     property bool bare:false
     property string tip:title
@@ -41,7 +44,7 @@ Item {
     }
     Rectangle {
         x:entry.lift?8:9;width:parent.width-2*x;height:parent.height;radius:Theme.cornerControl;visible:!entry.bare
-        color:entry.selected||entry.called?Theme.selected:hot.hovered?Theme.hover:"transparent"
+        color:entry.selected||entry.called?Theme.selected:entry.connected&&entry.filled?entry.liveFill:hot.hovered?Theme.hover:"transparent"
         border.width:entry.activeFocus&&entry.focusReason!==Qt.MouseFocusReason?2:0
         border.color:entry.connected?Theme.green:Theme.accent
         Behavior on color {ColorAnimation{duration:Theme.fast}}
@@ -50,6 +53,13 @@ Item {
     Rectangle {
         visible:entry.selected&&!entry.lift;x:entry.barRight?parent.width-5:2;width:3;radius:1.5;color:Theme.brand
         height:parent.height-20;anchors.verticalCenter:parent.verticalCenter
+    }
+    // In the left rail it grows at the left edge of the plate.
+    Rectangle {
+        objectName:"railMarker";visible:entry.lift&&!entry.bare&&height>0;x:8;width:3;radius:1.5;color:Theme.brand
+        height:entry.selected?24:0;opacity:entry.selected?1:0;anchors.verticalCenter:parent.verticalCenter
+        Behavior on height {enabled:!Theme.still;NumberAnimation {duration:Theme.motion;easing.type:Easing.OutCubic}}
+        Behavior on opacity {enabled:!Theme.still;NumberAnimation {duration:Theme.fast}}
     }
     HoverHandler {id:hot;cursorShape:Qt.PointingHandCursor}
     Item {

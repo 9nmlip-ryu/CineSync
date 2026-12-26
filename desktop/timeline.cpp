@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QFileInfo>
+#include <QDir>
 #include <cmath>
 
 extern "C" int cs_match(const unsigned int*,int,int*);
@@ -156,6 +157,35 @@ void Room::updateMatches(bool allowAuto) {
         if(ident>0)emit openLocal(ident,true);
     }
 }
+void Room::release(){
+    if(!held)return;
+    held=false;lastScan=-1500;
+    if(online()&&!hint.isEmpty()){updateMatches(true);tryProbe();}
+    emit changed();
+}
+bool Room::sameFilm(const QString &path)const{
+    if(hint.isEmpty())return true;
+    const auto file=QDir::cleanPath(path);
+    for(const auto &v:library){
+        const auto row=v.toMap();
+        if(QDir::cleanPath(row["path"].toString()).compare(file,Qt::CaseInsensitive)!=0)continue;
+        for(const auto &m:matches)if(m.toMap()["ident"]==row["ident"])return true;
+        return false;
+    }
+    // Not in the library: the same file, or a name that says the same film and episode.
+    const QFileInfo info(path);
+    if(info.exists()&&info.size()==hint["bytes"].toInteger())return true;
+    const auto name=info.completeBaseName(),title=normalized(hint["title"].toString());
+    if(title.isEmpty()||!normalized(name).contains(title))return false;
+    static const QRegularExpression numbered(R"([Ss]([0-9]{1,2})[Ee]([0-9]{1,4}))"),
+        counted(R"((?:第|[Ee][Pp]?|[\s\[_-])0*([0-9]{1,4})(?:[话話集]|[\s\]_.v-]|$))");
+    const auto wanted=numbered.match(hint["ep"].toString());
+    if(!wanted.hasMatch())return true;
+    if(const auto own=numbered.match(name);own.hasMatch())
+        return own.captured(1).toInt()==wanted.captured(1).toInt()&&own.captured(2).toInt()==wanted.captured(2).toInt();
+    if(const auto own=counted.match(name);own.hasMatch())return own.captured(1).toInt()==wanted.captured(2).toInt();
+    return true;
+}
 void Room::choose(int id) {
     for (auto &m:matches) if (m.toMap()["ident"].toInt()==id) { emit openLocal(id,false);return; }
 }
@@ -171,13 +201,13 @@ double filteredPosition(double expected,double actual){
     return std::abs(expected-actual)<=.6?expected+(actual-expected)*.08:actual;
 }
 void Room::discover(){
-    if(!discoverPlayers||simulated||browser||opening||identifying||ready||clock.elapsed()-lastScan<1100)return;
+    if(!discoverPlayers||simulated||browser||opening||identifying||ready||held||clock.elapsed()-lastScan<1100)return;
     identifying=true;lastScan=clock.elapsed();
     const auto stamp=epoch->load();
     auto job=new QFutureWatcher<QList<PotTarget>>(this);
     connect(job,&QFutureWatcherBase::finished,this,[this,stamp,job]{
         job->deleteLater();identifying=false;
-        if(stamp!=epoch->load()||!discoverPlayers||!online()||browser||ready||opening||simulated)return;
+        if(stamp!=epoch->load()||!discoverPlayers||!online()||browser||ready||opening||simulated||held)return;
         const auto players=job->result();
         auto p=selectPlayer(players,previousPlayer);
         if(p.window){

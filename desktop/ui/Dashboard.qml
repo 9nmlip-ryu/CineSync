@@ -95,6 +95,15 @@ Item {
     // Room statistics change frequently without changing the playing title.
     readonly property string mediaKey:room.online?(room.mediaPath||""):""
     readonly property var now:mediaKey?catalog.find(r=>r.path===mediaKey||r.url===mediaKey||r.parts?.some(p=>p.url===mediaKey)):null
+    // The banner of the film that is on, for the ground of the window. Only a picture that
+    // lies on this computer.
+    readonly property string groundArt:{
+        const key=desk.chosenFilm||""
+        if(!key||!catalog.length)return ""
+        const row=key===mediaKey?now:catalog.find(r=>r.path===key||r.parts?.some(p=>p.url===key))
+        const a=row?library.artwork[row.groupId]||row:null,url=String(a?.banner||a?.thumb||"")
+        return url.startsWith("file:")?url:""
+    }
     readonly property var art:now?(library.artwork[now.groupId]||now):({})
     readonly property var modules:shell.homeEntries.filter(e=>e.card&&shell.homeShows(e.key))
     readonly property var cells:modules.concat(shell.homeShows("quick")?[{key:"quick",page:-1}]:[])
@@ -108,7 +117,10 @@ Item {
     readonly property real total:Math.max(1,width-gap*(columns-1))
     readonly property real splitWidth:width-gap
     property var saved:desk.preferenceText("layout/homeWidths").split(",").map(Number)
-    property real topSize:saved[0]||.436
+    // As wide as each other, until somebody drags. The share that was the first one before
+    // was stored along with the widths of the lower row, nobody had chosen it.
+    readonly property real evenly:.5
+    property real topSize:saved[0]&&Math.abs(saved[0]-.436)>1e-6?saved[0]:evenly
     property real first:saved[1]||(columns===2?.55:.34)
     property real last:saved[2]||.32
     property real minVoice:Math.min(335,splitWidth*.427)
@@ -550,7 +562,7 @@ Item {
         return !!root.voiceKeys(v.inner).named&&!!root.roomKeys(line-choose-m.askLow,line,play,false,m.leaveLabel,time.playing?"暂停":"播放",mateR>.5).named
     }
     function restoreWidths(){
-        topSize=.436;first=columns===2?.55:.34;last=.32
+        topSize=evenly;first=columns===2?.55:.34;last=.32
         desk.navigation("homeWidths","")
     }
     function persist(){desk.navigation("homeWidths",[topSize,first,last].join(","))}
@@ -942,7 +954,8 @@ Item {
                 }
                 Row {
                     id:voiceState;x:v.width-v.pad-width;y:14;height:24;spacing:5
-                    Rectangle {anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:stateText.color}
+                    LoadingMark {id:dialing;objectName:"homeVoiceWaiting";anchors.verticalCenter:parent.verticalCenter;side:18;running:stateText.text==="连接中"}
+                    Rectangle {visible:!dialing.active;anchors.verticalCenter:parent.verticalCenter;width:6;height:6;radius:3;color:stateText.color}
                     Txt {id:stateText;anchors.verticalCenter:parent.verticalCenter;color:v.guard?Theme.dangerInk:root.online?Theme.green:Theme.dim;font.pixelSize:13
                         text:v.guard?"待确认":root.online?(root.simple&&root.talk.members?.some(p=>p.talking)?"发言中":"已连接"):root.talk.retrying?"重新连接中":v.waiting?"连接中":"未连接"}
                 }
@@ -1154,11 +1167,11 @@ Item {
         readonly property string heading:hasInvite?linkKind:throughVoice?"MUMBLE":methodNames[method]
         readonly property string subject:hasInvite?(directLink||webLink?"受邀影厅":"待验证"):throughVoice?connection.displayChannel:"我的影厅"
         readonly property string detail:hasInvite?(offered.invited?"附语音邀请":"入厅后核实"):throughVoice?connection.displayServer:
-            method==="interface"?(connection.selectedAddress||"选择网卡"):method==="lan"?"同一局域网":connection.aliasName||root.shell.nickname||"我"
-        readonly property var methodNames:({"auto":"自动选择","mumble":"Mumble 频道","tailscale":"Tailscale","lan":"局域网","interface":"指定网卡","web":"网页影厅"})
+            method==="interface"?(connection.selectedAddress||"选择网卡"):method==="lan"?"同一局域网":connection.aliasName||root.shell.nickname||"昵称未设置"
+        readonly property var methodNames:({"mumble":"Mumble 频道","tailscale":"Tailscale","lan":"局域网","interface":"指定网卡","web":"网页影厅"})
         property string previous:desk.preferenceText("layout/roomMethod")
         property string chosen:""
-        readonly property string method:chosen||(methodNames[previous]?previous:"auto")
+        readonly property string method:{root.talk.connected;return chosen||(methodNames[previous]?previous:desk.usualMethod())}
         readonly property bool hasInvite:!!invite.text.trim()
         readonly property bool invalid:hasInvite&&!desk.validInvitation(invite.text)
         readonly property bool allowed:!sending&&(pending?waitingForResult:!invalid)
@@ -1187,6 +1200,7 @@ Item {
                 requestError="已取消加入"
                 return
             }
+            if(!throughVoice&&!connection.aliasName&&!root.shell.nickname&&typeof root.shell.named==="function"){root.shell.named(()=>submit());return}
             connection.lastAddress=desk.preferenceText("layout/roomAddress")
             requestError=""
             if(throughVoice){
@@ -1511,8 +1525,10 @@ Item {
                 readonly property int titleSize:deck.side||root.simple?20:24
                 Sign {film:true;x:m.pad;y:15;live:false}
                 PageLink {objectName:"homeScreenPage";x:m.pad+28;y:14;pixels:deck.side?13:14;text:(lobby.copy<110?"观影":"同步观影");tip:"打开同步观影";onClicked:root.shell.openPage(2)}
+                LoadingMark {id:joining;objectName:"homeRoomWaiting";x:lobby.centred(b20,roomTitle.text);y:roomTitle.y+(roomTitle.height-height)/2;side:lobby.titleSize+4;running:m.pending;opacity:lobby.clear}
                 Marquee {
-                    x:lobby.centred(b20,text);y:lobby.lies(m.titleY,lobby.foot);opacity:lobby.clear;height:lobby.titleH;width:Math.min(m.width-m.pad-x,lobby.space(y+height));font.bold:true;font.pixelSize:lobby.titleSize
+                    id:roomTitle
+                    x:lobby.centred(b20,text)+joining.width+8*joining.strength;y:lobby.lies(m.titleY,lobby.foot);opacity:lobby.clear;height:lobby.titleH;width:Math.min(m.width-m.pad-x,lobby.space(y+height));font.bold:true;font.pixelSize:lobby.titleSize
                     text:m.pending?(m.hasInvite?"正在联系影厅":"正在创建影厅"):"尚未加入影厅"
                 }
                 Txt {
@@ -2203,8 +2219,8 @@ Item {
     }
     Repeater {
         model:StableRows {id:cardRows;keyField:"key";entries:root.cells}
-        // The place on the home page. The card itself moves on to the second page of
-        // the side bar and back, like the two session cards.
+        // The place on the home page. The card itself moves on to its page of the side
+        // bar and back, like the two session cards.
         Item {
             id:place
             required property string rowKey
@@ -2224,7 +2240,7 @@ Item {
             readonly property bool roams:rowKey!=="quick"&&!!root.slot?.modules
             readonly property bool aloft:deck.flying&&(roams||rowKey==="quick"&&!!root.slot?.modules)
             readonly property bool aside:!aloft&&roams&&root.docked
-            readonly property bool awake:aside?root.slot.turn>0&&root.slot.visible&&!Theme.still&&!root.simple&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden&&root.shell.channelsShown!==false:
+            readonly property bool awake:aside?root.slot.shows(rowKey)&&root.slot.visible&&!Theme.still&&!root.simple&&Window.visibility!==Window.Minimized&&Window.visibility!==Window.Hidden&&root.shell.channelsShown!==false:
                 root.motion&&visible&&root.viewportBottom>place.y&&root.viewportTop<place.y+height
             objectName:"homeCell-"+rowKey
             CardContext {cardKey:moduleCard.rowKey}
@@ -2232,7 +2248,6 @@ Item {
             // Its place in the side bar. The library has a list there instead of this card.
             readonly property var spot:roams&&root.slot.placeOf?root.slot.placeOf(rowKey):({y:0,h:place.height,shut:false,gone:false})
             readonly property bool listed:roams&&page===0&&!!root.slot.listed
-            readonly property bool row:aside&&spot.shut
             readonly property real dockH:spot.h
             readonly property var flight:{
                 if(!aloft)return null
@@ -2251,35 +2266,9 @@ Item {
             width:flight?flight.w:aside?root.slot.modules.width:place.width
             height:flight?flight.h:aside?dockH:place.height
             opacity:aloft?rowKey==="quick"?1-root.ramp(0,.35,deck.t):spot.gone||listed?1-root.ramp(.6,.95,deck.t):1:aside&&(listed||spot.gone)?0:1
-            visible:opacity>0
-            Behavior on y {enabled:moduleCard.aside&&moduleCard.awake&&!moduleCard.listed;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
-            Behavior on height {enabled:moduleCard.aside&&moduleCard.awake&&!moduleCard.listed;NumberAnimation {duration:380;easing.type:Easing.OutCubic}}
-            Btn {
-                objectName:"moduleRow-"+moduleCard.rowKey
-                anchors.fill:parent;rounding:18;fill:"transparent";visible:opacity>0;enabled:moduleCard.row;opacity:moduleCard.row?1:0
-                Behavior on opacity {enabled:moduleCard.awake;NumberAnimation {duration:moduleCard.row?230:120}}
-                readonly property var service:moduleCard.entry?.provider
-                readonly property string say:moduleCard.entry?.source?.dormant?"休眠":service?.railActivity?.detail||(service?.railActivity?.state==="running"?"运行中":"未连接")
-                Accessible.name:"展开"+(moduleCard.entry?.label||"")+"，"+say
-                onClicked:root.slot.unfold(moduleCard.rowKey)
-                contentItem:Item {
-                    Icon {x:15;anchors.verticalCenter:parent.verticalCenter;name:Theme.bundledGlyph(moduleCard.entry?.source?.glyph)||"network";size:22;tint:Theme.dim}
-                    Column {
-                        x:49;width:parent.width-x-14;anchors.verticalCenter:parent.verticalCenter;spacing:1
-                        Txt {width:parent.width;text:moduleCard.entry?.label||"";font.pixelSize:15;font.bold:true}
-                        Txt {width:parent.width;text:parent.parent.parent.say;font.pixelSize:13;color:Theme.dim}
-                    }
-                }
-            }
-            // Two clicks on the first line fold it, as with the cards of voice and film.
-            Item {
-                z:5;width:parent.width;height:46;visible:moduleCard.aside&&!moduleCard.row&&!!root.slot.listed
-                TapHandler {onDoubleTapped:root.slot.foldAway(moduleCard.rowKey)}
-            }
+            visible:opacity>0&&(!aside||root.slot.shows(rowKey))
             Loader {
-                anchors.fill:parent;enabled:!moduleCard.row
-                opacity:moduleCard.row?0:1;visible:opacity>0
-                Behavior on opacity {enabled:moduleCard.awake;NumberAnimation {duration:moduleCard.row?120:260}}
+                anchors.fill:parent
                 sourceComponent:!moduleCard.entry?null:moduleCard.rowKey==="quick"?quick:moduleCard.entry.legacy?network:provided
                 Component {
                     id:provided

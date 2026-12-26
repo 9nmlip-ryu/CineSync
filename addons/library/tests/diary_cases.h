@@ -145,6 +145,12 @@ static int diaryCases(){
     auto watched=month["days"].toMap()[QString::number(today.day())].toMap()["watched"].toList();
     CHECK(watched.size()==1&&watched[0].toMap()["done"].toBool()&&watched[0].toMap()["note"].toString().contains("月"));
     CHECK(watched[0].toMap()["title"].toString().endsWith("第 1 集"));
+    // Watching something never follows it. The owner has to say so.
+    CHECK(month["follows"].toList().isEmpty()&&diary->followed().isEmpty());
+    const auto group=watched[0].toMap()["group"].toString();CHECK(!group.isEmpty());
+    desk.setWatchState(group,"watching");
+    CHECK(diary->month(today.year(),today.month())["follows"].toList().isEmpty());
+    desk.setWatchState(group,"following");month=diary->month(today.year(),today.month());
     auto follows=month["follows"].toList();
     CHECK(follows.size()==1&&follows[0].toMap()["note"]=="正在获取更新日期");
 

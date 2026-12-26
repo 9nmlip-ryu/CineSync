@@ -35,6 +35,7 @@
 #endif
 
 #include "dialog_labels.h"
+#include "opening.h"
 #ifdef Q_OS_WIN
 // Capture only the launching process while the old handover is still alive.
 // A path from the command line is never sufficient for in-place adoption.
@@ -232,6 +233,13 @@ static int runClient(QApplication &app){
 #ifdef CINESYNC_ADDON_MANAGER
     std::unique_ptr<AddonManager> owner;
 #endif
+    // Shown before the modules and the main window are loaded, and gone after them.
+    std::unique_ptr<Opening> opening;
+    if(!smoke&&!demo&&app.platformName()!="offscreen"&&desktop.preferenceText("ui/opening")!="0"){
+        opening=std::make_unique<Opening>(desktop.startPlace().rect,desktop.openingLook());
+        QObject::connect(opening.get(),&Opening::finished,&app,[&opening]{opening.reset();},Qt::QueuedConnection);
+        desktop.preference("ui/opened",true);
+    }
     QQmlApplicationEngine qml;
 #ifdef CINESYNC_LOCAL_ADDON
     app.setProperty("privateEdition",true);
@@ -254,6 +262,11 @@ static int runClient(QApplication &app){
     auto mainWindow=qobject_cast<QWindow*>(qml.rootObjects().first());
     if(!mainWindow)return 3;
     desktop.shell(mainWindow);
+    // A room looks up what everybody has, so the library comes along with it.
+    QObject::connect(&desktop.room,&Room::changed,mainWindow,[&desktop]{
+        const auto library=desktop.workspace();
+        if(library&&desktop.room.online()&&library->property("resting").toBool())QMetaObject::invokeMethod(library,"wake",Qt::QueuedConnection);
+    });
     if(!temp){
         QObject::connect(&activator,&QLocalServer::newConnection,mainWindow,[&]{
             while(auto peer=activator.nextPendingConnection()){
@@ -265,6 +278,7 @@ static int runClient(QApplication &app){
         });
         activator.listen(instanceName);
     }
+    if(opening)opening->adopt(qobject_cast<QQuickWindow*>(mainWindow));
     if(mainWindow->property("startMaximized").toBool())mainWindow->showMaximized();else mainWindow->show();
 #ifdef CINESYNC_LOCAL_ADDON
     if(!temp || (smoke && app.arguments().contains("--smoke-addon"))){
@@ -366,5 +380,11 @@ static int runClient(QApplication &app){
         if(desktop.installed("sync")&&desktop.setting("webBridge"))desktop.web.enable(true);
 
     }
+    // Only the program itself counts: its modules, the library and its pictures. Nobody
+    // waits for the network or for a voice connection.
+    if(opening)opening->loaded([&desktop,mainWindow]{
+        const auto library=desktop.workspace();
+        return (library&&library->property("working").toBool())||picturesLoading(qobject_cast<QQuickWindow*>(mainWindow));
+    });
     return app.exec();
 }

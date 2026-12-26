@@ -416,7 +416,7 @@ void offerRestart(Desktop *desk,UpdateWindow *window,const QString &path,const Q
         qApp->setProperty("stagedUpgrade",path);
         // Joining a call after the window opened must not end it.
         if(online())emit desk->toast("更新将在正常退出后安装并重启",true);
-        else qApp->quit();
+        else desk->endNow();
     },"这次不装",drop,drop);
     window->bringForward();
 }
