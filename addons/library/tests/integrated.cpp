@@ -855,6 +855,20 @@ int main(int argc,char **argv){
         if(app.arguments().contains("--snapshot"))win->grabWindow().save("poster-setting.png");
         ENSURE(QMetaObject::invokeMethod(options,"go",Q_ARG(QVariant,QVariant(0))));
     }
+    // Brings a control into sight like a person who scrolls, then presses it.
+    // Both colours have a block of their own, only one of them shows this name.
+    auto press=[&](const QString &name){
+        QQuickItem *target=nullptr;auto area=item("settingsContent");
+        for(QList<QQuickItem*> stack{win->contentItem()};!target&&!stack.isEmpty();){
+            auto v=stack.takeLast();
+            if(v->isVisible()){if(v->objectName()==name)target=v;stack+=v->childItems();}
+        }
+        if(!target)qFatal("Not in sight: %s",qPrintable(name));
+        const auto y=target->mapToItem(area,QPointF()).y();
+        if(y<0||y+target->height()>area->height())
+            area->setProperty("contentY",qBound(0.,area->property("contentY").toReal()+y-area->height()/3,qMax(0.,area->property("contentHeight").toReal()-area->height())));
+        click(target);
+    };
     {
         QTest::qWait(180);
         win->resize(1340,1020);QTest::qWait(200);
@@ -865,20 +879,6 @@ int main(int argc,char **argv){
             return false;
         };
         auto colours=[&]{QMetaObject::invokeMethod(options,"go",Q_ARG(QVariant,QVariant(14)));QTest::qWait(120);};
-        // Brings a control into sight like a person who scrolls, then presses it.
-        // Both colours have a block of their own, only one of them shows this name.
-        auto press=[&](const QString &name){
-            QQuickItem *target=nullptr;auto area=item("settingsContent");
-            for(QList<QQuickItem*> stack{win->contentItem()};!target&&!stack.isEmpty();){
-                auto v=stack.takeLast();
-                if(v->isVisible()){if(v->objectName()==name)target=v;stack+=v->childItems();}
-            }
-            if(!target)qFatal("Not in sight: %s",qPrintable(name));
-            const auto y=target->mapToItem(area,QPointF()).y();
-            if(y<0||y+target->height()>area->height())
-                area->setProperty("contentY",qBound(0.,area->property("contentY").toReal()+y-area->height()/3,qMax(0.,area->property("contentHeight").toReal()-area->height())));
-            click(target);
-        };
         click(item("settingsDoor14"));ENSURE(options->property("page").toInt()==14&&item("interfacePalette")->isVisible());
         // The entry of the group leads back to its first level.
         click(item("preference0"));ENSURE(options->property("page").toInt()==0&&item("colorMode")->isVisible());
@@ -941,7 +941,8 @@ int main(int argc,char **argv){
             // Installing and updating modules needs their manager, which this program does not have.
             if(i==22){ENSURE(!tab->isVisible());continue;}
             ENSURE(tab->isVisible()&&tab->isEnabled());
-            click(tab);
+            // A long page has its doors below its edge.
+            if(second)press("settingsDoor"+QString::number(i));else click(tab);
             ENSURE(options->property("page").toInt()==i);
             if(app.arguments().contains("--snapshot")){
                 QTest::qWait(180);
