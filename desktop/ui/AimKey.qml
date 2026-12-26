@@ -26,7 +26,7 @@ AbstractButton {
     contentItem:Item {
         Row {
             id:face;anchors.centerIn:parent;spacing:4
-            Icon {name:key.voice?"network":"film";size:14;tint:key.ink;anchors.verticalCenter:parent.verticalCenter}
+            Icon {name:key.voice?"voice":"film";size:14;tint:key.ink;anchors.verticalCenter:parent.verticalCenter}
             Txt {visible:!key.brief;text:key.voice?"语音":"影厅";font.pixelSize:12;color:key.ink}
         }
     }

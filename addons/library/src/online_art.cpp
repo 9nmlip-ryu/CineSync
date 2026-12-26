@@ -174,6 +174,7 @@ void Library::retrieveArtwork(const QString &key,QVariantMap query,bool anime){
         if(exact)metadata["year"]=root["meta"].toObject()["releaseInfo"].toString().left(4);
         if(!metadata.isEmpty()){
             const auto matched=metadata["providerId"].toString();
+            sourceIds[key]=matched;
             if(!ref.isEmpty()&&matched!=ref){
                 bool linked=false;
                 for(const auto &record:std::as_const(titleRecords)){

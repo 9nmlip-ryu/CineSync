@@ -9,10 +9,14 @@ Popup {
     property bool acceptable:true
     property alias fields:rows.data
     signal accepted()
+    // A second way out, in the ordinary colour beside the main one.
+    property string otherText
+    signal other()
+    property bool cancels:true
     anchors.centerIn:parent
     width:Math.min(360,parent.width-22)
     modal:true;padding:20;focus:true
-    background:Card{}
+    background:Card{raised:true}
     // While it grows, the content is scaled as one picture.
     Binding {target:prompt.contentItem;property:"layer.enabled";value:prompt.scale!==1}
     Binding {target:prompt.contentItem;property:"layer.smooth";value:true}
@@ -29,8 +33,9 @@ Popup {
         RowLayout {
             Layout.fillWidth:true;spacing:8
             Item {Layout.fillWidth:true}
-            Btn {kind:"normal";text:"取消";onClicked:prompt.close()}
-            Btn {kind:"primary";text:prompt.confirmText;enabled:prompt.acceptable;onClicked:{prompt.close();prompt.accepted()}}
+            Btn {visible:prompt.cancels;kind:"normal";text:"取消";onClicked:prompt.close()}
+            Btn {objectName:"decisionOther";visible:!!text;kind:"normal";text:prompt.otherText;onClicked:{prompt.close();prompt.other()}}
+            Btn {objectName:"decisionMain";kind:"primary";text:prompt.confirmText;enabled:prompt.acceptable;onClicked:{prompt.close();prompt.accepted()}}
         }
     }
 }

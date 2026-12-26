@@ -159,7 +159,7 @@ AbstractButton {
             }
             RowLayout {
                 id:header;x:9;width:parent.width-18;height:panel.headerHeight;spacing:7
-                Icon {name:"network";size:15;tint:Theme.dim}
+                Icon {name:"voice";size:15;tint:Theme.dim}
                 Txt {Layout.fillWidth:true;text:picker.talk.title||"";font.bold:true;font.pixelSize:Theme.textSmall}
                 Txt {text:list.count+" 个频道";color:Theme.dim;font.pixelSize:Theme.textCaption}
             }
@@ -240,7 +240,7 @@ AbstractButton {
             }
             Txt {
                 id:hint;visible:picker.shared;x:8;width:parent.width-16;height:panel.hintHeight
-                anchors.bottom:parent.bottom;text:"切换频道会离开当前影厅，在新频道寻找房间"
+                anchors.bottom:parent.bottom;text:"切换频道会离开当前影厅，在新频道寻找影厅"
                 color:Theme.dim;font.pixelSize:Theme.textCaption
             }
         }

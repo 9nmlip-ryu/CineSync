@@ -8,13 +8,13 @@ if($OutputDirectory){
 }
 $folder=(Resolve-Path -LiteralPath $Deployment).Path
 if(Test-Path -LiteralPath "$folder\app\addon"){throw "Only a clean standard desktop can be packaged"}
-foreach ($entry in 'CineSync.exe','app\CineSync.exe','app\CineSync.Uninstall.exe','app\Qt6Core.dll','extension\local-update.js','extension\manifest.json','docs\README.md') {
+foreach ($entry in 'MnC.exe','app\MnC.exe','app\MnC.Uninstall.exe','app\Qt6Core.dll','extension\local-update.js','extension\manifest.json','docs\README.md') {
     if (!(Test-Path -LiteralPath "$folder\$entry" -PathType Leaf)) {throw "Missing deployed file $entry"}
 }
-$version=(Get-Item -LiteralPath "$folder\app\CineSync.exe").VersionInfo.ProductVersion
-if($version -notmatch '^\d+\.\d+\.\d+$' -or (Get-Item -LiteralPath "$folder\CineSync.exe").VersionInfo.ProductVersion -ne $version){throw "Invalid or mismatched deployment version"}
+$version=(Get-Item -LiteralPath "$folder\app\MnC.exe").VersionInfo.ProductVersion
+if($version -notmatch '^\d+\.\d+\.\d+$' -or (Get-Item -LiteralPath "$folder\MnC.exe").VersionInfo.ProductVersion -ne $version){throw "Invalid or mismatched deployment version"}
 $label=if($Beta){"$version-beta.1"}else{$version}
-$packageName="CineSync-v$label"
+$packageName="MnC-v$label"
 $zip="$dist\$packageName-win64.zip"
 $exe="$dist\$packageName-Setup.exe"
 $hashes="$dist\$packageName-SHA256SUMS.txt"
@@ -43,8 +43,8 @@ try {
 $digest=(Get-FileHash -LiteralPath $zip).Hash
 $work=Join-Path (Split-Path -Parent $source) ('Dev\setup-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($work)
-Set-Content -LiteralPath "$work\Digest.cs" -Value ('static class Digest {public const string Value="'+$digest+'", Version="'+$version+'.0", Product="CineSync v'+$label+'", Folder="'+$packageName+'";}') -Encoding ascii
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" "/win32manifest:$PSScriptRoot\installer.manifest" /reference:System.IO.Compression.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/resource:$zip,client.zip" "/out:$exe" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\InstallWindow.cs" "$PSScriptRoot\Occupied.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs" "$work\Digest.cs"
+Set-Content -LiteralPath "$work\Digest.cs" -Value ('static class Digest {public const string Value="'+$digest+'", Version="'+$version+'.0", Label="'+$label+'", Product="M&C v'+$label+'", Folder="'+$packageName+'";}') -Encoding ascii
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/win32icon:$source\assets\icon.ico" "/resource:$source\assets\brand\setup-logo.png,logo.png" "/win32manifest:$PSScriptRoot\installer.manifest" /reference:System.IO.Compression.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:Microsoft.CSharp.dll "/resource:$PSScriptRoot\legacy-132.txt,legacy-132" "/resource:$zip,client.zip" "/out:$exe" "$PSScriptRoot\Setup.cs" "$PSScriptRoot\InstallWindow.cs" "$PSScriptRoot\Occupied.cs" "$PSScriptRoot\Registration.cs" "$PSScriptRoot\InstallTree.cs" "$work\Digest.cs"
 if($LASTEXITCODE){throw 'Installer build failed'}
 $empty=Join-Path $work 'empty'
 [void][IO.Directory]::CreateDirectory($empty)

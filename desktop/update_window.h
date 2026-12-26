@@ -1,4 +1,5 @@
 #pragma once
+#include "brand.h"
 #include <QApplication>
 #include <QDialog>
 #include <QHBoxLayout>
@@ -19,7 +20,8 @@ struct UpdateProgress {
 };
 // One window from the check to the restart, so that every end is visible.
 class UpdateWindow final:public QDialog {
-    QLabel *headline,*detail;
+    WaitingLine *headline;
+    QLabel *detail;
     QProgressBar *bar;
     QPushButton *accept,*other;
     std::function<void()> onAccept,onOther,onClose;
@@ -31,12 +33,12 @@ public:
     // Left behind when the program quits with this window open.
     std::function<void()> abandon;
     UpdateWindow(){
-        setWindowTitle("CineSync 更新");setMinimumWidth(430);
+        setWindowTitle("M&C 更新");setMinimumWidth(430);
         setAttribute(Qt::WA_QuitOnClose,false);
-        auto all=new QVBoxLayout(this);
-        headline=new QLabel;headline->setObjectName("updateHeadline");headline->setStyleSheet("font-weight:600");
+        auto all=new QVBoxLayout(this);all->addWidget(new LogoLine);
+        headline=new WaitingLine({});headline->words()->setObjectName("updateHeadline");headline->setStyleSheet("font-weight:600");headline->setMinimumHeight(24);all->addWidget(headline);
         detail=new QLabel;detail->setObjectName("updateDetail");
-        for(auto text:{headline,detail}){text->setTextFormat(Qt::PlainText);text->setWordWrap(true);all->addWidget(text);}
+        detail->setTextFormat(Qt::PlainText);detail->setWordWrap(true);all->addWidget(detail);
         // Room for two lines, or the window would change height with every state.
         detail->setAlignment(Qt::AlignTop);detail->setMinimumHeight(detail->fontMetrics().lineSpacing()*2+6);
         bar=new QProgressBar;bar->setTextVisible(false);bar->setAccessibleName("更新进度");all->addWidget(bar);
@@ -54,12 +56,11 @@ public:
         other->setText(no);other->setVisible(!no.isEmpty());onOther=std::move(decline);onClose=std::move(closing);
         (yes.isEmpty()?other:accept)->setFocus();
     }
-    // value: 0 to 1000, -1 while the length is unknown, -2 for no bar.
+    // value: 0 to 1000, -1 while the length is unknown: the & is written instead, -2 for no bar.
     void state(const QString &title,const QString &text,int value){
-        headline->setText(title);detail->setText(text);
-        bar->setVisible(value!=-2);
-        if(value==-1)bar->setRange(0,0);
-        else if(value>=0){bar->setRange(0,1000);bar->setValue(value);}
+        headline->setText(title,value==-1);detail->setText(text);
+        bar->setVisible(value>=0);
+        if(value>=0){bar->setRange(0,1000);bar->setValue(value);}
     }
     void progress(UpdateProgress::Step step,qint64 done,qint64 total){
         const auto mb=[](qint64 bytes){return QString::number(bytes/1048576.,'f',1);};

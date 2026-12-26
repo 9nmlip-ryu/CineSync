@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {WebSocketServer} from 'ws';
 import {Room} from './room.js';
 import {CodeBook} from './codes.js';
+import {LOGO, LOGO_STYLE} from './logo.js';
 
 export const VERSION = '1.1.0';
 const EXTENSION_ID = 'kaefmodcghmfdebcmpjefhkbecekhgmc';
@@ -29,7 +30,7 @@ export function config(env = process.env) {
     port: +(env.PORT || 8787),
     requireCode: flag(env.REQUIRE_CODE, true),
     codesFile: env.CODES_FILE || 'data/codes.json',
-    stateFile: env.STATE_FILE || '', // 为空则不落盘，重启后房间消失
+    stateFile: env.STATE_FILE || '', // 为空则不落盘，重启后影厅消失
     trustProxy: flag(env.TRUST_PROXY, false),
     createPerMinute: Math.max(1, +(env.CREATE_PER_MINUTE || 8)),
     maxRooms: Math.max(1, +(env.MAX_ROOMS || 50)),
@@ -62,7 +63,7 @@ export function start(cfg = config(), {now = Date.now} = {}) {
   let dirty = false;
 
   // ---------------------------------------------------------------- 可选的状态文件
-  // 只保存房间密钥和成员令牌的摘要、主控、播放状态与网页地址，不保存聊天、图片、昵称或成员列表。
+  // 只保存影厅密钥和成员令牌的摘要、主控、播放状态与网页地址，不保存聊天、图片、昵称或成员列表。
   const persist = () => { if (cfg.stateFile) dirty = true; };
   function flush() {
     if (!cfg.stateFile || !dirty) return;
@@ -85,7 +86,7 @@ export function start(cfg = config(), {now = Date.now} = {}) {
         r.waiting = false;
         rooms.set(id, new Room(r, {persist, now}));
       }
-      log(`已恢复 ${rooms.size} 个房间`);
+      log(`已恢复 ${rooms.size} 个影厅`);
     } catch (err) {
       if (err.code !== 'ENOENT') log('状态文件无法读取，已忽略', err.code || err.message);
     }
@@ -115,8 +116,8 @@ export function start(cfg = config(), {now = Date.now} = {}) {
     return req.socket.remoteAddress || 'local';
   };
   const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CineSync · 一起看</title><style>body{background:#101216;color:#eef1f5;font:16px/1.8 system-ui;margin:16vh auto;padding:30px;max-width:520px}b{color:#ff903f}p{color:#abb2bf}</style>
-<h1><b>▶</b> CineSync</h1><p id="note">请安装或更新 CineSync 扩展后刷新本页，也可在桌面版「加入房间」中粘贴完整邀请链接。</p>
+<meta name="color-scheme" content="dark light"><title>M&amp;C · 一起看</title><style>body{background:#101216;color:#eef1f5;font:16px/1.8 system-ui;margin:16vh auto;padding:30px;max-width:520px}h1{line-height:0;margin:0 0 28px}p{color:#abb2bf}@media(prefers-color-scheme:light){body{background:#f3f5f8;color:#192232}p{color:#536174}}${LOGO_STYLE}</style>
+<h1>${LOGO}</h1><p id="note">请安装或更新 M&amp;C 扩展后刷新本页，也可在桌面版「加入影厅」中粘贴完整邀请链接。</p>
 <p id="info"></p></html>`;
 
   const server = createServer((req, res) => {
@@ -155,11 +156,11 @@ export function start(cfg = config(), {now = Date.now} = {}) {
         }
       }
       if (!creating.take(ip, now())) return json(req, res, 429, {error: '创建过于频繁，请稍后重试'});
-      if (rooms.size >= cfg.maxRooms) return json(req, res, 503, {error: '服务器房间数已满，请稍后重试'});
+      if (rooms.size >= cfg.maxRooms) return json(req, res, 503, {error: '服务器影厅数已满，请稍后重试'});
       const id = random(), key = random();
       rooms.set(id, new Room(Room.create(digest(key), digest(token), now()), {persist, now}));
       persist();
-      log(`创建房间，当前 ${rooms.size} 个`);
+      log(`创建影厅，当前 ${rooms.size} 个`);
       return json(req, res, 200, {link: cfg.origin + '/join#' + id + '.' + key});
     }
     return json(req, res, 404, {error: '地址无效'});
@@ -185,7 +186,7 @@ export function start(cfg = config(), {now = Date.now} = {}) {
       const room = rooms.get(id);
       ws.on('error', () => {});
       if (!room || room.r.key !== digest(k)) {
-        try { ws.send(JSON.stringify({t: 'error', text: '房间已关闭或邀请无效'})); } catch {}
+        try { ws.send(JSON.stringify({t: 'error', text: '影厅已关闭或邀请无效'})); } catch {}
         return ws.close(4003, 'rejected');
       }
       ws.isAlive = true;

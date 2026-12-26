@@ -324,7 +324,24 @@ static ScanResult indexOnConnection(QSqlDatabase &db,const QStringList &roots,
         QSet<int> removed,added;
         if(delta){
             for(const auto &entry:previous)removed.insert(entry.toMap().value("ident").toInt());
-        }else if(!q.exec("DELETE FROM scan_inventory"))return {{},q.lastError().text()};
+        }else if(previous.isEmpty()){
+            // The first scan of a session: what was deleted while nobody looked.
+            QHash<int,QString> before;
+            if(!q.exec("SELECT id,path FROM media JOIN scan_inventory USING(id)"))return {{},q.lastError().text()};
+            while(q.next())before[q.value(0).toInt()]=q.value(1).toString();
+            for(const auto &entry:std::as_const(rows))before.remove(entry.toMap().value("ident").toInt());
+            if(before.size()<=2000&&q.prepare("SELECT record FROM media WHERE id=?"))
+                for(auto it=before.cbegin();it!=before.cend();++it){
+                    if(it.value().startsWith("retired://"))continue;
+                    q.bindValue(0,it.key());
+                    if(!q.exec()||!q.next())continue;
+                    auto row=QJsonDocument::fromJson(q.value(0).toByteArray()).object().toVariantMap();
+                    if(row.isEmpty())continue;
+                    row["ident"]=it.key();row["path"]=it.value();
+                    result.lost<<row;
+                }
+        }
+        if(!delta&&!q.exec("DELETE FROM scan_inventory"))return {{},q.lastError().text()};
         for(const auto &entry:std::as_const(rows)){
             const int id=entry.toMap().value("ident").toInt();
             if(!removed.remove(id))added.insert(id);

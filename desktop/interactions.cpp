@@ -17,7 +17,8 @@
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QProgressDialog>
+#include <QVBoxLayout>
+#include "brand.h"
 #include <QEventLoop>
 #include <QDateTimeEdit>
 #include <QDir>
@@ -43,7 +44,7 @@ void buttons(QDialog &d,QFormLayout &layout){
 bool trust(QSettings &prefs,QString origin){
     auto known=prefs.value("sync/trust").toStringList();
     if(origin==builtin||known.contains(origin))return true;
-    if(!confirm("信任同步服务器","将向以下服务器发送昵称、播放进度和房间消息，确认信任？\n"+origin))return false;
+    if(!confirm("信任同步服务器","将向以下服务器发送昵称、播放进度和影厅消息，确认信任？\n"+origin))return false;
     known<<origin;prefs.setValue("sync/trust",known);return true;
 }
 }
@@ -71,6 +72,12 @@ void Desktop::manageServer(QString address,bool remove){
     }
     emit updated();
 }
+QString Desktop::usualMethod()const{
+    const auto last=prefs.value("layout/roomMethod").toString();
+    if(QStringList{"tailscale","lan","interface","web","mumble"}.contains(last))return last;
+    if(voice.online())return "mumble";
+    return !room.hostingAddress(1).isEmpty()?"tailscale":!room.hostingAddress(2).isEmpty()?"lan":"web";
+}
 bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bool withVoice,QString method){
     if(nick.simplified().isEmpty()||!installed("sync"))return false;
     const auto original=room.invitation();
@@ -80,7 +87,7 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
     Room candidate;
     Room &destination=original.isEmpty()?room:candidate;
     auto ready=[&]{
-        if(!original.isEmpty()&&!confirm("切换房间",room.info()["host"].toBool()?"切换会结束当前直连房间，其他成员将断开。确定切换？":"确定离开当前房间并连接新房间？"))return false;
+        if(!original.isEmpty()&&!confirm("切换影厅",room.info()["host"].toBool()?"切换会结束当前直连影厅，其他成员将断开。确定切换？":"确定离开当前影厅并连接新影厅？"))return false;
         if(original!=room.invitation()||!installed("sync"))return false;
 
         room.setProperty("requestMethod",method);
@@ -114,17 +121,17 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
         if(!ready())return false;
         destination.join(nick,invite);
     }
-    else if(invite.isEmpty()&&address!="网页房间"){
+    else if(invite.isEmpty()&&address!="网页影厅"){
         if(!room.validBinding(address)||port<0||port>65535||!ready())return false;
         destination.host(nick,address,port);
         if(!original.isEmpty()&&!destination.connected()&&room.info()["host"].toBool()&&port&&
-           QUrl(original).port()==port&&confirm("端口占用","原房间仍使用该端口。为新房间自动分配可用端口？"))
+           QUrl(original).port()==port&&confirm("端口占用","原影厅仍使用该端口。为新影厅自动分配可用端口？"))
             destination.host(nick,address,0);
     }
     else{
         QString server=Room::origin(invite),code;
         if(invite.isEmpty()){
-            QDialog d;d.setWindowTitle("创建网页房间");QFormLayout l(&d);
+            QDialog d;d.setWindowTitle("创建网页影厅");QFormLayout l(&d);
             auto servers=new QComboBox;servers->setEditable(true);servers->setMinimumWidth(350);
             servers->addItem(builtin);servers->addItems(prefs.value("sync/trust").toStringList());
             servers->setCurrentText(prefs.value("sync/default",builtin).toString());
@@ -140,25 +147,28 @@ bool Desktop::switchRoom(QString nick,QString invite,QString address,int port,bo
             if(code.isEmpty())code=QString::fromUtf8(vault(prefs.value(key).toByteArray(),true));
             else if(save->isChecked())prefs.setValue(key,vault(code.toUtf8()));
         }else if(server.isEmpty()||!invite.contains('#')){
-            QMessageBox::warning(nullptr,"邀请","请粘贴完整的 CineSync 房间邀请");return false;
+            QMessageBox::warning(nullptr,"邀请","请粘贴完整的 M&C 影厅邀请");return false;
         }
         if(!trust(prefs,server))return false;
         if(!ready())return false;
         destination.cloud(nick,server,invite,code);
     }
     if(!original.isEmpty()){
-        QProgressDialog pending("正在验证新房间，原房间保持连接…","取消",0,0);
-        pending.setWindowTitle("切换房间");pending.setWindowModality(Qt::ApplicationModal);
-        pending.setMinimumDuration(0);
+        QDialog pending;bool cancelled=false;
+        pending.setWindowTitle("切换影厅");pending.setWindowModality(Qt::ApplicationModal);pending.setMinimumWidth(380);
+        QVBoxLayout rows(&pending);rows.setSpacing(14);
+        rows.addWidget(new WaitingLine("正在验证新影厅，原影厅保持连接…"));
+        auto keys=new QDialogButtonBox(QDialogButtonBox::Cancel);rows.addWidget(keys);
+        connect(keys,&QDialogButtonBox::rejected,&pending,&QDialog::reject);
         QEventLoop loop;QTimer timeout;timeout.setSingleShot(true);
         connect(&timeout,&QTimer::timeout,&loop,&QEventLoop::quit);
-        connect(&pending,&QProgressDialog::canceled,&loop,&QEventLoop::quit);
+        connect(&pending,&QDialog::rejected,&loop,[&]{cancelled=true;loop.quit();});
         connect(&candidate,&Room::changed,&loop,[&]{if(candidate.online()||!candidate.connected())loop.quit();});
         if(candidate.connected()&&!candidate.online()){timeout.start(12000);pending.show();loop.exec();}
         pending.hide();
-        if(pending.wasCanceled()||original!=room.invitation()||!installed("sync"))return false;
+        if(cancelled||original!=room.invitation()||!installed("sync"))return false;
         if(!room.adopt(candidate)){
-            emit toast("切换失败，已保留当前房间 · "+(candidate.connected()?QString("连接超时"):candidate.info()["status"].toString()),false);
+            emit toast("切换失败，已保留当前影厅 · "+(candidate.connected()?QString("连接超时"):candidate.info()["status"].toString()),false);
             return false;
         }
     }
@@ -288,13 +298,13 @@ void Desktop::openRoomMenu(QString op){
         if(n.isEmpty())n=prefs.value("nickname").toString().simplified();
         if(n.isEmpty()){QMessageBox::information(nullptr,"Tailscale","请先填写昵称");return;}
         if(!switchRoom(n,{},ip,52520,false,"tailscale"))return;
-        if(room.online()){room.copyInvite();emit toast("已重建 Tailscale 房间并复制邀请",true);return;}
+        if(room.online()){room.copyInvite();emit toast("已重建 Tailscale 影厅并复制邀请",true);return;}
         auto connection=std::make_shared<QMetaObject::Connection>();
         auto link=room.invitation();
         *connection=connect(&room,&Room::changed,this,[this,connection,link]{
             if(room.invitation()==link&&!room.online())return;
             disconnect(*connection);
-            if(room.invitation()==link&&room.online()){room.copyInvite();emit toast("已重建 Tailscale 房间并复制邀请",true);}
+            if(room.invitation()==link&&room.online()){room.copyInvite();emit toast("已重建 Tailscale 影厅并复制邀请",true);}
         });
         return;
     }
@@ -424,7 +434,7 @@ void Desktop::openRoomMenu(QString op){
 }
 void Desktop::takePlayer(const PotTarget &chosen){
     auto row=manualMedia(chosen.path);if(row.isEmpty())return;
-    room.opened(room.beginOpen(),row,chosen.window,false);
+    room.opened(room.beginOpen(chosen.window),row,chosen.window,false);
 }
 bool Desktop::playerInstalled()const{return !locatePlayer(prefs.value("player").toString()).isEmpty();}
 // PotPlayer windows playing a local file, for the embedded picture's chooser.

@@ -227,7 +227,7 @@ void RoomHost::packet(QObject *s,QJsonObject o) {
             v.ready=false;
             close(old);
         }
-        if (count>=8) return reject("房间已满，最多 8 人");
+        if (count>=8) return reject("影厅已满，最多 8 人");
         QString seat=o["seat"].toString();
         for (QString preferred:{"C3","C4","B3","B4","C2","C5","B2","B5"})
             if (!available(seat)) seat=preferred;

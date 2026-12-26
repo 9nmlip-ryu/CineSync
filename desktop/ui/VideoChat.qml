@@ -8,7 +8,20 @@ Item {
     readonly property var cfg:desk.interaction
     property var area:({})
     readonly property bool full:!!area.full
-    readonly property bool usable:!!area.w&&page.interactive
+    readonly property bool usable:!!area.w&&(page.interactive||page.talksOver===true||unseen>0)
+    // Messages that nothing else on the screen can show.
+    readonly property int unseen:page.waiting??0
+    readonly property alias talkKey:tool.topic
+    readonly property alias talkPeer:tool.peer
+    // Shows a conversation in the panel, ready to write.
+    function talkTo(key,peer){
+        if(!area.w)refresh()
+        if(!usable||pos.dragging)return false
+        keyboard=false;opened=true;tool.talk(key,peer);syncKeys()
+        return true
+    }
+    // Beside a rail that has come over the film, not under it.
+    readonly property real handleX:pos.cx+(pos.dragging?0:pos.right?-(page.rightOver??0):page.leftOver??0)
     property bool opened:false
     property bool keyboard:false
     property bool blockHover:false
@@ -23,8 +36,8 @@ Item {
     property bool overButton:false
     property bool down:false
     property point previous:Qt.point(-1,-1)
-    readonly property bool button:opened||pressed||pos.dragging||snapBack.running||(!cool.running&&nearEdge&&!delay.running&&(awake.running||overButton))
-    readonly property bool trace:usable&&!button&&awake.running
+    readonly property bool button:opened||pressed||pos.dragging||snapBack.running||(!cool.running&&(unseen>0||page.interactive&&nearEdge)&&!delay.running&&(awake.running||overButton))
+    readonly property bool trace:usable&&page.interactive&&!button&&awake.running
     property var lanes:[]
     property int count:0
     function clear(which){
@@ -50,7 +63,7 @@ Item {
     Timer {id:arm;interval:200}
     Timer {
         interval:220
-        running:hud.button&&hud.overButton&&!hud.blockHover&&!arm.running&&!hud.pressed&&!hud.opened&&!snapBack.running
+        running:hud.button&&hud.overButton&&!hud.unseen&&!hud.blockHover&&!arm.running&&!hud.pressed&&!hud.opened&&!snapBack.running
         onTriggered:hud.openPanel(false)
     }
     onButtonChanged:if(button)arm.restart()
@@ -106,7 +119,7 @@ Item {
             (pos.right?area.w-x:x)<Math.min(220,Math.max(110,area.w*.16))
         if(hot&&!nearEdge)delay.restart()
         nearEdge=hot
-        overButton=inside&&Math.hypot(x-pos.cx,y-pos.cy)<=20
+        overButton=inside&&Math.hypot(x-handleX,y-pos.cy)<=20
         if(!overButton&&!pressed&&!snapBack.running)blockHover=false
         const px=x+area.x-tool.x,py=y+area.y-tool.y
         const outside=!overButton&&!(px>=0&&py>=0&&px<tool.width&&py<tool.height)
@@ -302,7 +315,7 @@ Item {
         }
         // A first burst can arrive before the window has a content size.
         Item {id:canvas;width:hud.area.w||0;height:hud.area.h||0;clip:true}
-        Rectangle {visible:hud.trace;x:pos.cx-width/2;y:pos.cy-height/2;width:5;height:44;radius:3;color:"white";opacity:.42;border.color:"black"}
+        Rectangle {visible:hud.trace;x:hud.handleX-width/2;y:pos.cy-height/2;width:5;height:44;radius:3;color:"white";opacity:.42;border.color:"black"}
         Item {
             id:guides;anchors.fill:parent;opacity:pos.dragging?1:0
             Behavior on opacity {NumberAnimation{duration:Theme.motion;easing.type:Easing.OutCubic}}
@@ -314,7 +327,7 @@ Item {
         flags:Qt.Tool|Qt.FramelessWindowHint|Qt.WindowDoesNotAcceptFocus|Qt.NoDropShadowWindowHint|Qt.WindowStaysOnTopHint
         width:pos.dragging&&!Theme.still?44:40;height:width
         visible:hud.usable&&hud.button
-        property real localX:pos.cx
+        property real localX:hud.handleX
         property real localY:pos.cy
         Behavior on localX {enabled:!pos.dragging&&hud.pressed;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
         Behavior on localY {enabled:!pos.dragging&&hud.pressed;NumberAnimation{duration:Theme.layoutMotion;easing.type:Easing.OutCubic}}
@@ -332,6 +345,11 @@ Item {
             Behavior on color {ColorAnimation{duration:Theme.motion}}
             Icon {anchors.centerIn:parent;name:"chatSmile";size:20;tint:parent.active?Theme.accent:Theme.ink;opacity:Math.max(0,(parent.width-14)/26)}
         }
+        Rectangle {
+            objectName:"movieUnread";visible:hud.unseen>0&&!hud.opened&&!pos.dragging
+            anchors.right:parent.right;width:Math.max(16,unread.implicitWidth+8);height:16;radius:8;color:Theme.brand
+            Txt {id:unread;anchors.centerIn:parent;text:hud.unseen>9?"9+":hud.unseen;font.pixelSize:10;font.bold:true;color:"#081421"}
+        }
         MouseArea {
             anchors.fill:parent;hoverEnabled:true;cursorShape:pos.dragging?Qt.ClosedHandCursor:Qt.PointingHandCursor
             ToolTip.text:"按住可以拖动位置";ToolTip.visible:containsMouse&&!pressed&&!hud.opened;ToolTip.delay:650
@@ -341,7 +359,7 @@ Item {
             onReleased:{
                 if(!hud.pressed||pos.release(false))return
                 hud.pressed=false
-                if(hud.opened)hud.closePanel(false);else hud.openPanel(false)
+                if(hud.opened)hud.closePanel(false);else if(hud.unseen)hud.page.answer();else hud.openPanel(false)
             }
         }
     }

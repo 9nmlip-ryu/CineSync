@@ -11,6 +11,6 @@
 <key>CFBundleShortVersionString</key><string>${PROJECT_VERSION}</string>
 <key>LSMinimumSystemVersion</key><string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
 <key>NSMicrophoneUsageDescription</key><string>开启麦克风后用于实时语音聊天。</string>
-<key>NSLocalNetworkUsageDescription</key><string>连接你选择的局域网观影房间或语音服务器。</string>
+<key>NSLocalNetworkUsageDescription</key><string>连接你选择的局域网影厅或语音服务器。</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

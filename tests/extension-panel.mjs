@@ -81,16 +81,16 @@ async function exercise(){
   }
   try{
     await waitFor(()=>$('#status').textContent.includes('独立网页'),'offline default');
-    check(!$('input')&&!$('#manage')&&!$('textarea[aria-label="房间昵称"]'),'login controls on video page');
+    check(!$('input')&&!$('#manage')&&!$('textarea[aria-label="影厅昵称"]'),'login controls on video page');
     check(!$('#nodesk').hidden,'no desktop warning');
     await send('start');
     await waitFor(()=>$('#status').textContent.includes('桌面版'),'desktop discovery');
     check($('#aliasText').textContent==='朋友','phone-like desktop name exposed');
     $('#editAlias').click();
-    $('textarea[aria-label="房间昵称"]').value='00000000000';$('#editAlias').click();
+    $('textarea[aria-label="影厅昵称"]').value='00000000000';$('#editAlias').click();
     check($('#error').textContent.includes('手机号'),'phone-like alias allowed');
-    $('textarea[aria-label="房间昵称"]').value='Viewer';$('#editAlias').click();
-    check(!$('textarea[aria-label="房间昵称"]'),'editor persisted');
+    $('textarea[aria-label="影厅昵称"]').value='Viewer';$('#editAlias').click();
+    check(!$('textarea[aria-label="影厅昵称"]'),'editor persisted');
     $('#create').click();
     await waitFor(()=>!$('#live').hidden&&!$('#unbind').hidden,'desktop room');
     check($('#modes').hidden&&!$('#roomSummary').hidden,'room mode or summary');

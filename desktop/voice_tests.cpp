@@ -22,7 +22,7 @@ struct VoiceChecks {
         Gate gate;CHECK(!gate.open(3000,.1,150,true,20));
         CHECK(gate.open(500,.95,150,true,20));
         for(int i=0;i<19;i++)CHECK(gate.open(0,0,150,true,20));
-        CHECK(!gate.open(0,0,150,true,20));
+        CHECK(!gate.open(0,0,150,true,20)&&gate.trigger>=150);
         Stream stream;
         std::array<short,5760> out{};
         CHECK(stream.put(0,tone,false,0,profile));CHECK(stream.put(4,tone,false,5,profile));
@@ -285,6 +285,11 @@ struct VoiceChecks {
         v.action("mute",2);CHECK(v.hearing<0);v.action("mute",2);
         v.action("whisper",2);v.setMic(true);CHECK(v.voiceTarget==1&&v.mic);
         v.dispatch(8,num(1,2));CHECK(!v.voiceTarget&&!v.mic&&v.peerId<0&&!v.unread.contains(2));
+        // Only the user's own key counts as the state to come back to.
+        auto kept=[&]{return v.config.value("lastMic",false).toBool();};
+        CHECK(kept());v.setMic(true);v.setMic(false);CHECK(!kept());
+        v.setMic(true);v.switchMic(false);CHECK(kept()&&!v.mic);
+        v.setMic(true);v.setDeaf(true);CHECK(!kept());v.setDeaf(false);
         v.dispatch(9,num(1,2)+str(3,"Guest")+str(15,"hash3"));v.privateChat(2);
         CHECK(v.destination()!=first&&v.messages().isEmpty()&&v.userKey(2)!=key);
         v.action("loop");CHECK(v.voiceTarget==31);v.action("normal");CHECK(!v.voiceTarget&&!v.mic);

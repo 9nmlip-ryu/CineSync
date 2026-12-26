@@ -12,28 +12,35 @@ Rectangle {
     readonly property bool danmaku:local&&desk.interaction.danmaku
     readonly property bool emoji:local&&desk.interaction.emoji
     property bool channelOnly:false
+    property bool beside:false       // the private conversation of the floating window
     // A field that serves two conversations has a key for the other one.
     property bool twoWay:false
     property bool voiceSide:false
     property bool news:false
     signal turned(bool keep)         // keep: go on typing in the other field
+    // Whom a private field writes to. The cross behind the name leaves it again.
+    property string whisper:""
+    signal whisperEnded()
     // On a card the tools come with the pointer, the focus or some text.
     property bool shy:false
     // In a narrow field the text and the send key come first. The other keys take
     // what is left, and with nothing written yet nearly all of it.
-    readonly property real inside:width-13-(images||hasText?32:0)-(warning.visible?Math.ceil(warning.implicitWidth)+2:0)
+    readonly property real inside:width-13-(whisper?whom.width+5:0)-(warning.visible?Math.ceil(warning.implicitWidth)+2:0)
     readonly property bool aimBrief:twoWay&&inside<190
     readonly property real spare:inside-(twoWay?(aimBrief?30:62)+2:0)-(hasText?72:16)
-    readonly property bool fitsSmile:spare>=31
-    readonly property bool fitsFloat:spare>=(fitsSmile?31:0)+26
-    readonly property bool fitsMarks:spare>=(fitsSmile?31:0)+(danmaku&&fitsFloat?26:0)+31
-    readonly property bool popping:ordinary.visible||interactMenu.visible||editMenu.visible||options.visible
+    readonly property bool fitsFaces:spare>=31
+    readonly property bool fitsMarks:hasText||spare>=(fitsFaces?31:0)+32
+    readonly property real taken:(fitsFaces?31:0)+(emoji||hasText?32:0)
+    readonly property bool fitsPicture:images&&spare>=taken+31
+    readonly property bool fitsFloat:spare>=taken+(fitsPicture?31:0)+26
+    readonly property bool popping:[ordinary,interactMenu,editMenu,options].some(l=>!!l.item?.visible)
     readonly property bool tools:!shy||over.hovered||entry.activeFocus||hasText||popping
     HoverHandler {id:over}
     // What the pickers open over: the messages, or on a card the whole card, whose
     // list may be lower than they are.
     property Item sheet:feed
-    function lift(layer,x){
+    function lift(picker,x){
+        const layer=picker.need()
         if(sheet===feed)layer.present(x,feed.height)
         else {const at=box.mapToItem(sheet,x,0);layer.present(at.x,at.y)}
     }
@@ -67,7 +74,7 @@ Rectangle {
     property int least:40
     signal submitted()
     implicitHeight:Math.max(least,Math.min(88,entry.contentHeight)+14)+quoteBar.height
-    radius:10;color:Theme.field;border.color:entry.activeFocus?Theme.edge:Theme.stroke
+    radius:10;color:Theme.field;border.color:entry.activeFocus?whisper||beside?Theme.whisper:Theme.edge:Theme.stroke
     opacity:disconnected?.65:1
     function reply(row,text){refId=row.lineId;quote=(row.name+" · "+text).replace(/\s+/g," ").slice(0,140)}
     function cancelQuote(){
@@ -77,7 +84,7 @@ Rectangle {
     function send(){
         if(!hasText||tooLong||disconnected||entry.inputMethodComposing)return
         if(room)room.chatDraft=entry.text
-        const ok=channel?(refId?voice.replyTo(entry.text,refId,quote,channelOnly):voice.submit(entry.text,channelOnly)):
+        const ok=beside?voice.submitBeside(entry.text,refId,quote):channel?(refId?voice.replyTo(entry.text,refId,quote,channelOnly):voice.submit(entry.text,channelOnly)):
             room?room.submitLine():screening.sendLine(entry.text)
         if(!ok){
             if(feed)feed.failed={body:entry.text}
@@ -111,8 +118,8 @@ Rectangle {
         const d=targetKey?drafts[targetKey]:null
         previous=targetKey;entry.text=d?.[0]||"";refId=d?.[1]||"";quote=d?.[2]||""
     }
-    onEmojiChanged:if(!emoji)interactMenu.close()
-    onDanmakuChanged:if(!danmaku)options.close()
+    onEmojiChanged:if(!emoji)interactMenu.item?.close()
+    onDanmakuChanged:if(!danmaku)options.item?.close()
     Rectangle {
         id:quoteBar;width:parent.width;height:box.excerpt?34:0;clip:true;radius:8;color:Theme.btn
         Behavior on height {NumberAnimation{duration:Theme.motion;easing.type:Easing.OutCubic}}
@@ -134,33 +141,45 @@ Rectangle {
     onEnabledChanged:registerSearch()
     Component.onDestruction:if(searchHost)searchHost.registerSearch(box,false)
     Shortcut {sequence:"Ctrl+F";enabled:!box.searchHost&&box.searchable&&box.visible&&box.enabled&&!!box.feed;onActivated:box.showHistory()}
-    EmojiGrid {
-        id:ordinary;view:box.sheet
-        onSelected:m=>{entry.insert(entry.cursorPosition,m);entry.forceActiveFocus()}
+    Later {
+        id:ordinary;owner:box
+        EmojiGrid {
+            view:box.sheet
+            onSelected:m=>{entry.insert(entry.cursorPosition,m);entry.forceActiveFocus()}
+        }
     }
-    ChatPopup {
-        id:interactMenu;view:box.sheet;desiredWidth:384;desiredHeight:editMode?251:52
-        property bool editMode:false
-        onClosed:editMode=false
-        ReactionStrip {page:box.room;visible:!interactMenu.editMode;width:parent.width;inlineEdit:true;onEdit:i=>{ed.slot=i;interactMenu.editMode=true}}
-        Flickable {anchors.fill:parent;visible:interactMenu.editMode;clip:true;contentHeight:ed.height
-            QuickMarks {id:ed;width:parent.width}}
+    Later {
+        id:interactMenu;owner:box
+        ChatPopup {
+            id:interactLayer;view:box.sheet;desiredWidth:384;desiredHeight:editMode?251:52
+            property bool editMode:false
+            onClosed:editMode=false
+            ReactionStrip {page:box.room;visible:!interactLayer.editMode;width:parent.width;inlineEdit:true;onEdit:i=>{ed.slot=i;interactLayer.editMode=true}}
+            Flickable {anchors.fill:parent;visible:interactLayer.editMode;clip:true;contentHeight:ed.height
+                QuickMarks {id:ed;width:parent.width}}
+        }
     }
-    InteractionOptions {
-        id:options;parent:box.sheet||box;x:6;y:Math.max(6,parent.height-height-6)
-        width:Math.max(1,Math.min(360,parent.width-12));height:Math.max(1,Math.min(360,parent.height-12))
+    Later {
+        id:options;owner:box
+        InteractionOptions {
+            parent:box.sheet||box;x:6;y:Math.max(6,parent.height-height-6)
+            width:Math.max(1,Math.min(360,parent.width-12));height:Math.max(1,Math.min(360,parent.height-12))
+        }
     }
-    ChatPopup {
-        id:editMenu;view:box.sheet;desiredWidth:186;desiredHeight:174
-        Flickable {
-            anchors.fill:parent;clip:true;contentHeight:tools.height
-            Column {
-                id:tools;width:parent.width
-                Btn {width:parent.width;text:"撤销";enabled:entry.canUndo;onClicked:{entry.undo();editMenu.close()}}
-                Btn {width:parent.width;text:"剪切";enabled:!!entry.selectedText;onClicked:{entry.cut();editMenu.close()}}
-                Btn {width:parent.width;text:"复制";enabled:!!entry.selectedText;onClicked:{entry.copy();editMenu.close()}}
-                Btn {width:parent.width;text:"粘贴";onClicked:{if(!box.images||!desk.picture(box.channel,true,box.channelOnly))entry.paste();editMenu.close()}}
-                Btn {width:parent.width;text:"全选";onClicked:{entry.selectAll();editMenu.close()}}
+    Later {
+        id:editMenu;owner:box
+        ChatPopup {
+            id:editLayer;view:box.sheet;desiredWidth:186;desiredHeight:174
+            Flickable {
+                anchors.fill:parent;clip:true;contentHeight:editKeys.height
+                Column {
+                    id:editKeys;width:parent.width
+                    Btn {width:parent.width;text:"撤销";enabled:entry.canUndo;onClicked:{entry.undo();editLayer.close()}}
+                    Btn {width:parent.width;text:"剪切";enabled:!!entry.selectedText;onClicked:{entry.cut();editLayer.close()}}
+                    Btn {width:parent.width;text:"复制";enabled:!!entry.selectedText;onClicked:{entry.copy();editLayer.close()}}
+                    Btn {width:parent.width;text:"粘贴";onClicked:{if(!box.images||!desk.picture(box.channel,true,box.channelOnly,box.beside))entry.paste();editLayer.close()}}
+                    Btn {width:parent.width;text:"全选";onClicked:{entry.selectAll();editLayer.close()}}
+                }
             }
         }
     }
@@ -170,6 +189,20 @@ Rectangle {
             id:aim;brief:box.aimBrief;visible:box.twoWay;Layout.leftMargin:-3;Layout.rightMargin:3;voice:box.voiceSide;news:box.news
             onClicked:box.turned(entry.activeFocus||activeFocus)
         }
+        Rectangle {
+            id:whom;objectName:"whisperTo";visible:!!box.whisper;Layout.leftMargin:-3;Layout.rightMargin:3
+            implicitWidth:Math.min(box.width*.36,whomName.implicitWidth+30);implicitHeight:26;radius:8
+            color:Qt.alpha(Theme.whisper,whomAway.hovered?.28:.18)
+            Txt {id:whomName;x:8;height:parent.height;width:parent.width-30;elide:Text.ElideRight;text:box.whisper;font.pixelSize:12;color:Theme.whisper}
+            AbstractButton {
+                id:whomAway;objectName:"leaveWhisper";anchors.right:parent.right;width:24;height:26;hoverEnabled:true
+                Accessible.name:"关闭私信，回到之前的聊天";ToolTip.visible:hovered;ToolTip.delay:650;ToolTip.text:"回到之前的聊天"
+                contentItem:Item {Icon {anchors.centerIn:parent;name:"close";size:12;tint:Theme.whisper}}
+                background:Rectangle {radius:8;color:"transparent";border.color:whomAway.visualFocus?Theme.whisper:"transparent"}
+                HoverHandler {cursorShape:Qt.PointingHandCursor}
+                onClicked:box.whisperEnded()
+            }
+        }
         Item {
             objectName:"floatKey";visible:box.danmaku&&box.tools&&box.fitsFloat;Layout.preferredWidth:24;Layout.preferredHeight:24
             Rectangle {
@@ -178,7 +211,7 @@ Rectangle {
                 Txt {anchors.centerIn:parent;text:"弹";font.strikeout:!box.room?.floatLine;color:parent.border.color}
                 MouseArea {
                     anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
-                    onClicked:m=>{if(m.button===Qt.RightButton)options.open();else box.room.floatLine=!box.room.floatLine}
+                    onClicked:m=>{if(m.button===Qt.RightButton)options.need().open();else box.room.floatLine=!box.room.floatLine}
                 }
             }
         }
@@ -206,7 +239,7 @@ Rectangle {
                 }
                 Keys.onPressed:e=>{
                     if(inputMethodComposing)return
-                    if(box.images&&e.matches(StandardKey.Paste)&&desk.picture(box.channel,true,box.channelOnly))e.accepted=true
+                    if(box.images&&e.matches(StandardKey.Paste)&&desk.picture(box.channel,true,box.channelOnly,box.beside))e.accepted=true
                     else if(e.key===Qt.Key_Return||e.key===Qt.Key_Enter){
                         if(e.modifiers&Qt.ShiftModifier){
                             if(selectedText)remove(selectionStart,selectionEnd)
@@ -219,7 +252,6 @@ Rectangle {
                 TapHandler {acceptedButtons:Qt.RightButton;onTapped:box.lift(editMenu,box.width/2)}
             }
         }
-        Btn {visible:box.emoji&&box.tools&&box.fitsMarks;implicitWidth:29;text:"🍿";tip:"互动表情";onClicked:box.lift(interactMenu,box.width)}
         Txt {
             id:warning;visible:box.tooLong||(box.unsent&&!box.feed)||box.bytesLeft<100
             color:box.tooLong||box.unsent?Theme.dangerInk:Theme.dim
@@ -227,14 +259,17 @@ Rectangle {
             text:entry.length>box.limit?("超出 "+(entry.length-box.limit)+" 字"):box.bytesLeft<0?("超出 "+(-box.bytesLeft)+" B"):
                 box.unsent?"未发出，请重试":("剩余 "+box.bytesLeft+" B")
         }
-        Btn {visible:box.tools&&box.fitsSmile;implicitWidth:29;symbol:"chatSmile";tip:"插入表情";onClicked:box.lift(ordinary,box.width)}
+        Btn {objectName:"addPicture";visible:box.tools&&box.fitsPicture;enabled:!box.disconnected;implicitWidth:29;symbol:"image";size:18;tip:"图片";onClicked:desk.picture(box.channel,false,box.channelOnly,box.beside)}
+        Btn {id:faces;objectName:"addEmoji";visible:box.tools&&box.fitsFaces;enabled:!box.disconnected;implicitWidth:29;symbol:"chatSmile";size:18;tip:"表情";onClicked:box.lift(ordinary,faces.x+faces.width/2)}
+        // The marks for the film. While something is written the send key stands there.
         Btn {
-            objectName:"sendKey";implicitWidth:30;visible:(box.images||box.hasText)&&box.tools;enabled:!box.disconnected&&!box.tooLong
-            symbol:box.hasText?"send":"image";size:20;ink:box.hasText?Theme.accent:Theme.dim
-            tip:box.hasText?"发送":"发送图片"
+            objectName:"sendKey";implicitWidth:30;visible:(box.emoji||box.hasText)&&box.tools&&box.fitsMarks
+            enabled:!box.hasText||!box.disconnected&&!box.tooLong
+            symbol:box.hasText?"send":"";text:box.hasText?"":"🍿";size:20;ink:Theme.accent
+            tip:box.hasText?"发送":"互动表情"
             onSymbolChanged:if(!Theme.still)swap.restart()
             NumberAnimation {id:swap;target:parent;property:"opacity";from:.32;to:1;duration:110}
-            onClicked:if(box.hasText)box.send();else desk.picture(box.channel,false,box.channelOnly)
+            onClicked:if(box.hasText)box.send();else box.lift(interactMenu,box.width)
         }
     }
 }

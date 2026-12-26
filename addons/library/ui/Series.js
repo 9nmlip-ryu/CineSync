@@ -175,7 +175,7 @@ function group(rows,aliases) {
         if (!w) {
             var preferred=known?known.filter(function(s){return /[\u3400-\u9fff]/.test(s) && !/[\u3040-\u30ff]/.test(s)})[0]:""
             var display=r.displayTitle || (r.customTitle||r.seriesName?title:preferred||title)
-            w={id:id,web:!!r.web,title:display,caption:r.bilingualTitle||display,edition:r.edition,series:desc.show,year:r.year||"",cover:"",banner:"",logo:"",seasons:[],seasonMap:{},episodes:0,extraCount:0,
+            w={id:id,web:!!r.web,absent:!!r.absent,title:display,caption:r.bilingualTitle||display,edition:r.edition,series:desc.show,year:r.year||"",cover:"",banner:"",logo:"",seasons:[],seasonMap:{},episodes:0,extraCount:0,
                files:[],favorite:false,added:0,latest:0,lastId:0,
                names:[display,title],words:[display,title,r.year||"",known?known.join(" "):"",desc.show?"剧集 电视剧":"电影"],category:r.category||(known?"动画":desc.show?"电视剧":"电影")}
             byKey[id]=w;works.push(w)
@@ -195,6 +195,7 @@ function group(rows,aliases) {
         }
         item.files.push(r);item.seen=item.seen||!!r.seen
         w.files.push(r)
+        w.absent=w.absent&&!!r.absent
         if (!r.extraKind&&Number(r.played)>w.latest) {w.latest=Number(r.played);w.lastId=r.ident}
         if(r.aliases)for(var alias of r.aliases)if(w.names.indexOf(alias)<0)w.names.push(alias)
         if(w.names.indexOf(r.title)<0)w.names.push(r.title)

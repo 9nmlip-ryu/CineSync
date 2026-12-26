@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "pot_sync.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -101,8 +102,8 @@ struct PotHint {
 PotHint potControlHint(quintptr window,PotReading last,qint64 now,bool readPosition=true);
 #endif
 QList<PotTarget> openPlayers();
-bool closeReplacedPlayer(const PotTarget &prior,const PotTarget &next);
 PotTarget selectPlayer(const QList<PotTarget> &players,quintptr previous);
+QList<PotTarget> followable(QList<PotTarget> players,const std::function<struct Transport(const PotTarget&)> &read);
 double filteredPosition(double expected,double actual);
 struct AudioTrack { QString description; bool primary=false; };
 QList<AudioTrack> parseTracks(const QString &text);
@@ -176,7 +177,7 @@ public:
     Q_INVOKABLE void setLocalVolume(int percent);
     Q_INVOKABLE void choose(int id);
     void catalogue(const QVariantList &rows,bool automatic);
-    quint64 beginOpen();
+    quint64 beginOpen(quintptr keep=0);
     void opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce);
     void failed(quint64 ticket,const QString &why);
     bool adopt(Room &candidate);
@@ -203,7 +204,21 @@ public:
     PotTarget activePlayer()const{return ready&&!browser&&!simulated?target:PotTarget{};}
     QString localPath()const{return target.path;}
     Epoch openEpoch()const{return epoch;}
+    // The player whose film just stopped or changed. Its window may stay in the page meanwhile.
+    // Not when the player has to be picked by hand: the page offers that in its place.
+    quintptr lostPlayer()const{return awaitsPlayer()?heldPlayer:0;}
+    bool awaitsPlayer()const{return discoverPlayers&&!ready&&!browser&&!simulated&&!choosing;}
+    // Dropped out of a room, on the way back in.
+    bool rejoining()const{return joinedBefore&&connected()&&!online();}
     bool changingMedia()const{return opening;}
+    // Asked when the film of the room becomes known, before this computer looks for it or
+    // takes a player over. While it says true nothing here changes. release() goes on.
+    std::function<bool()> askFirst;
+    bool onHold()const{return held;}
+    void hold(){held=true;}
+    void release();
+    // Whether a file on this computer is the film the room shows, as far as names can tell.
+    bool sameFilm(const QString &path)const;
     quint64 mediaGeneration()const{return epoch->load();}
     bool correct=true,bufferWait=true;
     void setThreshold(double value){threshold=qBound(.05,value,3.);}
@@ -243,6 +258,7 @@ signals:
     void receivedState();
 private:
     friend struct ChatChecks;
+    friend struct VoiceChecks;
     bool joinedBefore=false;
     int attemptLimit()const{return joinedBefore?12:4;}
     void startArchive();
@@ -276,6 +292,7 @@ private:
     int attempts=0,alignTrack=-1;
     QJsonObject snapshot,schedule,page;
     bool calibrating=false,waiting=false,resume=false;
+    int comparing=0;                    // audio comparisons under way, only for display
     double scheduled=0,deltaUtc=0,threshold=.3;
     qint64 networkAt=-1;
     double networkOffset=0;
@@ -418,10 +435,11 @@ private:
     int missingSamples=0;
     bool opening=false,identifying=false;
     qint64 lastScan=-1500,lastCorrection=-3000;
-    quintptr previousPlayer=0;
+    quintptr previousPlayer=0,heldPlayer=0;
+    bool choosing=false,held=false;
     void discover();
     void ingest(Transport st,bool applied);
     void push(double pos,bool playing,const QString &reason);
     void updateMatches(bool allowAuto);
-    void invalidate();
+    void invalidate(bool rejoin=false);
 };

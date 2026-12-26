@@ -45,7 +45,7 @@ void Room::cloud(const QString &name,const QString &server,const QString &invite
             return stop("建房失败，检查服务地址、网络和建房码 "+result["error"].toString().left(80));
         link=url;dial();
     });
-    dialogMessage("正在创建网页房间…");
+    dialogMessage("正在创建网页影厅…");
 }
 void Room::connectCloud(){
     auto id=link.section('#',1).section('.',0,0),secret=link.section('.',-1);
@@ -58,7 +58,7 @@ void Room::connectCloud(){
     w->setMaxAllowedIncomingMessageSize(4200000);
     lastSeen=clock.elapsed();lastSeq=-1;snapshot={};welcomed=false;
     attachCloud(w);
-    w->open(url,options);dialogMessage("正在加入网页房间…");
+    w->open(url,options);dialogMessage("正在加入网页影厅…");
 }
 void Room::attachCloud(QWebSocket *w){
     connect(w,&QWebSocket::textMessageReceived,this,[this,w](const QString &data){
@@ -69,7 +69,7 @@ void Room::attachCloud(QWebSocket *w){
     connect(w,&QWebSocket::disconnected,this,[this,w]{
         if(w!=ws)return;
         auto code=int(w->closeCode());
-        if(code==4001||code==4003)stop("房间已结束或邀请无效");else lost();
+        if(code==4001||code==4003)stop("影厅已结束或邀请无效");else lost();
     });
     connect(w,&QWebSocket::errorOccurred,this,[this,w](auto){if(ws==w)lost();});
 

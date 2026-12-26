@@ -122,7 +122,7 @@ void Voice::denied(const Packet &p){
         pendingToken.clear();pendingChannel=-1;restoreMic=false;target=current();targetName=channels.value(target);
         guard=true;notice+=" · 仍在原频道，已闭麦";
     }
-    if(voiceTarget&&(p.n.value(1)&(8|256))){setMic(false);resetFocus();}
+    if(voiceTarget&&(p.n.value(1)&(8|256))){switchMic(false);resetFocus();}
     emit event(notice);
 }
 void Voice::receiveText(int id,const Packet &p){
@@ -191,7 +191,7 @@ void Voice::targetVoice(int peer,int room,QString group){
     if(!online()||dataOnly||guard)return;
     if(peer>=0&&(!users.contains(peer)||peer==session))return;
     if(room>=0&&!channels.contains(room))return;
-    setMic(false);stopMonitor();resetFocus();restoreMic=false;
+    switchMic(false);stopMonitor();resetFocus();restoreMic=false;
     if(peer<0&&room<0){
         voiceTarget=31;focus="服务器回环 · 仅自己听见";
     }else{
@@ -269,7 +269,7 @@ void Voice::action(QString op,int id,QString value){
     else if(op=="whisper"&&member)targetVoice(id,-1);
     else if(op=="shout"&&room)targetVoice(-1,id,value);
     else if(op=="loop")targetVoice(-1,-1);
-    else if(op=="normal"){setMic(false);resetFocus();notice="已恢复频道发言，当前闭麦";}
+    else if(op=="normal"){switchMic(false);resetFocus();notice="已恢复频道发言，当前闭麦";}
     else if((op=="mute"||op=="ignore"||op=="friend"||op=="note")&&member&&id!=session){
         const auto key=op+"/"+userKey(id);
         if(op=="note")config.setValue(key,value.trimmed().left(60));

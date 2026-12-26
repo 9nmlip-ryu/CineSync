@@ -47,6 +47,7 @@ struct Gain {
 struct Gate {
     int hold=0;
     double floor=64;
+    double trigger=0;       // what the last frame had to be louder than
     bool open(double level,double probability,double threshold,bool adaptive,int release);
 };
 }

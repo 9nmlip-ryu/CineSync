@@ -90,7 +90,8 @@ QImage readFrame(IMFSourceReader *reader,LONGLONG when){
 
 // Media Foundation is optional on Windows N. Resolve from System32 only,
 // keeping the audio-only FFmpeg build and the shell fallback independent.
-QImage scene(const QString &path){
+// The best of the pictures at these places, or the first that will do.
+QImage scene(const QString &path,std::initializer_list<int> places,bool first){
     auto platform=LoadLibraryExW(L"mfplat.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
     auto library=LoadLibraryExW(L"mfreadwrite.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto unload=qScopeGuard([&]{if(library)FreeLibrary(library);if(platform)FreeLibrary(platform);});
@@ -115,20 +116,20 @@ QImage scene(const QString &path){
     if(FAILED(reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE,MF_PD_DURATION,&duration))||
        duration.vt!=VT_UI8||duration.uhVal.QuadPart<10000000||duration.uhVal.QuadPart>864000000000ull)return {};
     QImage best;int high=-1;
-    for(int percent:{32,48,67}){
+    for(int percent:places){
         auto frame=readFrame(reader.Get(),duration.uhVal.QuadPart*percent/100);
         auto score=stillScore(frame);
-        if(score>high){high=score;best=frame;}
+        if(score>high){high=score;best=frame;if(first)break;}
     }
     return best;
 }
 }
 
-QByteArray thumbnail(QString file){
+static QImage still(const QString &file,std::initializer_list<int> places,bool first){
     if(!QDir::isAbsolutePath(file)||FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return {};
     const auto cleanup=qScopeGuard([]{CoUninitialize();});
     auto path=QDir::toNativeSeparators(file);
-    auto image=scene(path);
+    auto image=scene(path,places,first);
     if(image.isNull()){
         ComPtr<IShellItemImageFactory> factory;
         HBITMAP bitmap=nullptr;
@@ -137,8 +138,15 @@ QByteArray thumbnail(QString file){
         image=QImage::fromHBITMAP(bitmap);DeleteObject(bitmap);
         if(stillScore(image)<0)return {};
     }
+    return image;
+}
+QByteArray thumbnail(QString file){
+    const auto image=still(file,{32,48,67},false);
+    if(image.isNull())return {};
     QByteArray data;QBuffer buf(&data);buf.open(QIODevice::WriteOnly);
     image.save(&buf,"PNG");
     return data;
 }
+// Past the opening, and early enough not to give the end away.
+QImage episodeStill(QString file){return still(file,{26,38,52},true);}
 #endif

@@ -30,6 +30,11 @@ Rectangle {
         color:Theme.card;border.color:Theme.line
         Icon {anchors.centerIn:parent;size:11;name:portrait.member.deaf?"deaf":"mute";tint:Theme.dangerInk}
     }
+    TapHandler {
+        acceptedButtons:Qt.RightButton;gesturePolicy:TapHandler.ReleaseWithinBounds
+        enabled:!!portrait.talk.online&&portrait.member.id!==undefined&&portrait.member.id!==portrait.talk.session&&typeof portrait.Window.window?.memberMenu==="function"
+        onTapped:portrait.Window.window.memberMenu(portrait.member.id)
+    }
     function enter(){if(motion&&shown)entrance.restart()}
     Component.onCompleted:enter()
     onShownChanged:if(shown)enter();else entrance.stop()

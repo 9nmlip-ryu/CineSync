@@ -20,6 +20,9 @@ async function bookmarkToolbar(tab){
   for(const id of ['#create','#join'])section.querySelector(id).classList.remove('primary');
   panel.querySelector('span').textContent=new URL(tab.url).hostname.replace(/^www\./i,'');
   const key=await bookmarkKey(host,proposed.title);
+  const line=document.createElement('div'),canvas=document.createElement('canvas');
+  line.className='saving';note.before(line);line.append(canvas,note);canvas.hidden=true;
+  const sign=cineSign(canvas);
   let existing=0,connected=false,busy=false,generation=0;
   function render(){
     btn.disabled=tracking.disabled=!connected||busy;
@@ -63,7 +66,7 @@ async function bookmarkToolbar(tab){
   };
   btn.onclick=async()=>{
     if(!title.value.trim()||!cat.value){note.textContent='请确认片名和分类';return;}
-    busy=true;render();
+    busy=true;render();canvas.hidden=false;sign(true);note.textContent='正在保存到影视库';
     try{
       const current=await chrome.tabs.get(tab.id);
       if(!current.active||current.incognito||current.url!==tab.url)throw Error('页面已经切换，请重新打开弹窗');
@@ -80,6 +83,6 @@ async function bookmarkToolbar(tab){
         });
       }
       existing=r.id;note.textContent='已保存到影视库 · 本地资源';btn.textContent='更新观看入口';
-    }catch(e){note.textContent=e.message;}finally{busy=false;render();}
+    }catch(e){note.textContent=e.message;}finally{busy=false;render();sign(false);canvas.hidden=true;}
   };
 }

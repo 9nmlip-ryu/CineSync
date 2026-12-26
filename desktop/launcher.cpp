@@ -9,7 +9,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     if (!count || count >= path.size()) return 1;
     path.resize(count);
     path.resize(path.find_last_of(L'\\') + 1);
-    path += L"app\\CineSync.exe";
+    path += L"app\\MnC.exe";
     std::wstring cmd = L"\"" + path + L"\" " + args;
 
     // Pre-1.1.3 updaters monitor the old entry point. A timed-out handover
@@ -27,7 +27,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     PROCESS_INFORMATION child{};
     if (!CreateProcessW(path.c_str(), cmd.data(), nullptr, nullptr, std::wcsncmp(args, L"--smoke", 7) == 0,
                         job ? CREATE_SUSPENDED : 0, nullptr, nullptr, &si, &child)) {
-        if (!*args) MessageBoxW(nullptr, L"无法启动 app\\CineSync.exe，请完整解压或重新安装 CineSync。", L"CineSync", MB_ICONERROR);
+        if (!*args) MessageBoxW(nullptr, L"无法启动 app\\MnC.exe，请完整解压或重新安装 M&C。", L"M&C", MB_ICONERROR);
         return 1;
     }
     if (job && (!AssignProcessToJobObject(job, child.hProcess) || ResumeThread(child.hThread) == DWORD(-1))) {

@@ -36,7 +36,7 @@ internal static class WindowTests {
         string deep=area;
         foreach(var part in new[]{"很长的安装目录名称 with spaces","NoSpacesAtAllInThisVeryLongFolderNameThatCannotBeWrappedBetweenWords","CineSync"})deep=Path.Combine(deep,part);
         Directory.CreateDirectory(deep);
-        var trouble=new IOException("对路径的访问被拒绝，文件正由另一进程使用："+Path.Combine(deep,"app","CineSync.Update.exe"));
+        var trouble=new IOException("对路径的访问被拒绝，文件正由另一进程使用："+Path.Combine(deep,"app","MnC.Update.exe"));
         if(kind.Name=="Setup"){
             using(var form=(InstallWindow)Activator.CreateInstance(kind,true)){
                 form.Show();Look(form,"choose");

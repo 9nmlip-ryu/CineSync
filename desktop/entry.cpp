@@ -35,6 +35,7 @@
 #endif
 
 #include "dialog_labels.h"
+#include "opening.h"
 #ifdef Q_OS_WIN
 // Capture only the launching process while the old handover is still alive.
 // A path from the command line is never sufficient for in-place adoption.
@@ -74,10 +75,10 @@ static bool prepareLegacy(QApplication &app,const QString &root){
     if(!manifest.open(QFile::ReadOnly)||manifest.size()>1024*1024)return false;
     auto bytes=manifest.readAll();
     auto hash=[](const QByteArray &b){return QCryptographicHash::hash(b,QCryptographicHash::Sha256).toHex();};
-    QFile helper(stage+"/app/CineSync.Update.exe");
+    QFile helper(stage+"/app/MnC.Update.exe");
     if(!helper.open(QFile::ReadOnly))return false;
     const auto helperHash=hash(helper.readAll());
-    if(!bytes.startsWith("CineSync/1")||!bytes.contains(helperHash+"\tapp/CineSync.Update.exe"))return false;
+    if(!bytes.startsWith("CineSync/1")||!bytes.contains(helperHash+"\tapp/MnC.Update.exe"))return false;
     bytes+=hash(bytes)+"\tdocs/install-tree.txt\n";
     QFile marker(stage+"/.cinesync-install");
     if(!marker.open(QFile::WriteOnly|QFile::NewOnly)||marker.write(bytes)!=bytes.size()||!marker.flush())return false;
@@ -146,7 +147,7 @@ int main(int argc,char **argv) {
         auto root=legacy.isEmpty()?QDir::cleanPath(app.applicationDirPath()+"/.."):legacy;
         QStringList args{root,stage,app.property("upgradeIndex").toString(),QString::number(app.applicationPid())};
         if(!legacy.isEmpty())args<<"legacy132";
-        QFile helper(stage+"/app/CineSync.Update.exe");
+        QFile helper(stage+"/app/MnC.Update.exe");
         const auto file=QDir::tempPath()+"/CineSync-"+QUuid::createUuid().toString(QUuid::Id128)+".exe";
         if(helper.copy(file)){
             QFile check(file);
@@ -168,7 +169,7 @@ static int runClient(QApplication &app){
 #else
     app.setApplicationName("CineSync Native");
 #endif // Keep the existing AppLocalDataLocation.
-    app.setApplicationDisplayName("CineSync");
+    app.setApplicationDisplayName("M&C");
     app.setOrganizationName("CineSync");
     app.setWindowIcon(QIcon(":/icon.ico"));
 #ifdef Q_OS_WIN
@@ -209,7 +210,7 @@ static int runClient(QApplication &app){
         }
     }
     if(!lock.isLocked()){
-        if(!temp)QMessageBox::information(nullptr,"CineSync","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
+        if(!temp)QMessageBox::information(nullptr,"M&C","此账户的原生版已在运行或配置目录无法写入。请查看系统托盘。");
         return 2;
     }
 #ifdef CINESYNC_ADDON_MANAGER
@@ -232,6 +233,13 @@ static int runClient(QApplication &app){
 #ifdef CINESYNC_ADDON_MANAGER
     std::unique_ptr<AddonManager> owner;
 #endif
+    // Shown before the modules and the main window are loaded, and gone after them.
+    std::unique_ptr<Opening> opening;
+    if(!smoke&&!demo&&app.platformName()!="offscreen"&&desktop.preferenceText("ui/opening")!="0"){
+        opening=std::make_unique<Opening>(desktop.startPlace().rect,desktop.openingLook());
+        QObject::connect(opening.get(),&Opening::finished,&app,[&opening]{opening.reset();},Qt::QueuedConnection);
+        desktop.preference("ui/opened",true);
+    }
     QQmlApplicationEngine qml;
 #ifdef CINESYNC_LOCAL_ADDON
     app.setProperty("privateEdition",true);
@@ -254,6 +262,11 @@ static int runClient(QApplication &app){
     auto mainWindow=qobject_cast<QWindow*>(qml.rootObjects().first());
     if(!mainWindow)return 3;
     desktop.shell(mainWindow);
+    // A room looks up what everybody has, so the library comes along with it.
+    QObject::connect(&desktop.room,&Room::changed,mainWindow,[&desktop]{
+        const auto library=desktop.workspace();
+        if(library&&desktop.room.online()&&library->property("resting").toBool())QMetaObject::invokeMethod(library,"wake",Qt::QueuedConnection);
+    });
     if(!temp){
         QObject::connect(&activator,&QLocalServer::newConnection,mainWindow,[&]{
             while(auto peer=activator.nextPendingConnection()){
@@ -265,6 +278,7 @@ static int runClient(QApplication &app){
         });
         activator.listen(instanceName);
     }
+    if(opening)opening->adopt(qobject_cast<QQuickWindow*>(mainWindow));
     if(mainWindow->property("startMaximized").toBool())mainWindow->showMaximized();else mainWindow->show();
 #ifdef CINESYNC_LOCAL_ADDON
     if(!temp || (smoke && app.arguments().contains("--smoke-addon"))){
@@ -302,7 +316,7 @@ static int runClient(QApplication &app){
                 if(app.arguments().contains("--lab-search"))QTimer::singleShot(360,&app,[window]{
                     for(auto obj:window->findChildren<QObject*>("settingsSearch"))obj->setProperty("text","首页样式");
                 });
-                if(app.arguments().contains("--lab-simple"))desktop.preference("simpleHome",true);
+                if(app.arguments().contains("--lab-simple")){desktop.leanOffered=true;desktop.preference("simpleHome",true);}
                 if(app.arguments().contains("--lab-cards"))QTimer::singleShot(50,&app,[window]{
                     QMetaObject::invokeMethod(window,"manageHomeCards");
                 });
@@ -333,7 +347,7 @@ static int runClient(QApplication &app){
                         else if(app.arguments().contains("--show-update"))desktop.shellOptions("update");
                         else if(app.arguments().contains("--show-diag"))desktop.voice.options("stats");
                         else if(app.arguments().contains("--show-volume"))desktop.voice.memberVolume(2);
-                        else{extern bool pictureDialog(QImage,QString);pictureDialog(QImage(":/icon64.png"),"观影房间");}
+                        else{extern bool pictureDialog(QImage,QString);pictureDialog(QImage(":/icon64.png"),"影厅");}
                     });
                     return;
                 }
@@ -366,5 +380,11 @@ static int runClient(QApplication &app){
         if(desktop.installed("sync")&&desktop.setting("webBridge"))desktop.web.enable(true);
 
     }
+    // Only the program itself counts: its modules, the library and its pictures. Nobody
+    // waits for the network or for a voice connection.
+    if(opening)opening->loaded([&desktop,mainWindow]{
+        const auto library=desktop.workspace();
+        return (library&&library->property("working").toBool())||picturesLoading(qobject_cast<QQuickWindow*>(mainWindow));
+    });
     return app.exec();
 }

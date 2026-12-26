@@ -55,7 +55,7 @@ void Voice::arrival(){
     if(restoreMic){
         restoreMic=false;
         auto now=generation,stamp=ticket;
-        QTimer::singleShot(240,this,[this,now,stamp]{if(generation==now&&ticket==stamp&&!voiceTarget&&!guard&&current()==target)setMic(true);});
+        QTimer::singleShot(240,this,[this,now,stamp]{if(generation==now&&ticket==stamp&&!voiceTarget&&!guard&&current()==target)switchMic(true);});
     }
 }
 void Voice::editSyncServer(QString id,QString fallback,QObject *owner){
@@ -323,12 +323,20 @@ void Voice::setMemberVolume(int id,int percent){
     config.setValue("people/"+userKey(id),qBound(0,percent,200));
     userConfig(id);emit changed();
 }
+void Voice::setMetering(bool on){
+    if(watched==on)return;
+    watched=on;
+    if(on)connect(&sound,&VoiceAudio::gate,this,&Voice::gated,Qt::QueuedConnection);
+    else disconnect(&sound,&VoiceAudio::gate,this,&Voice::gated);
+    emit meteringChanged();
+}
 bool Voice::testInput(bool enabled){
     if(trial){trial->close();trial.reset();level=0;emit meter();emit changed();}
     if(!enabled||online()||socket||retry.isActive())return false;
     auto probe=std::make_unique<VoiceAudio>(false);
     probe->configure(settings);
     connect(probe.get(),&VoiceAudio::level,this,[this](int v){level=v;emit meter();});
+    connect(probe.get(),&VoiceAudio::gate,this,&Voice::gated);
     if(settings.value("monitor").toBool()){
         auto audio=probe.get();
         auto next=std::make_shared<quint64>(0);
@@ -566,9 +574,10 @@ void Voice::option(QString k,QVariant v){
     if(k=="spatial"&&!v.toBool())option("reverb",false);
     if(settings.value(k)==v)return;
     settings[k]=v;config.setValue("audio/"+k,v);
-    if(trial)testInput(false);
+    // The threshold is set by looking at the meter, so the test goes on.
+    if(trial){if(k=="gateDb"||k=="release"||k=="adaptive")trial->configure(settings);else testInput(false);}
     bool restart=device&&online()&&!previewing&&!dataOnly;
-    if(restart){setMic(false);stopMonitor();}
+    if(restart){switchMic(false);stopMonitor();}
     applyAudio();
     if(restart){
         QMetaObject::invokeMethod(&sound,[this,silent=deaf]{sound.start();sound.silence(silent);},Qt::QueuedConnection);

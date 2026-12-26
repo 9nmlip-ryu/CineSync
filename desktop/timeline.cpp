@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QFileInfo>
+#include <QDir>
 #include <cmath>
 
 extern "C" int cs_match(const unsigned int*,int,int*);
@@ -156,6 +157,35 @@ void Room::updateMatches(bool allowAuto) {
         if(ident>0)emit openLocal(ident,true);
     }
 }
+void Room::release(){
+    if(!held)return;
+    held=false;lastScan=-1500;
+    if(online()&&!hint.isEmpty()){updateMatches(true);tryProbe();}
+    emit changed();
+}
+bool Room::sameFilm(const QString &path)const{
+    if(hint.isEmpty())return true;
+    const auto file=QDir::cleanPath(path);
+    for(const auto &v:library){
+        const auto row=v.toMap();
+        if(QDir::cleanPath(row["path"].toString()).compare(file,Qt::CaseInsensitive)!=0)continue;
+        for(const auto &m:matches)if(m.toMap()["ident"]==row["ident"])return true;
+        return false;
+    }
+    // Not in the library: the same file, or a name that says the same film and episode.
+    const QFileInfo info(path);
+    if(info.exists()&&info.size()==hint["bytes"].toInteger())return true;
+    const auto name=info.completeBaseName(),title=normalized(hint["title"].toString());
+    if(title.isEmpty()||!normalized(name).contains(title))return false;
+    static const QRegularExpression numbered(R"([Ss]([0-9]{1,2})[Ee]([0-9]{1,4}))"),
+        counted(R"((?:第|[Ee][Pp]?|[\s\[_-])0*([0-9]{1,4})(?:[话話集]|[\s\]_.v-]|$))");
+    const auto wanted=numbered.match(hint["ep"].toString());
+    if(!wanted.hasMatch())return true;
+    if(const auto own=numbered.match(name);own.hasMatch())
+        return own.captured(1).toInt()==wanted.captured(1).toInt()&&own.captured(2).toInt()==wanted.captured(2).toInt();
+    if(const auto own=counted.match(name);own.hasMatch())return own.captured(1).toInt()==wanted.captured(2).toInt();
+    return true;
+}
 void Room::choose(int id) {
     for (auto &m:matches) if (m.toMap()["ident"].toInt()==id) { emit openLocal(id,false);return; }
 }
@@ -163,35 +193,49 @@ PotTarget selectPlayer(const QList<PotTarget> &players,quintptr previous){
     for(const auto &p:players)if(previous&&p.window==previous)return p;
     return players.size()==1?players.front():PotTarget{};
 }
+QList<PotTarget> followable(QList<PotTarget> players,const std::function<Transport(const PotTarget&)> &read){
+    players.removeIf([&](const PotTarget &p){const auto now=read(p);return !now.valid||now.duration<=0;});
+    return players;
+}
 double filteredPosition(double expected,double actual){
     return std::abs(expected-actual)<=.6?expected+(actual-expected)*.08:actual;
 }
 void Room::discover(){
-    if(!discoverPlayers||simulated||browser||opening||identifying||ready||clock.elapsed()-lastScan<1100)return;
+    if(!discoverPlayers||simulated||browser||opening||identifying||ready||held||clock.elapsed()-lastScan<1100)return;
     identifying=true;lastScan=clock.elapsed();
     const auto stamp=epoch->load();
     auto job=new QFutureWatcher<QList<PotTarget>>(this);
     connect(job,&QFutureWatcherBase::finished,this,[this,stamp,job]{
         job->deleteLater();identifying=false;
-        if(stamp!=epoch->load()||!discoverPlayers||!online()||browser||ready||opening||simulated)return;
+        if(stamp!=epoch->load()||!discoverPlayers||!online()||browser||ready||opening||simulated||held)return;
         const auto players=job->result();
         auto p=selectPlayer(players,previousPlayer);
         if(p.window){
-            auto ticket=beginOpen();
+            auto ticket=beginOpen(p.window);
             opened(ticket,{{"path",p.path},{"title",QFileInfo(p.path).completeBaseName()}},p.window,false);
             emit event("已自动接管 PotPlayer 本地片源");
-        }else if(players.size()>1&&notice!="有多个播放器，请手动选择")dialogMessage("有多个播放器，请手动选择");
+        }else if(players.size()>1){
+            choosing=true;
+            if(notice!="有多个播放器，请手动选择")dialogMessage("有多个播放器，请手动选择");
+        }
     });
-    job->setFuture(QtConcurrent::run(openPlayers));
+    // A stopped player still names its last film but answers no poll. Bound, it would be
+    // lost again at once, then found again: an endless loop, seen as the picture leaving
+    // and entering the page. Only take over what can be followed.
+    job->setFuture(QtConcurrent::run([epoch=epoch,stamp]{
+        return followable(openPlayers(),[&](const PotTarget &p){return exchangePlayer(p,{},epoch,stamp);});
+    }));
 }
-void Room::invalidate() {
+void Room::invalidate(bool rejoin) {
+    // Whatever changed in the room, the player's window may stay in the page.
+    const auto keep=browser||simulated?0:ready?target.window:heldPlayer;
 #ifdef Q_OS_WIN
     controlProbe.stop();
 #endif
     clearProbe();
     pendingVolume=-1;
     if(ready)emit closingMedia();
-    previousPlayer=0;opening=false;manualHold=false;missingSamples=0;
+    heldPlayer=keep;previousPlayer=rejoin?keep:0;opening=false;manualHold=false;missingSamples=0;
     stopLoopback(this);page={};
     browser=false;
     ++*epoch;
@@ -208,7 +252,8 @@ void Room::invalidate() {
     rememberedOffset=adjust=0;
     emit timeChanged();
 }
-quint64 Room::beginOpen() {
+quint64 Room::beginOpen(quintptr keep) {
+    heldPlayer=keep;choosing=false;
     pendingVolume=-1;
     if(ready)emit closingMedia();
     if(leading())clearProbe();
@@ -234,7 +279,11 @@ quint64 Room::beginOpen() {
     return ticket;
 }
 void Room::failed(quint64 ticket,const QString &why) {
-    if (ticket==epoch->load()) { opening=false;pendingMatch.clear();notice=why;emit changed(); }
+    if (ticket==epoch->load()) {
+        // The film before this one may still be in its window.
+        heldPlayer=previousPlayer;
+        opening=false;pendingMatch.clear();notice=why;emit changed();
+    }
 }
 void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool announce) {
     if (ticket!=epoch->load() || !online() || !window) return;
@@ -253,7 +302,7 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
         probe->setFuture(QtConcurrent::run(PotSeek::profile,target.path,record["bytes"].toLongLong()));
     }
 #endif
-    opening=false;previousPlayer=window;
+    opening=false;previousPlayer=window;heldPlayer=0;
     manualHold=!leading()&&record.value("_manualPause").toBool();
     local=record;
     ready=true;
@@ -266,7 +315,7 @@ void Room::opened(quint64 ticket,const QVariantMap &record,quintptr window,bool 
     if (leading() && announce && validMovie(movieHint(record))) {
         ownId=roomId();
         write({{"t","media"},{"data",mediaData(ownId,record)}});
-        notice="已向房间分享当前影片信息";
+        notice="已向影厅分享当前影片信息";
         publishProbe();
     }
     if(!pendingMatch.isEmpty()){
@@ -537,7 +586,7 @@ void Room::ingest(Transport st,bool applied) {
     if (!ready) return;
     if (!st.valid) {
         if(!browser&&!simulated&&++missingSamples<4)return;
-        auto ticket=beginOpen();
+        auto ticket=beginOpen(browser?0:target.window);
         failed(ticket,discoverPlayers?"检测到播放器关闭或换片，等待新片源":"播放器未响应或已换片，请从影视库重新确认");
         return;
     }

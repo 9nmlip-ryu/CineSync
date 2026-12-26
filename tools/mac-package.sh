@@ -19,7 +19,7 @@ echo '1641712c9ae31f3b364e8b2f2e0ec3ce24330e76055c151f695941b0ea5d3987  rnnoise.
 tar xf rnnoise.tgz
 cp rnnoise-0.1.1/COPYING "$res/Licenses/RNNoise.txt"
 clang -dynamiclib -O2 -DRNNOISE_BUILD -Irnnoise-0.1.1/include -Irnnoise-0.1.1/src rnnoise-0.1.1/src/*.c -o "$lib/librnnoise.dylib"
-./CineSyncIcons "$root" "$PWD/mark.png"
+cp "$root/assets/brand/icon-1024.png" "$PWD/mark.png"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$PWD/mark.png" --out "CineSync.iconset/icon${size}x${size}.png" >/dev/null
   sips -z "$((size*2))" "$((size*2))" "$PWD/mark.png" --out "CineSync.iconset/icon${size}x${size}@2x.png" >/dev/null

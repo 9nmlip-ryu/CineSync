@@ -10,6 +10,8 @@ bool validId(const QString &id);
 QString stripIds(QString name,QStringList &ids);
 void reconcile(QVariantList &rows,QVariantList &refs);
 QString convert(const QString &text,bool traditional=false);
+// The same characters in the simplified script. Punctuation and widths stay.
+QString simplified(QString text);
 QString key(const QString &text);
 QString caption(const QString &display,const QString &original);
 QVariantList aliases();

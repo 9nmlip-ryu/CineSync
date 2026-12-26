@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 Sheet {
     id:dialog
     objectName:"connectionWindow"
-    title:connected?"房间与连接":"进入房间"
+    title:connected?"影厅与连接":"进入影厅"
     property alias join:form.join
     property bool switching:false
     readonly property var state:screening.info
@@ -28,7 +28,7 @@ Sheet {
         onClicked:voice.setAudioEnabled(voice.info.syncOnly)}
     Btn {text:"复制邀请链接";visible:dialog.connected&&!dialog.state.mumble;kind:"outline";Layout.fillWidth:true;onClicked:desk.roomMenu("invite")}
     Btn {
-        objectName:"switchRoom";text:"切换房间";visible:dialog.connected;kind:"normal";Layout.fillWidth:true
+        objectName:"switchRoom";text:"切换影厅";visible:dialog.connected;kind:"normal";Layout.fillWidth:true
         onClicked:{dialog.switching=true;form.switchToJoin()}
     }
     Btn {symbol:"leave";text:dialog.state.host&&dialog.state.members.length>1?"结束影厅":"退出影厅";kind:"danger";visible:dialog.connected;Layout.fillWidth:true;onClicked:dialog.leave(false)}

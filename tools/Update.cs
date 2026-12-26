@@ -18,7 +18,7 @@ internal static class Update {
             InstallTree.Apply(root,stage,delegate{
                 string nonce=Guid.NewGuid().ToString("N");
                 using(var signal=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\CineSync-Ready-"+nonce))
-                using(var child=Process.Start(new ProcessStartInfo(InstallTree.At(root,"app/CineSync.exe"),"--upgrade-start "+nonce){WorkingDirectory=root})){
+                using(var child=Process.Start(new ProcessStartInfo(InstallTree.At(root,"app/"+InstallTree.Exe),"--upgrade-start "+nonce){WorkingDirectory=root})){
                     for(int i=0;i<300&&!child.HasExited;i++)if(signal.WaitOne(100)){
                         if(!child.WaitForExit(350))return;
                         break;
@@ -29,7 +29,8 @@ internal static class Update {
             },false);
             // The new version runs. An installed copy gets its entry, or the entry its new version.
             try{if(Registration.Installed(root))Registration.Write(root);}catch(Exception){}
+            try{Registration.Rename(root);}catch(Exception){}
             return 0;
-        }catch(Exception ex){MessageBox.Show(ex.Message+"\n请从原入口启动，必要时重新运行安装器恢复。","CineSync 更新");return 1;}
+        }catch(Exception ex){MessageBox.Show(ex.Message+"\n请从原入口启动，必要时重新运行安装器恢复。","M&C 更新");return 1;}
     }
 }
