@@ -1,22 +1,22 @@
-# CineSync
+# M&C（CineSync）
 
 和朋友一起看电影、追番或听同一场演出。每个人用自己的片源、字幕和音量，CineSync 负责让大家在同一时刻看到同一幕。可以只同步播放，也可以边看边聊。
 
-桌面端 **v1.5.1** 随附影视库 **v1.3.4** 和浏览器扩展 **v1.3.1**。本地观影时，普通表情从座位对应的位置上浮，多人一起发送 🎉 可触发撒花彩纸雨。
+桌面端 **v1.6.0** 随附影视库 **v1.3.5** 和浏览器扩展 **v1.3.2**。桌面端更名为 M&C，新增真实透出背景、影院模式边缘面板和影视库归档。
 
-[本次变更与已知限制](docs/1.5.1.md)
+[本次变更与已知限制](docs/1.6.0.md)
 
-**已发布版本 CineSync v1.5.1 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.1/CineSync-v1.5.1-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.1/CineSync-v1.5.1-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.5.1/CineSync-v1.5.1-SHA256SUMS.txt)
+**已发布版本 M&C v1.6.0 · Windows x64**　[下载安装包](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.6.0/MnC-v1.6.0-Setup.exe) · [便携版](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.6.0/MnC-v1.6.0-win64.zip) · [SHA-256 校验文件](https://github.com/9nmlip-ryu/CineSync/releases/download/v1.6.0/MnC-v1.6.0-SHA256SUMS.txt)
 
-[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.5.1) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
+[发行说明](https://github.com/9nmlip-ryu/CineSync/releases/tag/v1.6.0) · [使用指南](desktop/README.md) · [构建指南](BUILD.md) · [模组开发说明与规则](docs/addon-development.md)
 
-当前提供 Windows 10 和 11 的 64 位版本。可在「设置 → 关于与更新」检查新版。macOS 暂停维护。
+当前提供 Windows 10 和 11 的 64 位版本。从 CineSync 1.5.1 升级请退出旧版后使用安装包，选择原安装位置。macOS 暂停维护。
 
 ![同步观影房间、座位与播放控制（开发版模拟房间）](docs/room.png)
 
 ## 第一次一起看
 
-1. 在 Windows 10 或 11 上使用安装包，或完整解压便携包后打开 `CineSync.exe`。Windows 包暂未签署 Authenticode，请用发行页的 SHA-256 清单核对文件。在左侧导航切换首页、语音、同步观影和模组。若只显示迷你窗口，点击「展开」。
+1. 在 Windows 10 或 11 上使用安装包，或完整解压便携包后打开 `MnC.exe`。Windows 包暂未签署 Authenticode，请用发行页的 SHA-256 清单核对文件。在左侧导航切换首页、语音、同步观影和模组。若只显示迷你窗口，点击「展开」。
 2. 打开「同步观影」创建房间，私下发送邀请。可信局域网或 Tailscale 可以直连，也可以使用网页房间服务。已在同一 Mumble 频道的朋友可选「Mumble 频道」创建或加入，支持仅连接同步。
 3. 各自选择本地文件，或绑定浏览器视频。本地播放使用 PotPlayer。同步播放、暂停和跳转。片头长度不同可以做音频对齐或手动微调。房间不会把本地视频传给其他人。
 4. 想一起聊天时连接 Mumble，首次连接请核对服务器证书指纹。可按键说话、单独调整成员音量，或在影厅里选座，开启空间音效。
@@ -43,7 +43,7 @@
 
 ## 影视库
 
-桌面正式版 1.5.1 随附[影视库 1.3.4](addons/library/README.md)，已包含下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
+桌面正式版 1.6.0 随附[影视库 1.3.5](addons/library/README.md)，已包含下载器。预装影视库会自动识别官方订阅，可在「设置 → 模组管理」查看更新说明、独立升级或回滚。手动取消的订阅不会自动恢复。如需重新订阅，可添加[影视库订阅地址](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.json)，也可[下载签名模组包](https://raw.githubusercontent.com/9nmlip-ryu/CineSync/modules/win-x64/native/library.csaddon)并选择「加载本地模组」。
 
 - **追番日历**可查看播出计划和观看记录。悬停或聚焦记录即可标记观看状态或删除记录，6 秒内可撤销删除。点击标题可查看作品。
 - **本地资源**按作品、季和集归组，双击集号播放。也能把网页收藏为观看入口，下次从同一部作品回到保存的网址。
@@ -58,7 +58,7 @@
 
 只看本地文件可以跳过此步骤。在「设置 → 浏览器扩展」找到 Chrome 或 Edge，点击「加载扩展」。在浏览器扩展管理页开启开发者模式，选择「加载已解压的扩展程序」，粘贴已复制的目录路径，再刷新视频页。
 
-当前正式版随附浏览器扩展 1.3.1。桌面端启动时会更新固定目录下的扩展，浏览器在扩展空闲时重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
+当前正式版随附浏览器扩展 1.3.2。桌面端启动时会更新固定目录下的扩展，浏览器在扩展空闲时重载。播放中的页面可能需要刷新。浏览器权限变更或管理策略仍可能需要手动确认。
 
 首次追剧时点击工具栏的「收藏当前页」，确认片名和分类。保持桌面影视库运行，在同一站点播放后面的集数，扩展会更新观看入口和集号。回看旧集不自动回退。可在扩展弹窗里单独关闭某部作品的自动追集。自动追集不记录播放秒数。
 
